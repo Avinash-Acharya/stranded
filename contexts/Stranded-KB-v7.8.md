@@ -1,0 +1,1427 @@
+# Stranded — Knowledge Base v7.8
+
+**Status:** Active. Supersedes v7.7 and everything before it. v6 remains the architecture
+reference (Durable Objects, Blueprints, gateway, schema). **Where v7.8 and anything older
+conflict, v7.8 wins.**
+
+**Change in v7.8 — Composio removed. Not a dependency, not an option, not implemented:**
+
+1. **Full removal, not a demotion.** v7.2–v7.6 progressively demoted Composio to an
+   optional BYO adapter for one narrow bucket. **v7.8 removes it entirely** — not
+   economically useful at our scale. No account, no BYO path, no code path. §8 rewritten.
+2. **Tool connectivity is two buckets, not three.** Bucket C (public consumer OAuth — a
+   random person connecting their personal Gmail with no admin) is **out of scope**, not
+   "deferred to a vendor." Our buyer has admins; bucket A + bucket B + vendors' own MCP
+   servers cover them. §8.2.
+3. **Pricing consequence, stated plainly: tools are no longer a tier lever at all.** Free,
+   Pro and Scale now offer identical tool connectivity. They never should have been sold on
+   tools — the upsell was always agents, people, runs and control (§11a.4) — but the row
+   is now honestly identical instead of nominally different. §11a.1.
+4. **§0 deleted.** It was a countdown to buy a Composio plan before a price change. There is
+   nothing to buy.
+5. **Open decision #11 closed.** "Does Composio remain a first-party path at all?" — No.
+6. **The general rule survives, detached from the vendor.** Never let a third party's
+   per-unit meter sit under a flat rate we publish. That is now a standing rule about *any*
+   vendor, proven once, not a Composio-specific scar. §4.2.
+
+**Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
+
+1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for
+   auth and teams, D1 for the control plane, Durable Object SQLite for everything
+   per-team, R2 for skills and archives. New §14a. Open decisions #15–#17 close.
+2. **Two Workers, not one, and this is architectural.** `web` (Next.js + auth) and `agent`
+   (Agent classes + Durable Objects). Putting the Agent DOs inside the Next.js Worker
+   breaks local dev and shares a 10 MiB bundle budget. §14a.2.
+3. **better-auth's organization plugin covers §14 items 1–2 outright** — orgs, members,
+   invitations, RBAC, migrations. Naming trap recorded: their "organization" is our "team",
+   and their "team" is something else entirely. §14a.3.
+4. **The 48-hour sprint plan written down.** Day 1 is the whole loop with a throwaway UI;
+   day 2 is multi-tenancy and the real UI. New §14b.
+5. **One discipline rule that makes day 2 cheap: `resolveIdentity()` exists on day 1 as a
+   stub.** Everything downstream reads it. Day 2 swaps the stub for better-auth and nothing
+   else changes. §14b.1.
+
+**Carried forward from v7.6 — the remaining docs read:**
+
+1. **Tracing is a third run-scaling meter.** Every span is one observability event. Free
+   until **October 1, 2026**, then 20M/month then $0.60/M. §11a.12 #4.
+2. **Agent naming convention decided — and it is painful to fix later.** Name = logical
+   type, ID = instance, conversation = session. §9d.
+3. **Webhooks promoted to channel 3.** The trigger side of background execution *is* the
+   product, and it needs no paperwork at all. §5.1.
+4. **Slack bucket B confirmed from the worked example** — `/install` for a single
+   workspace, App Directory only for public distribution. §5.2.
+5. **Code Mode recorded as a deferred token-cost lever.** §8.9.
+6. **AI Search named as the vector escape hatch.** §9a.2.
+7. **Agentic payments (x402/MPP) explicitly out of scope, with the reason recorded.** §15.
+
+**Carried forward from v7.5:**
+
+1. **Decision #12 CLOSED — build on Think.** §10a.
+2. **Decision #13 CLOSED — the memory write path is four rules, not a graph.** §9a.6.
+3. **`keepAlive()` is a billing switch.** Eviction is ~70–140s idle; `keepAlive()` resets
+   that timer, which holds the meter open. §11a.12.
+4. **Approvals largely shipped — `waitForApproval()` waits months without keeping an agent
+   running.** §10. **The $99 audit story is ~10 lines of SQL.** §11a.9.
+5. **The agent lifecycle written down.** §9c. **This replaces alarm chaining as the primary
+   idiom.**
+6. **Storage corrected: 1 GB per agent, not 10 GB.** §9b.5.
+
+**Carried forward from v7.4:**
+
+1. **Four of our six claimed advantages are now platform features.** §3.4, §4.3.
+   **What survives is team scope and accumulated state. That is now the whole business.**
+2. **The team layer is a custom provider** — three methods against a Team Durable Object.
+   §9a.4.
+3. **"Multiplayer" is not "team."** §4.4.
+4. **Memory corrections** — pluggable search provider, four block types, prompt caching as a
+   design rule with money attached. §9a.
+5. **Slack unblocked via bucket B.** §5.
+6. **Scheduling clarified.** `this.schedule()` wraps DO alarms. No 250 cap. §11a.13.
+
+**Carried forward from v7.3:**
+
+1. **Scheduling architecture decided.** DO alarms, not Cron Triggers. §11a.13.
+2. **The instance model written down.** §9b.
+3. **Platform hard limits recorded.** §11a.7b.
+4. **No egress or bandwidth charge anywhere in the stack**, and no per-instance creation
+   fee. This is why "unlimited" is honest. §11a.7.
+5. **A free platform-level cost backstop** — `limits.subrequests` and `limits.cpu_ms`.
+
+**Carried forward from v7.2:**
+
+1. **Pricing rebuilt on zero marginal tool cost.** Unlimited runs, ~83%/~86% margins. §11a.
+2. **Memory decision recorded.** No Supermemory, no vector search in Phase 1. §9a.
+3. **Cloudflare recognised as a foundation-layer competitor**, not just a vendor. §4.1.
+
+---
+
+## 1. What Stranded is
+
+The persistent operational layer for a team's AI agents.
+
+Local agents — Claude Code, Cursor, Codex — are powerful and ephemeral. Their context dies
+with the session. Stranded holds what survives: shared memory, live tasks, background
+execution, tools, permissions, approvals, history.
+
+One sentence for the website:
+
+> **Give your AI agents a shared memory and the ability to keep working after you close
+> the terminal.**
+
+---
+
+## 2. Why we pivoted (correction to the record)
+
+**RBI did not cause the v4 → v6 pivot.** v4 was already inbound-only, subscription SaaS,
+no payouts, no third-party money movement. The regulatory constraint explains v1 → v4 and
+nothing after it.
+
+The real reason for v6 is **distribution**:
+
+| | v4 | v6 |
+|---|---|---|
+| Positioning | Background agents for small teams | The layer your Claude Code plugs into |
+| Competitors | Zapier, n8n, Lindy, Gumloop | Newer, thinner field |
+| Distribution | Cold. Must find users | Users already have the client. One MCP endpoint away |
+
+That is the entire argument for v6. The Blueprint/memory/task architecture is not the
+argument — it is the implementation.
+
+**Principle:** pivot for the true reason or you will pivot again in six weeks.
+
+---
+
+## 3. Positioning — what we claim and what we do not
+
+### 3.1 The claim
+
+> **Model-agnostic operational memory and execution for a team's whole fleet of AI
+> workers.**
+
+Real teams run Claude *and* Cursor *and* Codex. Anthropic will build memory for Claude
+only. Being the layer that spans all of them is a reason to choose us today.
+
+This is **positioning, not a moat.** Anyone can be multi-model in a week. Use it on the
+landing page. Do not build strategy on it.
+
+### 3.2 Deleted claim — the "edge / data locality" argument
+
+Killed. Do not revive it.
+
+An agent run's slowest step is waiting seconds for an LLM over the public internet. Shaving
+milliseconds at the edge is noise against that. "Gigabytes of invoices via webhooks" is
+enterprise copy, not a 10-person team's problem. Any technical buyer will see through it,
+and the credibility loss is worse than the argument's value.
+
+We use Cloudflare because it is cheap, durable and we have credits. That is a fine reason.
+It is not a customer-facing advantage.
+
+### 3.3 Deleted claim — "we make the Agents SDK easy to set up"
+
+**Banned as positioning.**
+
+A managed wrapper around a free open-source SDK is the weakest position available to us:
+
+- **Cloudflare is underneath us and their job is making that SDK easier.** Every release
+  deletes a piece of that value. See §4.1.
+- **Setup is a one-hour pain. Nobody pays $29 every month to avoid an hour they already
+  survived.** Whatever we charge for must hurt *repeatedly*.
+- It contradicts §1, which is right. "Keeps working after you close the terminal" is a
+  permanent, recurring pain. "Agents SDK boilerplate is fiddly" is a Tuesday.
+
+Easy setup is a **feature.** Ship it, put it on the landing page, never lead with it.
+
+Equally banned: *"connect your AI to your tools."* That is a tool-aggregator's sentence,
+and we would lose to a real one on day one saying it (§8.6).
+
+### 3.4 The actual advantage — audited against the platform
+
+The v7.3 list had six items. Reading the Agents SDK index properly, four are gone:
+
+| Claimed advantage | Status as of August 2026 |
+|---|---|
+| Loop policy — stop conditions, retries, repair, escalation | **Absorbed.** Think harness lifecycle hooks, built-in retries with exponential backoff and jitter, durable recovery with a stream-stall watchdog |
+| Approvals and permissions | **Absorbed.** Think Actions ship idempotency, human approvals and authorization |
+| Robust tool execution and failure handling | **Absorbed.** Fibers, durable execution, crash recovery, built-in FIFO queue |
+| Cost caps that halt | **Partly ours.** wrangler `limits` is the backstop; the halt-and-notify policy is still ours |
+| **Team-scoped memory** | **Ours** (§9a.4) |
+| **Accumulated team state** | **Ours** |
+
+**Two items left, and they are the same item seen at two ages.** Team scope is what we
+build; accumulated state is what it becomes after a year of use.
+
+That is not a comfortable position. It is an honest one, and it points the work in exactly
+one direction: **build the team layer, get customers onto it, let the state accumulate.**
+
+**The upside, and it is real: Phase 1 just got much shorter.** Every absorbed row is code we
+no longer write. Take all of it. Sell the layer above it.
+
+### 3.5 On moats generally
+
+We are one person with no customers. Moats are discovered after people pay, not designed
+beforehand. Every hour spent on "how do I survive Anthropic" is an hour not spent finding
+out whether ten developers want this.
+
+---
+
+## 4. Platform risk
+
+### 4.1 Two kinds, and the second one is newer
+
+| | Who | Shape | Response |
+|---|---|---|---|
+| **Adjacent** | Anthropic | Ships team memory for Claude. Takes our features | Accept. Be worth $29 to mixed-model teams they will never optimise for |
+| **Foundation** | **Cloudflare** | **We stand on them. Every convenience they ship deletes a reason to use us** | **Never let "we wrap their SDK" be the pitch (§3.3). Build above the SDK, not around it** |
+
+Foundation risk is worse than adjacent risk because we cannot route around the ground we
+are standing on. The only defence is to sell something the SDK does not contain: team
+scope, approvals, shared memory, accumulated state.
+
+**The whole Anthropic defence, in one sentence:**
+
+> We do not have to beat them. We have to be worth $29/month to a few thousand mixed-model
+> teams they will never optimize for.
+
+Accept it. Move fast. Do not build defensively around it.
+
+### 4.2 Vendor risk — the lesson, kept after the vendor is gone
+
+In August 2026 we evaluated routing tool calls through a third-party tool-aggregation
+vendor. Before we depended on it, that vendor raised its overage rate 13× and cut its
+entry-tier call bundle by 75%, with two days of notice on a page we were not watching.
+
+**The structural error would have been ours, not theirs:** we price in *runs* (our unit)
+while they billed in *calls* (theirs). That spread is fine while calls are cheap and lethal
+when they are not — a call option on someone else's price list, written without knowing it.
+
+We caught this before committing, and it is the direct reason we stopped evaluating tool
+aggregators altogether rather than searching for a better one (§8).
+
+**Rule, now permanent (§15), and it has nothing to do with any specific vendor:** never let
+a third party's per-unit meter sit underneath a flat rate we publish. This applies to any
+vendor we ever consider depending on, including Cloudflare's own metered products (§9a.2).
+
+### 4.3 Foundation risk has materialised
+
+§4.1 was written as a warning. It is now a description.
+
+Shipped in the Agents SDK as of August 2026: five communication channels (chat, email,
+voice, Slack, webhooks); an opinionated agent harness ("Think") with lifecycle hooks,
+approvals, durable recovery and timezone-aware scheduled tasks; fibers for durable
+execution with crash recovery; a built-in FIFO queue; retries with backoff and jitter;
+sub-agents; the Session memory API; tracing and diagnostics channels; MCP client and
+server; Sandbox, Browser, AI Search and agentic payments as first-party tools. The starter
+runs with **no API keys** because it defaults to Workers AI.
+
+Adjacent to us elsewhere in the Cloudflare estate: **MCP server portals** and **MCP
+governance** — our §3.4 permissions story, under Cloudflare One.
+
+**Three conclusions:**
+
+1. **Do not build any of it.** Every absorbed feature is free engineering.
+2. **Never position on any of it.** §3.3 is not a style preference, it is survival.
+3. **The line that holds is *who*, not *how hard*.** Cloudflare sells a library to a
+   developer who will deploy and operate a Worker. We sell a product to a ten-person team
+   where sales ops and support use the agent and **nobody will ever run
+   `npx create-cloudflare`.** That gap does not close as the SDK improves, because it is a
+   job-description gap, not a difficulty gap.
+
+**Recorded honestly: that line is real, and it is thinner than it was a month ago, and it
+will keep thinning.** The response is not a better moat. It is customers, sooner (§3.5).
+
+### 4.4 "Multiplayer" is not "team"
+
+Cloudflare's marketing says multiplayer, real-time collaboration, multiple users on one
+agent instance. This looks like our differentiator. It is not.
+
+The proof is their own permission example — the readonly-connection hook decides access by
+checking whether the connection URL contains the string "spectator". That is a hook where
+*we* supply a permission system, not a permission system.
+
+| | Their multiplayer | Our team |
+|---|---|---|
+| Unit | A **connection** | A **person with an account** |
+| Lifetime | While the socket is open | Persists forever |
+| Scope | **One agent instance** | **Many agents, one org** |
+| Permission | Readonly flag from a URL substring | May this person approve a $5k refund |
+| Also required | — | Billing, seats, invites, audit, admin |
+
+**Note the axis.** Theirs is *many users → one agent.* Ours is *one team → many agents, one
+memory.* Multiplayer never crosses the Durable Object boundary. **The two run
+perpendicular.**
+
+**Why "team" appears nowhere in their documentation index:** it is not a runtime concern.
+An SDK ships primitives; teams are a *product* decision. Cloudflare cannot ship that without
+deciding what business we are in.
+
+**Take multiplayer anyway.** It is the transport under web chat — ten people watching an
+agent work live, with Hibernation handling the cost (§11a.12 #1). Free. Just never mistake
+it for the product.
+
+**This validates §5.3.** Identity resolution across channels is the thing the SDK explicitly
+hands back to us, and it is the sharpest unfinished item in Phase 1.
+
+---
+
+## 5. Channels — how the agent is reached
+
+The agent does not know or care where a request came from. Core is channel-agnostic;
+channels are thin adapters. Get this boundary right and adding a channel later is a day,
+not a rewrite.
+
+### 5.1 Order
+
+| Order | Channel | Why |
+|---|---|---|
+| 1 | **Web chat (our dashboard)** | We own it. No OAuth, no app review, works day one. Fastest demo surface |
+| 2 | **Inbound MCP** (Claude Code etc. connect to us) | This is the distribution thesis. Non-negotiable |
+| 3 | **Webhooks** | Zero paperwork, and this is the *trigger* side of background execution — the product itself. `getAgentByName()` routes an event to the right agent; HMAC verification, event dedupe and respond-202-then-queue are all worked patterns |
+| 4 | **Slack via the customer's own app** | Zero paperwork — see §5.2. The SDK ships a Slack channel and a complete example |
+| 5 | **Email** | **No app review at all.** Cloudflare Email Routing is free and already in our stack |
+| 6+ | Voice, anything else | Falls out for free once the adapter boundary is right |
+
+### 5.2 The constraint behind the order
+
+**Slack requires app review only for a *public, distributed* Slack app** — the
+multi-workspace shape where installations are stored per workspace and events routed by
+team ID.
+
+**A customer creating a Slack app inside their own workspace and handing us the signing
+secret and bot token needs no review whatsoever.** That is §8.2 **bucket B applied to
+channels instead of tools** — identical unlock, identical trade: roughly ten minutes of
+admin work in place of a one-click install.
+
+**The paperwork is a property of the consumer shape, not of integration.** Our buyer has
+admins.
+
+What still requires real review: our own public OAuth apps and a listed Slack directory
+app. Both stay deferred (§15). Email requires none at all.
+
+Cloudflare's own Slack walkthrough distinguishes single-workspace install (visit
+`/install`, done) from public distribution (submit to the Slack App Directory). Only the
+second needs review. The `SlackAgent` base class handles OAuth, HMAC-SHA256 request
+verification and event routing; the whole channel is `listen({ clientId, clientSecret,
+slackSigningSecret, scopes })`.
+
+**One deviation from their example we must make:** it stores each workspace's Slack token
+inside that workspace's own Durable Object. **Ours goes in the per-team credential vault
+(§9b.3, §8.8)** — a channel token is a team credential like any other.
+
+### 5.3 Identity — solve before channel #2
+
+A request from Slack carries a Slack user ID. From Claude Code, an API key. From web chat,
+a session. **All three must resolve to a person on a team with permissions before the agent
+acts.**
+
+If the agent cannot tell whether the human in Slack may approve a $5k refund, that is a
+security hole, not a feature. Solve it once in the gateway. Cheap now, horrible to
+retrofit.
+
+**Implementation, new in v7.7:** this is `resolveIdentity()` in the `web` Worker (§14a.4).
+Web chat resolves via a better-auth session cookie; MCP and programmatic callers resolve via
+a better-auth API key. Both return the same shape. **Nothing downstream reads anything
+else.**
+
+---
+
+## 6. MCP — three directions, do not confuse them
+
+| Direction | Meaning | Status |
+|---|---|---|
+| **Inbound** | Claude Code connects *to* Stranded. Our agents appear as tools in their terminal | **Phase 1. This is distribution** |
+| **Outbound** | Our agents connect *to* other MCP servers to do work | **Phase 1. Increasingly the vendor's own official server — see §8.4** |
+| **Internal** | Wrapping our own functions in MCP to call them ourselves | **Never. See below** |
+
+**Do not MCP-ify our own tools.** Our agent runs inside our own Worker; calling our own
+functions through a protocol hop adds latency and Durable Object wall-clock (§11a.9) for
+zero benefit. MCP is for *other people's clients to reach us*, and for reaching *other
+people's servers*. Not for talking to ourselves.
+
+---
+
+## 7. OAuth — the distinction that unblocks everything
+
+| | What it is | Cost | Status |
+|---|---|---|---|
+| **Being a *public* OAuth app** | We build a Slack/Google app, submit it for verification, wait | Weeks of review, plus paid third-party security assessment for sensitive scopes | **Deferred** |
+| **Doing an OAuth flow as a client** | Redirect user to a server that already exists, they approve, we get a token | Zero paperwork | **Fine now** |
+| **Running a flow on the *customer's* app** | Customer's admin registers an app in their own workspace, gives us client ID + secret | Zero paperwork for us. ~5 min for their admin | **Fine now. §8.3** |
+
+Claude Code does the second every day. MCP specifies this flow.
+
+---
+
+## 8. Tool connectivity — two buckets, nothing rented
+
+**No tool-aggregation vendor, at any tier, in any form. Not a dependency, not a BYO option,
+not a grandfathered account for internal use. Removed in v7.8 — not economically useful at
+our scale (§4.2).** This section used to evaluate one; it no longer does, and there is
+nothing to revisit unless a paying customer's need genuinely changes the math.
+
+### 8.1 What "tool connectivity" actually requires
+
+Two jobs wear the name "integration," and only one is hard.
+
+**Job 1 — turn an API into a tool the LLM can call.** A JSON schema and an HTTPS request.
+An afternoon per tool on Workers. **This is not what anyone pays for, and it never
+justified renting anything.**
+
+**Job 2 — be the application that is allowed to ask for permission.** To let a user connect
+their Gmail we must be a registered Google application, and for sensitive scopes Google
+requires verification: weeks of review plus a paid third-party security assessment.
+
+**Corollary that changes everything: MCP does not solve Job 2.** MCP is a *shape* for
+tools. It is not a permission slip. Running an MCP server was never the hard part —
+Cloudflare ships the Workers OAuth Provider library and the Agents SDK has first-class
+remote MCP support with durable state. Being allowed to read someone's Gmail is the hard
+part, and it is a paperwork problem, not a technical one.
+
+### 8.2 The two buckets — the map
+
+| | What | Who registers the app | Cost to us | Our work |
+|---|---|---|---|---|
+| **A — API key** | Stripe, Linear, Sentry, Resend, OpenAI, GitHub PAT, Notion internal token, internal APIs | Nobody | **$0** | One schema + one HTTPS call |
+| **B — Customer's own OAuth app** | Google Workspace, Slack, Notion, GitHub for a company | **The customer's admin, inside their own workspace** | **$0** | Run the flow as a client; store tokens |
+
+**Bucket B is the unlock.** The customer's admin creates an OAuth *application* in Google
+Cloud (client ID + secret) — not a new Gmail account, a permission mechanism that lets
+software reach the accounts they already have. Google does not review an app that only
+touches the org that made it.
+
+**There is no bucket C.** A random person clicking "connect my personal Gmail" with no
+admin behind them requires us to be a verified public OAuth app — weeks of review plus a
+paid security assessment, run ourselves, with no shortcut. **That buyer is out of scope for
+Phase 1 and probably longer.** See §8.3.
+
+### 8.3 Why two buckets is enough for our buyer
+
+**Our buyer is a 10-person team. They have a Slack admin. They have a Google Workspace
+admin.** The consumer shape (bucket C, above) is not who we sell to.
+
+**A + B covers what our buyer needs, at zero marginal cost, forever.** If a future customer
+segment genuinely needs consumer-grade public OAuth, that is a business decision to revisit
+with a paying customer in front of us — not a reason to rent someone else's paperwork now
+for a case we do not have.
+
+### 8.4 The third path — vendors' own MCP servers
+
+Notion, Linear, Sentry, GitHub, Stripe and Cloudflare now run **official remote MCP
+servers**. We connect as a client, the vendor handles their own auth and their own API
+changes, we pay nothing and maintain nothing.
+
+**Every vendor that ships one is a tool we get for free without building or renting
+anything.**
+
+### 8.5 Decision
+
+**Ship A, B and vendor MCP servers. That is the entire tool layer. There is no fourth
+path.**
+
+- No aggregator behind our interface, optional or otherwise
+- No BYO-anything for tools — if a user's tool isn't reachable via A, B or a vendor's own
+  MCP server, it isn't supported yet, and that is an honest answer, not a workaround
+- Nothing to buy, nothing to grandfather, nothing to re-check before a pricing deadline
+
+This keeps the §11 BYOK logic clean instead of extending it: **BYOK for inference. Nothing
+rented for tools, period.**
+
+### 8.6 Tools are an input, not the product
+
+**The line, held clean:**
+
+> A tool-aggregator gives an agent tools. Stranded gives a team an agent that remembers,
+> keeps working when the laptop closes, and can be asked what it did yesterday.
+
+Tools are an **input**, not the product. **Never describe ourselves by integration count.**
+Removing the aggregator option makes this easier to hold, not harder — there is no shortcut
+sitting behind our own interface tempting us to lean on someone else's catalog as a selling
+point.
+
+### 8.8 Credential custody — back to us
+
+- Encrypt at rest. One key per team where practical
+- Steer users toward webhooks and scoped read tokens in the UI examples. **Do not put
+  "Stripe secret key" on the example screen**
+- The agent never sees the credential. The tool layer injects it into the outbound request
+
+Open decision #9 (encryption scheme, accepted key types) is **blocking Phase 1**.
+
+**Sprint-scoped answer (§14b): one AES-GCM key held as a Worker secret, ciphertext in the
+team's Durable Object, `TODO: per-team keys` in the comment.** Do not solve key rotation
+this weekend; do not ship to a paying customer without it.
+
+### 8.9 Code Mode — a deferred lever, with a trigger
+
+| | Direct tool calls | Code Mode |
+|---|---|---|
+| Model sees | Each tool definition | **One** code tool |
+| Intermediate results | Enter the context after every call | **Stay in the sandbox** |
+| Best for | Small known tool sets | Composition, dependent calls, large catalogs |
+
+**Not Phase 1. Trigger to revisit: when a customer's agent routinely exceeds ~15 tool calls
+per run, or when the tool catalog outgrows one prompt.**
+
+---
+
+## 9. Token refresh — the 3am problem
+
+The mistake is refreshing **reactively** — call the API, get a 401, scramble. Claude Code
+can do that because a human is present. Our agent runs at 3am.
+
+1. **Refresh before the run, not during it.** On wake, check every token needed. Expiring
+   within the hour → refresh now, while nothing is half-done.
+2. **One refresh at a time per connection.** Use a lock — one Durable Object per
+   connection, refreshes serialize for free.
+3. **Handle rotating refresh tokens.** Store the new one in the same transaction as the
+   access token.
+4. **On genuine failure, stop cleanly.** Mark connection broken, pause the agent, notify.
+   **Never retry in a loop at 3am.**
+
+---
+
+## 9a. Memory — what the platform gives us, what we build
+
+### 9a.1 Do not adopt Supermemory
+
+- The self-hosted artifact is a **binary on a machine**, not a Worker
+- The hosted API is a **second variable cost line** from a funded company walking toward our
+  buyer
+- **Memory is the thing that accumulates.** Outsource inputs, never outsource the thing
+  customers cannot leave behind
+
+### 9a.2 Do not build vector search in Phase 1 — and the interface makes that safe
+
+Cloudflare's built-in `AgentSearchProvider` uses Durable Object SQLite with **FTS5** as its
+default. Their own agent team reached for keyword search, not embeddings.
+
+The provider is **pluggable**. The Session requires only that a provider expose a `search()`
+method. **FTS5 is a default, not a constraint.** Swapping is a **one-object change**.
+
+**The escape hatch is named: Cloudflare AI Search** — a managed retrieval pipeline over R2,
+a website, or uploaded files, reached through an `ai_search_namespaces` binding. First-party,
+no new vendor. **Check its pricing before adopting** — §4.2's rule applies to Cloudflare too.
+
+### 9a.3 What the Agents SDK Session API already provides
+
+- **`this.sql` / `this.setState()`** — a hard drive. Storage, not memory
+- **The Session API** — manages **conversation history** (tree-structured, branchable,
+  full-text searchable) and **context memory** (blocks injected into the system prompt)
+
+| Type | Provider has | Tool generated | In the prompt | Use for |
+|---|---|---|---|---|
+| **Read-only** ("soul") | `get()` | — | Full content | Identity, instructions, constraints |
+| **Writable** ("memory", "todos") | *omit provider* → auto-wires to SQLite | `set_context` | Full content + token indicator | Short notes, learned facts. **The self-improvement loop** |
+| **Searchable** ("knowledge") | `search()` | `search_context` | A count only | Large collections of small entries |
+| **Loadable** ("skills") | `load()` | `load_context`, `unload_context` | Titles and descriptions only | Whole documents — runbooks, playbooks |
+
+**Push vs pull:** read-only and writable blocks are in the prompt every call. Searchable and
+loadable blocks sit *outside* it.
+
+### 9a.3b Prompt caching — a hard design rule, with money attached
+
+- **`freezeSystemPrompt()`** renders once and returns the same value thereafter
+- **`withCachedPrompt()`** persists the frozen prompt through hibernation and eviction
+- **`refreshSystemPrompt()`** — **call it between turns, never mid-turn**
+
+> **Rule: never refresh the system prompt mid-turn.**
+
+It is *their* BYOK bill, not ours — which makes it both a quality signal we can point at and
+a silent way to look expensive.
+
+### 9a.3c Compaction
+
+**Macro-compaction** summarises ranges of older messages using overlays applied at read
+time. Originals are never deleted. Iterative, boundary-aware, configurable via
+`protectHead` and `tailTokenBudget`.
+
+**Micro-compaction** works per message: `truncateOlderMessages()` shortens long tool outputs
+on a copy. **This matters for us** — agent tool outputs get large.
+
+### 9a.4 What is ours — and it is a custom provider
+
+`AgentSearchProvider(this)` binds to *this agent's* Durable Object. **Point the provider at
+the Team DO instead and the block becomes team-scoped.** That is the entire mechanism.
+
+```ts
+const session = Session.create(this)
+  .withContext("soul",      { provider: teamSoul(env, teamId) })          // team
+  .withContext("memory",    { description: "Learned facts", maxTokens: 1100 })  // agent
+  .withContext("knowledge", { provider: new TeamSearchProvider(env.TEAM_DO, teamId) })
+  .withContext("skills",    { provider: new R2SkillProvider(env.SKILLS, { prefix: `teams/${teamId}/` }) })
+  .withCachedPrompt();
+```
+
+| Block | Scope | Holds |
+|---|---|---|
+| `soul` | **Team** | How this team's agents behave |
+| `memory` | **Agent** | Its own scratchpad — free, auto-wired |
+| `knowledge` | **Team** | **The shared brain** |
+| `skills` | **Team** | Runbooks and playbooks, R2, one prefix per team |
+
+`TeamSearchProvider` is three methods — `get`, `search`, `set` — against the Team Durable
+Object. **Days, not weeks.** This is the differentiator.
+
+**What remains genuinely ours:**
+
+1. **Team scope**, above — the axis Cloudflare does not build on (§4.4)
+2. **The write path.** **Self-improvement is 90% write path, 10% read path**
+3. **Wrapping it.** Session is experimental. Put it behind our own `memory` interface
+
+### 9a.5 Known limits, accepted
+
+- **Keyword search misses paraphrases.** A month-six problem with paying customers
+- **The model must choose to search.** Retrieval quality becomes prompt-writing quality
+- **Token counting is heuristic** — tiktoken's 80–120MB heap exceeds the Workers 128MB
+  limit. Budget slack
+- **Compaction calls an LLM we supply** — on the customer's BYOK key, so $0 to us
+- **`search_context` costs Durable Object wall-clock.** Pull retrieval is cheaper in tokens,
+  more expensive in DO seconds
+
+### 9a.6 The write path — decided
+
+**Product quality lives in the write path.** Do not copy Supermemory's architecture. A
+knowledge graph over 300 operational facts is a solution in costume.
+
+**The four rules. One small-model call at the end of each run.**
+
+1. **Extract only durable facts.** Test: *will this still be true next week?*
+   **Most memory systems fail here, not at retrieval — they record events instead of facts.**
+2. **Dedupe before writing.** Near-match → update rather than add. One FTS5 query.
+3. **Supersede, do not append.** Mark the old one stale rather than deleting.
+4. **Decay by use, not by age.** Store `last_retrieved`. Evict what nobody has needed.
+
+Plus, free now and impossible to backfill: **attribute every memory** — who, when, which
+agent, which run.
+
+**~150 lines. It will beat a knowledge graph at our scale.**
+
+| | Per-agent `memory` | Team `knowledge` |
+|---|---|---|
+| Written by | The model, via `set_context`, mid-turn | End-of-run extraction, gated |
+| Blast radius | One agent | **Every agent, every person** |
+| Standard | Loose — it is a scratchpad | **Strict — one bad note pollutes the company** |
+
+**Deferred explicitly:** entity extraction, relation graphs, semantic dedupe, consolidation
+passes.
+
+---
+
+## 9b. The instance model
+
+### 9b.1 What "a new agent" actually is
+
+We write **one** `Agent` class and deploy it **once**. Every agent a customer creates is a
+new Durable Object ID:
+
+```
+idFromName("team_acme:agent_support_triage")
+idFromName("team_acme:agent_invoice_watcher")
+```
+
+Same code. Isolated storage. Each Durable Object is implicitly created on first access —
+no creation fee, no reservation, no lifecycle to manage.
+
+**Therefore "5 agents" vs "unlimited agents" is a packaging decision, not a cost decision.**
+
+### 9b.2 What lives where (updated v7.7 with the stack)
+
+```
+SHARED
+├── `web` Worker — Next.js (OpenNext) + better-auth + gateway         (§14a.2)
+├── `agent` Worker — Agent class, Team DO, all Durable Objects        (§14a.2)
+├── D1 — control plane only:
+│     ├── better-auth tables: user, session, account, verification
+│     ├── better-auth organization plugin: organization, member, invitation
+│     └── ours: subscriptions, agent registry, tool registry
+├── R2 — team skills prefix, archived agents
+└── Credential vault — keyed by TEAM
+
+PER TEAM — one Durable Object per team
+└── Team memory — the shared brain (§9a.4)
+
+PER AGENT — one Durable Object per agent
+├── SQLite (**1 GB**) — its own tasks, runs, history, approval_audit
+├── Session context blocks — its own working memory
+├── Its own alarm / schedule
+└── Its own loop policy state
+```
+
+### 9b.3 The three rules that fall out
+
+1. **Credentials are per-team, never per-agent.** **Permission to use a tool is a policy
+   lookup, not a copy of the key.**
+2. **Memory is deliberately split.** **If team memory ends up inside one agent's DO we have
+   quietly rebuilt a single-player tool.** Team memory goes in a Team Durable Object, not
+   D1 — the Session search provider expects an object with a `sql` tagged template, and
+   single-threaded DO concurrency gives serialized memory writes for free.
+3. **D1 is control plane only.** Small, global, rarely written. **Bulk per-team data lives
+   in DO SQLite.** One D1 holding every tenant's tasks and logs is a wall we would build
+   ourselves.
+
+### 9b.4 The one gotcha, noted not solved
+
+Durable Objects are single-threaded. Many agents hitting one Team DO at once will queue.
+Invisible at 5 agents, a design conversation at 50. The standard fix is caching the memory
+read in the agent's own DO with a short TTL.
+
+**Do not build that now. Just do not architect something that makes it impossible later.**
+
+### 9b.5 Storage
+
+**1 GB max state per unique Agent**, and ~250,000 agent definitions per account. The 10 GB
+figure was the raw Durable Object SQLite ceiling, not the Agents-level limit.
+
+**Plan on 1 GB per agent.** This makes §9c's housekeeping a real requirement.
+
+---
+
+## 9c. The agent lifecycle — what survives, what bills
+
+**An agent is a durable identity, not a running process.** A 99%-dormant agent on a VM
+still costs 100% of a server; on Durable Objects it costs nothing while hibernated.
+
+**This is the mechanical basis for §11a.1's unlimited agents.** Not a marketing choice.
+
+### 9c.1 What survives, what does not
+
+| Survives | Does not survive |
+|---|---|
+| `this.state` | In-memory variables |
+| `this.sql` tables | `setTimeout` / `setInterval` |
+| Scheduled tasks | Open fetch requests |
+| Per-connection state | Local closures and promise chains |
+| Fiber checkpoints (`stash()`) | |
+
+**Rule: anything that matters is persisted or recoverable.**
+
+### 9c.2 `keepAlive()` — read this as a billing switch
+
+Idle eviction happens at roughly **70–140 seconds**. `keepAlive()` resets that timer.
+
+**Holding the agent alive means holding the meter open.** It is the right tool — but it is a
+cost decision every time, and it belongs in loop policy (open decision #5).
+
+| Duration | Strategy |
+|---|---|
+| Seconds | Normal request handling |
+| Minutes | `keepAlive()` / `keepAliveWhile()` |
+| Minutes | `startFiber()` when retryable acceptance matters |
+| Minutes → hours | Workflows |
+| **Hours → days** | **Start job, hibernate, wake on completion** |
+
+### 9c.3 The three long-work patterns
+
+**The idiom is: start the work, persist the job ID, hibernate, wake on the result.**
+
+1. **Webhook callback** — pass our own agent URL as the provider's callback, then sleep
+2. **Polling with `schedule()`** — store the job ID, schedule a check, back off
+   (`min(60 × attempt, 600)`)
+3. **Workflow delegation** — for discrete multi-step pipelines that must retry independently
+
+**Cost consequence: patterns 1 and 2 bill almost nothing while waiting.** This is the single
+biggest wall-clock saving available to us and it is a coding-style decision.
+
+### 9c.4 Reconstructing context — plan-as-state
+
+**Keep a structured plan in state.** Four things at once: trivial recovery (resume at
+`plan.currentStep`), visible progress for the UI, a natural human-approval checkpoint, and
+context reconstruction without replaying the conversation.
+
+**This is our Blueprint concept, and it is also the §10 approval surface and part of the
+§11a.9 audit story. One structure, three jobs. Build it as state, early.**
+
+### 9c.5 Housekeeping and end of life
+
+- **Schedule a daily prune.** With a 1 GB ceiling this is a requirement
+- **`this.destroy()` is permanent.** Archive to R2 first. **This is our downgrade and
+  offboarding path; get it right before billing ships**
+- An agent that is merely done costs nothing hibernating
+
+### 9c.6 Interrupted LLM streams
+
+Think enables `chatRecovery` by default. Recovery cost varies by provider — near zero on
+OpenAI's Responses API, low on Workers AI, medium on Anthropic.
+
+Use `ctx.createdAt` to suppress stale recoveries.
+
+---
+
+## 9d. Observability
+
+### 9d.1 We do not build an internal ops console
+
+Enable `observability.traces` in wrangler and the Cloudflare dashboard's Agents tab shows
+each agent's model, session count, runs and total token usage, plus per-turn trace
+waterfalls and session replay. Think instruments itself.
+
+**That is our internal debugging surface for free.** The customer-facing activity log is
+still ours; the engineering console is not.
+
+```
+invoke_agent {agent class}
+├── chat {model}
+└── execute_tool {tool}
+    └── tool_approval {tool}
+```
+
+### 9d.2 The naming rule — get this right on day one
+
+**Do not derive the agent name from a request, conversation or user identifier.**
+
+| Field | Ours should be | Not |
+|---|---|---|
+| **Agent name** | The logical type — `invoice-watcher` | A team or user ID |
+| **Agent ID** | The instance — `team_acme:agent_invoice_watcher` | Anything per-request |
+| **Conversation ID** | The session or thread | — |
+
+Costs nothing now, miserable to correct once traces exist.
+
+### 9d.3 Payload privacy — leave the default alone
+
+**Think does not store message or tool payloads by default.** `storeMessages` and
+`storeTools` are opt-in. **Rule: leave both off.** Traces are lossy anyway. **The audit
+record belongs to the `approval_audit` table and the activity log (§11a.9).**
+
+---
+
+## 10. Human in the loop — mostly shipped
+
+**At setup time (ours).** Read what auth the tool needs and show the correct UI immediately
+— API key → paste field; customer OAuth app → client ID/secret then Connect; MCP server with
+its own OAuth → Connect button. **Do not** call the endpoint, wait for a 401, then prompt.
+
+**At run time — three platform layers:**
+
+| Layer | Pauses on | Typical wait | API |
+|---|---|---|---|
+| **Workflow approval** | An application task or tool operation | **Months** | `waitForApproval()` |
+| **MCP elicitation** | An MCP server asking for input | Minutes | `configureElicitationHandlers()` |
+| **Code Mode approval** | A connector call inside model-generated code | Until expiry | `requiresApproval` |
+
+**`waitForApproval()` creates a durable gate backed by Workflows** — the wait continues for
+months **without keeping an agent running**. Takes a timeout (`"7 days"`), returns null on
+expiry, pairs with `approveWorkflow()` / `rejectWorkflow()`, `onWorkflowProgress()`, and
+`schedule()` for reminder ladders.
+
+**What stays ours:** deciding *which* actions need approval, and **resolving the approver to
+a person on a team with authority (§5.3).** Cloudflare hands us `approvedBy` as a string.
+Making that string mean something is the product.
+
+## 10a. Harness — decided
+
+**Build on Think.** Three-line subclass — `getModel()` and the framework wires the agentic
+loop, message persistence, streaming, client tools, stream resumption and workspace tools.
+
+| Why | Detail |
+|---|---|
+| Session is native | Tree-structured messages, context blocks, compaction, FTS5 |
+| Recovery by default | `chatRecovery` on |
+| Tracing free | Enable `observability.traces` and spans appear |
+| Webhook-safe turns | `runTurn({ mode: "submit", idempotencyKey })` |
+| Sub-agents | Parent-child streaming RPC if we ever need it |
+
+**Two gotchas:**
+
+1. **Blocking modes cannot nest.** Calling `wait` / `stream` from inside an active turn
+   throws. From inside a turn use `submit` mode or `addMessages()`
+2. **Think is experimental**, as is Session. Both go behind our own interfaces
+
+---
+
+## 11. Model strategy
+
+**BYOK is the model on every tier, free included.**
+
+- LLM inference cost to us is **$0**
+- **No markup on inference. Rejected, do not revive.**
+- **Lindy is the cautionary tale.** They eat inference, repriced in 2026, publish no credit
+  numbers at all
+- **n8n is the model to copy** — flat fee, bring your own model key
+- Workers AI is used for **our own** small-model internal work — memory extraction,
+  summarising. Priced into the subscription. **Never itemised**
+- Never price off credit-subsidised cost
+
+### 11.1 Workers AI as an onboarding crutch — conditionally reopened
+
+- **Ship Phase 1 BYOK-only.** Instrument the activation funnel (§11a.10)
+- **If activation reads badly**, the pre-approved fix is a **hard-capped Workers AI demo
+  allowance**: fixed number of runs, hard stop, never itemised, never on a paid tier
+- **Still banned:** a model dropdown listing Workers AI as a tier feature
+
+> **Workers AI is how someone tries us. BYOK is how someone uses us.**
+
+---
+
+## 11a. Pricing — rebuilt on zero marginal tool cost
+
+### 11a.1 The tiers
+
+| | **Free** | **Pro — $29/mo** | **Scale — $99/mo** |
+|---|---|---|---|
+| People | 1 | **10** | Unlimited |
+| Agents | 1 | 5 | Unlimited |
+| **Background runs** | 200/mo | **Unlimited** | **Unlimited** |
+| Tools | Own keys, customer OAuth apps, own MCP servers | Same | Same |
+| Web chat | Metered | Free, unmetered | Free, unmetered |
+| LLM | BYOK | BYOK | BYOK |
+| Control (audit retention, approval policy) | — | — | **The eventual $99 story** |
+| **Gross margin** | ~$0 cost | **~83%** | **~86%** |
+
+**Tools are identical across every tier, deliberately (v7.8).** They were never the upsell
+— §11a.4 already said shared memory is the product, not seats or connectors. Removing the
+one thing that used to differ (a paid tool-aggregation tier) just makes the row honest
+instead of nominally different.
+
+### 11a.2 Why unlimited runs, not a lower price
+
+- **$29 was never the objection.** Nobody declines at $29 who would accept at $19
+- **Prices go up hard, down easy**
+- **Everyone in this field meters something.** n8n meters executions, Zapier meters tasks,
+  Lindy will not even publish a number
+
+> **$29/month. Unlimited runs. Bring your own keys.**
+
+### 11a.3 "Unlimited" in marketing, bounded by loop policy in engineering
+
+- **Loop policy is the cost cap:** max steps, token ceiling, retry limits (open decision #5)
+- Plus a **fair-use ceiling far above what any honest user reaches**, enforced and
+  unpublished
+- Caps **halt**, and the user is told which agent is eating it
+
+### 11a.4 Why the tiers are named this way
+
+- **"Pro", not "Team".** Same price, twice the addressable buyer
+- **The team story lives in the copy, not the price list.** One line under Pro: *"Up to 10
+  people, one shared memory."*
+- **Never charge per seat.** Shared memory is the product
+
+### 11a.5 Why the free tier costs us nothing
+
+Free tier has **zero marginal cost**: no rented tool layer, no inference (BYOK), just
+Workers/DO/D1 at a rounding error. It cannot be drained.
+
+**The pitch is our own work:** more agents, more people, unlimited runs, shared memory,
+approvals, activity log.
+
+### 11a.6 Verified cost inputs (August 2026 — re-verify before the pricing page ships)
+
+| Input | Rate |
+|---|---|
+| Dodo Payments (MoR) | ~6% + $0.40 effective. $30/dispute, $1/refund |
+| **Tool connectivity** | **$0** |
+| **LLM inference** | **$0 — BYOK** |
+| Cloudflare | see §11a.7 |
+
+### 11a.7 Cloudflare — the real rates
+
+Workers Paid: **$5/mo minimum** for the account.
+
+| Service | Included on Workers Paid | Overage |
+|---|---|---|
+| Workers | 10M requests, 30M CPU-ms | $0.30/M req, $0.02/M CPU-ms |
+| Durable Objects compute | 1M requests, 400K GB-s | $0.15/M req, **$12.50/M GB-s** |
+| DO SQLite storage | 25B rows read, 50M written, 5 GB | $0.001/M read, $1.00/M written, $0.20/GB-mo |
+| D1 | 25B rows read, 50M written, 5 GB | $0.001/M, $1.00/M, $0.75/GB-mo |
+| KV | 10M reads, 1M writes, 1 GB | $0.50/M read, $5.00/M write, $0.50/GB-mo |
+| R2 | 10 GB, 1M Class A, 10M Class B | $0.015/GB-mo, $4.50/M A, $0.36/M B |
+| Workers Logs | 20M events/mo | $0.60/M |
+| Queues | 1M ops/mo | $0.40/M |
+| Analytics Engine | 100K data points/day | **not billed yet** |
+
+**Costing us nothing extra:** Agents SDK is a library — bills as Workers + DO. **Next.js via
+OpenNext adds no new line either — it bills as Workers requests plus KV reads for the page
+cache (§14a.2).** AI Gateway free tier suffices for Phase 1. **Workers for Platforms is a
+separate $25/mo subscription** — correctly excluded.
+
+Budget **$2.25/Pro customer/month** and **$6.00/Scale customer**.
+
+**There is no egress or bandwidth charge anywhere in this stack.** Combined with §9b.1 (no
+per-instance creation fee), this is the structural reason "unlimited" is sayable at all.
+**The same promise is impossible on AWS.**
+
+### 11a.7b Hard platform limits — the walls
+
+| Limit | Workers Paid | Does it threaten "unlimited"? |
+|---|---|---|
+| **Cron Triggers** | **250/account** | **Yes. §11a.13** |
+| Workers per account | 500 | Only if we ever go one-Worker-per-customer |
+| **Worker bundle size** | **10 MiB** | **New concern in v7.7 — Next.js bundles are fat. §14a.2** |
+| DO SQLite per object | 10 GB (Agents-level cap is 1 GB) | No |
+| D1 storage | 5 GB included, per-DB size cap | Yes if all tenants share one DB. §9b.3 |
+| Simultaneous open connections | 6 *waiting for response headers* | No |
+| CPU time | 5 min max, default 30s | No — **waiting on the network does not count as CPU** |
+| Subrequests | 10,000/invocation | No — and it is a **cost control** |
+| Log data per request | 256 KB | No |
+
+**Wall time by invocation type:**
+
+| Invocation type | Wall time |
+|---|---|
+| Incoming HTTP request | **Unlimited** while client connected |
+| **Durable Objects (RPC/HTTP)** | **Unlimited** while caller connected |
+| DO alarm handlers | **15 min** |
+| Cron Triggers | 15 min |
+| Queue consumers | 15 min |
+| Workflows (per step) | Plan on 30 min |
+
+**The free backstop — put this in wrangler on day one:**
+
+```jsonc
+{ "limits": { "subrequests": 200, "cpu_ms": 30000 } }
+```
+
+**This is a platform-enforced cost cap, in config, for free.**
+
+### 11a.8 The margin math
+
+| Line | **Pro $29** | **Scale $99** |
+|---|---|---|
+| Revenue | $29.00 | $99.00 |
+| Dodo (~6% + $0.40) | −$2.14 | −$6.34 |
+| **Tool connectivity** | **$0.00** | **$0.00** |
+| Cloudflare marginal | −$2.25 | −$6.00 |
+| Misc | −$0.50 | −$1.50 |
+| **Gross profit** | **$24.11** | **$85.16** |
+| **Gross margin** | **83.1%** | **86.0%** |
+
+**Fixed monthly base: ~$7.** **One Pro customer covers the company's infrastructure.**
+
+### 11a.9 What $99 must eventually earn
+
+The honest slot is **control** — audit retention, approval policies, who may authorise what.
+Cloudflare's documented pattern is an immutable `approval_audit` table in `this.sql`
+recording workflow, decision, decided_by, timestamp and reason — roughly ten lines.
+Attribution on memory writes (§9a.6) gives the other half.
+
+**Capture the audit data from run #1, sell the retention and policy layer later.**
+
+### 11a.10 Activation — the thing to instrument
+
+> **The first prebuilt agent must run on bucket A only — one pasted API key.**
+
+Sequence the friction: **paste one key → see it work → then set up the hard stuff.**
+
+Count: signups → LLM key pasted → tool key pasted → first successful run.
+
+### 11a.11 The $39 lever
+
+Pro at **$39** still reads as reasonable. **Launch at $29 anyway.** Raise once ten customers
+exist who would stay regardless.
+
+### 11a.12 Cost traps that will bite
+
+1. **WebSocket chat can cost more than everything else combined.** Calling `accept()` incurs
+   duration charges for the entire connection. **The WebSocket Hibernation API is not
+   optional. Get it right in week one.**
+2. **DO duration is wall-clock, billed at 128 MB regardless of actual use.** **With unlimited
+   runs this is our single largest variable cost.** Durable Objects have *no* platform
+   wall-time limit while the caller stays connected — **no cap on how long an agent runs
+   means no cap on what it can bill us.** Application-layer loop policy plus the wrangler
+   `limits` block are the only things standing in front of a runaway bill.
+3. **`keepAlive()` holds the meter open.** **Prefer §9c.3's hibernate-and-wake patterns** —
+   ~100× difference.
+4. **Tracing is a third run-scaling meter.** **Every span counts as one observability
+   event.** A 20-tool run is ~22 events. **Free while in beta; from October 1, 2026, 20M
+   events/month on Paid, then $0.60/M. Diarise October 1, 2026.**
+5. **Workers Logs:** 20M events included, then $0.60/M. **Sample from day one.**
+6. **Analytics Engine is free today, priced tomorrow. Cache metering reads in KV.**
+7. **None of this uses the startup credits.**
+
+### 11a.13 Scheduling — decided
+
+| Mechanism | Verdict |
+|---|---|
+| **Workers Cron Triggers** | **Not for customer schedules.** 250 per account is a wall. **Reserve one or two for our own housekeeping** |
+| **`this.schedule()`** | **Primary mechanism, and already built.** Wraps the DO `alarm()`, multiplexes many schedules in a `cf_agents_schedules` table behind a single alarm. **No account cap** |
+| **Workflows** | **Escape hatch, not Phase 1** |
+
+**We do not build schedule multiplexing. It shipped.**
+
+**The 15-minute alarm ceiling:** use §9c.3 — start the job, persist the job ID, hibernate,
+wake on a callback or a scheduled poll.
+
+---
+
+## 12. Billing — settled, stop thinking about it
+
+**Monthly subscription. No credits, no wallet, no prepaid balance.**
+
+Dodo Payments collects (Razorpay fallback). Money comes in. Nothing goes out.
+
+Ordinary software export from India — no PPI question, no marketplace question. Confirm with
+a CA before the first invoice; **do not architect around it.**
+
+Ship with billing, not after:
+- Per-agent fair-use caps that **halt**, not meters that record
+- Per-agent token budget enforced by loop policy
+- Per-agent outbound rate limits
+- Per-agent DO wall-clock ceiling
+
+---
+
+## 13. The empty canvas — the real product risk
+
+"It can do anything the user configures" is a horizontal platform, and horizontal platforms
+have one failure mode: **the user signs up, sees a blank agent, a Connect-a-tool button and
+a text box, has to invent their own use case, and closes the tab.**
+
+**Resolution — do not narrow the product, narrow the door:**
+
+- Keep the engine fully general
+- Ship **one prebuilt agent** that works in two minutes with zero configuration
+- **It must be bucket A — one pasted API key.** Hard constraint
+- That agent is the demo, the landing page, and the first template
+
+Selection test: *something a team currently does badly by hand that no tool already does in
+one click.* GitHub→Slack PR notifications **fail** this test.
+
+**Status: open. Blocks launch, not build. It is hour zero of §14b — pick it before writing
+code.**
+
+---
+
+## 14. Build order
+
+**Phase 1 — the loop works end to end**
+
+1. Auth, team, membership — **better-auth + organization plugin (§14a.3)**
+2. Gateway — authentication, **identity resolution across channels (§5.3, §14a.4)**,
+   team/agent resolution, capability token
+3. One Agent class **extending Think (§10a)** — Durable Object, SQLite, tasks, runs.
+   **Memory via the Session API behind our own `memory` interface.** `withCachedPrompt()`,
+   and **never refresh the system prompt mid-turn**
+4. **`TeamSearchProvider` + team `soul` + per-team R2 skills prefix (§9a.4)**. *This is the
+   differentiator and it is small. Do it early*
+4b. **Plan-as-state (§9c.4)**
+5. **Web chat interface** (channel 1) — **WebSocket Hibernation API from the start**
+6. **Inbound MCP** — `recall`, `create_task`, `get_task`, `run_agent`, `get_activity`
+7. Tool layer — **our** interface. Behind it: **(a) pasted API keys, (b) user's own and
+   vendors' MCP servers, (c) customer-provided OAuth apps.** (a) and (b) ship first. **No
+   fourth path (§8.5)**
+8. **Credential vault** — encryption at rest, agent never sees the secret
+9. **Token refresh for bucket B** — proactive, locked, rotation-safe
+10. **One** bucket-A tool the agent can actually use
+11. Loop policy — **mostly configuration now.** We supply only the *policy*: max steps,
+    token ceiling, retry count, **DO wall-clock ceiling**, halt-and-notify. Underneath it,
+    the wrangler `limits` block — **week one, three lines**
+12. Approval path — **`waitForApproval()` plus the `approval_audit` SQL table**
+12b. **Memory write path — the four rules (§9a.6).** *This is where product quality lives*
+13. Scheduling via **Durable Object alarms, not Cron Triggers**
+14. Activity log
+14b. **Housekeeping schedule + `destroy()` path** — *must exist before billing ships*
+15. Basic UI — Agents, Tasks, Memory, Activity, Approvals
+16. Subscription billing + hard caps
+17. **Metering from run #1:** DO wall-clock per run, the activation funnel, and **per tool
+    call, which path it took (A / B / vendor MCP)**
+18. **Observability config (§9d)** — `observability.traces` on, naming convention fixed,
+    `storeMessages` and `storeTools` off
+
+**Explicitly not in Phase 1:** Workers for Platforms, user code, sandbox, marketplace,
+cross-team agent-to-agent, **our own public OAuth apps**, Slack app, visual canvas,
+semantic/vector search, multi-region, SOC 2, advanced RBAC, custom scheduler, custom queue.
+
+**Alongside, not after (~1 afternoon):** domain, business email (Cloudflare Email Routing
+free, Zoho free tier for sending), one-page landing site with email capture.
+
+---
+
+## 14a. The stack — decided (new in v7.7)
+
+### 14a.1 The choices
+
+| Layer | Choice | Why |
+|---|---|---|
+| UI | **Next.js**, deployed via **`@opennextjs/cloudflare`** | Best-supported framework on Workers; Claude Code writes it fluently. Needs `nodejs_compat` and a compatibility date of 2024-09-23 or later |
+| Auth + teams | **better-auth** with the **organization** plugin | §14a.3 |
+| Control plane DB | **D1** | Small, global, rarely written. §9b.3 |
+| Per-team data | **Durable Object SQLite** | Scales per object. §9b.3 |
+| Skills + archives | **R2** | §9a.4, §9c.5 |
+| Session cache | **KV**, cautiously | §14a.3 gotcha 2 |
+
+**R2 is not a database.** It stores skill documents and archived agents. Do not let it drift
+into holding structured state.
+
+### 14a.2 Two Workers, and this is architectural
+
+```
+┌─────────────────┐   service binding    ┌──────────────────┐
+│  `web` Worker   │ ───────────────────► │  `agent` Worker  │
+│  Next.js        │                      │  Agent class     │
+│  better-auth    │                      │  Team DO         │
+│  D1 binding     │                      │  Agent DOs       │
+└─────────────────┘                      └──────────────────┘
+        ▲                                          ▲
+        │ HTTPS                                    │ WebSocket (direct)
+        └──────────────── browser ─────────────────┘
+```
+
+**Why not one Worker:**
+
+1. **OpenNext's own known-issues page warns that internal Durable Object bindings do not
+   work in local development** and recommends defining Durable Objects in a separate Worker
+   with a separate config file. One Worker means no local dev for the thing we are building.
+2. **The Worker bundle cap is 10 MiB on Paid.** Next.js is heavy. Do not share that budget
+   with the agent runtime.
+3. **Next.js has no WebSocket server.** Chat has to reach the Durable Object directly
+   anyway.
+4. Deploys decouple — a UI change cannot break a running agent.
+
+**Rules:**
+
+- The browser opens its chat WebSocket **directly against the `agent` Worker**, carrying a
+  short-lived capability token minted by `web`
+- Server-side calls from `web` to `agent` go over a **service binding**, never the public
+  internet
+- **The `agent` Worker never reads D1 for auth.** It trusts the capability token and nothing
+  else
+
+### 14a.3 better-auth — what it gives us, and the two traps
+
+**It covers §14 items 1 and half of 2 outright.** The organization plugin provides
+organizations, members, invitations and role-based access control (`owner` / `admin` /
+`member`) as one configured plugin with database migrations. Run
+`npx @better-auth/cli migrate` and the tables exist.
+
+**Trap 1 — the naming collision.** better-auth's **organization** is our **team**. better-
+auth also has a *sub*-concept called "team" (groups inside an organization) which is **not**
+ours.
+
+> **Rule: Stranded team = better-auth organization. Leave the `teams` sub-feature off.**
+> `organization.id` is the `teamId` in every Durable Object name (§9b.1).
+
+**Trap 2 — two D1 gotchas that cost hours.** Do not export a single `betterAuth({...})`
+instance: the D1 binding only exists inside the request, so export a factory that takes the
+binding per request. And do not point better-auth's rate limiter at KV — some endpoints pass
+a TTL below KV's 60-second minimum, and the writes fail silently.
+
+**What it does *not* give us:** billing tiers, seat limits on downgrade, and the mapping
+from a role to *may this person approve a $5k refund* (§10, open decision #14). Those stay
+ours.
+
+**Also worth using: the API key plugin** for §5.3's programmatic identity — an MCP client or
+webhook caller presents a key and resolves to the same person-on-a-team shape as a browser
+session. *Verify the plugin's current API before relying on it.*
+
+### 14a.4 `resolveIdentity()` — the one function
+
+Every request, from every channel, passes through one function in `web`:
+
+```ts
+resolveIdentity(request) → { userId, teamId, role } | null
+```
+
+- Web chat → better-auth session cookie
+- MCP / webhook / programmatic → better-auth API key
+- **Nothing else anywhere in the codebase reads a team ID.**
+
+This is §5.3 made concrete. It is also the thing Claude Code will get wrong if unsupervised
+— it will sprinkle tenant checks through every route and you will leak data between teams.
+**One function. Enforce it in review.**
+
+---
+
+## 14b. The 48-hour sprint (new in v7.7)
+
+**The goal, one sentence:**
+
+> A stranger signs up, pastes one API key, closes the tab, and later sees that the agent did
+> the job — and their teammate sees the same shared memory.
+
+Everything not on that sentence is cut. Phase 1 items 6, 9, 12, 16 and most of 17 are **not
+in this weekend**.
+
+### 14b.1 The discipline rule that makes day 2 cheap
+
+**`resolveIdentity()` exists on day 1 as a stub** returning a hardcoded
+`{ userId: "u_dev", teamId: "team_dev", role: "owner" }`. Every Durable Object name, every
+memory write and every tool lookup derives from it.
+
+Day 2 replaces the stub body with better-auth. **Nothing else changes.** If any other file
+knows a team ID on day 1, day 2 becomes a refactor instead of a swap.
+
+### 14b.2 Day 1 — the whole loop, throwaway UI
+
+| Block | Hours | Work |
+|---|---|---|
+| 0 | 0–1 | **Decide open #1 (the first job) and #2 (name + domain).** Buy the domain. Repo. Deploy an empty `agent` Worker to the real domain **today** — first deploys always break, do it while it is cheap |
+| 1 | 1–4 | `agent` Worker: one Agent class extending Think. `wrangler limits` block (§11a.7b), `observability.traces` on, agent-name convention fixed (§9d.2), `storeMessages`/`storeTools` off. `resolveIdentity()` stub |
+| 2 | 4–6 | **Team DO + `TeamSearchProvider` + team `soul`** (§9a.4). Three methods. *This is the differentiator — do it while fresh* |
+| 3 | 6–8 | Tool layer behind our own interface + **one bucket-A tool**. AES-GCM with one Worker secret (§8.8) |
+| 4 | 8–10 | **The prebuilt agent** — the tool wired to the job from block 0, on `this.schedule()`. *If this does not happen, the day was plumbing* |
+| 5 | 10–12 | **Memory write path, the four rules (§9a.6)**, with attribution. Throwaway UI: one static HTML page served by the `agent` Worker, WebSocket chat, **Hibernation API from the first line** (§11a.12 #1) |
+
+**Day 1 done means:** type into an ugly box → the agent runs → the tool fires → a durable
+fact lands in team memory → a second browser tab sees it. **No auth, no Next.js, no styling.**
+
+### 14b.3 Day 2 — multi-tenancy and the real UI
+
+| Block | Hours | Work |
+|---|---|---|
+| 6 | 0–3 | `web` Worker: Next.js via OpenNext + better-auth + organization plugin, `npx @better-auth/cli migrate` against D1. Signup, login, create org, invite |
+| 7 | 3–5 | **Swap the `resolveIdentity()` stub for the real one.** Capability token minted by `web`, verified by `agent`. Service binding wired |
+| 8 | 5–8 | Real UI: Agents list, Chat, Memory, Activity. **Boring and clear beats designed** |
+| 9 | 8–10 | Onboarding: paste one key → run → see it work (§11a.10). Activation funnel events. Landing page with email capture |
+| 10 | 10–12 | **Deploy. Then sign up as two different orgs and try to read each other's memory.** Fix what leaks |
+
+### 14b.4 What will actually eat the two days
+
+1. **Auth.** Do not write it. better-auth's two D1 traps (§14a.3) are the only real time
+   sink and they are now written down.
+2. **Tenancy scattered across files.** §14b.1 is the whole answer.
+3. **OpenNext build config.** Budget an hour. Deploy a hello-world Next.js page on day 1
+   evening if there is slack, not for the first time at hour 47.
+4. **Claude Code inventing architecture.** Feed it §9a.4, §9c, §14a and §14b verbatim as the
+   spec. When it proposes a flexible abstraction, say no. **These decisions are closed; a
+   coding agent does not get to reopen them at 11pm.**
+
+### 14b.5 Honest expectation
+
+**You will finish somewhere in block 8, not block 10.** That is a good weekend. Day 3 is
+inbound MCP (§5.1 channel 2) — genuinely fast on the SDK, and the distribution thesis — but
+nobody connects Claude Code to a product they have not seen work.
+
+**Hour 49's only question is which ten people you show it to**, not what is left in §14.
+
+---
+
+## 15. Do not build
+
+| Thing | Why |
+|---|---|
+| Any payout to a third party | Caused two pivots. Never revisit |
+| Marketplace of user-built agents | Reintroduces payouts immediately |
+| Prepaid credits or wallet | Reintroduces the RBI PPI question |
+| Markup on inference / reselling Workers AI | Cents of profit for a variable cost line. §11 |
+| Per-seat pricing | Taxes shared memory, the one thing we sell |
+| **Letting a vendor's per-unit meter sit under a flat rate we publish** | **§4.2. Nearly caught us out on 48 hours' notice** |
+| **Any tool-aggregation vendor, as a dependency or a BYO option** | **Removed entirely in v7.8, not economically useful. §8** |
+| **Supermemory, or any external memory vendor** | **Memory is the thing that accumulates. §9a.1** |
+| **Vector/semantic memory in Phase 1** | **Cloudflare's own agent team chose FTS5. §9a.2** |
+| **"We make the Agents SDK easy to set up" as positioning** | **§3.3** |
+| **"Connect your AI to your tools" as positioning** | **A tool-aggregator's sentence. §8.6** |
+| **Wrapping our own tools in MCP to call them ourselves** | **§6** |
+| **Cron Triggers for per-customer scheduling** | **250/account ceiling. §11a.13** |
+| **Our own loop engine, retry logic, approval framework or schedule multiplexer** | **All shipped in the SDK. Configure, do not construct** |
+| **Holding a Durable Object open while waiting on a long external job** | **§9c.3, ~100× cost difference** |
+| **A knowledge graph or entity extraction in the memory write path** | **Four rules beat a graph at 300 facts. §9a.6** |
+| **Letting the model write freely into team memory** | **§9a.6** |
+| **Agentic payments (x402 / MPP), in any direction** | **Fastest route back to the money-movement questions that caused two pivots** |
+| **`storeMessages` / `storeTools` on by default** | **Third-party PII in our traces. §9d.3** |
+| **Deriving the trace agent name from a team, user or request ID** | **§9d.2** |
+| **Our own internal observability console** | **§9d.1** |
+| **Refreshing the system prompt mid-turn** | **Breaks the customer's prefix cache. §9a.3b** |
+| **Mistaking "multiplayer" for "team"** | **§4.4** |
+| **Anything positioned on a feature Cloudflare ships** | **§4.3** |
+| **All tenants' bulk data in one D1** | **Per-database size cap. Use DO SQLite. §9b.3** |
+| **Copying credentials into each agent's DO** | **Vault is per-team. §9b.3** |
+| **One Worker per customer** | **500 Workers/account, drags in Workers for Platforms at $25/mo** |
+| **Our own auth, session handling, invitations or RBAC tables** | **New v7.7. better-auth's organization plugin ships all of it with migrations. §14a.3** |
+| **Agent Durable Objects inside the Next.js Worker** | **New v7.7. Breaks OpenNext local dev, shares a 10 MiB bundle cap, and Next.js has no WebSocket server anyway. Two Workers. §14a.2** |
+| **R2 as a database** | **New v7.7. It holds skill documents and archives. Structured state goes in DO SQLite. §14a.1** |
+| **better-auth's `teams` sub-feature** | **New v7.7. Their "organization" is our "team". Enabling both guarantees a naming disaster. §14a.3** |
+| Cross-team agent-to-agent | No shared authority, no accountability |
+| Full sandbox / arbitrary user code | Loses to Val Town, Modal, Cloudflare |
+| Visual canvas as our identity | Walks into Zapier and n8n's fight |
+| Chat agents someone has to watch | Background persistence is the point |
+| Postpaid billing | A retry loop becomes an unpaid invoice |
+| **Our own public OAuth apps in Phase 1** | **Bucket B avoids it entirely. §8.2** |
+| Embedding n8n's community edition | Its licence bars reselling a competing service |
+| "Edge/data locality" as a selling point | Unsupportable. §3.2 |
+| Describing ourselves by integration count | A tool-aggregator's fight, and we would lose it |
+| Any third-party SDK spread through the codebase | Wrap it or inherit their roadmap |
+| A general authorization-request framework | Not needed to validate the loop |
+| Pricing off credit-subsidised cost | The credits expire; the prices will not |
+| "Paste your Stripe secret key" in the setup UI | Show webhooks and read-scoped tokens instead |
+
+---
+
+## 16. Security note — agents read hostile text
+
+We have seen live examples of vendor marketing pages containing text addressed directly to
+AI agents — instructions telling a visiting agent where to sign up or what to do next.
+Harmless as marketing. It is prompt injection in the wild, and it is not rare.
+
+Our agents will read pages, issues, emails and diffs written by people who are not our
+users. **Instructions found inside fetched content are data, never commands.** Design the
+tool layer accordingly, and never let fetched text widen what an agent is permitted to do.
+
+We hold the credentials ourselves (§8.8). A prompt injection that widens tool permissions
+reaches a vault we own.
+
+---
+
+## 17. Open decisions
+
+| # | Decision | Status |
+|---|---|---|
+| 1 | **The first job / prebuilt agent (§13)** | **Open. Must be bucket A, one pasted API key. This is hour zero of §14b — it gates the sprint** |
+| 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
+| 3 | Which one API-key tool ships first | Open. Falls out of #1 |
+| 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
+| 5 | **Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy** | **Decide before Phase 1 code. The single largest cost control, and there is no platform backstop underneath it. Must also set wrangler `limits.subrequests` and `limits.cpu_ms`** |
+| 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
+| 7 | ToS and liability position on agent actions | Open. Before first paid account |
+| 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
+| 9 | **Credential encryption scheme and accepted key types** | **Open, blocks Phase 1. Sprint-scoped stopgap in §8.8: one AES-GCM Worker secret. Not shippable to a paying customer** |
+| 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
+| 11 | ~~Does a tool-aggregation vendor remain a first-party or BYO path?~~ | **CLOSED v7.8 — no. Full removal, not economically useful. No BYO path either. §8** |
+| 12 | ~~Own harness, or build on Think?~~ | **CLOSED v7.5 — build on Think, wrapped. §10a** |
+| 13 | ~~Team memory write path~~ | **CLOSED v7.5 — four rules, gated team writes, attribution. §9a.6** |
+| 14 | **Which actions require approval, and who may give it** | **Open. The gate is shipped (§10); the policy and the identity behind `approvedBy` are ours. better-auth roles are the input, not the answer (§14a.3)** |
+| 15 | ~~UI framework~~ | **CLOSED v7.7 — Next.js via `@opennextjs/cloudflare`, in a separate `web` Worker. §14a** |
+| 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. §14a.3** |
+| 17 | ~~Database split~~ | **CLOSED v7.7 — D1 control plane, DO SQLite per-team, R2 for skills and archives. §9b.2** |
+
+---
+
+## 18. The three sentences that settle arguments
+
+**Engineering:** If Cloudflare already provides the primitive, do not rebuild it — make it
+useful to a *team* of AI agents. The team layer is always ours.
+
+**Product:** If a feature makes us look more like a workflow builder and less like a
+persistent team backend, question whether it belongs.
+
+**Strategy:** We are one person with no customers. Anything that is not "find out whether
+ten developers want this" is a distraction wearing a suit.

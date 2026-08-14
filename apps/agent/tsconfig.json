@@ -1,0 +1,8 @@
+{
+  "extends": "agents/tsconfig",
+  "compilerOptions": {
+    // No Vite/UI in this Worker yet (Block 1 has no chat UI) - drop the
+    // `vite/client` entry the shared preset assumes.
+    "types": ["node", "@cloudflare/workers-types"]
+  }
+}

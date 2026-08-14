@@ -1,0 +1,7 @@
+{
+  "name": "stranded",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ]
+}
