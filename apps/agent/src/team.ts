@@ -1,0 +1,86 @@
+import { Agent } from "agents";
+import { AgentSearchProvider } from "agents/experimental/memory/session";
+
+const DEFAULT_SOUL =
+  "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
+
+interface KnowledgeMeta {
+  writtenBy: string;
+  agentName: string;
+  runId: string;
+}
+
+export class TeamDO extends Agent<Env> {
+  private knowledge = new AgentSearchProvider(this);
+  private ready = false;
+
+  // `AgentSearchProvider.init()` happens to be synchronous today, but the
+  // interface only promises `void`, not a timing guarantee - guard it rather
+  // than lean on that implementation detail.
+  private ensureReady(): void {
+    if (this.ready) return;
+    this.knowledge.init("knowledge");
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_soul (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        content TEXT NOT NULL
+      )
+    `;
+    // Cloudflare's AgentSearchProvider owns cf_agents_search_entries - we
+    // don't touch that schema. Attribution (KB SS9a.6: "free now and
+    // impossible to backfill") lives alongside it in our own table instead.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS knowledge_meta (
+        key TEXT PRIMARY KEY,
+        written_by TEXT NOT NULL,
+        agent_name TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        last_retrieved TEXT
+      )
+    `;
+    this.ready = true;
+  }
+
+  async getSoul(): Promise<string> {
+    this.ensureReady();
+    const rows = this.sql<{ content: string }>`SELECT content FROM team_soul WHERE id = 1`;
+    return rows[0]?.content ?? DEFAULT_SOUL;
+  }
+
+  async setSoul(content: string): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO team_soul (id, content) VALUES (1, ${content})
+      ON CONFLICT(id) DO UPDATE SET content = excluded.content
+    `;
+  }
+
+  async getKnowledgeSummary(): Promise<string | null> {
+    this.ensureReady();
+    return this.knowledge.get();
+  }
+
+  async searchKnowledge(query: string): Promise<string | null> {
+    this.ensureReady();
+    return this.knowledge.search(query);
+  }
+
+  async setKnowledgeEntry(
+    key: string,
+    content: string,
+    meta: KnowledgeMeta,
+  ): Promise<void> {
+    this.ensureReady();
+    await this.knowledge.set(key, content);
+    this.sql`
+      INSERT INTO knowledge_meta (key, written_by, agent_name, run_id)
+      VALUES (${key}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
+      ON CONFLICT(key) DO UPDATE SET
+        written_by = excluded.written_by,
+        agent_name = excluded.agent_name,
+        run_id = excluded.run_id,
+        created_at = datetime('now')
+    `;
+  }
+}

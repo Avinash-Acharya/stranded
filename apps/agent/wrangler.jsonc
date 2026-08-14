@@ -9,11 +9,13 @@
   },
   "durable_objects": {
     "bindings": [
-      { "class_name": "StrandedAgent", "name": "StrandedAgent" }
+      { "class_name": "StrandedAgent", "name": "StrandedAgent" },
+      { "class_name": "TeamDO", "name": "TeamDO" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] }
+    { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["TeamDO"] }
   ],
   "observability": {
     "enabled": true,
