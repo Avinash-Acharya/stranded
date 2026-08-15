@@ -6,7 +6,11 @@ import type {
   ContextProvider,
   SearchProvider,
 } from "agents/experimental/memory/session";
+import { VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
+import { vendorMcpServers } from "./tools/mcp-servers";
+import { buildToolSet } from "./tools/registry";
+import { sentryTool } from "./tools/sentry";
 
 export { TeamDO } from "./team";
 
@@ -63,6 +67,11 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 }
 
 export class StrandedAgent extends Think<Env> {
+  // Defensive against a cold DO wake: without this, a turn could race ahead
+  // of `restoreConnectionsFromStorage` and run inference before a
+  // previously-connected vendor MCP server's tools are back.
+  waitForMcpConnections = true;
+
   getModel() {
     return createWorkersAI({ binding: this.env.AI })("@cf/moonshotai/kimi-k2.6");
   }
@@ -70,6 +79,7 @@ export class StrandedAgent extends Think<Env> {
   async configureSession(session: Session) {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
+    await this.ensureVendorMcpServersConnected(team);
     return session
       .withContext("soul", { provider: teamSoul(team) })
       .withContext("memory", {
@@ -78,6 +88,52 @@ export class StrandedAgent extends Think<Env> {
       })
       .withContext("knowledge", { provider: new TeamSearchProvider(team) })
       .withCachedPrompt();
+  }
+
+  // Self-healing outbound MCP connect (KB §6/§8.4): connections persist in
+  // this DO's own storage and survive hibernation, so this only does real
+  // work once per agent instance per vendor - a credential seeded later via
+  // /debug/credential gets picked up on the next turn, no separate "connect"
+  // step needed. Only header-auth servers self-heal this way; OAuth servers
+  // need a human at a real consent screen, so those are connected explicitly
+  // via /debug/mcp/connect instead.
+  private async ensureVendorMcpServersConnected(team: DurableObjectStub<TeamDO>) {
+    const connected = this.getMcpServers().servers;
+    for (const server of vendorMcpServers) {
+      if (server.auth.type !== "header") continue;
+      if (connected[server.id]) continue;
+      const token = await team.getCredential(server.auth.credentialProvider);
+      if (!token) continue;
+      await this.addMcpServer(server.id, server.url, {
+        id: server.id,
+        transport: { headers: { Authorization: `Bearer ${token}` } },
+      });
+    }
+  }
+
+  // KB §7: registering our own OAuth App for a vendor that doesn't support
+  // Dynamic Client Registration is "fine now" (zero paperwork for read
+  // scopes) - this supplies those pre-registered credentials instead of
+  // letting the SDK's default provider attempt DCR and fail.
+  createMcpOAuthProvider(callbackUrl: string) {
+    return new VendorMcpOAuthProvider(this.ctx.storage, this.name, callbackUrl, {
+      github: {
+        clientId: this.env.GITHUB_OAUTH_CLIENT_ID,
+        clientSecret: this.env.GITHUB_OAUTH_CLIENT_SECRET,
+      },
+    });
+  }
+
+  getTools() {
+    // Think's `getTools()` must return synchronously (unlike `getActions()`,
+    // which allows a Promise) - so this gets the DO stub directly via
+    // idFromName/get rather than the async `getAgentByName` helper used in
+    // configureSession(). Fine here: getCredential/setCredential are plain
+    // RPC methods that don't depend on the Agent framework's `setName()`
+    // step.
+    const teamId = this.name.split(":")[0];
+    const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
+    return buildToolSet(team, [sentryTool]);
   }
 
   // TEMPORARY — Block 2 verification/demo only (KB §14b.2 block 5 is the real
@@ -99,6 +155,9 @@ declare global {
   interface Env {
     StrandedAgent: DurableObjectNamespace<StrandedAgent>;
     TeamDO: DurableObjectNamespace<TeamDO>;
+    CREDENTIAL_KEY: string;
+    GITHUB_OAUTH_CLIENT_ID: string;
+    GITHUB_OAUTH_CLIENT_SECRET: string;
   }
 }
 
@@ -130,6 +189,69 @@ export default {
       const results = q ? await team.searchKnowledge(q) : null;
       const soul = await team.getSoul();
       return Response.json({ summary, results, soul });
+    }
+
+    // TEMPORARY — stands in for Day 2's onboarding UI. Lets us paste a
+    // Sentry (or later, other bucket-A) credential into a team's vault
+    // without building real onboarding first. Request body is never logged.
+    if (url.pathname === "/debug/credential" && request.method === "POST") {
+      const { provider, ...rest } = await request.json<{
+        provider: string;
+        [key: string]: unknown;
+      }>();
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.setCredential(provider, JSON.stringify(rest));
+      return Response.json({ ok: true });
+    }
+
+    // TEMPORARY — stands in for a real "Connect" button. Triggers an
+    // outbound MCP connection for one catalog entry (see
+    // tools/mcp-servers.ts). For OAuth servers this returns an `authUrl` the
+    // human has to open in a real browser and approve - it can't be
+    // automated from here.
+    if (url.pathname === "/debug/mcp/connect" && request.method === "POST") {
+      const { id } = await request.json<{ id: string }>();
+      const entry = vendorMcpServers.find((s) => s.id === id);
+      if (!entry) {
+        return Response.json({ error: `Unknown vendor MCP server: ${id}` }, { status: 404 });
+      }
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:agent_default`,
+      );
+      // Cast: same DO-stub RPC typing issue as submitMessages() below -
+      // addMcpServer's overloaded signature collapses to `never` under the
+      // RPC type transform even though it's a real public method.
+      const rpc = agent as unknown as {
+        addMcpServer(
+          serverName: string,
+          url: string,
+          options: {
+            id: string;
+            callbackHost: string;
+            callbackPath: string;
+          },
+        ): Promise<{ id: string; state: string; authUrl?: string }>;
+      };
+      const result = await rpc.addMcpServer(entry.id, entry.url, {
+        id: entry.id,
+        callbackHost: new URL(request.url).origin,
+        callbackPath: "/mcp/callback",
+      });
+      return Response.json(result);
+    }
+
+    // TEMPORARY — clears a stale connection (e.g. one stuck in "failed"
+    // state from a prior misconfigured attempt) so /debug/mcp/connect can
+    // retry cleanly. The SDK won't auto-retry a failed connection on its own.
+    if (url.pathname === "/debug/mcp/disconnect" && request.method === "POST") {
+      const { id } = await request.json<{ id: string }>();
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:agent_default`,
+      );
+      await agent.removeMcpServer(id);
+      return Response.json({ ok: true });
     }
 
     // TEMPORARY — Block 2 verification/demo only. Lets curl trigger a real

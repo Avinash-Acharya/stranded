@@ -1,5 +1,6 @@
 import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
+import { decryptSecret, encryptSecret, importVaultKey } from "./crypto";
 
 const DEFAULT_SOUL =
   "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
@@ -37,6 +38,16 @@ export class TeamDO extends Agent<Env> {
         run_id TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         last_retrieved TEXT
+      )
+    `;
+    // KB §8.8 / §9b.3 rule 1: credentials are per-team, never per-agent.
+    // TODO: per-team encryption keys - one Worker secret for now.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS credentials (
+        provider TEXT PRIMARY KEY,
+        ciphertext TEXT NOT NULL,
+        iv TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
     this.ready = true;
@@ -82,5 +93,31 @@ export class TeamDO extends Agent<Env> {
         run_id = excluded.run_id,
         created_at = datetime('now')
     `;
+  }
+
+  // Server-side only - called from a tool's `execute`, never surfaced to the
+  // model (KB §8.8: "the agent never sees the credential").
+  async setCredential(provider: string, plaintext: string): Promise<void> {
+    this.ensureReady();
+    const key = await importVaultKey(this.env.CREDENTIAL_KEY);
+    const { ciphertext, iv } = await encryptSecret(key, plaintext);
+    this.sql`
+      INSERT INTO credentials (provider, ciphertext, iv) VALUES (${provider}, ${ciphertext}, ${iv})
+      ON CONFLICT(provider) DO UPDATE SET
+        ciphertext = excluded.ciphertext,
+        iv = excluded.iv,
+        created_at = datetime('now')
+    `;
+  }
+
+  async getCredential(provider: string): Promise<string | null> {
+    this.ensureReady();
+    const rows = this.sql<{ ciphertext: string; iv: string }>`
+      SELECT ciphertext, iv FROM credentials WHERE provider = ${provider}
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    const key = await importVaultKey(this.env.CREDENTIAL_KEY);
+    return decryptSecret(key, row.ciphertext, row.iv);
   }
 }
