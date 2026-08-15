@@ -645,6 +645,14 @@ agent, which run.
 **Deferred explicitly:** entity extraction, relation graphs, semantic dedupe, consolidation
 passes.
 
+**Day-1 status (Block 5):** shipped — rule 1 (extraction, gated end-of-run via
+`onChatResponse`, on a cheap Workers AI model, never the customer's chat model), rule 3
+(supersede: same-key upsert preserves the prior value in `superseded_value` rather than
+deleting it), and attribution (who/when/which agent/which run, all four columns). **Not**
+shipped, and don't file as done: rule 2's near-match dedupe (what's live is exact-key
+upsert, not FTS5 semantic-similarity matching — a smaller, different thing) and rule 4's
+decay by use (no `last_retrieved` tracking yet — see the TODO on `knowledge_meta`).
+
 ---
 
 ## 9b. The instance model
