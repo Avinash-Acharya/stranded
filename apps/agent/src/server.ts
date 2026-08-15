@@ -1,5 +1,9 @@
 import { Think } from "@cloudflare/think";
-import type { ChatResponseResult, Session } from "@cloudflare/think";
+import type {
+  ChatResponseResult,
+  Session,
+  ThinkScheduledTasks,
+} from "@cloudflare/think";
 import { createWorkersAI } from "workers-ai-provider";
 import { getAgentByName } from "agents";
 import type { Connection, ConnectionContext } from "agents";
@@ -148,6 +152,32 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.name.split(":")[0];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     return buildToolSet(team, [sentryTool]);
+  }
+
+  // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
+  // Day 1): "something a team currently does badly by hand" - a daily Sentry
+  // triage digest, bucket-A only, zero configuration beyond the pasted key
+  // already wired in Block 3. A prompt task (not a handler) so this runs as
+  // a full turn: the model calls sentry_list_issues itself, the reply lands
+  // in the transcript via the same broadcast every chat message uses (so an
+  // open tab sees it appear with no extra plumbing), and it flows through
+  // onChatResponse into the Block 5 write path like any other turn. If
+  // there's no Sentry credential yet, buildToolSet's execute() throws a
+  // clear error the model can just relay - no special-casing needed here.
+  getScheduledTasks(): ThinkScheduledTasks {
+    return {
+      sentryTriageDigest: {
+        schedule: "every day at 09:00",
+        timezone: "UTC",
+        retry: { maxAttempts: 3 },
+        prompt:
+          "This is a scheduled daily check, not a user request. Look up the " +
+          "team's unresolved Sentry issues sorted by frequency. If there are " +
+          "any, give a short digest of the top ones (title, how often, how " +
+          "many users affected). If there are none, or no Sentry project is " +
+          "connected yet, say so in one sentence - don't pad it out.",
+      },
+    };
   }
 
   // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
