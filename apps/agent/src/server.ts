@@ -1,11 +1,14 @@
 import { Think } from "@cloudflare/think";
-import type { Session } from "@cloudflare/think";
+import type { ChatResponseResult, Session } from "@cloudflare/think";
 import { createWorkersAI } from "workers-ai-provider";
 import { getAgentByName } from "agents";
+import type { Connection, ConnectionContext } from "agents";
 import type {
   ContextProvider,
   SearchProvider,
 } from "agents/experimental/memory/session";
+import { CHAT_HTML } from "./chat-ui";
+import { extractAndWriteMemory } from "./memory";
 import { VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
 import { vendorMcpServers } from "./tools/mcp-servers";
@@ -72,6 +75,17 @@ export class StrandedAgent extends Think<Env> {
   // previously-connected vendor MCP server's tools are back.
   waitForMcpConnections = true;
 
+  // Set from the `X-Stranded-User-Id` header our own Worker attaches before
+  // forwarding to this DO (see the top-level fetch() below) - keeps
+  // resolveIdentity() the one source of identity per CLAUDE.md's discipline
+  // rule, rather than hardcoding a dev user in here. Day 2's swap to real
+  // better-auth needs no change on this side.
+  currentUserId?: string;
+
+  onConnect(_connection: Connection, ctx: ConnectionContext) {
+    this.currentUserId = ctx.request.headers.get("X-Stranded-User-Id") ?? undefined;
+  }
+
   getModel() {
     return createWorkersAI({ binding: this.env.AI })("@cf/moonshotai/kimi-k2.6");
   }
@@ -134,6 +148,37 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.name.split(":")[0];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     return buildToolSet(team, [sentryTool]);
+  }
+
+  // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
+  // for every turn-completion path (WebSocket chat, /debug/message's
+  // submitMessages, sub-agent calls) - never a mid-turn tool the live model
+  // can reach, per the discipline note on TeamSearchProvider above.
+  async onChatResponse(result: ChatResponseResult) {
+    if (result.status !== "completed") return;
+    const assistantText = result.message.parts
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .join("");
+    const lastUser = [...this.messages].reverse().find((m) => m.role === "user");
+    const userText = lastUser
+      ? lastUser.parts
+          .filter((p): p is { type: "text"; text: string } => p.type === "text")
+          .map((p) => p.text)
+          .join("")
+      : "";
+    const teamId = this.name.split(":")[0];
+    const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
+    await extractAndWriteMemory(
+      this.env.AI,
+      team,
+      { userText, assistantText },
+      {
+        writtenBy: this.currentUserId ?? "u_dev",
+        agentName: this.constructor.name,
+        runId: result.requestId,
+      },
+    );
   }
 
   // TEMPORARY — Block 2 verification/demo only (KB §14b.2 block 5 is the real
@@ -294,12 +339,34 @@ export default {
       return Response.json({ status, reply });
     }
 
+    // KB §14b.2 block 5: the throwaway chat page. Only for a plain GET - a
+    // WebSocket upgrade to the same path falls through to the agent forward
+    // below, which is what actually completes the upgrade.
+    if (
+      url.pathname === "/" &&
+      request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
+    ) {
+      return new Response(CHAT_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
+
     // KB §9d.2: the DO instance id is `${team}:agent_default`, never derived
     // from a raw request/conversation/user value.
     const agent = await getAgentByName(
       env.StrandedAgent,
       `${identity.teamId}:agent_default`,
     );
-    return agent.fetch(request);
+    // Internal header from our own Worker to our own DO (never
+    // attacker-controlled - the browser can't reach the DO directly on Day
+    // 1) so onConnect() can attribute memory writes without the DO
+    // re-deriving identity itself. Incoming request headers are immutable
+    // in Workers, so this rebuilds the request - the same pattern
+    // `routeAgentRequest` itself uses to forward WebSocket upgrades to a
+    // Durable Object, since the 101 handshake is completed by the DO's own
+    // response, not tied to the specific Request object instance.
+    const headers = new Headers(request.headers);
+    headers.set("X-Stranded-User-Id", identity.userId);
+    return agent.fetch(new Request(request, { headers }));
   },
 } satisfies ExportedHandler<Env>;

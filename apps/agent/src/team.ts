@@ -30,14 +30,23 @@ export class TeamDO extends Agent<Env> {
     // Cloudflare's AgentSearchProvider owns cf_agents_search_entries - we
     // don't touch that schema. Attribution (KB SS9a.6: "free now and
     // impossible to backfill") lives alongside it in our own table instead.
+    // `content` mirrors the current value (so an update has something to
+    // preserve) and `superseded_value` holds what it replaced (rule 3:
+    // supersede, don't delete) - see setKnowledgeEntry's upsert below.
+    // TODO(decay): rule 4 (decay by use) needs a last_retrieved column, but
+    // AgentSearchProvider's get()/search() don't report which rows a query
+    // actually matched, so there's no cheap way to stamp only those rows.
+    // Left out rather than shipping a stamp that would read "now" on every
+    // row forever.
     this.sql`
       CREATE TABLE IF NOT EXISTS knowledge_meta (
         key TEXT PRIMARY KEY,
+        content TEXT NOT NULL,
+        superseded_value TEXT,
         written_by TEXT NOT NULL,
         agent_name TEXT NOT NULL,
         run_id TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now')),
-        last_retrieved TEXT
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
     // KB §8.8 / §9b.3 rule 1: credentials are per-team, never per-agent.
@@ -84,10 +93,15 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     await this.knowledge.set(key, content);
+    // Unqualified columns in the SET clause read the pre-update row;
+    // `excluded.*` reads the incoming row - so the old content moves to
+    // superseded_value in the same statement, no extra read needed.
     this.sql`
-      INSERT INTO knowledge_meta (key, written_by, agent_name, run_id)
-      VALUES (${key}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
+      INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id)
+      VALUES (${key}, ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
       ON CONFLICT(key) DO UPDATE SET
+        superseded_value = knowledge_meta.content,
+        content = excluded.content,
         written_by = excluded.written_by,
         agent_name = excluded.agent_name,
         run_id = excluded.run_id,
