@@ -1274,6 +1274,18 @@ This is §5.3 made concrete. It is also the thing Claude Code will get wrong if 
 — it will sprinkle tenant checks through every route and you will leak data between teams.
 **One function. Enforce it in review.**
 
+**Day-2 status (Block 7):** shipped — the web-session-cookie channel only. `resolveIdentity()`
+in `apps/agent` verifies a short-lived HS256 capability token (`jose`, 5-minute TTL, claims
+`{sub, teamId, role}`) minted by a new `apps/web` route from a verified better-auth session;
+no fallback, no backdoor route. Service binding (`web → agent`) wired and proven via a
+proof-of-life call. Two-org isolation confirmed by writing a fact under one org's token and
+querying it as another. **Not** shipped, and don't file as done: the MCP/webhook/programmatic
+→ API key channel (deferred to Day 3's inbound MCP work by design, not an oversight), and
+the pre-existing `"u_dev"` write-attribution fallback for background/scheduled runs — every
+memory write triggered by `this.schedule()` or the `/debug/message` RPC path (i.e. anything
+that never fires `onConnect`) is still attributed to that literal string, not a real user.
+Per §9a.6, attribution is cheap to fix now and effectively unbackfillable later.
+
 ---
 
 ## 14b. The 48-hour sprint (new in v7.7)
