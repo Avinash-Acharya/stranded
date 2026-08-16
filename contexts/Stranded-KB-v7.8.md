@@ -1359,6 +1359,45 @@ nobody connects Claude Code to a product they have not seen work.
 
 **Hour 49's only question is which ten people you show it to**, not what is left in §14.
 
+**Day-2 status (Block 10):** shipped — both Workers are live (`stranded`, `stranded-web`,
+`*.workers.dev` subdomains, no custom domain yet — open decision #2 stays open). D1 migrated
+remotely. Two-org isolation re-confirmed against production, not just local: HTTP scoping,
+org B's own legitimately-minted token never reaching org A's data, token-substitution proving
+the credential model, tampered-token rejection pre-upgrade. One automated test added —
+`resolveIdentity()` extracted to its own module, 7 vitest cases — scoped honestly as guarding
+the token-verification gate, not general route-level tenant isolation (a future route that
+forgets to scope by `identity.teamId` would not be caught by this test; that risk is still
+manual review only).
+
+**A real bug found and fixed, not anticipated by any prior block's plan:** every production
+chat turn was logging `triggered_by: "u_dev"` — the pre-existing fallback noted in Block 7's
+status was assumed to only affect the `/debug/message` RPC path, but it turned out to affect
+**all real chat traffic**. Root cause, confirmed via `wrangler tail` against production:
+`currentUserId` was a plain instance field, set correctly in `onConnect` but silently wiped by
+WebSocket Hibernation evicting the DO's JS instance in the real gap between connect and the
+first message — a gap that never occurs in fast local testing, which is exactly why this
+passed Block 8's local verification. Fixed by moving it to `this.sql`-backed storage (KB
+§9a.3's own rule — "a hard drive, not memory" — just not applied to this field originally).
+General lesson for future blocks: **any per-turn state read in a hook that fires later than
+the hook that sets it must be storage-backed, not a plain field, full stop** — `onConnect` and
+`onChatResponse` are not guaranteed to run in the same DO wake.
+
+**Also shipped:** the `sentryTriageDigest` prompt now explicitly instructs the model to call
+`search_context` before writing the digest — per §9a.5, the `knowledge` block only shows a
+count until searched, so a seeded team fact was never guaranteed to surface in the digest
+without this. Verified the seed-a-fact and local-trigger mechanics work; **could not fully
+verify the search call itself fires**, since that needs a real connected Sentry project not
+available in this environment — logged as an honest gap, not a false pass.
+
+**Not shipped, don't file as done:** (1) a returning user who logs in fresh (not immediately
+after signup) lands on "No active team yet" even though they own a team — better-auth's
+`activeOrganizationId` is only set during the signup→create-org flow, never restored on plain
+login. Real UX bug, found by testing the actual login path end-to-end, not a security leak.
+(2) Two unused D1 databases (`stranded`, `stranded-preview`, both zero tables) sit on the
+account from an earlier iteration — not cleaned up. (3) Cloudflare Workers Builds auto-deploys
+`apps/agent` (and now `apps/web`) on every push to `main` — left as-is; worth a conscious
+decision later, not reopened here.
+
 ---
 
 ## 15. Do not build
