@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "test": "vitest run"
   },
   "dependencies": {
     "@cloudflare/think": "^0.15.1",
@@ -17,6 +18,7 @@
     "@cloudflare/workers-types": "^5.20260814.1",
     "@types/node": "^26.2.0",
     "typescript": "^7.0.2",
+    "vitest": "^3.2.7",
     "wrangler": "^4.123.0"
   }
 }

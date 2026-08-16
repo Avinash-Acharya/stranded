@@ -7,3 +7,4 @@ worker-configuration.d.ts
 .open-next
 .next
 *.tsbuildinfo
+.playwright-mcp
