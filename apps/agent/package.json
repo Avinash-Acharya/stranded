@@ -8,6 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.39",
     "@cloudflare/think": "^0.15.1",
     "agents": "^0.20.1",
     "ai": "^7.0.65",

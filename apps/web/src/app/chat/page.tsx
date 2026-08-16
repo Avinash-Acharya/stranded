@@ -77,6 +77,12 @@ export default function ChatPage() {
       <TeamNav />
       <h1>Chat</h1>
       <p>Status: {status}</p>
+      {status === "open" && messages.length === 0 && (
+        <p>
+          No messages yet — if you haven&apos;t connected an LLM key,{" "}
+          <a href="/onboarding">add one</a> first.
+        </p>
+      )}
       <div>
         {messages.map((m) => (
           <p key={m.id}>

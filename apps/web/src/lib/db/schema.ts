@@ -197,3 +197,41 @@ export const invitationRelations = relations(invitation, ({ one }) => ({
     references: [user.id],
   }),
 }));
+
+// Block 9 / KB §11a.10's activation funnel: exactly these four event kinds,
+// not a general-purpose event system - "signup" is fired per-team at team
+// creation (not at account signup, since there's no active org yet at that
+// instant), matching the fact that every other step is already per-team.
+export const activationEvent = sqliteTable(
+  "activation_event",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    kind: text("kind", {
+      enum: ["signup", "llm_key_pasted", "tool_key_pasted", "first_successful_run"],
+    }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("activation_event_organizationId_idx").on(table.organizationId),
+    index("activation_event_kind_idx").on(table.kind),
+  ],
+);
+
+// Block 9: the landing page's pre-signup email capture. No user/org link -
+// this is deliberately reachable by someone who never signs up at all.
+export const capturedEmail = sqliteTable(
+  "captured_email",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [index("captured_email_email_idx").on(table.email)],
+);

@@ -51,6 +51,11 @@ export default function ActivityPage() {
       <button onClick={load}>Refresh</button>
       {error && <p role="alert">{error}</p>}
       {!entries && !error && <p>Loading…</p>}
+      {entries?.length === 0 && (
+        <p>
+          No agent runs yet — <a href="/onboarding">add your keys</a> to get started.
+        </p>
+      )}
       <ul>
         {entries?.map((e) => (
           <li key={e.id}>

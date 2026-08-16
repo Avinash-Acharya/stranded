@@ -30,7 +30,17 @@ export default function NewOrgPage() {
     }
     // better-auth does not auto-activate a newly created org in the session.
     await authClient.organization.setActive({ organizationId: data.id });
-    router.push("/org");
+    // Block 9's activation funnel counts "signup" per-team (fired here, at
+    // team creation) rather than per-account - every other funnel step is
+    // already per-team, and there's no active org yet at raw account signup
+    // for this event to attach to. Best-effort: onboarding still works if
+    // this fails, so it's not awaited-and-blocking.
+    void fetch("/api/team/funnel", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "signup" }),
+    });
+    router.push("/onboarding");
   }
 
   return (

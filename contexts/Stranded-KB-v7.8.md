@@ -1405,6 +1405,52 @@ the other four pages' guard clauses are untouched.
 cleaned up. (2) Cloudflare Workers Builds auto-deploys `apps/agent` (and now `apps/web`) on
 every push to `main` — left as-is; worth a conscious decision later, not reopened here.
 
+**Day-2 status (Block 9):** shipped — real BYOK LLM wiring, a validated key-paste endpoint,
+activation-funnel events, a landing page with email capture, and onboarding. §11.1's closed
+"BYOK-only" decision is now actually enforced in code, not just policy: `apps/agent/src/
+server.ts`'s `beforeTurn(ctx)` (async, fires fresh every turn — not `getModel()`, which is
+sync) reads the team's `"anthropic"` vault credential and swaps in `createAnthropic({apiKey})
+("claude-sonnet-5")` when present. When absent, the turn is handed a `MockLanguageModelV4`
+stub (from `ai/test`, a real public export, not a private test-only path) that returns a fixed
+"add a key" message with **zero model invocation of any kind** — confirmed directly against
+production via `wrangler tail`: the no-key turn's trace shows a completed chat turn with no
+outbound subrequest at all, not to Anthropic, not to Workers AI. This was a deliberate
+correction mid-plan: a system-prompt instruction telling a model to "only reply with X" was
+the first draft and was rejected before implementation — a small model can just ignore that
+and answer anyway, which is exactly what §11.1 bans.
+
+**Open decision #9 is not closed by this.** The new `"anthropic"` credential reuses the exact
+same sprint-scoped single-Worker-secret AES-GCM vault the Sentry key already used — real
+encryption at rest, but explicitly still "not shippable to a paying customer" per §8.8's own
+words. The onboarding UI (`/onboarding`) discloses this directly to the user rather than
+letting the stopgap pass as finished: "This is an early build — your key is encrypted at rest,
+but on a stopgap scheme we haven't hardened yet."
+
+**Also shipped, addressing gaps found during plan review, not left implicit:** the new
+`POST /api/team/credential` (`apps/agent`) makes one cheap live-validation call to the
+provider (Anthropic's models-list endpoint; a 1-issue Sentry lookup) before ever storing a
+key, so a typo'd or dead key rejects at paste time with "that key didn't work" instead of
+surfacing later as a broken chat turn. `getScheduledTasks()`'s `sentryTriageDigest` handler now
+checks both credentials exist before calling `submitMessages` — a keyless team's activity log
+no longer fills up with one refusal per day.
+
+**Verified against production** (not just local `wrangler dev`): landing-page email capture →
+row in `captured_email`; fresh signup → team creation fires the `signup` activation event →
+redirect to `/onboarding`; a deliberately-bad Anthropic key rejected inline through the full
+`web → agent → api.anthropic.com` chain; a keyless team's real chat turn gets the deterministic
+stub reply with a confirmed-zero-outbound-call trace. **Not verified — needs a real Anthropic
+key and Sentry credential, which this environment doesn't have:** the full happy path (a
+working key actually answering, the Sentry step, the "run it" step's `first_successful_run`
+event). Logged as an honest gap, not a false pass.
+
+**Not shipped, don't file as done:** real rate limiting/CAPTCHA on the public email-capture
+endpoint (a hidden honeypot field only); double opt-in or ESP integration for captured emails;
+a manual trigger for the scheduled digest (onboarding's "run it" step reuses `/chat` instead);
+removal of `/debug/credential` (kept as a still-useful escape hatch, comment updated to point
+at the real endpoint). `TeamDO` is now read on every single turn (credential lookup) in
+addition to every turn's activity write — §9b.4's queueing concern is closer, not further; no
+action taken this block, flagged so it isn't rediscovered cold later.
+
 ---
 
 ## 15. Do not build

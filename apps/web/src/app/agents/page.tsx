@@ -36,6 +36,11 @@ export default function AgentsPage() {
       <h1>Agents</h1>
       {error && <p role="alert">{error}</p>}
       {!agents && !error && <p>Loading…</p>}
+      {agents?.length === 0 && (
+        <p>
+          No agents yet — <a href="/onboarding">add your keys</a> to get started.
+        </p>
+      )}
       <ul>
         {agents?.map((a) => (
           <li key={a.id}>

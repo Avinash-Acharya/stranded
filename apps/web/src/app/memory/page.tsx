@@ -47,6 +47,11 @@ export default function MemoryPage() {
       </p>
       {error && <p role="alert">{error}</p>}
       {!entries && !error && <p>Loading…</p>}
+      {entries?.length === 0 && (
+        <p>
+          No memory yet — <a href="/onboarding">add your keys</a> to get started.
+        </p>
+      )}
       <ul>
         {entries?.map((e) => (
           <li key={e.key}>

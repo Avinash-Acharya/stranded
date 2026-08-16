@@ -3,8 +3,12 @@ import type {
   ChatResponseResult,
   Session,
   ThinkScheduledTasks,
+  TurnConfig,
+  TurnContext,
 } from "@cloudflare/think";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { createWorkersAI } from "workers-ai-provider";
+import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { getAgentByName } from "agents";
 import type { Connection, ConnectionContext } from "agents";
 import type {
@@ -56,6 +60,49 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
   return {
     get: () => team.getSoul(),
   };
+}
+
+const NO_LLM_KEY_MESSAGE =
+  "This team hasn't connected an LLM key yet — add one at /onboarding to activate the agent.";
+
+// Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
+// tries us. BYOK is how someone uses us"): a team with no Anthropic key must
+// never get a real model's answer to their question - a system-prompt
+// instruction telling a model to "only reply with X" is not a gate, since a
+// model can just ignore it and answer anyway, on our Workers AI bill. This
+// stub implements the AI SDK's LanguageModelV4 interface directly (the same
+// interface `ai/test`'s own Mock* classes exist to satisfy) so the fixed
+// message is returned with zero model invocation of any kind - deterministic
+// and free, not merely instructed to behave that way.
+function noLlmKeyModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: NO_LLM_KEY_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "no-llm-key" },
+          { type: "text-delta", id: "no-llm-key", delta: NO_LLM_KEY_MESSAGE },
+          { type: "text-end", id: "no-llm-key" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
 }
 
 export class StrandedAgent extends Think<Env> {
@@ -123,6 +170,23 @@ export class StrandedAgent extends Think<Env> {
 
   getModel() {
     return createWorkersAI({ binding: this.env.AI })("@cf/moonshotai/kimi-k2.6");
+  }
+
+  // Block 9 / KB §11.1: per-turn BYOK override, not a getModel() change.
+  // beforeTurn() is async and fires fresh on every turn (unlike getModel(),
+  // which Think calls synchronously once per resolution) - so a freshly
+  // pasted or rotated key takes effect on the very next message, not "next
+  // DO cold start." Deliberately not cached on an instance field the way
+  // currentRunKind/currentUserId are: those exist because getModel() can't
+  // await, but beforeTurn() can, so there's no sync/async gap to bridge and
+  // therefore no hibernation-lifetime question to reason about here at all.
+  async beforeTurn(ctx: TurnContext): Promise<TurnConfig | void> {
+    const teamId = this.name.split(":")[0];
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+    const credential = await team.getCredential("anthropic");
+    if (!credential) return { model: noLlmKeyModel() };
+    const { apiKey } = JSON.parse(credential) as { apiKey: string };
+    return { model: createAnthropic({ apiKey })("claude-sonnet-5") };
   }
 
   async configureSession(session: Session) {
@@ -194,8 +258,15 @@ export class StrandedAgent extends Think<Env> {
   // lands in the transcript via the same broadcast every chat message uses
   // (so an open tab sees it appear with no extra plumbing), and it flows
   // through onChatResponse into the Block 5 write path like any other turn.
-  // If there's no Sentry credential yet, buildToolSet's execute() throws a
-  // clear error the model can just relay - no special-casing needed here.
+  // Block 9: if there's no Sentry credential, buildToolSet's execute() used
+  // to just throw a clear error the model would relay - true, but it meant a
+  // keyless team's activity log filled up with one refusal per day, forever,
+  // starting the moment they signed up. Now guarded before submission: a
+  // team missing either credential gets no scheduled run at all (no
+  // currentRunKind set, no activity row written) until they finish
+  // onboarding. beforeTurn() above handles the "no Anthropic key" case for
+  // chat turns; this handles it for the one turn nothing here ever prompts
+  // the user to retry - a scheduled run they can't see happen.
   getScheduledTasks(): ThinkScheduledTasks {
     return {
       sentryTriageDigest: {
@@ -203,6 +274,14 @@ export class StrandedAgent extends Think<Env> {
         timezone: "UTC",
         retry: { maxAttempts: 3 },
         handler: async () => {
+          const teamId = this.name.split(":")[0];
+          const team = await getAgentByName(this.env.TeamDO, teamId);
+          const [anthropicKey, sentryKey] = await Promise.all([
+            team.getCredential("anthropic"),
+            team.getCredential("sentry"),
+          ]);
+          if (!anthropicKey || !sentryKey) return;
+
           // Set here, not cleared here: submitMessages() resolves once the
           // submission is accepted, not once the turn (and onChatResponse)
           // completes - /debug/message already has to poll
@@ -355,9 +434,11 @@ export default {
       return Response.json({ summary, results, soul });
     }
 
-    // TEMPORARY — stands in for Day 2's onboarding UI. Lets us paste a
-    // Sentry (or later, other bucket-A) credential into a team's vault
-    // without building real onboarding first. Request body is never logged.
+    // TEMPORARY — superseded by /api/team/credential (below) for providers
+    // that have a real validator (anthropic, sentry) as of Block 9. Left in
+    // place as an escape hatch for ad hoc testing of a provider that doesn't
+    // have one yet, not removed - low risk, still occasionally useful.
+    // Request body is never logged.
     if (url.pathname === "/debug/credential" && request.method === "POST") {
       const { provider, ...rest } = await request.json<{
         provider: string;
@@ -489,6 +570,63 @@ export default {
       const limitParam = Number(url.searchParams.get("limit"));
       const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
       return Response.json({ entries: await team.listActivity(limit) });
+    }
+
+    // Block 9: the real onboarding key-paste endpoint. Validates shape AND
+    // makes one cheap live call to the provider before ever storing anything
+    // - a typo'd or dead key should fail here, at paste time, not surface
+    // later as a cryptic broken chat turn during the exact moment onboarding
+    // is trying to prove the product works. KB open decision #9 is still
+    // open: this stores under the same sprint-scoped single-Worker-secret
+    // AES-GCM stopgap the Sentry key already used, not a hardened per-team
+    // scheme - the onboarding UI discloses that to the user directly.
+    if (url.pathname === "/api/team/credential" && request.method === "POST") {
+      const body = await request.json<{ provider?: string; [key: string]: unknown }>();
+      const { provider, ...rest } = body;
+
+      if (provider === "anthropic") {
+        const { apiKey } = rest as { apiKey?: unknown };
+        if (typeof apiKey !== "string" || apiKey.length < 10) {
+          return Response.json({ error: "apiKey is required" }, { status: 400 });
+        }
+        const check = await fetch("https://api.anthropic.com/v1/models", {
+          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!check.ok) {
+          return Response.json({ error: "that key didn't work" }, { status: 400 });
+        }
+        const team = await getAgentByName(env.TeamDO, identity.teamId);
+        await team.setCredential("anthropic", JSON.stringify({ apiKey }));
+        return Response.json({ ok: true });
+      }
+
+      if (provider === "sentry") {
+        const { token, org, project } = rest as {
+          token?: unknown;
+          org?: unknown;
+          project?: unknown;
+        };
+        if (
+          typeof token !== "string" ||
+          typeof org !== "string" ||
+          typeof project !== "string"
+        ) {
+          return Response.json({ error: "token, org, project are required" }, { status: 400 });
+        }
+        const check = await fetch(
+          `https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`,
+          { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
+        );
+        if (!check.ok) {
+          return Response.json({ error: "that key didn't work" }, { status: 400 });
+        }
+        const team = await getAgentByName(env.TeamDO, identity.teamId);
+        await team.setCredential("sentry", JSON.stringify({ token, org, project }));
+        return Response.json({ ok: true });
+      }
+
+      return Response.json({ error: `Unknown provider: ${provider}` }, { status: 400 });
     }
 
     // KB §14b.2 block 5: the throwaway chat page. Only for a plain GET - a
