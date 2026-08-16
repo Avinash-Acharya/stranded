@@ -26,7 +26,13 @@
     }
   ],
   "vars": {
-    "BETTER_AUTH_URL": "http://localhost:3000"
+    "BETTER_AUTH_URL": "http://localhost:3000",
+    // §14a.2: the browser's chat WS connects directly to agent, never
+    // through web - it needs agent's real reachable URL (the AGENT service
+    // binding is server-to-server only, invisible to the browser). Matches
+    // apps/agent/wrangler.jsonc's pinned dev.port. Non-secret - the token
+    // is what authenticates, this is just a hostname.
+    "AGENT_PUBLIC_URL": "http://localhost:8787"
   },
   "observability": {
     "enabled": true,

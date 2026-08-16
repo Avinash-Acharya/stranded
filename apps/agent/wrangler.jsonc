@@ -26,5 +26,12 @@
   "limits": {
     "subrequests": 200,
     "cpu_ms": 30000
+  },
+  // Block 8: apps/web's AGENT_PUBLIC_URL (for the browser's direct chat
+  // WebSocket) needs a fixed port to point at - unpinned, wrangler dev
+  // picks whatever's free, which silently drifted to 8788 once this
+  // session when 8787 was already taken by something else.
+  "dev": {
+    "port": 8787
   }
 }

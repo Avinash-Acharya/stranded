@@ -11,6 +11,22 @@ interface KnowledgeMeta {
   runId: string;
 }
 
+interface ActivityEntry {
+  kind: "chat" | "scheduled";
+  taskName?: string;
+  agentName: string;
+  runId: string;
+  triggeredBy: string;
+  userText: string;
+  assistantText: string;
+  status: "completed" | "error";
+}
+
+// §9b.5's 1 GB-per-DO ceiling plus §9c.5's daily prune being a later block
+// (not this one) means don't write rows now that make that prune urgent:
+// truncate the two free-text columns at insert time.
+const MAX_ACTIVITY_TEXT_CHARS = 2000;
+
 export class TeamDO extends Agent<Env> {
   private knowledge = new AgentSearchProvider(this);
   private ready = false;
@@ -56,6 +72,28 @@ export class TeamDO extends Agent<Env> {
         provider TEXT PRIMARY KEY,
         ciphertext TEXT NOT NULL,
         iv TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    // Block 8 (KB §9d.1): the customer-facing activity log Cloudflare's own
+    // traces don't give us - that's our internal debugging surface, not
+    // this. `kind` distinguishes a real chat turn from a scheduled-task
+    // firing (StrandedAgent sets `currentRunKind` itself before submitting
+    // a scheduled turn, read back in onChatResponse - no inference needed).
+    // Lives on TeamDO rather than per-agent (KB §9b.2's documented spot) so
+    // a team-wide feed doesn't have to fan out across every agent DO to
+    // render one page - a deliberate deviation, logged in the KB, not a bug.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS activity_log (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        task_name TEXT,
+        agent_name TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        triggered_by TEXT NOT NULL,
+        user_text TEXT NOT NULL,
+        assistant_text TEXT NOT NULL,
+        status TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
@@ -106,6 +144,38 @@ export class TeamDO extends Agent<Env> {
         agent_name = excluded.agent_name,
         run_id = excluded.run_id,
         created_at = datetime('now')
+    `;
+  }
+
+  async logActivity(entry: ActivityEntry): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO activity_log
+        (id, kind, task_name, agent_name, run_id, triggered_by, user_text, assistant_text, status)
+      VALUES
+        (${crypto.randomUUID()}, ${entry.kind}, ${entry.taskName ?? null}, ${entry.agentName},
+         ${entry.runId}, ${entry.triggeredBy},
+         ${entry.userText.slice(0, MAX_ACTIVITY_TEXT_CHARS)},
+         ${entry.assistantText.slice(0, MAX_ACTIVITY_TEXT_CHARS)}, ${entry.status})
+    `;
+  }
+
+  async listActivity(limit = 50) {
+    this.ensureReady();
+    return this.sql`
+      SELECT id, kind, task_name, agent_name, run_id, triggered_by, user_text, assistant_text, status, created_at
+      FROM activity_log ORDER BY created_at DESC LIMIT ${limit}
+    `;
+  }
+
+  // No LIMIT here would mean this grows without bound (§9b.5) - 500 is a
+  // generous ceiling for what a single Memory page needs to show; a real
+  // prune/archive policy is a later block, not this one.
+  async listKnowledgeEntries() {
+    this.ensureReady();
+    return this.sql`
+      SELECT key, content, superseded_value, written_by, agent_name, run_id, created_at
+      FROM knowledge_meta ORDER BY created_at DESC LIMIT 500
     `;
   }
 

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { TeamNav } from "../team-nav";
 
 export default function OrgPage() {
   const router = useRouter();
@@ -43,6 +44,7 @@ export default function OrgPage() {
   if (!org) {
     return (
       <main>
+        <TeamNav />
         <p>No active team yet.</p>
         <a href="/org/new">Create one</a>
       </main>
@@ -51,6 +53,7 @@ export default function OrgPage() {
 
   return (
     <main>
+      <TeamNav />
       <h1>{org.name}</h1>
 
       <h2>Members</h2>

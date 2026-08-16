@@ -7,6 +7,7 @@ declare global {
     BETTER_AUTH_URL: string;
     BETTER_AUTH_SECRET: string;
     AGENT_TOKEN_SECRET: string;
+    AGENT_PUBLIC_URL: string;
     AGENT: Fetcher;
   }
 }

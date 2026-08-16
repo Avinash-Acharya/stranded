@@ -813,6 +813,15 @@ invoke_agent {agent class}
     └── tool_approval {tool}
 ```
 
+**Day-2 status (Block 8):** shipped — the customer-facing activity log, an `activity_log`
+table logging both real chat turns and scheduled-task firings (classified via a
+`currentRunKind` flag the agent sets itself before submitting a scheduled turn, not by
+inferring origin from Think's internal submission metadata). **Deliberate deviation from
+§9b.2**: this table lives on `TeamDO`, not per-agent — a team-wide feed shouldn't have to fan
+out across every agent DO to render one page. Trade-off: `TeamDO` becomes a write-per-turn
+object, pulling §9b.4's queueing-under-load concern forward sooner than assumed. Revisit if
+that becomes a real bottleneck, not before.
+
 ### 9d.2 The naming rule — get this right on day one
 
 **Do not derive the agent name from a request, conversation or user identifier.**

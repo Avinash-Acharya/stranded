@@ -113,6 +113,14 @@ export class StrandedAgent extends Think<Env> {
   // better-auth needs no change on this side.
   currentUserId?: string;
 
+  // Block 8: set by getScheduledTasks()'s handler right before it submits a
+  // scheduled turn, read and cleared by onChatResponse whenever it next
+  // fires. Avoids inferring the run's origin from Think's internal
+  // submission-metadata shape - relies only on Think processing one
+  // submission at a time per DO instance (its own `_drainSubmissions`
+  // naming implies a queue, not concurrent turns).
+  currentRunKind?: "scheduled";
+
   onConnect(_connection: Connection, ctx: ConnectionContext) {
     this.currentUserId = ctx.request.headers.get("X-Stranded-User-Id") ?? undefined;
   }
@@ -184,12 +192,13 @@ export class StrandedAgent extends Think<Env> {
   // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
   // Day 1): "something a team currently does badly by hand" - a daily Sentry
   // triage digest, bucket-A only, zero configuration beyond the pasted key
-  // already wired in Block 3. A prompt task (not a handler) so this runs as
-  // a full turn: the model calls sentry_list_issues itself, the reply lands
-  // in the transcript via the same broadcast every chat message uses (so an
-  // open tab sees it appear with no extra plumbing), and it flows through
-  // onChatResponse into the Block 5 write path like any other turn. If
-  // there's no Sentry credential yet, buildToolSet's execute() throws a
+  // already wired in Block 3. A handler (Block 8: was a bare `prompt`, see
+  // currentRunKind above for why) that submits the exact same prompt text
+  // as a user turn: the model calls sentry_list_issues itself, the reply
+  // lands in the transcript via the same broadcast every chat message uses
+  // (so an open tab sees it appear with no extra plumbing), and it flows
+  // through onChatResponse into the Block 5 write path like any other turn.
+  // If there's no Sentry credential yet, buildToolSet's execute() throws a
   // clear error the model can just relay - no special-casing needed here.
   getScheduledTasks(): ThinkScheduledTasks {
     return {
@@ -197,26 +206,54 @@ export class StrandedAgent extends Think<Env> {
         schedule: "every day at 09:00",
         timezone: "UTC",
         retry: { maxAttempts: 3 },
-        prompt:
-          "This is a scheduled daily check, not a user request. Look up the " +
-          "team's unresolved Sentry issues sorted by frequency. If there are " +
-          "any, give a short digest of the top ones (title, how often, how " +
-          "many users affected). If there are none, or no Sentry project is " +
-          "connected yet, say so in one sentence - don't pad it out.",
+        handler: async () => {
+          // Set here, not cleared here: submitMessages() resolves once the
+          // submission is accepted, not once the turn (and onChatResponse)
+          // completes - /debug/message already has to poll
+          // inspectSubmission() rather than just await submitMessages() for
+          // exactly this reason. onChatResponse reads and clears this
+          // itself, whenever it next fires.
+          this.currentRunKind = "scheduled";
+          await this.submitMessages([
+            {
+              id: crypto.randomUUID(),
+              role: "user",
+              parts: [
+                {
+                  type: "text",
+                  text:
+                    "This is a scheduled daily check, not a user request. Look up the " +
+                    "team's unresolved Sentry issues sorted by frequency. If there are " +
+                    "any, give a short digest of the top ones (title, how often, how " +
+                    "many users affected). If there are none, or no Sentry project is " +
+                    "connected yet, say so in one sentence - don't pad it out.",
+                },
+              ],
+            },
+          ]);
+        },
       },
     };
   }
 
   // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
   // for every turn-completion path (WebSocket chat, /debug/message's
-  // submitMessages, sub-agent calls) - never a mid-turn tool the live model
-  // can reach, per the discipline note on TeamSearchProvider above.
+  // submitMessages, the scheduled digest, sub-agent calls) - never a
+  // mid-turn tool the live model can reach, per the discipline note on
+  // TeamSearchProvider above. Block 8: also the one call site for the
+  // customer-facing activity log (KB §9d.1) - logged for completed AND
+  // error turns (a failed digest belongs on the log too), memory extraction
+  // stays gated to completed only, unchanged from before.
   async onChatResponse(result: ChatResponseResult) {
-    if (result.status !== "completed") return;
-    const assistantText = result.message.parts
-      .filter((p): p is { type: "text"; text: string } => p.type === "text")
-      .map((p) => p.text)
-      .join("");
+    if (result.status === "aborted") return;
+
+    const assistantText =
+      result.status === "error"
+        ? (result.error ?? "")
+        : result.message.parts
+            .filter((p): p is { type: "text"; text: string } => p.type === "text")
+            .map((p) => p.text)
+            .join("");
     const lastUser = [...this.messages].reverse().find((m) => m.role === "user");
     const userText = lastUser
       ? lastUser.parts
@@ -224,8 +261,29 @@ export class StrandedAgent extends Think<Env> {
           .map((p) => p.text)
           .join("")
       : "";
+
     const teamId = this.name.split(":")[0];
-    const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
+    // Same form as configureSession() - not the idFromName/.get() form
+    // getTools() uses, to keep this and getScheduledTasks' write path
+    // resolving to the exact same DO instance every other read/write here
+    // already does.
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+    const kind = this.currentRunKind ?? "chat";
+    this.currentRunKind = undefined;
+
+    await team.logActivity({
+      kind,
+      taskName: kind === "scheduled" ? "sentryTriageDigest" : undefined,
+      agentName: this.constructor.name,
+      runId: result.requestId,
+      triggeredBy: kind === "scheduled" ? "scheduler" : (this.currentUserId ?? "u_dev"),
+      userText,
+      assistantText,
+      status: result.status === "error" ? "error" : "completed",
+    });
+
+    if (result.status !== "completed") return;
+
     await extractAndWriteMemory(
       this.env.AI,
       team,
@@ -396,6 +454,39 @@ export default {
       }
       const reply = await rpc.debugLastAssistantText();
       return Response.json({ status, reply });
+    }
+
+    // Block 8: real product routes, separate namespace from /debug/* on
+    // purpose so debug scaffolding and product routes are never confused.
+    if (url.pathname === "/api/team/agents" && request.method === "GET") {
+      // One agent exists today (agent_default) - a hardcoded single-entry
+      // array reflecting actual current state, not a query against a
+      // per-team agent-instances table that doesn't exist. This is the
+      // line to change if/when multi-agent-per-team ships (§9b.1).
+      return Response.json({
+        agents: [
+          {
+            id: "agent_default",
+            name: "StrandedAgent",
+            model: "@cf/moonshotai/kimi-k2.6",
+            scheduledTasks: [
+              { id: "sentryTriageDigest", schedule: "every day at 09:00", timezone: "UTC" },
+            ],
+          },
+        ],
+      });
+    }
+
+    if (url.pathname === "/api/team/memory" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      return Response.json({ entries: await team.listKnowledgeEntries() });
+    }
+
+    if (url.pathname === "/api/team/activity" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const limitParam = Number(url.searchParams.get("limit"));
+      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
+      return Response.json({ entries: await team.listActivity(limit) });
     }
 
     // KB §14b.2 block 5: the throwaway chat page. Only for a plain GET - a
