@@ -1438,10 +1438,15 @@ no longer fills up with one refusal per day.
 row in `captured_email`; fresh signup → team creation fires the `signup` activation event →
 redirect to `/onboarding`; a deliberately-bad Anthropic key rejected inline through the full
 `web → agent → api.anthropic.com` chain; a keyless team's real chat turn gets the deterministic
-stub reply with a confirmed-zero-outbound-call trace. **Not verified — needs a real Anthropic
-key and Sentry credential, which this environment doesn't have:** the full happy path (a
-working key actually answering, the Sentry step, the "run it" step's `first_successful_run`
-event). Logged as an honest gap, not a false pass.
+stub reply with a confirmed-zero-outbound-call trace.
+
+**One honest gap, next thing to close out:** I don't have a real Anthropic or Sentry API key
+in this environment, so the full happy path (a working key actually answering, the tool-key
+step, the "run it" step's `first_successful_run` event) is implemented and locally
+sanity-checked (a fake-but-present key correctly routed to a real Anthropic call and got a
+genuine "API key is invalid" response) but not confirmed with a real key. To close this out:
+paste a real key through `/onboarding` yourself, or hand a throwaway test key to the agent
+doing the work.
 
 **Not shipped, don't file as done:** real rate limiting/CAPTCHA on the public email-capture
 endpoint (a hidden honeypot field only); double opt-in or ESP integration for captured emails;
