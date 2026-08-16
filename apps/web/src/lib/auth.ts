@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 
@@ -25,6 +26,30 @@ export function createAuth(env: CloudflareEnv) {
     // some endpoints pass a TTL under KV's 60s minimum and the write fails
     // silently. Leave rate limiting off this sprint.
     rateLimit: { enabled: false },
+    // Block 10 fix: a returning login (not the signup->create-org flow,
+    // which calls setActive explicitly) created a session with no active
+    // org, landing on "No active team yet" even for a user who owns one.
+    // Fires on every session creation, so it self-heals existing accounts
+    // on their next login too, not just new ones. Only auto-picks when
+    // there's exactly one membership - zero means nothing to restore, two+
+    // means the user has to choose (handled client-side in org/page.tsx),
+    // silently picking one would land them in the wrong team unannounced.
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            if (session.activeOrganizationId) return;
+            const memberships = await db
+              .select({ organizationId: schema.member.organizationId })
+              .from(schema.member)
+              .where(eq(schema.member.userId, session.userId))
+              .limit(2);
+            if (memberships.length !== 1) return;
+            return { data: { activeOrganizationId: memberships[0].organizationId } };
+          },
+        },
+      },
+    },
     plugins: [
       organization({
         // Trap 1 (§14a.3): better-auth's "organization" IS Stranded's

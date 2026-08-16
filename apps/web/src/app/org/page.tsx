@@ -9,6 +9,7 @@ export default function OrgPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending, refetch } = authClient.useActiveOrganization();
+  const { data: orgs, isPending: orgsPending } = authClient.useListOrganizations();
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
   const [inviteResult, setInviteResult] = useState<string | null>(null);
@@ -39,9 +40,36 @@ export default function OrgPage() {
     void refetch();
   }
 
-  if (orgPending) return <p>Loading…</p>;
+  if (orgPending || (!org && orgsPending)) return <p>Loading…</p>;
 
   if (!org) {
+    // Block 10: a returning login with exactly one team already gets it
+    // activated server-side (auth.ts's databaseHooks) before this page ever
+    // renders - reaching here with orgs.length === 1 means a session
+    // created before that fix shipped, which self-heals on next login, not
+    // worth a third branch for. Only a real choice (2+) gets a picker.
+    if (orgs && orgs.length > 1) {
+      return (
+        <main>
+          <TeamNav />
+          <p>Pick a team:</p>
+          <ul>
+            {orgs.map((o) => (
+              <li key={o.id}>
+                <button
+                  onClick={async () => {
+                    await authClient.organization.setActive({ organizationId: o.id });
+                    void refetch();
+                  }}
+                >
+                  {o.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </main>
+      );
+    }
     return (
       <main>
         <TeamNav />
