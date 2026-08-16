@@ -1389,14 +1389,21 @@ without this. Verified the seed-a-fact and local-trigger mechanics work; **could
 verify the search call itself fires**, since that needs a real connected Sentry project not
 available in this environment — logged as an honest gap, not a false pass.
 
-**Not shipped, don't file as done:** (1) a returning user who logs in fresh (not immediately
-after signup) lands on "No active team yet" even though they own a team — better-auth's
-`activeOrganizationId` is only set during the signup→create-org flow, never restored on plain
-login. Real UX bug, found by testing the actual login path end-to-end, not a security leak.
-(2) Two unused D1 databases (`stranded`, `stranded-preview`, both zero tables) sit on the
-account from an earlier iteration — not cleaned up. (3) Cloudflare Workers Builds auto-deploys
-`apps/agent` (and now `apps/web`) on every push to `main` — left as-is; worth a conscious
-decision later, not reopened here.
+**Follow-up fix, same day:** the returning-login active-org bug above is now fixed —
+`apps/web/src/lib/auth.ts`'s `databaseHooks.session.create.before` auto-activates a user's
+sole org on every session creation (not just signup→create-org's explicit `setActive`), so a
+plain login self-heals existing accounts too. Two or more orgs still can't be auto-resolved
+(no way to know which one the user meant), so `org/page.tsx` gained a small picker for that
+case. **Residual gap, not closed by this:** `apps/web/src/lib/agent-token.ts`'s
+`mintAgentToken` still 400s "no active organization" for a brand-new signup with zero orgs, or
+a multi-org user who lands on `/chat`/`/memory`/etc. directly (bookmark, teammate's link)
+without going through `/org`'s picker first — only `/org` itself resolves the active-org state,
+the other four pages' guard clauses are untouched.
+
+**Not shipped, don't file as done:** (1) Two unused D1 databases (`stranded`,
+`stranded-preview`, both zero tables) sit on the account from an earlier iteration — not
+cleaned up. (2) Cloudflare Workers Builds auto-deploys `apps/agent` (and now `apps/web`) on
+every push to `main` — left as-is; worth a conscious decision later, not reopened here.
 
 ---
 
