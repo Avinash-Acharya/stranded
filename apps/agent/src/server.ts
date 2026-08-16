@@ -106,23 +106,61 @@ export class StrandedAgent extends Think<Env> {
   // previously-connected vendor MCP server's tools are back.
   waitForMcpConnections = true;
 
-  // Set from the `X-Stranded-User-Id` header our own Worker attaches before
-  // forwarding to this DO (see the top-level fetch() below) - keeps
-  // resolveIdentity() the one source of identity per CLAUDE.md's discipline
-  // rule, rather than hardcoding a dev user in here. Day 2's swap to real
-  // better-auth needs no change on this side.
-  currentUserId?: string;
-
   // Block 8: set by getScheduledTasks()'s handler right before it submits a
   // scheduled turn, read and cleared by onChatResponse whenever it next
   // fires. Avoids inferring the run's origin from Think's internal
   // submission-metadata shape - relies only on Think processing one
   // submission at a time per DO instance (its own `_drainSubmissions`
-  // naming implies a queue, not concurrent turns).
+  // naming implies a queue, not concurrent turns). Safe as a plain field:
+  // set and read within the same continuous handler invocation, no
+  // hibernation gap in between (unlike currentUserId below).
   currentRunKind?: "scheduled";
 
+  private agentMetaReady = false;
+  // Block 10 bugfix: currentUserId was a plain field, set correctly in
+  // onConnect but read back as undefined in onChatResponse on real
+  // deployments - confirmed via production wrangler tail logs. Root cause:
+  // WebSocket Hibernation evicts the DO's JS instance between the connect
+  // handshake and the first real message (always happens over real network
+  // latency; never triggered in fast local testing, which is why this
+  // passed local verification). Plain instance fields don't survive that
+  // eviction - only `this.sql`/`this.setState()`-backed data does (KB
+  // SS9a.3: "this.sql - a hard drive. Storage, not memory"). Using `this.sql`
+  // here rather than `this.setState()` because setState broadcasts to every
+  // connected client via cf_agent_state - this is internal attribution
+  // bookkeeping, not client-visible state.
+  private ensureAgentMetaReady(): void {
+    if (this.agentMetaReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )
+    `;
+    this.agentMetaReady = true;
+  }
+
+  private setCurrentUserId(userId: string | undefined): void {
+    this.ensureAgentMetaReady();
+    if (userId === undefined) return;
+    this.sql`
+      INSERT INTO agent_meta (key, value) VALUES ('currentUserId', ${userId})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  // Same "most recent connection" semantics the original field had -
+  // this fixes the hibernation-survival bug, not the underlying
+  // single-current-user model (a real limit for multi-tab/multi-member
+  // concurrent chat, unchanged from before).
+  private getCurrentUserId(): string | undefined {
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`SELECT value FROM agent_meta WHERE key = 'currentUserId'`;
+    return rows[0]?.value;
+  }
+
   onConnect(_connection: Connection, ctx: ConnectionContext) {
-    this.currentUserId = ctx.request.headers.get("X-Stranded-User-Id") ?? undefined;
+    this.setCurrentUserId(ctx.request.headers.get("X-Stranded-User-Id") ?? undefined);
   }
 
   getModel() {
@@ -270,13 +308,14 @@ export class StrandedAgent extends Think<Env> {
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const kind = this.currentRunKind ?? "chat";
     this.currentRunKind = undefined;
+    const currentUserId = this.getCurrentUserId();
 
     await team.logActivity({
       kind,
       taskName: kind === "scheduled" ? "sentryTriageDigest" : undefined,
       agentName: this.constructor.name,
       runId: result.requestId,
-      triggeredBy: kind === "scheduled" ? "scheduler" : (this.currentUserId ?? "u_dev"),
+      triggeredBy: kind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
       userText,
       assistantText,
       status: result.status === "error" ? "error" : "completed",
@@ -289,7 +328,7 @@ export class StrandedAgent extends Think<Env> {
       team,
       { userText, assistantText },
       {
-        writtenBy: this.currentUserId ?? "u_dev",
+        writtenBy: currentUserId ?? "u_dev",
         agentName: this.constructor.name,
         runId: result.requestId,
       },
