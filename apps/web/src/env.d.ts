@@ -6,6 +6,8 @@ declare global {
     DB: D1Database;
     BETTER_AUTH_URL: string;
     BETTER_AUTH_SECRET: string;
+    AGENT_TOKEN_SECRET: string;
+    AGENT: Fetcher;
   }
 }
 

@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // NOT "stranded" — apps/agent already deployed under that name. Two
-  // Workers, two names, connected later (Block 7) by a service binding.
+  // Workers, two names, connected by the service binding below.
   "name": "stranded-web",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-01-28",
@@ -10,6 +10,10 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  // KB §14a.2: server-side calls from web to agent go over a service
+  // binding, never the public internet. Caller-declared only — apps/agent's
+  // wrangler.jsonc needs no matching entry.
+  "services": [{ "binding": "AGENT", "service": "stranded" }],
   "d1_databases": [
     {
       "binding": "DB",

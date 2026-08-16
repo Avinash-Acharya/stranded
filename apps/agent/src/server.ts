@@ -7,6 +7,7 @@ import type {
 import { createWorkersAI } from "workers-ai-provider";
 import { getAgentByName } from "agents";
 import type { Connection, ConnectionContext } from "agents";
+import { jwtVerify } from "jose";
 import type {
   ContextProvider,
   SearchProvider,
@@ -28,13 +29,39 @@ interface Identity {
 }
 
 /**
- * KB §14b.1: a stub today, returning a hardcoded dev identity. Day 2 swaps the
- * body for real better-auth resolution in `apps/web`, called over the service
- * binding — every Durable Object name in this codebase must keep deriving from
- * this function so that swap needs no other file to change.
+ * KB §14a.2/§14b.1: verifies the short-lived capability token minted by
+ * `apps/web` after it resolves a real better-auth session — this Worker
+ * never reads D1 for auth, it trusts this token and nothing else. Every
+ * Durable Object name still derives from this function's output, unchanged
+ * from the Day-1 stub's contract.
+ *
+ * Reads the token from `Authorization: Bearer` for normal HTTP/service-
+ * binding calls, or a `?token=` query param for the WebSocket upgrade path
+ * specifically — browsers can't set custom headers on a WS handshake, so
+ * that's the only place a query param is used.
  */
-function resolveIdentity(_request: Request): Identity {
-  return { userId: "u_dev", teamId: "team_dev", role: "owner" };
+async function resolveIdentity(request: Request, env: Env): Promise<Identity | null> {
+  const url = new URL(request.url);
+  const header = request.headers.get("Authorization");
+  const token = header?.startsWith("Bearer ")
+    ? header.slice("Bearer ".length)
+    : url.searchParams.get("token");
+  if (!token) return null;
+
+  try {
+    const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
+    const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+    if (
+      typeof payload.sub !== "string" ||
+      typeof payload.teamId !== "string" ||
+      (payload.role !== "owner" && payload.role !== "admin" && payload.role !== "member")
+    ) {
+      return null;
+    }
+    return { userId: payload.sub, teamId: payload.teamId, role: payload.role };
+  } catch {
+    return null; // missing/expired/bad signature/malformed — all collapse to null
+  }
 }
 
 /**
@@ -233,12 +260,14 @@ declare global {
     CREDENTIAL_KEY: string;
     GITHUB_OAUTH_CLIENT_ID: string;
     GITHUB_OAUTH_CLIENT_SECRET: string;
+    AGENT_TOKEN_SECRET: string;
   }
 }
 
 export default {
   async fetch(request: Request, env: Env) {
-    const identity = resolveIdentity(request);
+    const identity = await resolveIdentity(request, env);
+    if (!identity) return new Response("Unauthorized", { status: 401 });
     const url = new URL(request.url);
 
     // TEMPORARY — debugging aid only. GET reads TeamDO directly (isolates it
@@ -388,9 +417,11 @@ export default {
       `${identity.teamId}:agent_default`,
     );
     // Internal header from our own Worker to our own DO (never
-    // attacker-controlled - the browser can't reach the DO directly on Day
-    // 1) so onConnect() can attribute memory writes without the DO
-    // re-deriving identity itself. Incoming request headers are immutable
+    // attacker-controlled - the browser can't reach the DO directly, and
+    // this whole handler already 401'd above unless resolveIdentity()
+    // verified a real capability token) so onConnect() can attribute
+    // memory writes without the DO re-deriving identity itself. Incoming
+    // request headers are immutable
     // in Workers, so this rebuilds the request - the same pattern
     // `routeAgentRequest` itself uses to forward WebSocket upgrades to a
     // Durable Object, since the 101 handshake is completed by the DO's own

@@ -18,7 +18,13 @@ export const CHAT_HTML = `<!doctype html>
   const form = document.getElementById("f");
   const input = document.getElementById("input");
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(proto + "//" + location.host + "/");
+  // Block 7: forward this page's own ?token= onto the WS so the throwaway
+  // page keeps demoing the full loop now that resolveIdentity() requires a
+  // real capability token. Open this page as /?token=<minted>.
+  const token = new URLSearchParams(location.search).get("token");
+  const ws = new WebSocket(
+    proto + "//" + location.host + "/" + (token ? "?token=" + encodeURIComponent(token) : ""),
+  );
 
   function render(messages) {
     log.innerHTML = "";

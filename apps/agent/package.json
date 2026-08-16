@@ -10,6 +10,7 @@
     "@cloudflare/think": "^0.15.1",
     "agents": "^0.20.1",
     "ai": "^7.0.65",
+    "jose": "^6.2.8",
     "workers-ai-provider": "^4.0.0"
   },
   "devDependencies": {
