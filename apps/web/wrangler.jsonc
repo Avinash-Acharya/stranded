@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // NOT "stranded" — apps/agent already deployed under that name. Two
+  // Workers, two names, connected later (Block 7) by a service binding.
+  "name": "stranded-web",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-01-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      // KB §14a.1: the control-plane DB. Never shared with apps/agent —
+      // the agent Worker never reads D1 for auth (§14a.2). Fill in
+      // database_id after `npx wrangler d1 create stranded-control`.
+      "database_name": "stranded-control",
+      "database_id": "04935dee-553b-4442-a122-492703273ba8",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "BETTER_AUTH_URL": "http://localhost:3000"
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "limits": {
+    "subrequests": 200,
+    "cpu_ms": 30000
+  }
+}

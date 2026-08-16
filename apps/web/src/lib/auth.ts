@@ -1,0 +1,53 @@
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "./db/schema";
+
+/**
+ * KB §14a.3 trap 2: a module-level `export const auth = betterAuth({...})`
+ * would capture `env.DB` as `undefined` at import time — the D1 binding
+ * only exists inside a request in Workers. This is a factory instead: call
+ * it fresh, per request, with that request's `env`. Every call site must
+ * call `createAuth(env)` itself, never cache the result across requests.
+ *
+ * Keep this in sync with auth-cli.config.ts's plugin config — that file is
+ * schema-introspection only and is never imported here.
+ */
+export function createAuth(env: CloudflareEnv) {
+  const db = drizzle(env.DB, { schema });
+  return betterAuth({
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET,
+    database: drizzleAdapter(db, { provider: "sqlite", schema }),
+    emailAndPassword: { enabled: true },
+    // Trap 2, second half (§14a.3): don't point the rate limiter at KV —
+    // some endpoints pass a TTL under KV's 60s minimum and the write fails
+    // silently. Leave rate limiting off this sprint.
+    rateLimit: { enabled: false },
+    plugins: [
+      organization({
+        // Trap 1 (§14a.3): better-auth's "organization" IS Stranded's
+        // "team". Their unrelated `teams` sub-feature (groups inside an
+        // org) stays OFF — do not enable it "for flexibility." Two things
+        // named "team" in this codebase is exactly the kind of closed
+        // decision the KB says not to reopen. `organization.id` becomes
+        // `teamId` in every Durable Object name once Block 7 wires
+        // resolveIdentity() to this.
+        allowUserToCreateOrganization: true,
+        // No email infra this block — log the accept-invite link
+        // server-side instead of sending real mail (Day-1's "boring beats
+        // designed" ethos carried into early Day 2, §14b.2).
+        async sendInvitationEmail(data) {
+          const url = `${env.BETTER_AUTH_URL}/accept-invite?id=${data.invitation.id}`;
+          console.log(`[stranded-web] invite for ${data.email} -> ${url}`);
+        },
+      }),
+      // KB §14a.3 "also worth using": the API key plugin covers §5.3's
+      // programmatic identity (MCP/webhook callers resolving to the same
+      // person-on-a-team shape as a session). Not wired in Block 6 — that
+      // block is browser session flows only. Add apiKey() here when Block
+      // 7's resolveIdentity() needs a second resolution path.
+    ],
+  });
+}

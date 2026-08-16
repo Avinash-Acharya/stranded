@@ -1228,8 +1228,15 @@ into holding structured state.
 
 **It covers §14 items 1 and half of 2 outright.** The organization plugin provides
 organizations, members, invitations and role-based access control (`owner` / `admin` /
-`member`) as one configured plugin with database migrations. Run
-`npx @better-auth/cli migrate` and the tables exist.
+`member`) as one configured plugin with database migrations. **Correction (found building
+Block 6):** `npx @better-auth/cli migrate` does **not** work directly against a Cloudflare
+D1 binding — it needs a synchronous, already-connected database handle at CLI-run time,
+which a D1 binding only provides inside a Worker request. The working pipeline is three
+steps instead: `@better-auth/cli generate` (schema code, from a throwaway CLI-only
+`betterAuth()` config backed by an in-memory `better-sqlite3` DB — no live database needed)
+→ `drizzle-kit generate` (turns that schema into real D1-compatible SQL migration files) →
+`wrangler d1 migrations apply` (executes the SQL against local/remote D1). Same end state
+("the tables exist"), different mechanism than the CLI's `migrate` command.
 
 **Trap 1 — the naming collision.** better-auth's **organization** is our **team**. better-
 auth also has a *sub*-concept called "team" (groups inside an organization) which is **not**

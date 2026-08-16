@@ -1,0 +1,36 @@
+{
+  "name": "stranded-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "cf-typegen": "wrangler types",
+    "auth:generate": "better-auth generate --config auth-cli.config.ts --output src/lib/db/schema.ts -y",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "wrangler d1 migrations apply stranded-control --local",
+    "db:migrate:remote": "wrangler d1 migrations apply stranded-control --remote"
+  },
+  "dependencies": {
+    "next": "^16.3.1",
+    "react": "^19",
+    "react-dom": "^19",
+    "better-auth": "^1.6.29",
+    "drizzle-orm": "^0.45.2"
+  },
+  "devDependencies": {
+    "@opennextjs/cloudflare": "^1.20.2",
+    "@cloudflare/workers-types": "^5.20260814.1",
+    "@types/node": "^26.2.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@better-auth/cli": "^1.4.21",
+    "@types/better-sqlite3": "^9.6.0",
+    "drizzle-kit": "^0.31.10",
+    "better-sqlite3": "^12.11.1",
+    "typescript": "^5.9",
+    "wrangler": "^4.123.0"
+  }
+}
