@@ -6,7 +6,16 @@ import { authClient } from "@/lib/auth-client";
 import { TeamNav } from "../team-nav";
 
 type Step = "llm" | "tool" | "run";
+type LlmProvider = "anthropic" | "openai" | "openrouter";
 type ChatMessage = { id: string; role: string; parts: { type: string; text?: string }[] };
+
+// Mirrors apps/agent/src/server.ts's LLM_PROVIDERS defaults - only used here
+// to pre-fill the model field before "Load models" is ever clicked.
+const DEFAULT_MODELS: Record<LlmProvider, string> = {
+  anthropic: "claude-sonnet-5",
+  openai: "gpt-5.6-terra",
+  openrouter: "openai/gpt-oss-20b:free",
+};
 
 function fireFunnelEvent(kind: string) {
   void fetch("/api/team/funnel", {
@@ -21,7 +30,13 @@ export default function OnboardingPage() {
   const { data: session, isPending } = authClient.useSession();
   const [step, setStep] = useState<Step>("llm");
 
+  const [provider, setProvider] = useState<LlmProvider>("anthropic");
   const [apiKey, setApiKey] = useState("");
+  const [models, setModels] = useState<string[] | null>(null);
+  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODELS.anthropic);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [showAllOpenRouterModels, setShowAllOpenRouterModels] = useState(false);
   const [llmError, setLlmError] = useState<string | null>(null);
   const [llmSubmitting, setLlmSubmitting] = useState(false);
 
@@ -48,11 +63,45 @@ export default function OnboardingPage() {
     return { ok: true as const };
   }
 
+  function onProviderChange(next: LlmProvider) {
+    setProvider(next);
+    setModels(null);
+    setModelsError(null);
+    setSelectedModel(DEFAULT_MODELS[next]);
+    setShowAllOpenRouterModels(false);
+  }
+
+  // Fetches a real model list for the key someone just typed, before it's
+  // ever stored - so "which model" is a choice, not a hardcoded guess. If
+  // the pre-filled default isn't in the returned list, fall back to the
+  // first entry rather than leaving an invalid selection in place.
+  async function onLoadModels() {
+    setModelsError(null);
+    setLoadingModels(true);
+    const res = await fetch(`/api/team/models?provider=${provider}`, {
+      headers: { "X-Llm-Api-Key": apiKey },
+    });
+    setLoadingModels(false);
+    const data = (await res.json()) as { models?: string[]; error?: string };
+    if (!res.ok || !data.models) {
+      setModelsError(data.error ?? "could not load models");
+      return;
+    }
+    setModels(data.models);
+    const pool =
+      provider === "openrouter" && !showAllOpenRouterModels
+        ? data.models.filter((m) => m.endsWith(":free"))
+        : data.models;
+    if (!pool.includes(selectedModel)) {
+      setSelectedModel(pool[0] ?? data.models[0] ?? selectedModel);
+    }
+  }
+
   async function onSubmitLlmKey(e: React.FormEvent) {
     e.preventDefault();
     setLlmError(null);
     setLlmSubmitting(true);
-    const result = await submitCredential({ provider: "anthropic", apiKey });
+    const result = await submitCredential({ provider, apiKey, model: selectedModel });
     setLlmSubmitting(false);
     if (!result.ok) {
       setLlmError(result.error);
@@ -137,6 +186,11 @@ export default function OnboardingPage() {
     return null;
   }
 
+  const visibleModels =
+    provider === "openrouter" && !showAllOpenRouterModels
+      ? (models ?? []).filter((m) => m.endsWith(":free"))
+      : (models ?? []);
+
   return (
     <main>
       <TeamNav />
@@ -151,15 +205,78 @@ export default function OnboardingPage() {
             a paying customer to trust.
           </p>
           <form onSubmit={onSubmitLlmKey}>
-            <label>
-              Anthropic API key
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                required
-              />
-            </label>
+            <div>
+              <label>
+                Provider
+                <select
+                  value={provider}
+                  onChange={(e) => onProviderChange(e.target.value as LlmProvider)}
+                >
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="openrouter">OpenRouter</option>
+                </select>
+              </label>
+            </div>
+            <div>
+              <label>
+                API key
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            {provider === "openrouter" && (
+              <p>
+                Free to test, no card needed — a no-card OpenRouter key is capped at 50
+                requests/day, so you may see a 429 if you run a lot of turns in one sitting.
+                Some free models don&apos;t support tool calls: if the agent doesn&apos;t use
+                your connected Sentry key, try a different model from the list.
+              </p>
+            )}
+            <div>
+              <button
+                type="button"
+                onClick={onLoadModels}
+                disabled={loadingModels || apiKey.length < 10}
+              >
+                {loadingModels ? "Loading…" : "Load models"}
+              </button>
+            </div>
+            <div>
+              <label>
+                Model
+                {models ? (
+                  <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>
+                    {visibleModels.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    required
+                  />
+                )}
+              </label>
+            </div>
+            {provider === "openrouter" && models && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={showAllOpenRouterModels}
+                  onChange={(e) => setShowAllOpenRouterModels(e.target.checked)}
+                />
+                Show all models
+              </label>
+            )}
+            {modelsError && <p role="alert">{modelsError}</p>}
             {llmError && <p role="alert">{llmError}</p>}
             <button type="submit" disabled={llmSubmitting}>
               {llmSubmitting ? "Checking…" : "Save key"}

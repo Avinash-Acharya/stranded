@@ -1456,6 +1456,20 @@ at the real endpoint). `TeamDO` is now read on every single turn (credential loo
 addition to every turn's activity write — §9b.4's queueing concern is closer, not further; no
 action taken this block, flagged so it isn't rediscovered cold later.
 
+**Follow-up, same sprint:** the "one honest gap" above turned into a broader correction — the
+user asked "why are we stuck on Anthropic?" and, correctly, nothing in this KB says BYOK must
+be Anthropic-specifically; §11.1/§14b.3 both say generic "bring your own model key." Hardcoding
+to Anthropic was an unstated implementation default, not a requirement. Fixed: **BYOK is
+provider-agnostic via two shapes (Anthropic native, OpenAI-compatible with configurable
+baseURL). Model lists are fetched live from each provider, not hardcoded.** Credential storage
+moved to one unified `"llm"` vault slot (`{provider, apiKey, model}`), replacing the old
+per-provider `"anthropic"` row — a deliberate clean-break rename, no migration shim, since
+nothing in production held a real key under the old name. OpenRouter specifically closes the
+"no real key to test with" gap: frictionless free-tier signup, `:free`-suffixed models, capped
+at 50 requests/day on a no-card key. Two things this can't self-close without a real key from
+the user: the general happy-path confirmation, and the one test that actually matters — that a
+free OpenRouter model genuinely calls `sentry_list_issues` when it should, not just replies.
+
 ---
 
 ## 15. Do not build

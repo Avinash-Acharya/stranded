@@ -7,6 +7,7 @@ import type {
   TurnContext,
 } from "@cloudflare/think";
 import { createAnthropic } from "@ai-sdk/anthropic";
+import { createOpenAI } from "@ai-sdk/openai";
 import { createWorkersAI } from "workers-ai-provider";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { getAgentByName } from "agents";
@@ -105,6 +106,53 @@ function noLlmKeyModel(): MockLanguageModelV4 {
   });
 }
 
+// Multi-provider BYOK, generalized from an Anthropic-only default that was
+// never actually required by the KB (it consistently says generic "bring
+// your own model key" - the Anthropic-only build was an unstated assumption,
+// corrected here). Two code shapes, not one-per-vendor: Anthropic's native
+// SDK, and everything else via createOpenAI's baseURL override, since
+// OpenRouter's API is OpenAI-compatible. Adding a fourth provider later is a
+// new row in this map, not new code or a new dependency.
+type LlmProvider = "anthropic" | "openai" | "openrouter";
+
+const LLM_PROVIDERS: Record<
+  LlmProvider,
+  {
+    defaultModel: string;
+    baseURL?: string; // absent for anthropic - native SDK takes no baseURL
+    modelsUrl: string; // for the /api/team/models list fetch
+    validateUrl: string; // for the pre-store live-validation check
+    validateHeaders(apiKey: string): HeadersInit;
+  }
+> = {
+  anthropic: {
+    defaultModel: "claude-sonnet-5",
+    modelsUrl: "https://api.anthropic.com/v1/models",
+    validateUrl: "https://api.anthropic.com/v1/models",
+    validateHeaders: (apiKey) => ({ "x-api-key": apiKey, "anthropic-version": "2023-06-01" }),
+  },
+  openai: {
+    defaultModel: "gpt-5.6-terra",
+    baseURL: "https://api.openai.com/v1",
+    modelsUrl: "https://api.openai.com/v1/models",
+    validateUrl: "https://api.openai.com/v1/models",
+    validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  },
+  openrouter: {
+    defaultModel: "openai/gpt-oss-20b:free",
+    baseURL: "https://openrouter.ai/api/v1",
+    modelsUrl: "https://openrouter.ai/api/v1/models",
+    // Distinct from modelsUrl - OpenRouter's own documented key-status
+    // endpoint, returns quota info on success too, not just pass/fail.
+    validateUrl: "https://openrouter.ai/api/v1/key",
+    validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  },
+};
+
+function isLlmProvider(value: unknown): value is LlmProvider {
+  return value === "anthropic" || value === "openai" || value === "openrouter";
+}
+
 export class StrandedAgent extends Think<Env> {
   // Defensive against a cold DO wake: without this, a turn could race ahead
   // of `restoreConnectionsFromStorage` and run inference before a
@@ -183,10 +231,26 @@ export class StrandedAgent extends Think<Env> {
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig | void> {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
-    const credential = await team.getCredential("anthropic");
+    // Unified "llm" vault slot, not one row per provider - §11a.10 says
+    // "paste one key", so a team has exactly one active LLM credential at a
+    // time. Renamed from the old per-provider "anthropic" key (clean break,
+    // no migration shim - nothing in production ever held a real key under
+    // the old name).
+    const credential = await team.getCredential("llm");
     if (!credential) return { model: noLlmKeyModel() };
-    const { apiKey } = JSON.parse(credential) as { apiKey: string };
-    return { model: createAnthropic({ apiKey })("claude-sonnet-5") };
+    const { provider, apiKey, model } = JSON.parse(credential) as {
+      provider: unknown;
+      apiKey: string;
+      model?: string;
+    };
+    if (!isLlmProvider(provider)) return { model: noLlmKeyModel() };
+    const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
+    if (provider === "anthropic") {
+      return { model: createAnthropic({ apiKey })(resolvedModel) };
+    }
+    return {
+      model: createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel),
+    };
   }
 
   async configureSession(session: Session) {
@@ -276,11 +340,11 @@ export class StrandedAgent extends Think<Env> {
         handler: async () => {
           const teamId = this.name.split(":")[0];
           const team = await getAgentByName(this.env.TeamDO, teamId);
-          const [anthropicKey, sentryKey] = await Promise.all([
-            team.getCredential("anthropic"),
+          const [llmKey, sentryKey] = await Promise.all([
+            team.getCredential("llm"),
             team.getCredential("sentry"),
           ]);
-          if (!anthropicKey || !sentryKey) return;
+          if (!llmKey || !sentryKey) return;
 
           // Set here, not cleared here: submitMessages() resolves once the
           // submission is accepted, not once the turn (and onChatResponse)
@@ -435,10 +499,10 @@ export default {
     }
 
     // TEMPORARY — superseded by /api/team/credential (below) for providers
-    // that have a real validator (anthropic, sentry) as of Block 9. Left in
-    // place as an escape hatch for ad hoc testing of a provider that doesn't
-    // have one yet, not removed - low risk, still occasionally useful.
-    // Request body is never logged.
+    // that have a real validator (anthropic/openai/openrouter via the "llm"
+    // slot, sentry) as of Block 9. Left in place as an escape hatch for ad
+    // hoc testing of a provider that doesn't have one yet, not removed - low
+    // risk, still occasionally useful. Request body is never logged.
     if (url.pathname === "/debug/credential" && request.method === "POST") {
       const { provider, ...rest } = await request.json<{
         provider: string;
@@ -572,6 +636,43 @@ export default {
       return Response.json({ entries: await team.listActivity(limit) });
     }
 
+    // Lets the onboarding UI populate a real model dropdown instead of a
+    // single hardcoded id - takes the pasted (not-yet-stored) key via a
+    // header, never the query string, since it's a secret in flight.
+    // OpenRouter's /models catalog is PUBLIC (confirmed live: it returns the
+    // full list even with a garbage key) - modelsUrl alone would silently
+    // "succeed" for any key, valid or not. Check validateUrl first so a bad
+    // key is rejected here too, not just later at credential-save time; only
+    // do the second fetch to modelsUrl when it's a different URL from
+    // validateUrl (anthropic/openai already validate via their /models call,
+    // so this is a no-op extra request for them).
+    if (url.pathname === "/api/team/models" && request.method === "GET") {
+      const provider = url.searchParams.get("provider");
+      const apiKey = request.headers.get("X-Llm-Api-Key");
+      if (!isLlmProvider(provider) || !apiKey) {
+        return Response.json(
+          { error: "provider and X-Llm-Api-Key header required" },
+          { status: 400 },
+        );
+      }
+      const config = LLM_PROVIDERS[provider];
+      const headers = config.validateHeaders(apiKey);
+      const authCheck = await fetch(config.validateUrl, {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!authCheck.ok) return Response.json({ error: "that key didn't work" }, { status: 400 });
+      const res =
+        config.modelsUrl === config.validateUrl
+          ? authCheck
+          : await fetch(config.modelsUrl, { headers, signal: AbortSignal.timeout(10000) });
+      const data = await res.json<{ data: Array<{ id: string }> }>();
+      return Response.json(
+        { models: data.data.map((m) => m.id) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     // Block 9: the real onboarding key-paste endpoint. Validates shape AND
     // makes one cheap live call to the provider before ever storing anything
     // - a typo'd or dead key should fail here, at paste time, not surface
@@ -584,20 +685,22 @@ export default {
       const body = await request.json<{ provider?: string; [key: string]: unknown }>();
       const { provider, ...rest } = body;
 
-      if (provider === "anthropic") {
-        const { apiKey } = rest as { apiKey?: unknown };
+      if (isLlmProvider(provider)) {
+        const { apiKey, model } = rest as { apiKey?: unknown; model?: unknown };
         if (typeof apiKey !== "string" || apiKey.length < 10) {
           return Response.json({ error: "apiKey is required" }, { status: 400 });
         }
-        const check = await fetch("https://api.anthropic.com/v1/models", {
-          headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+        const config = LLM_PROVIDERS[provider];
+        const check = await fetch(config.validateUrl, {
+          headers: config.validateHeaders(apiKey),
           signal: AbortSignal.timeout(10000),
         });
         if (!check.ok) {
           return Response.json({ error: "that key didn't work" }, { status: 400 });
         }
+        const resolvedModel = typeof model === "string" && model ? model : config.defaultModel;
         const team = await getAgentByName(env.TeamDO, identity.teamId);
-        await team.setCredential("anthropic", JSON.stringify({ apiKey }));
+        await team.setCredential("llm", JSON.stringify({ provider, apiKey, model: resolvedModel }));
         return Response.json({ ok: true });
       }
 
