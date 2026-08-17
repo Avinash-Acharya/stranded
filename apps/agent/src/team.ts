@@ -204,4 +204,29 @@ export class TeamDO extends Agent<Env> {
     const key = await importVaultKey(this.env.CREDENTIAL_KEY);
     return decryptSecret(key, row.ciphertext, row.iv);
   }
+
+  // KB §14 item 7(b) update: vendor MCP OAuth tokens (mcp-oauth-provider.ts)
+  // are Team-scoped, not per-agent - TeamMcpOAuthStorage proxies
+  // DurableObjectOAuthClientProvider's storage calls here instead of an
+  // agent's own `ctx.storage`, so every agent on a team shares one OAuth
+  // grant per vendor (§9b.3 rule 1: credentials are per-team, never
+  // per-agent). Plain pass-throughs to this DO's own KV storage - separate
+  // namespace from the `this.sql` tables above; key structure is owned
+  // entirely by DurableObjectOAuthClientProvider, not by us.
+  async mcpOAuthGet(key: string): Promise<unknown> {
+    return this.ctx.storage.get(key);
+  }
+
+  async mcpOAuthPut(key: string, value: unknown): Promise<void> {
+    await this.ctx.storage.put(key, value);
+  }
+
+  async mcpOAuthDelete(keys: string | string[]): Promise<void> {
+    if (Array.isArray(keys)) await this.ctx.storage.delete(keys);
+    else await this.ctx.storage.delete(keys);
+  }
+
+  async mcpOAuthList(prefix: string): Promise<Map<string, unknown>> {
+    return this.ctx.storage.list({ prefix });
+  }
 }

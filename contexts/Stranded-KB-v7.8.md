@@ -542,6 +542,20 @@ method. **FTS5 is a default, not a constraint.** Swapping is a **one-object chan
 a website, or uploaded files, reached through an `ai_search_namespaces` binding. First-party,
 no new vendor. **Check its pricing before adopting** — §4.2's rule applies to Cloudflare too.
 
+**§9a.2 update (Aug 2026):** the vector escape hatch now has two named doors, both unadopted.
+(1) Cloudflare AI Search — retrieval over R2/files, already recorded above. (2) **Cloudflare
+Agent Memory** — a first-party memory product with automatic fact extraction and recall,
+profiles scoped to users/agents/tenants/teams. Private beta, unpriced; Cloudflare states at
+least 30 days' notice before billing starts. §4.2's rule applies: do not put an unpriced
+third-party meter under our published flat rate. Trigger to revisit: it leaves beta with a
+published price, OR a paying customer reports memory missing something obvious. Neither has
+happened. FTS5 stays.
+
+Also note for §3.4/§4.3: Agent Memory's profiles include team scope. One of our two remaining
+"ours" rows now has a platform primitive underneath it. Not fatal — they ship a memory store
+keyed by a string; we ship billing, seats, invites, permissions and the write-path governance
+around it (§4.4 still holds). But the line thinned again, on schedule.
+
 ### 9a.3 What the Agents SDK Session API already provides
 
 - **`this.sql` / `this.setState()`** — a hard drive. Storage, not memory
@@ -1180,6 +1194,43 @@ semantic/vector search, multi-region, SOC 2, advanced RBAC, custom scheduler, cu
 
 **Alongside, not after (~1 afternoon):** domain, business email (Cloudflare Email Routing
 free, Zoho free tier for sending), one-page landing site with email capture.
+
+**§14 item 6 (inbound MCP), pre-work notes:** Use stateless `createMcpHandler` +
+`getMcpAuthContext()`. **`McpAgent` is deprecated/feature-frozen — do not let Claude Code use
+it.** Auth: better-auth API key (§14a.3), not a full OAuth provider — Cloudflare's
+`OAuthProvider` would need to sit on `apps/agent`, which conflicts with §14a.2's "agent Worker
+never reads D1 for auth." OAuth is the documented upgrade path when a customer asks.
+**Permission-gated tool registration (conditionally register tools by better-auth role) is the
+first concrete answer to open decision #14** and is independent of the auth mechanism.
+
+**§14 item 7(b) update — outbound MCP OAuth is mostly shipped.** `addMcpServer()` returns
+`authUrl` when OAuth is needed; `DurableObjectOAuthClientProvider` handles
+nonce/validation/cleanup; states are `authenticating → connecting → ready | failed`, errors
+XSS-escaped. `useAgent`'s `onMcpUpdate` gives connection status free. **§10's setup-time UI is
+now a Connect button, not a build.**
+**Collision to decide before coding:** `this.mcp` stores connections **per-agent DO**, which
+contradicts §9b.3 rule 1 (credentials are per-team). Decide deliberately — Team DO ownership
+vs. accepting per-agent for now. **Do not let Claude Code default to the doc's per-agent
+example.**
+**Unverified:** whether the provider handles proactive token refresh (§9). Check the MCP
+Client API reference; do not assume.
+
+**Resolved (Aug 2026): moved to Team DO ownership.** `createMcpOAuthProvider()` is called
+synchronously by the SDK inside `addMcpServer` (no `await`), so it can't do an async team
+lookup — same constraint `getTools()` already had, same fix: the raw stub
+(`env.TeamDO.get(idFromName(teamId))`), not `getAgentByName()`. `DurableObjectOAuthClientProvider`'s
+real storage surface is narrow — `get`/`put`/`delete`/`list`, verified against its source —
+so a small proxy (`TeamMcpOAuthStorage` in `mcp-oauth-provider.ts`) forwards those four calls
+over RPC to four new pass-through methods on `TeamDO` (`mcpOAuthGet/Put/Delete/List`), which
+hit that DO's own `ctx.storage`. `clientName` changed from `this.name` (`teamId:agentId`) to
+the bare `teamId`, so the key prefix the provider builds itself is shared, not per-agent.
+Verified locally: triggering the GitHub OAuth connect flow through one agent wrote
+`/team_dev/github/...` keys into the **Team DO's** own SQLite (`_cf_KV` table, inspected
+directly), and a scan of every agent DO's storage in the same local state came back with zero
+`github`-prefixed keys — the per-agent silo is gone, not duplicated. The live MCP connection
+object itself is still necessarily per-agent-DO (`this.mcp`, in-memory per instance) — only the
+OAuth token/state storage moved. Token-refresh behavior remains unverified, unchanged from
+above.
 
 ---
 

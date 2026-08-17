@@ -1,4 +1,5 @@
 import { DurableObjectOAuthClientProvider } from "agents/mcp/do-oauth-client-provider";
+import type { TeamDO } from "./team";
 
 // KB §7: "doing an OAuth flow as a client" is fine now - zero paperwork for
 // an OAuth App with read scopes. GitHub's MCP server doesn't support Dynamic
@@ -59,4 +60,41 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     if (this.serverId && this.staticClients[this.serverId]) return;
     return super.saveClientInformation(...args);
   }
+}
+
+// KB §14 item 7(b) update: DurableObjectOAuthClientProvider's real storage
+// surface (verified against its source) is exactly these four methods -
+// get/put/delete/list, all namespaced internally via `clientName`/
+// `serverId`/`clientId`, which the base class builds itself. This proxy
+// satisfies that surface by forwarding to the Team DO's own storage over
+// RPC instead of the calling agent's `ctx.storage`, so a vendor's OAuth
+// tokens live once per team, not once per agent. `list()`'s Map return
+// crosses the RPC boundary fine - Workers RPC's structured-clone superset
+// includes Map, same as every other DO-stub call in this codebase.
+class TeamMcpOAuthStorage {
+  constructor(private team: DurableObjectStub<TeamDO>) {}
+
+  get(key: string) {
+    return this.team.mcpOAuthGet(key);
+  }
+
+  put(key: string, value: unknown) {
+    return this.team.mcpOAuthPut(key, value);
+  }
+
+  delete(keys: string | string[]) {
+    return this.team.mcpOAuthDelete(keys);
+  }
+
+  list(options: { prefix: string }) {
+    return this.team.mcpOAuthList(options.prefix);
+  }
+}
+
+// Cast at the boundary, not the class: DurableObjectStorage has dozens of
+// members (sql, transaction, alarms, ...) this provider never calls - only
+// get/put/delete/list, confirmed above. A structural implementation of the
+// full interface would be dead code.
+export function createTeamMcpOAuthStorage(team: DurableObjectStub<TeamDO>): DurableObjectStorage {
+  return new TeamMcpOAuthStorage(team) as unknown as DurableObjectStorage;
 }

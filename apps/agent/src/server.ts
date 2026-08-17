@@ -19,7 +19,7 @@ import type {
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
-import { VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
 import { vendorMcpServers } from "./tools/mcp-servers";
 import { buildToolSet } from "./tools/registry";
@@ -292,8 +292,20 @@ export class StrandedAgent extends Think<Env> {
   // Dynamic Client Registration is "fine now" (zero paperwork for read
   // scopes) - this supplies those pre-registered credentials instead of
   // letting the SDK's default provider attempt DCR and fail.
+  //
+  // KB §14 item 7(b) update: the SDK calls this synchronously inside
+  // addMcpServer (no `await`), so team lookup uses the raw stub
+  // (idFromName/get) rather than the async `getAgentByName` helper - same
+  // constraint, same fix as getTools() above. Storage is a proxy onto the
+  // Team DO (createTeamMcpOAuthStorage), not this agent's own
+  // `ctx.storage`, and `clientName` is the bare teamId, not `this.name` -
+  // together that's what makes every agent on a team share one OAuth grant
+  // per vendor instead of each agent running its own consent flow (§9b.3
+  // rule 1: credentials are per-team, never per-agent).
   createMcpOAuthProvider(callbackUrl: string) {
-    return new VendorMcpOAuthProvider(this.ctx.storage, this.name, callbackUrl, {
+    const teamId = this.name.split(":")[0];
+    const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
+    return new VendorMcpOAuthProvider(createTeamMcpOAuthStorage(team), teamId, callbackUrl, {
       github: {
         clientId: this.env.GITHUB_OAUTH_CLIENT_ID,
         clientSecret: this.env.GITHUB_OAUTH_CLIENT_SECRET,
