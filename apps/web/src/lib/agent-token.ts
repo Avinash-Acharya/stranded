@@ -25,13 +25,26 @@ export async function mintAgentToken(
 
   const memberRole = await auth.api.getActiveMemberRole({ headers });
 
+  const token = await signAgentToken(
+    { userId: session.user.id, teamId, role: memberRole.role },
+    env,
+  );
+  return { ok: true, token, teamId, role: memberRole.role };
+}
+
+// KB §14 item 6: pulled out of mintAgentToken() so the inbound-MCP path
+// (api/mcp/route.ts) can mint the same capability token from an identity
+// resolved a different way - a better-auth mcp-plugin OAuth session, not a
+// browser session cookie - without duplicating the JWT construction.
+export async function signAgentToken(
+  identity: { userId: string; teamId: string; role: string },
+  env: CloudflareEnv,
+): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
-  const token = await new SignJWT({ teamId, role: memberRole.role })
+  return new SignJWT({ teamId: identity.teamId, role: identity.role })
     .setProtectedHeader({ alg: "HS256" })
-    .setSubject(session.user.id)
+    .setSubject(identity.userId)
     .setIssuedAt()
     .setExpirationTime(`${AGENT_TOKEN_TTL_SECONDS}s`)
     .sign(secret);
-
-  return { ok: true, token, teamId, role: memberRole.role };
 }

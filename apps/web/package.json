@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --env production",
     "cf-typegen": "wrangler types",
     "auth:generate": "better-auth generate --config auth-cli.config.ts --output src/lib/db/schema.ts -y",
     "db:generate": "drizzle-kit generate",

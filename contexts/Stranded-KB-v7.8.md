@@ -1195,13 +1195,74 @@ semantic/vector search, multi-region, SOC 2, advanced RBAC, custom scheduler, cu
 **Alongside, not after (~1 afternoon):** domain, business email (Cloudflare Email Routing
 free, Zoho free tier for sending), one-page landing site with email capture.
 
-**§14 item 6 (inbound MCP), pre-work notes:** Use stateless `createMcpHandler` +
-`getMcpAuthContext()`. **`McpAgent` is deprecated/feature-frozen — do not let Claude Code use
-it.** Auth: better-auth API key (§14a.3), not a full OAuth provider — Cloudflare's
-`OAuthProvider` would need to sit on `apps/agent`, which conflicts with §14a.2's "agent Worker
-never reads D1 for auth." OAuth is the documented upgrade path when a customer asks.
-**Permission-gated tool registration (conditionally register tools by better-auth role) is the
-first concrete answer to open decision #14** and is independent of the auth mechanism.
+**§14 item 6 (inbound MCP) — shipped (Aug 2026).** Day 3, per §14b.5's own sprint plan: "the
+distribution thesis — nobody connects Claude Code to a product they have not seen work."
+
+**Correction to the original pre-work note:** it assumed a better-auth "API key plugin"
+(§14a.3). Checked directly against the installed better-auth (`^1.6.29`): **that plugin does
+not exist in this version.** What does exist is better-auth's own `mcp` plugin — a full OAuth
+2.1 provider (authorize/token/DCR/consent, D1-backed) that runs entirely inside `apps/web`.
+That turns out to be *better* than the assumed API-key path, not a fallback: it never touches
+`apps/agent`, so it doesn't trigger the architecture conflict the original note was worried
+about (Cloudflare's standalone `OAuthProvider` sitting on `agent`, breaking §14a.2's "agent
+Worker never reads D1 for auth"). `agent`'s `/mcp` route still only ever verifies the same
+short-lived HS256 capability token every other channel uses — `resolveIdentity()` required
+zero changes. **`McpAgent` was correctly avoided** — `agents/mcp/server`'s stateless
+`createMcpHandler`/`getMcpAuthContext` is what shipped (`apps/agent/src/mcp-server.ts`),
+**not** the bare `agents/mcp` index's `createMcpHandler`, which is a different, legacy-compat
+overload for SDK v1 servers (confirmed by reading the SDK's own source — its doc comment
+literally says to use the `agents/mcp/server` one instead).
+
+**Tool scope: 3 of the KB's originally-listed 5.** `recall`, `get_activity`, `run_agent`
+shipped — all three map onto plumbing that already existed (`TeamDO.getKnowledgeSummary`/
+`searchKnowledge`/`listActivity`, and the exact `submitMessages` → `inspectSubmission` →
+`debugLastAssistantText` sequence the `/debug/message` route already proved). `create_task`/
+`get_task` are **not built** — this repo has no Task/background-run backend at all (no DO, no
+table), and inventing one as a side effect of wiring MCP would have been new scope, not this
+block's. Follow-up, tied to build-order item 12 when approvals get built.
+
+**Permission-gated tool registration shipped as open decision #14's first concrete instance:**
+`run_agent` (triggers a real, BYOK-billed turn) is registered only for `role !== "member"`;
+`recall`/`get_activity` (read-only) are open to every role. Verified both ways — a
+`member`-role token's `tools/list` doesn't show `run_agent` **and** a direct `tools/call` for
+it is rejected server-side (`Tool run_agent not found`), not just hidden client-side.
+
+**Two real bugs found only by testing live, both fixed:**
+1. `better-auth generate` (the CLI, `npm run auth:generate`) regenerates the **entire** Drizzle
+   schema file from `auth-cli.config.ts`'s plugin list — it silently deleted Block 9's
+   hand-added `activationEvent`/`capturedEmail` tables (not better-auth tables, so the CLI has
+   no idea they exist) on the first run. Caught via `git diff` before it ever reached a
+   migration. Fix: never let the CLI overwrite `schema.ts` wholesale — generate, diff, and
+   hand-merge only the new tables in.
+2. In local dev, `env.AGENT.fetch(...)`'s `Response` (from the agent Worker's own isolate,
+   reached over the service binding) fails Next.js's route-handler `instanceof Response` check
+   — a cross-realm identity mismatch, surfaced as "Expected a Response object but received
+   `_Response`." Fixed by rebuilding the response via the local realm's `Response` constructor
+   (`new Response(res.body, res)`) before returning it from `api/mcp/route.ts`. Harmless no-op
+   in production; kept unconditionally rather than dev-gated.
+
+**Verified locally, full chain, not just typechecked:** signup → create-org → DCR client
+registration → OAuth authorize (no consent screen needed — the plugin auto-consents; worth
+knowing, not a gap) → PKCE token exchange → `POST /api/mcp` with the resulting access token →
+proxied through `web` to `agent` → `initialize`/`tools/list`/`tools/call` all correct.
+Confirmed real Team DO data round-trips (`recall` reflects a value seeded via `/debug/team`).
+Confirmed tenant isolation across two separate orgs (team 2's owner cannot see team 1's
+data) — same standard every prior block has verified.
+
+**Deployed and re-verified against production**, the same full chain (signup → org →
+DCR → authorize → token exchange → `initialize`/`tools/list`/`tools/call` on
+`https://stranded-web.stranded.workers.dev/api/mcp`), all correct. One real deploy mistake
+caught and fixed in the process: `apps/web`'s `deploy` script (`opennextjs-cloudflare
+build && opennextjs-cloudflare deploy`) doesn't target the `production` named environment
+by default — the first deploy attempt pushed the top-level `vars` block (localhost
+`BETTER_AUTH_URL`/`AGENT_PUBLIC_URL`) live. Caught immediately via the deploy log's own
+bindings printout, fixed with an explicit `-- --env production` pass-through, then
+re-verified. **Worth fixing properly**: the `deploy` npm script should pass `--env
+production` itself so this can't recur by default next time someone runs `npm run deploy`.
+**Still not verified: a real external MCP client (Claude Code) rather than curl** — curl
+proves the protocol and auth chain are correct, but the actual "distribution thesis" moment
+is a real client's UX (system-browser OAuth redirect, discovery, tool surfacing). Point a
+real Claude Code instance at the production `/api/mcp` URL before calling this fully done.
 
 **§14 item 7(b) update — outbound MCP OAuth is mostly shipped.** `addMcpServer()` returns
 `authUrl` when OAuth is needed; `DurableObjectOAuthClientProvider` handles

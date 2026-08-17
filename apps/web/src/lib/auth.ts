@@ -1,5 +1,5 @@
 import { betterAuth } from "better-auth";
-import { organization } from "better-auth/plugins";
+import { mcp, organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
@@ -68,11 +68,17 @@ export function createAuth(env: CloudflareEnv) {
           console.log(`[stranded-web] invite for ${data.email} -> ${url}`);
         },
       }),
-      // KB §14a.3 "also worth using": the API key plugin covers §5.3's
-      // programmatic identity (MCP/webhook callers resolving to the same
-      // person-on-a-team shape as a session). Not wired in Block 6 — that
-      // block is browser session flows only. Add apiKey() here when Block
-      // 7's resolveIdentity() needs a second resolution path.
+      // KB §14 item 6 / §5.3: inbound MCP's programmatic identity path.
+      // Correction to the original §14a.3 note: this better-auth version
+      // (1.6.29) has no apiKey plugin at all. It does have this dedicated
+      // `mcp` plugin - a full OAuth 2.1 provider (authorize/token/DCR/
+      // consent, D1-backed) that runs entirely here in `web`, so it never
+      // touches `apps/agent` and never conflicts with §14a.2's "agent
+      // Worker never reads D1 for auth." `loginPage` reuses the existing
+      // session login screen for the OAuth consent flow. `resource` is the
+      // actual MCP protocol endpoint (api/mcp/route.ts), proxied through to
+      // `agent` the same way every other api/team/* route is.
+      mcp({ loginPage: "/login", resource: `${env.BETTER_AUTH_URL}/api/mcp` }),
     ],
   });
 }

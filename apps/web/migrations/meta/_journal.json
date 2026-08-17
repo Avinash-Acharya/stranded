@@ -15,6 +15,13 @@
       "when": 1786906630778,
       "tag": "0001_curvy_azazel",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1786995833691,
+      "tag": "0002_round_hairball",
+      "breakpoints": true
     }
   ]
 }

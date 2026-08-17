@@ -16,9 +16,11 @@ import type {
   ContextProvider,
   SearchProvider,
 } from "agents/experimental/memory/session";
+import { createMcpHandler } from "agents/mcp/server";
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
+import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
 import { vendorMcpServers } from "./tools/mcp-servers";
@@ -480,7 +482,7 @@ declare global {
 }
 
 export default {
-  async fetch(request: Request, env: Env) {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
     const url = new URL(request.url);
@@ -742,6 +744,21 @@ export default {
       }
 
       return Response.json({ error: `Unknown provider: ${provider}` }, { status: 400 });
+    }
+
+    // KB §14 item 6: the inbound MCP endpoint. `identity` is already
+    // resolved above via the same capability token every other route uses -
+    // this Worker still never reads D1 for auth, even though the token
+    // originated from a better-auth OAuth session on the `web` side rather
+    // than a browser cookie. Factory is built fresh per request as a
+    // closure over `identity`/`env` (agents/mcp/server's stateless handler,
+    // not the deprecated McpAgent).
+    if (url.pathname === "/mcp") {
+      return createMcpHandler(() => createStrandedMcpServer(identity, env))(
+        request,
+        env,
+        ctx,
+      );
     }
 
     // KB §14b.2 block 5: the throwaway chat page. Only for a plain GET - a

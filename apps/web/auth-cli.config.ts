@@ -10,7 +10,7 @@
 // same plugins, same schema-affecting options. If they drift, the
 // generated schema won't match what the runtime factory expects.
 import { betterAuth } from "better-auth";
-import { organization } from "better-auth/plugins";
+import { mcp, organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import Database from "better-sqlite3";
@@ -22,5 +22,12 @@ export const auth = betterAuth({
   emailAndPassword: { enabled: true },
   // Trap 1 (§14a.3): organization = our team. better-auth's own `teams`
   // sub-feature (groups inside an org) stays off — do not enable it.
-  plugins: [organization({ allowUserToCreateOrganization: true })],
+  plugins: [
+    organization({ allowUserToCreateOrganization: true }),
+    // KB §14 item 6: schema-affecting only (oauthApplication/
+    // oauthAccessToken/oauthConsent tables) — options that don't change the
+    // schema (loginPage, resource) are omitted, matching this file's stated
+    // purpose (schema introspection, not a runtime instance).
+    mcp({ loginPage: "/login" }),
+  ],
 });
