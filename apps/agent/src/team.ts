@@ -1,6 +1,13 @@
 import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
-import { decryptSecret, encryptSecret, importVaultKey } from "./crypto";
+import {
+  decryptSecret,
+  encryptSecret,
+  generateDek,
+  importVaultKey,
+  unwrapDek,
+  wrapDek,
+} from "./crypto";
 
 const DEFAULT_SOUL =
   "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
@@ -66,12 +73,27 @@ export class TeamDO extends Agent<Env> {
       )
     `;
     // KB §8.8 / §9b.3 rule 1: credentials are per-team, never per-agent.
-    // TODO: per-team encryption keys - one Worker secret for now.
+    // Envelope-encrypted under this team's own DEK (see vault_key below and
+    // getDek()) - not the root Worker secret directly.
     this.sql`
       CREATE TABLE IF NOT EXISTS credentials (
         provider TEXT PRIMARY KEY,
         ciphertext TEXT NOT NULL,
         iv TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    // This team's Data Encryption Key (DEK), wrapped (encrypted) under the
+    // root Worker secret (KB §8.8). getDek() lazily creates the one row this
+    // table ever holds. Per-team DEKs mean a leaked wrapped_dek + credentials
+    // row only exposes this one team, not every team - the root key remains
+    // a single point of total compromise, which is why open decision #9
+    // isn't closed by this, just its "TODO: per-team keys" half.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS vault_key (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        wrapped_dek TEXT NOT NULL,
+        dek_iv TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
@@ -179,11 +201,37 @@ export class TeamDO extends Agent<Env> {
     `;
   }
 
+  // Lazily creates and returns this team's DEK. DOs are single-threaded only
+  // *between* awaits, and this function awaits (the crypto calls) - so two
+  // credential writes landing close together can both see no row and both
+  // generate a DEK. INSERT ... ON CONFLICT DO NOTHING plus reading the row
+  // back means whichever write actually landed is the one everyone uses,
+  // instead of one silently orphaning a DEK nothing points to any more.
+  private async getDek(): Promise<CryptoKey> {
+    this.ensureReady();
+    const rootKey = await importVaultKey(this.env.CREDENTIAL_KEY);
+    const existing = this.sql<{ wrapped_dek: string; dek_iv: string }>`
+      SELECT wrapped_dek, dek_iv FROM vault_key WHERE id = 1
+    `;
+    if (!existing[0]) {
+      const dek = await generateDek();
+      const { wrapped, iv } = await wrapDek(rootKey, dek);
+      this.sql`
+        INSERT INTO vault_key (id, wrapped_dek, dek_iv) VALUES (1, ${wrapped}, ${iv})
+        ON CONFLICT(id) DO NOTHING
+      `;
+    }
+    const row = this.sql<{ wrapped_dek: string; dek_iv: string }>`
+      SELECT wrapped_dek, dek_iv FROM vault_key WHERE id = 1
+    `[0];
+    return unwrapDek(rootKey, row.wrapped_dek, row.dek_iv);
+  }
+
   // Server-side only - called from a tool's `execute`, never surfaced to the
   // model (KB §8.8: "the agent never sees the credential").
   async setCredential(provider: string, plaintext: string): Promise<void> {
     this.ensureReady();
-    const key = await importVaultKey(this.env.CREDENTIAL_KEY);
+    const key = await this.getDek();
     const { ciphertext, iv } = await encryptSecret(key, plaintext);
     this.sql`
       INSERT INTO credentials (provider, ciphertext, iv) VALUES (${provider}, ${ciphertext}, ${iv})
@@ -201,8 +249,17 @@ export class TeamDO extends Agent<Env> {
     `;
     const row = rows[0];
     if (!row) return null;
-    const key = await importVaultKey(this.env.CREDENTIAL_KEY);
-    return decryptSecret(key, row.ciphertext, row.iv);
+    try {
+      const key = await this.getDek();
+      return await decryptSecret(key, row.ciphertext, row.iv);
+    } catch {
+      // A row encrypted under a since-replaced key (e.g. the pre-envelope
+      // global secret) fails to decrypt. getCredential runs on every chat
+      // turn (beforeTurn) - treat that the same as "no credential set" so a
+      // stale row degrades into the existing "add a key" prompt instead of
+      // crashing every turn for the team.
+      return null;
+    }
   }
 
   // KB §14 item 7(b) update: vendor MCP OAuth tokens (mcp-oauth-provider.ts)

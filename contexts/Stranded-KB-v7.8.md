@@ -434,6 +434,56 @@ admin behind them requires us to be a verified public OAuth app — weeks of rev
 paid security assessment, run ourselves, with no shortcut. **That buyer is out of scope for
 Phase 1 and probably longer.** See §8.3.
 
+### 8.2b Email is bucket A, by app password (Aug 2026)
+
+IMAP/SMTP with a per-account **app password** is a **bucket A** credential: no OAuth app, no
+Google verification, no CASA assessment, no paperwork of any kind. This sidesteps §8.1's Job
+2 rather than solving it, and §8.3 already licensed exactly this move: revisit consumer OAuth
+**with a paying customer in front of us**, not before.
+
+**Reachable:** Google Workspace/Gmail (app password, requires 2FA on), Zoho, Fastmail,
+self-hosted, most small providers.
+
+**Not reachable: Microsoft 365.** Basic auth for IMAP/POP on Exchange Online was disabled in
+October 2022 — already done, not a future deadline. SMTP AUTH basic auth is disabled by
+default for existing tenants at the end of December 2026 and unavailable by default for new
+tenants after that; app passwords depend on basic auth and stop working when it does.
+**Onboarding copy must say "Gmail and most providers" and must not promise Outlook.** Google
+Workspace is the target; M365 needs OAuth and is therefore out until §8.3's trigger fires.
+
+**Two hard build constraints:**
+
+1. **Never hold the IMAP socket open.** IDLE is the natural implementation and it is §15's
+   banned pattern — holding a DO open bills wall-clock the whole time it waits, ~100×
+   difference (§9c.3, §11a.12 #2). **Connect on `this.schedule()`, fetch, disconnect.** Same
+   shape as the existing digest.
+2. **Workers TCP is fine, contrary to widespread blog claims.** `connect()` works; port 25 is
+   blocked; 465/587/993 are fine. Sockets must be created **inside a handler or `alarm()`,
+   never global scope**, and each one counts toward the concurrent connection limit. Blog
+   posts asserting "V8 has no TCP sockets, SMTP is impossible" are written by REST email
+   vendors and are wrong. `worker-mailer` is a dependency-free reference.
+
+**Open decision #9 escalates from "blocking Phase 1" to "blocking the email agent."** The
+AES-GCM single-Worker-secret vault (§8.8) was an acceptable stopgap for a Sentry read token.
+**A mailbox app password reads and sends everything.** §8.8's own words — "not shippable to a
+paying customer" — now have real weight. Either #9 moves up the queue before the email agent
+takes a real user's credential, or `/onboarding` discloses it as bluntly as the BYOK screen
+already does. Do not let this slide quietly.
+
+**Provenance note, recorded honestly.** This decision rests on §8.1 and §8.3, which predate
+it. A Reddit thread prompted the review; its evidence was thin (2 upvotes, and the reassuring
+comment was deleted by a moderator). The reasoning above is ours and was already written
+down — the thread confirmed nothing new. The CASA cost figure quoted there is one founder's
+understanding; verify against Google's own documentation before repeating it anywhere
+customer-facing.
+
+**This does not close open decision #1.** "Email" is a channel and a credential type, not a
+job. §13's selection test still applies: *something a team currently does badly by hand that
+no tool already does in one click.* "Triage my inbox" is the empty canvas one level down —
+Gmail's own filters and a dozen AI inbox tools already claim it. Decision #3 (which bucket-A
+tool ships first) is now partly answered — IMAP — but #1 still gates the sprint. What does it
+do on day one that a Gmail filter can't? Unanswered.
+
 ### 8.3 Why two buckets is enough for our buyer
 
 **Our buyer is a 10-person team. They have a Slack admin. They have a Google Workspace
@@ -487,9 +537,31 @@ point.
 
 Open decision #9 (encryption scheme, accepted key types) is **blocking Phase 1**.
 
-**Sprint-scoped answer (§14b): one AES-GCM key held as a Worker secret, ciphertext in the
-team's Durable Object, `TODO: per-team keys` in the comment.** Do not solve key rotation
-this weekend; do not ship to a paying customer without it.
+**Sprint-scoped answer (§14b), updated (Aug 2026): envelope encryption, per team.** Each
+team's `TeamDO` now generates its own random AES-256 DEK on first credential write
+(`getDek()`, `apps/agent/src/team.ts`), stored wrapped (encrypted) under one root Worker
+secret (`CREDENTIAL_KEY`, unchanged name) rather than using that secret to encrypt
+credentials directly. Closes the `TODO: per-team keys` that stood since the original sprint
+stopgap. Two correctness details worth keeping, because they're the kind of thing a later
+pass "simplifies" away: (1) `getDek()` is not safe to call twice concurrently and assume the
+first caller's DEK wins — DOs are single-threaded only *between* awaits, so two near-
+simultaneous first writes can each generate a DEK; the fix is `INSERT ... ON CONFLICT DO
+NOTHING` followed by reading the row back, so every caller ends up using whichever DEK
+actually landed. (2) `getCredential` runs on every chat turn (`beforeTurn`) — a row encrypted
+under a since-replaced key must not throw there, or every turn dies instead of falling
+through to the "add a key" prompt; `decryptSecret` failure is caught and treated as no
+credential.
+
+**This does not close open decision #9.** Per-team DEKs give crypto-shredding on
+delete and make future root-key rotation possible without touching every credential row —
+real value, but the root Worker secret is still one flat secret. Compromise of that one
+secret still unwraps every team's DEK and therefore every team's credentials. **Still not
+shippable to a paying customer as-is** — moving the root key into a real KMS (e.g.
+Cloudflare Secrets Store, or an external one) is the piece that would actually close #9, and
+is deliberately not this pass's scope. No migration was written for pre-existing rows
+encrypted under the old flat-key scheme — this is pre-launch dev data; a stale row just
+degrades to "no credential," per the note above, and gets overwritten next time someone
+re-pastes it through onboarding.
 
 ### 8.9 Code Mode — a deferred lever, with a trigger
 
@@ -898,6 +970,14 @@ loop, message persistence, streaming, client tools, stream resumption and worksp
    throws. From inside a turn use `submit` mode or `addMessages()`
 2. **Think is experimental**, as is Session. Both go behind our own interfaces
 
+**Multi-agent orchestration — shipped by the SDK, not building it (Aug 2026).** Sub-agents
+and agents-as-tools work today (the row above; also §4.3's absorbed column). Declined for
+Phase 1 on two grounds: a parent orchestrating children multiplies §11a.12 #2's largest
+variable cost and typically holds the parent awake (§15's banned pattern), and — the real
+reason — **it widens the empty canvas §13 exists to narrow.** The A2A / `agent-card.json`
+claim circulating on LinkedIn and Medium does not appear in Cloudflare's own Agents
+documentation index; treat as unverified.
+
 ---
 
 ## 11. Model strategy
@@ -1147,8 +1227,17 @@ a text box, has to invent their own use case, and closes the tab.**
 Selection test: *something a team currently does badly by hand that no tool already does in
 one click.* GitHub→Slack PR notifications **fail** this test.
 
-**Status: open. Blocks launch, not build. It is hour zero of §14b — pick it before writing
-code.**
+**Status (Aug 2026): leading candidate named, not yet validated.** `sentryTriageDigest`
+(§14 Block 9, `apps/agent/src/server.ts`) was built as scheduling/memory scaffolding and
+never seriously evaluated against this section's own test. Run it through the test properly:
+*something a team currently does badly by hand that no tool already does in one click.* Does
+a small team with no on-call (§4.3) currently wake up to a Sentry inbox nobody triages? If
+yes: it's bucket A (one pasted key), it's already daily-scheduled, and it already searches
+team knowledge before writing the digest so a team's prior "this one's noise" verdict isn't
+repeated — the one thing no Sentry alert rule does, and §3.4's last differentiator made
+concrete. **Not closed by naming it.** The task is validation, not more building: describe it
+to five real engineering teams this week and find out whether they recognise the pain before
+writing another line of product code.
 
 ---
 
@@ -1170,7 +1259,9 @@ code.**
 7. Tool layer — **our** interface. Behind it: **(a) pasted API keys, (b) user's own and
    vendors' MCP servers, (c) customer-provided OAuth apps.** (a) and (b) ship first. **No
    fourth path (§8.5)**
-8. **Credential vault** — encryption at rest, agent never sees the secret
+8. **Credential vault** — encryption at rest, agent never sees the secret. **Shipped (Aug
+   2026) as per-team envelope encryption, §8.8** — still gated on open decision #9 (root key
+   is one Worker secret, not yet a real KMS)
 9. **Token refresh for bucket B** — proactive, locked, rotation-safe
 10. **One** bucket-A tool the agent can actually use
 11. Loop policy — **mostly configuration now.** We supply only the *policy*: max steps,
@@ -1582,6 +1673,16 @@ at 50 requests/day on a no-card key. Two things this can't self-close without a 
 the user: the general happy-path confirmation, and the one test that actually matters — that a
 free OpenRouter model genuinely calls `sentry_list_issues` when it should, not just replies.
 
+**Correction (Aug 2026) — "configurable baseURL" above overclaimed.** BYOK is
+provider-agnostic across **three named vendors only** (Anthropic, OpenAI, OpenRouter) —
+`LlmProvider` is a closed union in `apps/agent/src/server.ts`, and each vendor's `baseURL` is
+a hardcoded constant, not something a user supplies. **Arbitrary OpenAI-compatible base URLs
+(a customer's own LiteLLM gateway, vLLM, Azure endpoint) are not supported — deferred until
+a customer asks.** Cheap to add later precisely because it's deferred correctly: one more
+`LLM_PROVIDERS` entry whose `baseURL` comes from the credential instead of a constant, one
+more onboarding text input. Not worth building against a buyer (§4.3: a 10-person team with
+no platform staff) who has never asked for it.
+
 ---
 
 ## 15. Do not build
@@ -1592,6 +1693,7 @@ free OpenRouter model genuinely calls `sentry_list_issues` when it should, not j
 | Marketplace of user-built agents | Reintroduces payouts immediately |
 | Prepaid credits or wallet | Reintroduces the RBI PPI question |
 | Markup on inference / reselling Workers AI | Cents of profit for a variable cost line. §11 |
+| **A user-configurable BYOK base URL (arbitrary OpenAI-compatible gateway)** | **No buyer has asked. An afternoon of work whenever one does — the credential shape already takes it as an optional field. §14 Block 9 follow-up** |
 | Per-seat pricing | Taxes shared memory, the one thing we sell |
 | **Letting a vendor's per-unit meter sit under a flat rate we publish** | **§4.2. Nearly caught us out on 48 hours' notice** |
 | **Any tool-aggregation vendor, as a dependency or a BYO option** | **Removed entirely in v7.8, not economically useful. §8** |
@@ -1602,7 +1704,8 @@ free OpenRouter model genuinely calls `sentry_list_issues` when it should, not j
 | **Wrapping our own tools in MCP to call them ourselves** | **§6** |
 | **Cron Triggers for per-customer scheduling** | **250/account ceiling. §11a.13** |
 | **Our own loop engine, retry logic, approval framework or schedule multiplexer** | **All shipped in the SDK. Configure, do not construct** |
-| **Holding a Durable Object open while waiting on a long external job** | **§9c.3, ~100× cost difference** |
+| **Holding a Durable Object open while waiting on a long external job** | **§9c.3, ~100× cost difference — includes IMAP IDLE. Connect on `this.schedule()`, fetch, disconnect. §8.2b** |
+| **Multi-agent orchestration (parent/sub-agent trees) in Phase 1** | **Shipped by the SDK but declined — multiplies the largest variable cost and widens the empty canvas §13 exists to narrow. §10a** |
 | **A knowledge graph or entity extraction in the memory write path** | **Four rules beat a graph at 300 facts. §9a.6** |
 | **Letting the model write freely into team memory** | **§9a.6** |
 | **Agentic payments (x402 / MPP), in any direction** | **Fastest route back to the money-movement questions that caused two pivots** |
@@ -1654,15 +1757,15 @@ reaches a vault we own.
 
 | # | Decision | Status |
 |---|---|---|
-| 1 | **The first job / prebuilt agent (§13)** | **Open. Must be bucket A, one pasted API key. This is hour zero of §14b — it gates the sprint** |
+| 1 | **The first job / prebuilt agent (§13)** | **Leading candidate named (Aug 2026), not validated — Sentry issue-triage digest (`sentryTriageDigest`, already built as scaffolding). Not closed by the IMAP decision, either: "email" is a channel and credential type, not a job. This week's task: describe the Sentry-triage pain to five real eng teams and see if it lands. §13** |
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
-| 3 | Which one API-key tool ships first | Open. Falls out of #1 |
+| 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job** |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **DECIDED, not yet enforced — Phase 2. `maxSteps`: Think's own default (10/turn), already shipped, no override needed — the only tool on the scheduled digest path is `sentry_list_issues`, no mid-turn memory read/write tool exists, so real usage sits at ~2 steps, nowhere near the ceiling. Token ceiling: 100K tokens/turn. DO wall-clock ceiling: 5 min awake/run. Retry: 3 attempts (already set on `sentryTriageDigest`; adopt as the default elsewhere too). Halt-and-notify message: "Run stopped early after hitting its safety limit; check Activity for partial results." **Enforcement not built** — wiring `beforeStep`/`onStepFinish` to actually cut off token/time and log the halt, plus wrangler `limits.subrequests`/`limits.cpu_ms`, is real Phase 2 work, deliberately deferred: DO wall-clock runs ≈$0.0056/hour at 128MB (verified against Cloudflare's current pricing), so a stuck run at today's scale is a rounding error, not a bill-shock risk. Revisit before onboarding real paying traffic.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
 | 7 | ToS and liability position on agent actions | Open. Before first paid account |
 | 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
-| 9 | **Credential encryption scheme and accepted key types** | **Open, blocks Phase 1. Sprint-scoped stopgap in §8.8: one AES-GCM Worker secret. Not shippable to a paying customer** |
+| 9 | **Credential encryption scheme and accepted key types** | **Still open, still blocks the email agent (§8.2b).** Per-team envelope encryption shipped (Aug 2026, §8.8) — closes the old "one flat key for every team" gap and gives crypto-shredding on delete, but the root key is still one Worker secret, so full compromise of it still exposes every team. Closing #9 for real needs the root key in an actual KMS. Not shippable to a paying customer as-is |
 | 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
 | 11 | ~~Does a tool-aggregation vendor remain a first-party or BYO path?~~ | **CLOSED v7.8 — no. Full removal, not economically useful. No BYO path either. §8** |
 | 12 | ~~Own harness, or build on Think?~~ | **CLOSED v7.5 — build on Think, wrapped. §10a** |

@@ -1,6 +1,8 @@
-// AES-GCM helpers over Web Crypto for the credential vault (KB §8.8). One
-// Worker secret today, deliberately not per-team: "TODO: per-team keys" is
-// future work, not this weekend's.
+// AES-GCM helpers over Web Crypto for the credential vault (KB §8.8).
+// `importVaultKey`/`encryptSecret`/`decryptSecret` are key-shape-agnostic -
+// they're used both to import the root Worker secret and to use a team's
+// unwrapped DEK. See the envelope-encryption helpers below for how the two
+// relate.
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -41,4 +43,40 @@ export async function decryptSecret(
     fromBase64(ciphertext),
   );
   return new TextDecoder().decode(buffer);
+}
+
+// Envelope encryption (KB §8.8): each team gets its own random DEK, which is
+// what actually encrypts that team's credentials. The DEK itself is "wrapped"
+// (encrypted) under the root key above before being stored. Compromising one
+// team's wrapped DEK doesn't expose any other team's; compromising the root
+// key still does - that's a future KMS problem, not this one.
+
+export async function generateDek(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+export async function wrapDek(
+  rootKey: CryptoKey,
+  dek: CryptoKey,
+): Promise<{ wrapped: string; iv: string }> {
+  const raw = await crypto.subtle.exportKey("raw", dek);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const buffer = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, rootKey, raw);
+  return { wrapped: toBase64(new Uint8Array(buffer)), iv: toBase64(iv) };
+}
+
+export async function unwrapDek(
+  rootKey: CryptoKey,
+  wrapped: string,
+  iv: string,
+): Promise<CryptoKey> {
+  const raw = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromBase64(iv) },
+    rootKey,
+    fromBase64(wrapped),
+  );
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
