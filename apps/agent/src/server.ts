@@ -28,6 +28,7 @@ import { buildToolSet } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
 
 export { TeamDO } from "./team";
+export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
 
 /**
  * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
@@ -168,7 +169,12 @@ export class StrandedAgent extends Think<Env> {
   // submission at a time per DO instance (its own `_drainSubmissions`
   // naming implies a queue, not concurrent turns). Safe as a plain field:
   // set and read within the same continuous handler invocation, no
-  // hibernation gap in between (unlike currentUserId below).
+  // hibernation gap in between (unlike currentUserId below). Block 12
+  // (approval path): `runApprovedTurn` uses the `this.sql`-backed
+  // `setCurrentRunKind`/`getCurrentRunKind` pair below instead of this field
+  // directly, because a post-approval turn can run for minutes across tool
+  // calls - this codebase has already been burned once by trusting a plain
+  // field to survive exactly that kind of gap (currentUserId, KB Block 10).
   currentRunKind?: "scheduled";
 
   private agentMetaReady = false;
@@ -212,6 +218,193 @@ export class StrandedAgent extends Think<Env> {
     this.ensureAgentMetaReady();
     const rows = this.sql<{ value: string }>`SELECT value FROM agent_meta WHERE key = 'currentUserId'`;
     return rows[0]?.value;
+  }
+
+  // Block 12 (approval path, KB §14 item 12): `this.sql`-backed sibling of
+  // `currentRunKind` above, for exactly the reason that field's own comment
+  // warns about - `runApprovedTurn` kicks off a real turn that can run for
+  // minutes across tool calls, called via RPC from a Workflow rather than a
+  // handler that immediately awaits submitMessages(), so it gets the
+  // survives-hibernation treatment currentUserId already needed (KB Block
+  // 10) rather than repeating that bug in a new field.
+  private setCurrentRunKind(kind: "approved" | undefined): void {
+    this.ensureAgentMetaReady();
+    if (kind === undefined) {
+      this.sql`DELETE FROM agent_meta WHERE key = 'currentApprovedRunKind'`;
+      return;
+    }
+    this.sql`
+      INSERT INTO agent_meta (key, value) VALUES ('currentApprovedRunKind', ${kind})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  private getAndClearCurrentRunKind(): "approved" | undefined {
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`
+      SELECT value FROM agent_meta WHERE key = 'currentApprovedRunKind'
+    `;
+    if (rows[0]) this.sql`DELETE FROM agent_meta WHERE key = 'currentApprovedRunKind'`;
+    return rows[0]?.value === "approved" ? "approved" : undefined;
+  }
+
+  // Block 12: one mutable row per run_agent approval request - doubles as
+  // the "pending approvals" list (no distinct "waiting" status exists on a
+  // parked Workflow; confirmed empirically via a throwaway spike, see KB
+  // §14 item 12's log) and the status `get_task` reports back. Separate from
+  // `approval_audit` below, which is the immutable decision record KB §11a.9
+  // asks for - this table is mutable and reflects only the latest state.
+  private approvalsReady = false;
+  private ensureApprovalsReady(): void {
+    if (this.approvalsReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS run_agent_approvals (
+        workflow_id  TEXT PRIMARY KEY,
+        status       TEXT NOT NULL,
+        input_json   TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        decided_by   TEXT,
+        reason       TEXT,
+        reply        TEXT,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS approval_audit (
+        id           TEXT PRIMARY KEY,
+        workflow_id  TEXT NOT NULL,
+        action_name  TEXT NOT NULL,
+        decision     TEXT NOT NULL,
+        requested_by TEXT NOT NULL,
+        decided_by   TEXT,
+        reason       TEXT,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    this.approvalsReady = true;
+  }
+
+  // Called from mcp-server.ts's run_agent tool when the caller is a member.
+  // Returns immediately - never blocks on the approval itself (an MCP tool
+  // call blocking for up to 24h would make retries/timeouts unworkable on
+  // the client side; the caller polls via get_task/getRunAgentApproval).
+  async requestRunAgentApproval(text: string, requestedBy: string): Promise<string> {
+    this.ensureApprovalsReady();
+    const workflowId = await this.runWorkflow("RUN_AGENT_APPROVAL", { text, requestedBy });
+    this.sql`
+      INSERT INTO run_agent_approvals (workflow_id, status, input_json, requested_by)
+      VALUES (${workflowId}, 'pending', ${JSON.stringify({ text })}, ${requestedBy})
+    `;
+    return workflowId;
+  }
+
+  getRunAgentApproval(workflowId: string) {
+    this.ensureApprovalsReady();
+    return (
+      this.sql`SELECT * FROM run_agent_approvals WHERE workflow_id = ${workflowId}`[0] ?? null
+    );
+  }
+
+  listPendingRunAgentApprovals() {
+    this.ensureApprovalsReady();
+    return this.sql`
+      SELECT * FROM run_agent_approvals WHERE status = 'pending' ORDER BY created_at DESC
+    `;
+  }
+
+  // Called from the web Approvals UI's decision route. Idempotent against a
+  // double-click/race: a row that's no longer 'pending' is a no-op, not an
+  // error, mirroring Think's own approveExecution() contract. `decidedBy`
+  // must always be resolveIdentity()'s verified userId - never trust a
+  // client-supplied value here, the entire point of this table existing
+  // separately from Workflows' own caller-suppliable approve metadata.
+  async decideRunAgentApproval(
+    workflowId: string,
+    decision: "approved" | "rejected",
+    decidedBy: string,
+    reason?: string,
+  ): Promise<{ status: "ok" | "error" }> {
+    this.ensureApprovalsReady();
+    const row = this.getRunAgentApproval(workflowId) as { status: string; requested_by: string } | null;
+    if (!row || row.status !== "pending") return { status: "error" };
+
+    if (decision === "approved") {
+      await this.approveWorkflow(workflowId, { reason });
+    } else {
+      await this.rejectWorkflow(workflowId, { reason });
+    }
+    this.sql`
+      UPDATE run_agent_approvals
+      SET status = ${decision}, decided_by = ${decidedBy}, reason = ${reason ?? null},
+          updated_at = datetime('now')
+      WHERE workflow_id = ${workflowId}
+    `;
+    this.sql`
+      INSERT INTO approval_audit (id, workflow_id, action_name, decision, requested_by, decided_by, reason)
+      VALUES (${crypto.randomUUID()}, ${workflowId}, 'run_agent', ${decision}, ${row.requested_by}, ${decidedBy}, ${reason ?? null})
+    `;
+    return { status: "ok" };
+  }
+
+  // Fires automatically once RunAgentApprovalWorkflow's run() calls
+  // step.reportComplete() after a successful approval + turn (confirmed via
+  // spike: completion is NOT automatic, unlike error reporting below - the
+  // workflow must call it explicitly).
+  async onWorkflowComplete(workflowName: string, workflowId: string, result?: unknown) {
+    if (workflowName !== "RUN_AGENT_APPROVAL") return;
+    this.ensureApprovalsReady();
+    const reply = (result as { reply?: string } | undefined)?.reply ?? null;
+    this.sql`
+      UPDATE run_agent_approvals SET reply = ${reply}, updated_at = datetime('now')
+      WHERE workflow_id = ${workflowId}
+    `;
+  }
+
+  // Fires automatically on an unhandled throw inside run() - confirmed via
+  // spike to cover both rejectWorkflow() (WorkflowRejectedError) and a
+  // timeout (WorkflowTimeoutError), with no separate scheduled sweep needed.
+  // Only the timeout case needs handling here: a reject already gets its
+  // approval_audit row written synchronously by decideRunAgentApproval
+  // above, so this only acts when the row is still 'pending' - nobody ever
+  // decided.
+  async onWorkflowError(workflowName: string, workflowId: string, error: string) {
+    if (workflowName !== "RUN_AGENT_APPROVAL") return;
+    this.ensureApprovalsReady();
+    const row = this.getRunAgentApproval(workflowId) as { status: string; requested_by: string } | null;
+    if (!row || row.status !== "pending") return;
+    this.sql`
+      UPDATE run_agent_approvals SET status = 'expired', reason = ${error}, updated_at = datetime('now')
+      WHERE workflow_id = ${workflowId}
+    `;
+    this.sql`
+      INSERT INTO approval_audit (id, workflow_id, action_name, decision, requested_by, decided_by, reason)
+      VALUES (${crypto.randomUUID()}, ${workflowId}, 'run_agent', 'expired', ${row.requested_by}, NULL, ${error})
+    `;
+  }
+
+  // Shared by mcp-server.ts's run_agent tool: owner/admin call this directly
+  // and wait; a member's request calls it from inside RunAgentApprovalWorkflow
+  // only after waitForApproval() resolves. Reuses the existing
+  // currentUserId/currentRunKind attribution mechanism (setCurrentUserId is
+  // already this.sql-backed and survives the same hibernation gap this run
+  // can hit) rather than inventing a parallel one.
+  async runApprovedTurn(text: string, requestedBy: string): Promise<string | null> {
+    this.setCurrentUserId(requestedBy);
+    this.setCurrentRunKind("approved");
+    const submission = await this.submitMessages([
+      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
+    ]);
+    // submitMessages() and inspectSubmission() don't share a structural type
+    // (same reason /debug/message's route tracks only `.status`, not the
+    // whole object, across the two calls) - track just the string.
+    let status: string = submission.status;
+    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const inspected = await this.inspectSubmission(submission.submissionId);
+      if (inspected) status = inspected.status;
+    }
+    return this.debugLastAssistantText();
   }
 
   onConnect(_connection: Connection, ctx: ConnectionContext) {
@@ -426,16 +619,23 @@ export class StrandedAgent extends Think<Env> {
     // resolving to the exact same DO instance every other read/write here
     // already does.
     const team = await getAgentByName(this.env.TeamDO, teamId);
-    const kind = this.currentRunKind ?? "chat";
+    const scheduledKind = this.currentRunKind;
     this.currentRunKind = undefined;
+    const approvedRunKind = this.getAndClearCurrentRunKind();
+    const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
 
     await team.logActivity({
       kind,
-      taskName: kind === "scheduled" ? "sentryTriageDigest" : undefined,
+      taskName:
+        scheduledKind === "scheduled"
+          ? "sentryTriageDigest"
+          : approvedRunKind === "approved"
+            ? "run_agent"
+            : undefined,
       agentName: this.constructor.name,
       runId: result.requestId,
-      triggeredBy: kind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
+      triggeredBy: scheduledKind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
       userText,
       assistantText,
       status: result.status === "error" ? "error" : "completed",
@@ -483,9 +683,10 @@ declare global {
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
-    const url = new URL(request.url);
 
     // TEMPORARY — debugging aid only. GET reads TeamDO directly (isolates it
     // from model behavior). POST writes directly via setKnowledgeEntry,
@@ -648,6 +849,34 @@ export default {
       const limitParam = Number(url.searchParams.get("limit"));
       const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
       return Response.json({ entries: await team.listActivity(limit) });
+    }
+
+    // Block 12 (approval path, KB §14 item 12). One hardcoded agent, same as
+    // /api/team/agents above - multi-agent-per-team would need this to list
+    // across every agent DO, not just agent_default.
+    if (url.pathname === "/api/team/approvals" && request.method === "GET") {
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:agent_default`);
+      return Response.json({ approvals: await agent.listPendingRunAgentApprovals() });
+    }
+
+    // This route has a dynamic segment (:workflowId) - every other route in
+    // this file matches an exact pathname, so this is handled with a prefix
+    // check + split rather than introducing a router for one route.
+    if (url.pathname.startsWith("/api/team/approvals/") && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const workflowId = url.pathname.slice("/api/team/approvals/".length).split("/")[0];
+      const { decision, reason } = await request.json<{
+        decision?: string;
+        reason?: string;
+      }>();
+      if (decision !== "approved" && decision !== "rejected") {
+        return Response.json({ error: "decision must be 'approved' or 'rejected'" }, { status: 400 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:agent_default`);
+      const result = await agent.decideRunAgentApproval(workflowId, decision, identity.userId, reason);
+      return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
     }
 
     // Lets the onboarding UI populate a real model dropdown instead of a

@@ -945,13 +945,27 @@ its own OAuth → Connect button. **Do not** call the endpoint, wait for a 401, 
 | **Code Mode approval** | A connector call inside model-generated code | Until expiry | `requiresApproval` |
 
 **`waitForApproval()` creates a durable gate backed by Workflows** — the wait continues for
-months **without keeping an agent running**. Takes a timeout (`"7 days"`), returns null on
-expiry, pairs with `approveWorkflow()` / `rejectWorkflow()`, `onWorkflowProgress()`, and
+months **without keeping an agent running**. Takes a timeout (any `WorkflowSleepDuration`,
+e.g. `"7 days"` or `"24 hours"` — "months" is the ceiling this section happened to quote, not
+a floor), pairs with `approveWorkflow()` / `rejectWorkflow()`, `onWorkflowProgress()`, and
 `schedule()` for reminder ladders.
+
+**Correction (Aug 2026), confirmed empirically, not from docs paraphrase: expiry throws
+`WorkflowTimeoutError`, it does not "return null."** Caught automatically by the same
+error-reporting path a `rejectWorkflow()` call uses (`WorkflowRejectedError`) — both land in
+`onWorkflowError`, distinguishable by the error string. Also confirmed empirically: a parked
+workflow's tracked status stays `"running"`, never a distinct `"waiting"` value, and
+`onWorkflowComplete` does **not** fire automatically on a normal return from `run()` — the
+workflow must explicitly call `step.reportComplete()`. All three corrections came from a
+throwaway spike (deleted) built before the real `run_agent` approval gate, per §14c's own
+standing rule to check the SDK rather than trust this KB's paraphrase of it. §14 item 12 has
+the full account.
 
 **What stays ours:** deciding *which* actions need approval, and **resolving the approver to
 a person on a team with authority (§5.3).** Cloudflare hands us `approvedBy` as a string.
-Making that string mean something is the product.
+Making that string mean something is the product. **Shipped (Aug 2026) for `run_agent`:**
+`decided_by` in the `approval_audit` table is always `resolveIdentity()`'s verified JWT
+`userId`, never the caller-suppliable `approveWorkflow()`/`rejectWorkflow()` metadata bag.
 
 ## 10a. Harness — decided
 
@@ -1081,11 +1095,20 @@ Workers Paid: **$5/mo minimum** for the account.
 | Workers Logs | 20M events/mo | $0.60/M |
 | Queues | 1M ops/mo | $0.40/M |
 | Analytics Engine | 100K data points/day | **not billed yet** |
+| **Workflows** | **500K steps/mo, 1 GB storage** | **$0.80/100K additional steps, $0.20/GB-mo. Billing "begins August 10th, 2026" per Cloudflare's own pricing page — already live, not a future date. Shares Workers' request/CPU rates above; this row is steps and storage only** |
 
 **Costing us nothing extra:** Agents SDK is a library — bills as Workers + DO. **Next.js via
 OpenNext adds no new line either — it bills as Workers requests plus KV reads for the page
 cache (§14a.2).** AI Gateway free tier suffices for Phase 1. **Workers for Platforms is a
 separate $25/mo subscription** — correctly excluded.
+
+**Workflows (Aug 2026, KB §14 item 12):** newly added to this table, not previously priced
+anywhere in this KB — found while building the approval path, which uses `waitForApproval()`.
+Each approval a team requests is roughly one workflow instance and a handful of steps; at any
+plausible Phase-1 volume this sits well inside the 500K-step free allowance, so it doesn't
+change the margin math in §11a.8. Logged here so it isn't rediscovered as a surprise later —
+§4.2's rule (never let a vendor's per-unit meter sit under a flat rate unexamined) applies to
+Cloudflare's own meters too, not just third parties.
 
 Budget **$2.25/Pro customer/month** and **$6.00/Scale customer**.
 
@@ -1273,7 +1296,21 @@ warning above still holds. One candidate, built well, is the plan.
 11. Loop policy — **mostly configuration now.** We supply only the *policy*: max steps,
     token ceiling, retry count, **DO wall-clock ceiling**, halt-and-notify. Underneath it,
     the wrangler `limits` block — **week one, three lines**
-12. Approval path — **`waitForApproval()` plus the `approval_audit` SQL table**
+12. Approval path — **`waitForApproval()` plus the `approval_audit` SQL table.** **Shipped
+    (Aug 2026)** — gates `run_agent` for `member` role behind an owner/admin decision via
+    `RunAgentApprovalWorkflow`. A throwaway spike (see below) found the KB's own prose about
+    this mechanism was stale in two ways before any real code was written on the wrong
+    assumption: `getWorkflows({status: "waiting"})` does **not** surface pending approvals
+    (a parked workflow reports `"running"`, not a distinct `"waiting"` value — confirmed
+    empirically, not just from types), and workflow completion is **not** automatically
+    tracked (`onWorkflowComplete` only fires if the workflow explicitly calls
+    `step.reportComplete()`). Both required a small mutable `run_agent_approvals` table
+    (workflow id → status/reply) alongside the immutable `approval_audit` log the KB always
+    asked for — not a violation of "don't hand-roll a state machine," since it's driven
+    entirely by the SDK's own callback hooks (`onWorkflowComplete`/`onWorkflowError`), not a
+    parallel poll loop or scheduled sweep. Rejection and timeout (`WorkflowTimeoutError`) both
+    confirmed to throw automatically into `onWorkflowError` — no expiry sweep needed.
+    `create_task` stays unbuilt (§14 item 6 already logged why); `get_task` shipped.
 12b. **Memory write path — the four rules (§9a.6).** *This is where product quality lives*
 13. Scheduling via **Durable Object alarms, not Cron Triggers**
 14. Activity log
@@ -1734,13 +1771,13 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 4 | `TeamSearchProvider` + soul + R2 skills | **2** | — |
 | 4b | Plan-as-state (§9c.4) | **0** | Not implemented. Today's scheduled run (one Sentry API call) is short enough not to need it yet — nothing prevents context loss on a longer one |
 | 5 | Web chat (WebSocket Hibernation) | **2** | — |
-| 6 | Inbound MCP | **1** | Only 3 of 5 planned tools — `create_task`/`get_task` need a Task backend that doesn't exist (§12); better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
+| 6 | Inbound MCP | **1** | 4 of 5 planned tools now (`get_task` shipped with §12; `create_task` deliberately still not built, §14 item 6/12's logs). better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
 | 7 | Tool layer (bucket A + B) | **1** | Bucket B's proactive token refresh (§9) is explicitly **unverified** elsewhere in this KB already — confirm before trusting it at scale |
 | 8 | Credential vault | **1** | Root key is one Worker secret, not a KMS (open decision #9, §8.8) |
 | 9 | Token refresh for bucket B | **0** | Not built — currently relies entirely on unverified SDK default behavior |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **split** | Values decided and wrangler `limits` (`subrequests`/`cpu_ms`) are live (**2**); step/token/wall-clock *enforcement* (`beforeStep`/`onStepFinish`) is not wired (**0**) |
-| 12 | Approval path | **0** | Not built |
+| 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Root-cause tier gaps: no multi-agent fan-out on the Approvals list (mirrors `/api/team/agents`'s existing `agent_default` hardcoding), no notification on a new pending approval (additive later, single choke point already exists) |
 | 12b | Memory write path (four rules) | **1** | Rules 1–3 shipped; rule 4 (decay by use) deferred — no cheap way to stamp `last_retrieved` today (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
 | 14 | Activity log | **1** | No prune/archive policy yet — unbounded row growth at real volume |
@@ -1841,7 +1878,7 @@ reaches a vault we own.
 | 11 | ~~Does a tool-aggregation vendor remain a first-party or BYO path?~~ | **CLOSED v7.8 — no. Full removal, not economically useful. No BYO path either. §8** |
 | 12 | ~~Own harness, or build on Think?~~ | **CLOSED v7.5 — build on Think, wrapped. §10a** |
 | 13 | ~~Team memory write path~~ | **CLOSED v7.5 — four rules, gated team writes, attribution. §9a.6** |
-| 14 | **Which actions require approval, and who may give it** | **Open. The gate is shipped (§10); the policy and the identity behind `approvedBy` are ours. better-auth roles are the input, not the answer (§14a.3)** |
+| 14 | **Which actions require approval, and who may give it** | **Partly answered (Aug 2026) — `run_agent` for `member` role is the first real instance, not just role-hiding: gated via `RunAgentApprovalWorkflow`, decided by owner/admin, `decided_by` always resolved server-side from the verified JWT, never a client-supplied value (§14 item 12). Which *other* actions need this is still open — no second gated action exists yet** |
 | 15 | ~~UI framework~~ | **CLOSED v7.7 — Next.js via `@opennextjs/cloudflare`, in a separate `web` Worker. §14a** |
 | 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. §14a.3** |
 | 17 | ~~Database split~~ | **CLOSED v7.7 — D1 control plane, DO SQLite per-team, R2 for skills and archives. §9b.2** |

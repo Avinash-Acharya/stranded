@@ -27,6 +27,16 @@
     "subrequests": 200,
     "cpu_ms": 30000
   },
+  // KB §14 item 12: the approval-gated run_agent path (build-order item 12).
+  // Confirmed via a throwaway spike (deleted) that waitForApproval() works
+  // as an external-caller pattern with no wrangler changes beyond this block.
+  "workflows": [
+    {
+      "name": "run-agent-approval",
+      "binding": "RUN_AGENT_APPROVAL",
+      "class_name": "RunAgentApprovalWorkflow"
+    }
+  ],
   // Block 8: apps/web's AGENT_PUBLIC_URL (for the browser's direct chat
   // WebSocket) needs a fixed port to point at - unpinned, wrangler dev
   // picks whatever's free, which silently drifted to 8788 once this

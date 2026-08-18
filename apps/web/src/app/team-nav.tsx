@@ -6,7 +6,8 @@ export function TeamNav() {
   return (
     <nav>
       <a href="/org">Team</a> | <a href="/agents">Agents</a> | <a href="/chat">Chat</a> |{" "}
-      <a href="/memory">Memory</a> | <a href="/activity">Activity</a>
+      <a href="/memory">Memory</a> | <a href="/activity">Activity</a> |{" "}
+      <a href="/approvals">Approvals</a>
     </nav>
   );
 }

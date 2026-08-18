@@ -10,11 +10,11 @@ const DEFAULT_AGENT_NAME = "agent_default";
 // is called (server.ts's /mcp route runs resolveIdentity() first, same as
 // every other route) - identity is a closure, not read via
 // getMcpAuthContext(), since there's no separate MCP-level auth step here.
-// Ships 3 of the KB's 5 named tools (recall, get_activity, run_agent) -
-// create_task/get_task need a real task/background-run backend this repo
-// doesn't have yet (no Tasks DO, no tasks table); inventing one as a side
-// effect of wiring MCP would be new scope, not this block's. Logged in the
-// KB, not silently dropped.
+// Ships 4 of the KB's 5 named tools (recall, get_activity, run_agent,
+// get_task) - create_task stays unbuilt: run_agent is the only creation
+// path today, and runWorkflow()'s own (name, params) shape is already
+// generic enough that a second approval-gated action later is a small
+// addition, not a redesign (KB §14 item 12's log has the detail).
 export function createStrandedMcpServer(identity: Identity, env: Env): McpServer {
   const server = new McpServer({ name: "stranded", version: "1.0.0" });
   const team: DurableObjectStub<TeamDO> = env.TeamDO.get(env.TeamDO.idFromName(identity.teamId));
@@ -43,52 +43,54 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
     },
   );
 
-  // Owner/admin only - the first concrete instance of open decision #14
-  // ("which actions require approval, and who may give it"): recall and
-  // get_activity are read-only and open to every role, but this triggers a
-  // real, BYOK-billed turn.
-  if (identity.role !== "member") {
-    server.registerTool(
-      "run_agent",
-      {
-        description: "Send a message to one of this team's agents and wait for its reply.",
-        inputSchema: { text: z.string(), agentName: z.string().optional() },
-      },
-      async ({ text, agentName }) => {
-        const agent = await getAgentByName(
-          env.StrandedAgent,
-          `${identity.teamId}:${agentName ?? DEFAULT_AGENT_NAME}`,
-        );
-        // Cast: same DO-stub RPC typing issue as server.ts's /debug/message
-        // route (submitMessages' union-heavy signature collapses to `never`
-        // under the RPC type transform even though it's a real public
-        // method) - identical polling shape, reused verbatim, including the
-        // narrowed inline type (submitMessages' and inspectSubmission's real
-        // SDK return types don't structurally match each other, same as in
-        // that route).
-        const rpc = agent as unknown as {
-          submitMessages(
-            messages: { id: string; role: string; parts: { type: string; text: string }[] }[],
-          ): Promise<{ submissionId: string; status: string }>;
-          inspectSubmission(
-            submissionId: string,
-          ): Promise<{ submissionId: string; status: string } | null>;
-          debugLastAssistantText(): Promise<string | null>;
-        };
-        const submission = await rpc.submitMessages([
-          { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
-        ]);
-        let status = submission;
-        for (let i = 0; i < 30; i++) {
-          if (status.status === "completed" || status.status === "error") break;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          status = (await rpc.inspectSubmission(submission.submissionId)) ?? status;
-        }
-        const reply = await rpc.debugLastAssistantText();
+  // Block 12 (KB §14 item 12, open decision #14's first real answer, not
+  // just role-hiding): owner/admin still run immediately; a member's request
+  // is gated behind an owner/admin decision via RunAgentApprovalWorkflow
+  // instead of the tool not existing for them at all. Always registered now
+  // - the role check moved inside the handler, branching on which path runs.
+  server.registerTool(
+    "run_agent",
+    {
+      description:
+        "Send a message to one of this team's agents. Owners/admins get an immediate reply; " +
+        "members get a pending approval - use get_task with the returned id to check status.",
+      inputSchema: { text: z.string(), agentName: z.string().optional() },
+    },
+    async ({ text, agentName }) => {
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:${agentName ?? DEFAULT_AGENT_NAME}`,
+      );
+      if (identity.role !== "member") {
+        const reply = await agent.runApprovedTurn(text, identity.userId);
         return { content: [{ type: "text", text: reply ?? "(no reply)" }] };
-      },
-    );
-  }
+      }
+      const workflowId = await agent.requestRunAgentApproval(text, identity.userId);
+      return {
+        content: [
+          {
+            type: "text",
+            text:
+              `Approval required - an owner or admin must approve this before it runs. ` +
+              `Task id: ${workflowId}. Use get_task to check status.`,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerTool(
+    "get_task",
+    {
+      description: "Check the status of a run_agent request that needed approval.",
+      inputSchema: { taskId: z.string() },
+    },
+    async ({ taskId }) => {
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${DEFAULT_AGENT_NAME}`);
+      const row = await agent.getRunAgentApproval(taskId);
+      return { content: [{ type: "text", text: row ? JSON.stringify(row) : "(not found)" }] };
+    },
+  );
 
   return server;
 }
