@@ -477,12 +477,14 @@ down — the thread confirmed nothing new. The CASA cost figure quoted there is 
 understanding; verify against Google's own documentation before repeating it anywhere
 customer-facing.
 
-**This does not close open decision #1.** "Email" is a channel and a credential type, not a
+**This does not make email the first job.** "Email" is a channel and a credential type, not a
 job. §13's selection test still applies: *something a team currently does badly by hand that
 no tool already does in one click.* "Triage my inbox" is the empty canvas one level down —
 Gmail's own filters and a dozen AI inbox tools already claim it. Decision #3 (which bucket-A
-tool ships first) is now partly answered — IMAP — but #1 still gates the sprint. What does it
-do on day one that a Gmail filter can't? Unanswered.
+tool ships first) is now partly answered — IMAP is a second reachable bucket-A credential path
+— but the Sentry-triage candidate (§13) remains the one under active development. What email
+would do on day one that a Gmail filter can't is unanswered, and per §13/§14c that question
+waits for the MVP-validation phase, not this one.
 
 ### 8.3 Why two buckets is enough for our buyer
 
@@ -1227,17 +1229,21 @@ a text box, has to invent their own use case, and closes the tab.**
 Selection test: *something a team currently does badly by hand that no tool already does in
 one click.* GitHub→Slack PR notifications **fail** this test.
 
-**Status (Aug 2026): leading candidate named, not yet validated.** `sentryTriageDigest`
-(§14 Block 9, `apps/agent/src/server.ts`) was built as scheduling/memory scaffolding and
-never seriously evaluated against this section's own test. Run it through the test properly:
-*something a team currently does badly by hand that no tool already does in one click.* Does
-a small team with no on-call (§4.3) currently wake up to a Sentry inbox nobody triages? If
-yes: it's bucket A (one pasted key), it's already daily-scheduled, and it already searches
+**Status (Aug 2026): candidate named, job-validation deliberately deferred.**
+`sentryTriageDigest` (§14 Block 9, `apps/agent/src/server.ts`) is the working candidate for
+this slot: it's bucket A (one pasted key), already daily-scheduled, and it already searches
 team knowledge before writing the digest so a team's prior "this one's noise" verdict isn't
 repeated — the one thing no Sentry alert rule does, and §3.4's last differentiator made
-concrete. **Not closed by naming it.** The task is validation, not more building: describe it
-to five real engineering teams this week and find out whether they recognise the pain before
-writing another line of product code.
+concrete.
+
+**Talking to real teams about whether this lands is explicitly out of scope right now** — that
+validation exercise belongs at the MVP-validation phase, once there's a feature-complete
+product to show someone, not mid-build. The product is not at that stage yet. Until it is, the
+standing instruction is §14c: build every implementation — this candidate included — to a real
+scalability tier, checking the Cloudflare Agents SDK's own docs before adding anything it
+already ships, rather than spending build time on user interviews for a half-built product.
+This does not license a second or third prebuilt agent "just in case" — the empty-canvas
+warning above still holds. One candidate, built well, is the plan.
 
 ---
 
@@ -1685,6 +1691,71 @@ no platform staff) who has never asked for it.
 
 ---
 
+## 14c. Scalability tiers — where every implementation actually stands (new, Aug 2026)
+
+Job-validation (the original open decision #1 — "does anyone want this") is explicitly
+deferred to the MVP-validation phase; see §13's updated status. Until that phase, the
+standing rule for **every implementation from here forward, not just new ones**, is:
+
+**Build for practicality and real scale, not just "works on my machine." Before writing
+anything, check the Cloudflare Agents SDK docs (`contexts/llms.txt`'s index into
+`developers.cloudflare.com/agents/`) for the primitive that already exists. Do not reinvent
+a wheel Cloudflare already shipped.**
+
+Concretely: before starting any build-order item (§14), re-read the relevant SDK doc pages —
+Durable Objects, Sessions/memory, MCP, WebSocket Hibernation, scheduling, Workflows/approvals
+— and confirm the plan still matches the SDK's *current* documented shape, not a stale memory
+of it from an earlier session. §15's "Do not build" table exists precisely because past
+sessions checked and found the SDK already shipped the thing under consideration (loop engine,
+retry logic, MCP wrapping, multi-agent orchestration). Treat "the SDK already does this" as
+the default hypothesis to disprove, not the exception to discover by accident.
+
+### The three tiers
+
+- **Tier 0 — dev-only / stopgap.** Not team-scoped, not built yet, or an explicit placeholder
+  this KB already flags elsewhere as "not shippable." Fine for one developer's own testing.
+  Never point a second real team at it.
+- **Tier 1 — multi-tenant correct.** Properly isolated per team (own Durable Object, own
+  keys/rows), verified against a real tenant-isolation check. Would not leak or corrupt one
+  team's data because another team exists on the platform. Missing the operational maturity —
+  rotation, *enforced* (not just configured) limits, monitoring, clean offboarding — that make
+  it safe to run unattended at real volume.
+- **Tier 2 — production-grade.** Everything in Tier 1, plus the operational floor: limits that
+  are enforced, not merely decided; rotatable secrets/keys; a monitoring or activity trail; a
+  clean deletion/offboarding path. This is the bar before charging money for it.
+
+### Current tier, by build-order item (§14)
+
+| # | Item | Tier | Gap to next tier |
+|---|---|---|---|
+| 1 | Auth/team (better-auth + org plugin) | **2** | — |
+| 2 | Gateway / identity resolution (capability token) | **2** | — |
+| 3 | Agent class on Think (DO + SQLite core) | **2** | — |
+| 4 | `TeamSearchProvider` + soul + R2 skills | **2** | — |
+| 4b | Plan-as-state (§9c.4) | **0** | Not implemented. Today's scheduled run (one Sentry API call) is short enough not to need it yet — nothing prevents context loss on a longer one |
+| 5 | Web chat (WebSocket Hibernation) | **2** | — |
+| 6 | Inbound MCP | **1** | Only 3 of 5 planned tools — `create_task`/`get_task` need a Task backend that doesn't exist (§12); better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
+| 7 | Tool layer (bucket A + B) | **1** | Bucket B's proactive token refresh (§9) is explicitly **unverified** elsewhere in this KB already — confirm before trusting it at scale |
+| 8 | Credential vault | **1** | Root key is one Worker secret, not a KMS (open decision #9, §8.8) |
+| 9 | Token refresh for bucket B | **0** | Not built — currently relies entirely on unverified SDK default behavior |
+| 10 | One bucket-A tool (Sentry) | **2** | — |
+| 11 | Loop policy | **split** | Values decided and wrangler `limits` (`subrequests`/`cpu_ms`) are live (**2**); step/token/wall-clock *enforcement* (`beforeStep`/`onStepFinish`) is not wired (**0**) |
+| 12 | Approval path | **0** | Not built |
+| 12b | Memory write path (four rules) | **1** | Rules 1–3 shipped; rule 4 (decay by use) deferred — no cheap way to stamp `last_retrieved` today (§9a.6) |
+| 13 | Scheduling (DO alarms) | **2** | — |
+| 14 | Activity log | **1** | No prune/archive policy yet — unbounded row growth at real volume |
+| 14b | Housekeeping + `destroy()` | **0** | Not built — required before billing ships |
+| 15 | Basic UI | **1** | No Approvals UI, because there's no approval backend yet |
+| 16 | Billing | **0** | Not started |
+| 17 | Metering | **0** | Not started |
+| 18 | Observability config | **2** | Already wired in `wrangler.jsonc` — traces on, `storeMessages`/`storeTools` correctly left off |
+
+**Re-derive this table by reading the code, not by trusting it verbatim next session.** It's a
+snapshot — this KB has gone stale against the code before (§14's own inbound-MCP correction is
+an example) and will again.
+
+---
+
 ## 15. Do not build
 
 | Thing | Why |
@@ -1757,7 +1828,7 @@ reaches a vault we own.
 
 | # | Decision | Status |
 |---|---|---|
-| 1 | **The first job / prebuilt agent (§13)** | **Leading candidate named (Aug 2026), not validated — Sentry issue-triage digest (`sentryTriageDigest`, already built as scaffolding). Not closed by the IMAP decision, either: "email" is a channel and credential type, not a job. This week's task: describe the Sentry-triage pain to five real eng teams and see if it lands. §13** |
+| 1 | ~~The first job / prebuilt agent (§13)~~ | **Candidate settled for the current build phase (Aug 2026) — Sentry issue-triage digest (`sentryTriageDigest`). User-validation of the choice is deliberately deferred to the MVP-validation phase, not tracked as an open/blocking decision right now. §13, §14c** |
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
 | 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job** |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
@@ -1785,5 +1856,9 @@ useful to a *team* of AI agents. The team layer is always ours.
 **Product:** If a feature makes us look more like a workflow builder and less like a
 persistent team backend, question whether it belongs.
 
-**Strategy:** We are one person with no customers. Anything that is not "find out whether
-ten developers want this" is a distraction wearing a suit.
+**Strategy (revised Aug 2026):** We are one person with no customers, pre-MVP, not
+pre-validation — "find out whether ten developers want this" is real work, but it belongs to
+the MVP-validation phase, not this one. Right now the distraction wearing a suit is the
+opposite failure: shipping fast in a way that doesn't hold up past one developer's own
+testing. Build every implementation to a real scalability tier (§14c), leaning on what
+Cloudflare's Agents SDK already ships instead of reinventing it.
