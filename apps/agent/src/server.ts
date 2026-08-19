@@ -156,6 +156,51 @@ function isLlmProvider(value: unknown): value is LlmProvider {
   return value === "anthropic" || value === "openai" || value === "openrouter";
 }
 
+// KB §12 ("ship with billing, not after") / open decision #5: the two
+// halt-based caps that must exist before real subscription billing, not
+// billing itself (Dodo Payments integration is separate, later work that
+// needs the user's own account/keys). Numbers are the KB-decided ones.
+const TOKEN_CEILING = 100_000;
+const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
+
+// Confirmed against the `ai` package's types: TurnConfig.stopWhen is layered
+// *on top of* Think's own maxSteps safety bound, not a replacement for it -
+// each predicate gets every completed step's full StepResult (including
+// usage.totalTokens) and can end the turn early by returning true.
+//
+// Deliberately a closure, not an instance field, for `startedAt`: this
+// codebase has been bitten once by trusting a plain field across a
+// hibernation gap (currentUserId, KB Block 10) and flagged a second time on
+// currentTaskId during the approval-path review - a value captured in a
+// closure and used only by the predicates returned for *this* turn has no
+// "does this survive a DO wake" question to answer, because nothing is ever
+// stored on `this`.
+//
+// Known limitation, not silently glossed over: stopWhen is only evaluated
+// *between* AI SDK steps. A single tool call that hangs for twenty minutes
+// sails straight past the wall-clock cap here, and wrangler.jsonc's
+// limits.cpu_ms doesn't catch it either since network wait isn't CPU time.
+// At today's ~$0.0056/hour DO wall-clock rate that's a rounding error, not a
+// bill-shock risk - but worth having written down before it stops being one
+// (KB §12/open decision #5).
+function loopPolicyStopWhen(): Array<
+  (options: { steps: Array<{ usage?: { totalTokens?: number } }> }) => boolean
+> {
+  const startedAt = Date.now();
+  return [
+    ({ steps }) =>
+      steps.reduce((sum, s) => sum + (s.usage?.totalTokens ?? 0), 0) >= TOKEN_CEILING,
+    () => Date.now() - startedAt >= DO_WALLCLOCK_CEILING_MS,
+  ];
+}
+
+// One agent per team today (same hardcoding /api/team/agents already
+// documents), listed here as a real array rather than a single lookup. In a
+// delete path, unlike a read path, that hardcoding stops being a UI
+// shortcut and starts being orphaned tenant data nobody can ever reach again
+// - this is the line to extend once a real per-team agent registry exists.
+const TEAM_AGENT_NAMES = ["agent_default"];
+
 export class StrandedAgent extends Think<Env> {
   // Defensive against a cold DO wake: without this, a turn could race ahead
   // of `restoreConnectionsFromStorage` and run inference before a
@@ -407,6 +452,24 @@ export class StrandedAgent extends Think<Env> {
     return this.debugLastAssistantText();
   }
 
+  // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." No destroy
+  // wrapper here on purpose - the offboarding orchestrator (apps/web) calls
+  // this, then deletes D1 rows, then calls the SDK's own inherited
+  // destroy() directly, in that order (see server.ts's offboard routes).
+  async archiveToR2(): Promise<string> {
+    this.ensureAgentMetaReady();
+    this.ensureApprovalsReady();
+    const meta = this.sql`SELECT * FROM agent_meta`;
+    const approvals = this.sql`SELECT * FROM run_agent_approvals`;
+    const audit = this.sql`SELECT * FROM approval_audit`;
+    const key = `agent-archives/${this.name}/${new Date().toISOString()}.json`;
+    await this.env.ARCHIVE.put(
+      key,
+      JSON.stringify({ agentName: this.name, meta, approvals, audit }),
+    );
+    return key;
+  }
+
   onConnect(_connection: Connection, ctx: ConnectionContext) {
     this.setCurrentUserId(ctx.request.headers.get("X-Stranded-User-Id") ?? undefined);
   }
@@ -432,20 +495,21 @@ export class StrandedAgent extends Think<Env> {
     // no migration shim - nothing in production ever held a real key under
     // the old name).
     const credential = await team.getCredential("llm");
-    if (!credential) return { model: noLlmKeyModel() };
+    if (!credential) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     const { provider, apiKey, model } = JSON.parse(credential) as {
       provider: unknown;
       apiKey: string;
       model?: string;
     };
-    if (!isLlmProvider(provider)) return { model: noLlmKeyModel() };
-    const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
-    if (provider === "anthropic") {
-      return { model: createAnthropic({ apiKey })(resolvedModel) };
+    if (!isLlmProvider(provider)) {
+      return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     }
-    return {
-      model: createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel),
-    };
+    const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
+    const resolvedLlm =
+      provider === "anthropic"
+        ? createAnthropic({ apiKey })(resolvedModel)
+        : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel);
+    return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 
   async configureSession(session: Session) {
@@ -674,10 +738,16 @@ declare global {
   interface Env {
     StrandedAgent: DurableObjectNamespace<StrandedAgent>;
     TeamDO: DurableObjectNamespace<TeamDO>;
-    CREDENTIAL_KEY: string;
+    // Open decision #9 (KB §8.8): Secrets Store binding, not a plain Worker
+    // secret - reading it is `await env.CREDENTIAL_KEY.get()`, not a direct
+    // string (confirmed against @cloudflare/workers-types' own declaration).
+    CREDENTIAL_KEY: SecretsStoreSecret;
     GITHUB_OAUTH_CLIENT_ID: string;
     GITHUB_OAUTH_CLIENT_SECRET: string;
     AGENT_TOKEN_SECRET: string;
+    // KB §9c.5: the offboarding path archives a team's (and its agents')
+    // data here before permanently destroying the DOs.
+    ARCHIVE: R2Bucket;
   }
 }
 
@@ -877,6 +947,40 @@ export default {
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:agent_default`);
       const result = await agent.decideRunAgentApproval(workflowId, decision, identity.userId, reason);
       return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
+    }
+
+    // KB §9c.5 / build-order item 14b. Both offboard routes are gated to
+    // `owner` - stricter than the admin-or-owner approval gate above, since
+    // this is irreversible. Called only by apps/web's orchestrating route
+    // (apps/agent never reads D1), which calls /archive, then deletes the
+    // team's D1 rows, then calls /destroy - in that order, so the one truly
+    // irreversible step (destroy) only runs after everything upstream of it
+    // has actually succeeded.
+    if (url.pathname === "/api/team/offboard/archive" && request.method === "POST") {
+      if (identity.role !== "owner") {
+        return Response.json({ error: "owner required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const teamArchiveKey = await team.archiveToR2("offboard");
+      const agentArchiveKeys: Record<string, string> = {};
+      for (const agentName of TEAM_AGENT_NAMES) {
+        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
+        agentArchiveKeys[agentName] = await agent.archiveToR2();
+      }
+      return Response.json({ teamArchiveKey, agentArchiveKeys });
+    }
+
+    if (url.pathname === "/api/team/offboard/destroy" && request.method === "POST") {
+      if (identity.role !== "owner") {
+        return Response.json({ error: "owner required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.destroy();
+      for (const agentName of TEAM_AGENT_NAMES) {
+        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
+        await agent.destroy();
+      }
+      return Response.json({ destroyed: true });
     }
 
     // Lets the onboarding UI populate a real model dropdown instead of a

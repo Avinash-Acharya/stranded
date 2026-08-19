@@ -119,7 +119,84 @@ export class TeamDO extends Agent<Env> {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
+    // KB §9c.5 / §11a.9: how long activity_log is kept before pruneActivityLog
+    // deletes it. Per-team, not a global constant - §11a.9 names audit/
+    // activity retention as the Scale-tier ($99) lever, so this has to be a
+    // number we can change per team later, not a hardcoded policy baked in
+    // before it's sold. No billing UI writes this yet; every team gets the
+    // default until one does.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        retention_days INTEGER NOT NULL DEFAULT 90
+      )
+    `;
     this.ready = true;
+  }
+
+  // Agent lifecycle hook (fires once per DO wake, before requests are
+  // handled) - the right place for one-time setup like a recurring
+  // schedule, unlike ensureReady() above which stays deliberately
+  // synchronous since it's called defensively from every method.
+  //
+  // KB §9c.5: "schedule a daily prune... with a 1 GB ceiling this is a
+  // requirement." Cron schedules passed to this.schedule() reschedule
+  // themselves automatically (confirmed against Cloudflare's docs) - this
+  // sets it up once, not a hand-rolled sweep loop. Guarded by checking for an
+  // existing schedule first so a DO that wakes many times a day doesn't queue
+  // up duplicate cron entries.
+  async onStart(): Promise<void> {
+    // listSchedules(), not the deprecated getSchedules() - same non-deprecated
+    // preference applied elsewhere in this file.
+    const existing = await this.listSchedules({ type: "cron" });
+    if (existing.some((s) => s.callback === "pruneActivityLog")) return;
+    await this.schedule("0 3 * * *", "pruneActivityLog", {});
+  }
+
+  async getRetentionDays(): Promise<number> {
+    this.ensureReady();
+    const rows = this.sql<{ retention_days: number }>`
+      SELECT retention_days FROM team_settings WHERE id = 1
+    `;
+    return rows[0]?.retention_days ?? 90;
+  }
+
+  async setRetentionDays(days: number): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO team_settings (id, retention_days) VALUES (1, ${days})
+      ON CONFLICT(id) DO UPDATE SET retention_days = excluded.retention_days
+    `;
+  }
+
+  // Scoped to activity_log only, not knowledge_meta: activity is high-volume
+  // and low-value-over-time (§9b.5's 1 GB ceiling concern), whereas knowledge
+  // is durable team memory governed by §9a.6's "supersede, don't delete" rule
+  // and must never be swept by a generic prune.
+  async pruneActivityLog(): Promise<void> {
+    this.ensureReady();
+    const retentionDays = await this.getRetentionDays();
+    this.sql`
+      DELETE FROM activity_log
+      WHERE created_at < datetime('now', ${"-" + retentionDays + " days"})
+    `;
+  }
+
+  // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." Excludes
+  // credentials/vault_key on purpose - an offboarding team's stored API keys
+  // should not survive as a permanent R2 object, encrypted or not.
+  async archiveToR2(reason: string): Promise<string> {
+    this.ensureReady();
+    const teamId = this.name;
+    const soul = await this.getSoul();
+    const knowledge = this.sql`SELECT * FROM knowledge_meta`;
+    const activity = this.sql`SELECT * FROM activity_log`;
+    const key = `team-archives/${teamId}/${new Date().toISOString()}.json`;
+    await this.env.ARCHIVE.put(
+      key,
+      JSON.stringify({ reason, teamId, soul, knowledge, activity }),
+    );
+    return key;
   }
 
   async getSoul(): Promise<string> {
@@ -209,7 +286,11 @@ export class TeamDO extends Agent<Env> {
   // instead of one silently orphaning a DEK nothing points to any more.
   private async getDek(): Promise<CryptoKey> {
     this.ensureReady();
-    const rootKey = await importVaultKey(this.env.CREDENTIAL_KEY);
+    // Open decision #9 (KB §8.8): the root key now lives in Cloudflare
+    // Secrets Store, not a plain Worker secret. The binding isn't a string -
+    // reading it is an async call (confirmed against Cloudflare's docs, not
+    // guessed).
+    const rootKey = await importVaultKey(await this.env.CREDENTIAL_KEY.get());
     const existing = this.sql<{ wrapped_dek: string; dek_iv: string }>`
       SELECT wrapped_dek, dek_iv FROM vault_key WHERE id = 1
     `;

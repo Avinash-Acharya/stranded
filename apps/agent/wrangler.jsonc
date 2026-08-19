@@ -13,6 +13,19 @@
       { "class_name": "TeamDO", "name": "TeamDO" }
     ]
   },
+  // KB §9c.5 / build-order item 14b: the offboarding path archives a team's
+  // (and its agents') data here before permanently destroying the DOs.
+  "r2_buckets": [
+    { "binding": "ARCHIVE", "bucket_name": "stranded-archive" }
+  ],
+  // Open decision #9 (KB §8.8): the credential vault's root key, moved out
+  // of a plain Worker secret into Secrets Store. store_id here is the local
+  // dev store (created via `wrangler secrets-store secret create` with no
+  // --remote); production needs its own real store, created and cut over as
+  // an explicit separate step, not part of this change.
+  "secrets_store_secrets": [
+    { "binding": "CREDENTIAL_KEY", "store_id": "stranded-local", "secret_name": "credential-root-key" }
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] },
     { "tag": "v2", "new_sqlite_classes": ["TeamDO"] }

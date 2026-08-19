@@ -1490,9 +1490,17 @@ directly on `TeamDO`/`StrandedAgent` stubs. Housekeeping is two separate pieces:
   team's stored API keys shouldn't survive as a permanent R2 object, encrypted or not. §9a.4's
   per-team R2 skills prefix doesn't exist in this codebase yet (no R2 binding for it anywhere)
   — the delete sequence has an explicit stubbed step for it so it can't be silently forgotten
-  once skills ship, not deletion code for a feature that isn't built. No web UI for this pass
-  — there's no subscription-cancellation flow to hang a "delete my team" button off yet; the
-  route itself was the actual ask ("get it right before billing ships").
+  once skills ship, not deletion code for a feature that isn't built.
+- **Web UI (Aug 2026, follow-up pass)**: `/org`'s "Danger zone" section — owner-only (checked
+  client-side against the member list, re-checked server-side by both the `web` route and each
+  `apps/agent` offboard route independently, since the client check is cheap defense-in-depth
+  only), gated behind typing the team's exact name to enable the button (no native `confirm()`
+  dialog — this app can't rely on one blocking correctly across the WebSocket-heavy chat page).
+  Verified end-to-end with a real signup → team → offboard walk (not mocked): D1's
+  `organization` row confirmed gone after, both R2 archive objects (`team-archives/...` and
+  `agent-archives/...`) confirmed present, agent-side spans for both `/archive` and `/destroy`
+  confirmed `outcome: "ok"`. On success the client signs itself out and redirects to `/login` —
+  the org the session pointed at no longer exists.
 
 ---
 
@@ -1840,16 +1848,16 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 5 | Web chat (WebSocket Hibernation) | **2** | — |
 | 6 | Inbound MCP | **1** | 4 of 5 planned tools now (`get_task` shipped with §12; `create_task` deliberately still not built, §14 item 6/12's logs). better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
 | 7 | Tool layer (bucket A + B) | **1** | Bucket B's proactive token refresh (§9) is explicitly **unverified** elsewhere in this KB already — confirm before trusting it at scale |
-| 8 | Credential vault | **1** | Root key is one Worker secret, not a KMS (open decision #9, §8.8) |
+| 8 | Credential vault | **1** | Root key moved from a plain Worker secret to Secrets Store in code and local dev (§8.8) — **production cutover not done yet**, still a plain Worker secret there; open decision #9 stays open until that step runs |
 | 9 | Token refresh for bucket B | **0** | Not built — currently relies entirely on unverified SDK default behavior |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
-| 11 | Loop policy | **split** | Values decided and wrangler `limits` (`subrequests`/`cpu_ms`) are live (**2**); step/token/wall-clock *enforcement* (`beforeStep`/`onStepFinish`) is not wired (**0**) |
+| 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Root-cause tier gaps: no multi-agent fan-out on the Approvals list (mirrors `/api/team/agents`'s existing `agent_default` hardcoding), no notification on a new pending approval (additive later, single choke point already exists) |
 | 12b | Memory write path (four rules) | **1** | Rules 1–3 shipped; rule 4 (decay by use) deferred — no cheap way to stamp `last_retrieved` today (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
-| 14 | Activity log | **1** | No prune/archive policy yet — unbounded row growth at real volume |
-| 14b | Housekeeping + `destroy()` | **0** | Not built — required before billing ships |
-| 15 | Basic UI | **1** | No Approvals UI, because there's no approval backend yet |
+| 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today |
+| 14b | Housekeeping + `destroy()` | **1** | Built and verified end-to-end (real signup → team → offboard) via the `/org` "Danger zone" (owner-only, type-team-name-to-confirm): `web` sequences archive-to-R2 → D1 org delete (cascades) → agent-side `destroy()`, in that order, so the irreversible step only runs after everything upstream succeeds. Gap to Tier 2: no durable audit record that team X was offboarded by user Y (the archive itself has no index/catalog — recovering one means knowing the R2 key), and the R2 skills prefix delete is a stub since skills don't exist yet |
+| 15 | Basic UI | **2** | Every route restyled (§14d) including Approvals and the offboarding "Danger zone" — no more unstyled/missing pages |
 | 16 | Billing | **0** | Not started |
 | 17 | Metering | **0** | Not started |
 | 18 | Observability config | **2** | Already wired in `wrangler.jsonc` — traces on, `storeMessages`/`storeTools` correctly left off |

@@ -19,6 +19,9 @@ export default function OrgPage() {
   const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
   const [inviteResult, setInviteResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offboardConfirm, setOffboardConfirm] = useState("");
+  const [offboarding, setOffboarding] = useState(false);
+  const [offboardError, setOffboardError] = useState<string | null>(null);
 
   if (sessionPending) return null;
   if (!session) {
@@ -43,6 +46,25 @@ export default function OrgPage() {
     setInviteResult(`/accept-invite?id=${data.id}`);
     setInviteEmail("");
     void refetch();
+  }
+
+  async function onOffboard() {
+    setOffboarding(true);
+    setOffboardError(null);
+    try {
+      const res = await fetch("/api/team/offboard", { method: "POST" });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setOffboardError(data.error ?? "Could not offboard team");
+        setOffboarding(false);
+        return;
+      }
+      await authClient.signOut();
+      router.push("/login");
+    } catch {
+      setOffboardError("Something went wrong — try again.");
+      setOffboarding(false);
+    }
   }
 
   if (orgPending || (!org && orgsPending)) {
@@ -101,6 +123,7 @@ export default function OrgPage() {
   }
 
   const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
+  const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
 
   return (
     <AppShell>
@@ -183,6 +206,39 @@ export default function OrgPage() {
           )}
         </Card>
       </section>
+
+      {isOwner && (
+        <section className="mt-14 border-t-2 border-red-700/30 pt-10">
+          <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-red-700">
+            Danger zone
+          </h2>
+          <Card className="max-w-lg border-red-700 p-6">
+            <p className="mb-4 font-mono text-xs text-gray-600">
+              Permanently deletes this team: archives its data, removes every member, and
+              destroys its agents. This cannot be undone.
+            </p>
+            <Field label={`Type "${org.name}" to confirm`}>
+              <Input
+                value={offboardConfirm}
+                onChange={(e) => setOffboardConfirm(e.target.value)}
+              />
+            </Field>
+            {offboardError && (
+              <p role="alert" className="mt-3 font-mono text-xs text-red-700">
+                {offboardError}
+              </p>
+            )}
+            <Button
+              variant="outline"
+              className="mt-4 border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+              disabled={offboardConfirm !== org.name || offboarding}
+              onClick={onOffboard}
+            >
+              {offboarding ? "Offboarding…" : "Offboard team"}
+            </Button>
+          </Card>
+        </section>
+      )}
     </AppShell>
   );
 }
