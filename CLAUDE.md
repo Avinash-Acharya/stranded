@@ -22,6 +22,11 @@ are no build/lint/test commands yet because there is nothing to build.
 verbatim as the spec. Per the KB itself: "When it proposes a flexible abstraction, say no.
 These decisions are closed; a coding agent does not get to reopen them at 11pm."
 
+**When asked to build or style any UI:** feed the agent §14d first. The visual design
+system ("Modern-Brutalist" — OKLCH tokens, zero-radius, hard offset shadows, Geist/Lato
+type, `mix-blend-difference` nav) is closed and applies to every page, not just the
+landing page. Reference implementations live in `apps/web/src/components/landing/`.
+
 ## Stranded — what it is
 
 > Give your AI agents a shared memory and the ability to keep working after you close the

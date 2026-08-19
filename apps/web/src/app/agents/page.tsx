@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { TeamNav } from "../team-nav";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Card } from "@/components/ui/card";
+import { LinkButton } from "@/components/ui/button";
 
 type ScheduledTask = { id: string; schedule: string; timezone: string };
 type AgentEntry = { id: string; name: string; model: string; scheduledTasks: ScheduledTask[] };
@@ -21,7 +23,8 @@ export default function AgentsPage() {
       .then((data) => {
         if (data.error) setError(data.error);
         else setAgents(data.agents ?? []);
-      });
+      })
+      .catch(() => setError("Something went wrong — try again."));
   }, [session]);
 
   if (isPending) return null;
@@ -31,30 +34,41 @@ export default function AgentsPage() {
   }
 
   return (
-    <main>
-      <TeamNav />
-      <h1>Agents</h1>
-      {error && <p role="alert">{error}</p>}
-      {!agents && !error && <p>Loading…</p>}
-      {agents?.length === 0 && (
-        <p>
-          No agents yet — <a href="/onboarding">add your keys</a> to get started.
+    <AppShell>
+      <PageHeader eyebrow="Fleet" title="Agents" />
+
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-700">
+          {error}
         </p>
       )}
-      <ul>
+      {!agents && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {agents?.length === 0 && (
+        <Card className="p-8 text-center">
+          <p className="mb-4 font-mono text-sm text-gray-500">No agents yet.</p>
+          <LinkButton href="/onboarding">Add your keys</LinkButton>
+        </Card>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2">
         {agents?.map((a) => (
-          <li key={a.id}>
-            <strong>{a.name}</strong> ({a.id}) — {a.model}
-            <ul>
-              {a.scheduledTasks.map((t) => (
-                <li key={t.id}>
-                  {t.id}: {t.schedule} ({t.timezone})
-                </li>
-              ))}
-            </ul>
-          </li>
+          <Card key={a.id} hover className="p-5">
+            <p className="font-sans text-lg font-bold">{a.name}</p>
+            <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+              {a.id} · {a.model}
+            </p>
+            {a.scheduledTasks.length > 0 && (
+              <ul className="space-y-1 border-t border-black/10 pt-3">
+                {a.scheduledTasks.map((t) => (
+                  <li key={t.id} className="font-mono text-xs text-gray-600">
+                    {t.id}: {t.schedule} ({t.timezone})
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
         ))}
-      </ul>
-    </main>
+      </div>
+    </AppShell>
   );
 }

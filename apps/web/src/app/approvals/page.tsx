@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { TeamNav } from "../team-nav";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 
 type ApprovalRow = {
   workflow_id: string;
@@ -28,7 +30,8 @@ export default function ApprovalsPage() {
       .then((data) => {
         if (data.error) setError(data.error);
         else setApprovals(data.approvals ?? []);
-      });
+      })
+      .catch(() => setError("Something went wrong — try again."));
   }
 
   function decide(workflowId: string, decision: "approved" | "rejected") {
@@ -41,7 +44,8 @@ export default function ApprovalsPage() {
       .then((data) => {
         if (data.error) setError(data.error);
         else load();
-      });
+      })
+      .catch(() => setError("Something went wrong — try again."));
   }
 
   useEffect(() => {
@@ -56,28 +60,54 @@ export default function ApprovalsPage() {
   }
 
   return (
-    <main>
-      <TeamNav />
-      <h1>Approvals</h1>
-      <button onClick={load}>Refresh</button>
-      {error && <p role="alert">{error}</p>}
-      {!approvals && !error && <p>Loading…</p>}
-      {approvals?.length === 0 && <p>Nothing pending.</p>}
-      <ul>
+    <AppShell>
+      <PageHeader
+        eyebrow="Human in the loop"
+        title="Approvals"
+        action={
+          <Button variant="outline" size="sm" onClick={load}>
+            Refresh
+          </Button>
+        }
+      />
+
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      {!approvals && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {approvals?.length === 0 && (
+        <Card className="p-8 text-center">
+          <p className="font-mono text-sm text-gray-500">Nothing pending.</p>
+        </Card>
+      )}
+
+      <div className="space-y-4">
         {approvals?.map((a) => {
           const input = JSON.parse(a.input_json) as { text: string };
           return (
-            <li key={a.workflow_id}>
-              requested by {a.requested_by} at {a.created_at}
-              <br />
-              &quot;{input.text}&quot;
-              <br />
-              <button onClick={() => decide(a.workflow_id, "approved")}>Approve</button>{" "}
-              <button onClick={() => decide(a.workflow_id, "rejected")}>Reject</button>
-            </li>
+            <Card key={a.workflow_id} hover className="p-5">
+              <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+                requested by {a.requested_by} at {a.created_at}
+              </p>
+              <blockquote className="mb-4 border-l-2 border-black bg-black/[0.03] px-4 py-3 font-serif italic leading-snug">
+                &ldquo;{input.text}&rdquo;
+              </blockquote>
+              <div className="flex gap-3">
+                <Button onClick={() => decide(a.workflow_id, "approved")}>Approve</Button>
+                <Button
+                  variant="outline"
+                  className="border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+                  onClick={() => decide(a.workflow_id, "rejected")}
+                >
+                  Reject
+                </Button>
+              </div>
+            </Card>
           );
         })}
-      </ul>
-    </main>
+      </div>
+    </AppShell>
   );
 }

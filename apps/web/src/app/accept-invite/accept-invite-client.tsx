@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { AuthShell } from "@/components/app/auth-shell";
+import { Button, LinkButton } from "@/components/ui/button";
 
 export default function AcceptInviteClient() {
   const router = useRouter();
@@ -15,21 +17,40 @@ export default function AcceptInviteClient() {
 
   if (!invitationId) {
     return (
-      <main>
-        <p>Missing invitation id.</p>
-      </main>
+      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+        <p className="font-mono text-sm text-gray-600">Missing invitation id.</p>
+      </AuthShell>
     );
   }
 
   if (!session) {
     return (
-      <main>
-        <p>Sign up or log in first, then come back to this link.</p>
-        <p>
-          <a href={`/signup?next=/accept-invite?id=${invitationId}`}>Sign up</a> ·{" "}
-          <a href={`/login?next=/accept-invite?id=${invitationId}`}>Log in</a>
+      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+          One step first
         </p>
-      </main>
+        <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
+          Sign up or log in
+        </h1>
+        <p className="mb-6 font-mono text-sm text-gray-600">
+          Then come back to this link to join the team.
+        </p>
+        <div className="flex gap-3">
+          <LinkButton
+            href={`/signup?next=/accept-invite?id=${invitationId}`}
+            className="flex-1 justify-center"
+          >
+            Sign up
+          </LinkButton>
+          <LinkButton
+            href={`/login?next=/accept-invite?id=${invitationId}`}
+            variant="outline"
+            className="flex-1 justify-center"
+          >
+            Log in
+          </LinkButton>
+        </div>
+      </AuthShell>
     );
   }
 
@@ -46,10 +67,17 @@ export default function AcceptInviteClient() {
   }
 
   return (
-    <main>
-      <h1>Join team</h1>
-      {error && <p role="alert">{error}</p>}
-      <button onClick={onAccept}>Accept invitation</button>
-    </main>
+    <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">Invitation</p>
+      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
+      {error && (
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      <Button onClick={onAccept} className="w-full justify-center">
+        Accept invitation
+      </Button>
+    </AuthShell>
   );
 }

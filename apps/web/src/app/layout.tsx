@@ -1,4 +1,17 @@
 import type { ReactNode } from "react";
+import { Geist, Geist_Mono, Lato } from "next/font/google";
+import "./globals.css";
+
+const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
+const lato = Lato({
+  subsets: ["latin"],
+  weight: ["100", "300", "400", "700", "900"],
+  style: ["normal", "italic"],
+  display: "swap",
+  fallback: ["system-ui", "arial"],
+  variable: "--font-lato",
+});
 
 export const metadata = {
   title: "Stranded",
@@ -6,8 +19,11 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} ${lato.variable}`}
+    >
+      <body className="antialiased bg-[#f4f4f4]">{children}</body>
     </html>
   );
 }

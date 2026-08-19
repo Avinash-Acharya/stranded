@@ -554,13 +554,27 @@ under a since-replaced key must not throw there, or every turn dies instead of f
 through to the "add a key" prompt; `decryptSecret` failure is caught and treated as no
 credential.
 
-**This does not close open decision #9.** Per-team DEKs give crypto-shredding on
-delete and make future root-key rotation possible without touching every credential row —
-real value, but the root Worker secret is still one flat secret. Compromise of that one
-secret still unwraps every team's DEK and therefore every team's credentials. **Still not
-shippable to a paying customer as-is** — moving the root key into a real KMS (e.g.
-Cloudflare Secrets Store, or an external one) is the piece that would actually close #9, and
-is deliberately not this pass's scope. No migration was written for pre-existing rows
+**Root key moved into Cloudflare Secrets Store (Aug 2026) — code shipped, production cutover
+still pending.** `CREDENTIAL_KEY` is now a `secrets_store_secrets` binding
+(`SecretsStoreSecret`, read via `await env.CREDENTIAL_KEY.get()` — confirmed against
+Cloudflare's docs that this is an async call, not a plain string like a regular Worker
+secret) rather than a flat Worker secret. `getDek()` is the one call site, unchanged
+otherwise. Verified locally: a local Secrets Store secret was created with the same value the
+old plain `CREDENTIAL_KEY` held, so already-encrypted local dev rows keep decrypting;
+`setCredential`/`getCredential` round-trip confirmed; `tsc --noEmit` clean.
+
+**This does not fully close open decision #9 yet — one step remains, deliberately not run
+automatically.** The local dev cutover is done; **production still has the root key as a
+plain Worker secret**, and `wrangler.jsonc`'s `secrets_store_secrets` block currently points
+at the *local* dev store (`store_id: "stranded-local"`) — deploying as-is would fail, not
+silently corrupt anything, but it isn't a real production cutover either. Closing this for
+real needs: create a real remote store (`wrangler secrets-store store create ... --remote`),
+create the secret there with the current production `CREDENTIAL_KEY` value (`wrangler
+secrets-store secret create ... --remote`), swap `wrangler.jsonc`'s `store_id` to the real
+one, deploy, verify a real team's credential still decrypts, **then** delete the old plain
+secret (`wrangler secret delete CREDENTIAL_KEY`). Get this wrong and every team's stored
+credentials stop decrypting in production — this is why it's a separate, explicitly-confirmed
+step rather than bundled into this pass. No migration was written for pre-existing rows
 encrypted under the old flat-key scheme — this is pre-launch dev data; a stale row just
 degrades to "no credential," per the note above, and gets overwritten next time someone
 re-pastes it through onboarding.
@@ -1229,10 +1243,19 @@ Ordinary software export from India — no PPI question, no marketplace question
 a CA before the first invoice; **do not architect around it.**
 
 Ship with billing, not after:
-- Per-agent fair-use caps that **halt**, not meters that record
-- Per-agent token budget enforced by loop policy
-- Per-agent outbound rate limits
-- Per-agent DO wall-clock ceiling
+- ~~Per-agent token budget enforced by loop policy~~ **Shipped ahead of billing (Aug 2026,
+  open decision #5) — 100K tokens/turn via `beforeTurn`'s `stopWhen`.**
+- ~~Per-agent DO wall-clock ceiling~~ **Shipped ahead of billing (Aug 2026, open decision
+  #5) — 5 min/run, same mechanism. Known gap: only checked between AI SDK steps, not during a
+  single long-running tool call — see open decision #5 for the full note.**
+- Per-agent fair-use caps that **halt**, not meters that record — the two above are the
+  concrete instance of this; still not full subscription/payment enforcement
+- Per-agent outbound rate limits — not yet built
+
+Note: the two shipped items above are **prerequisites** verified ahead of the actual Dodo
+Payments integration (checkout, webhooks, plan gating, invoicing UI), not billing itself.
+That integration needs the user's own Dodo account and API keys and is real payment
+processing — deliberately not something to set up unilaterally. Still fully open.
 
 ---
 
@@ -1310,11 +1333,20 @@ warning above still holds. One candidate, built well, is the plan.
     entirely by the SDK's own callback hooks (`onWorkflowComplete`/`onWorkflowError`), not a
     parallel poll loop or scheduled sweep. Rejection and timeout (`WorkflowTimeoutError`) both
     confirmed to throw automatically into `onWorkflowError` — no expiry sweep needed.
-    `create_task` stays unbuilt (§14 item 6 already logged why); `get_task` shipped.
+    `get_task` shipped. **`create_task` is an explicit non-goal, not deferred debt: not
+    building it until a second approval-gated/background action exists beyond `run_agent`.**
+    A generic task-creation tool ahead of a second concrete use is exactly the "flexible
+    abstraction" CLAUDE.md says no to — this was deferred once already ("tied to build-order
+    item 12 when approvals get built," §14 item 6), and now that approvals have shipped and
+    `create_task` still isn't needed, an open-ended "not built" reads as debt instead of a
+    decision. Matches how §8.9 (Code Mode) and §8.3 (consumer OAuth) already state
+    deferred-with-a-trigger decisions elsewhere in this KB. Revisit when a second such action
+    is proposed, not before.
 12b. **Memory write path — the four rules (§9a.6).** *This is where product quality lives*
 13. Scheduling via **Durable Object alarms, not Cron Triggers**
 14. Activity log
-14b. **Housekeeping schedule + `destroy()` path** — *must exist before billing ships*
+14b. **Housekeeping schedule + `destroy()` path** — *must exist before billing ships*.
+    **Shipped (Aug 2026)** — see the detailed note below §14's numbered list.
 15. Basic UI — Agents, Tasks, Memory, Activity, Approvals
 16. Subscription billing + hard caps
 17. **Metering from run #1:** DO wall-clock per run, the activation funnel, and **per tool
@@ -1347,13 +1379,14 @@ zero changes. **`McpAgent` was correctly avoided** — `agents/mcp/server`'s sta
 overload for SDK v1 servers (confirmed by reading the SDK's own source — its doc comment
 literally says to use the `agents/mcp/server` one instead).
 
-**Tool scope: 3 of the KB's originally-listed 5.** `recall`, `get_activity`, `run_agent`
-shipped — all three map onto plumbing that already existed (`TeamDO.getKnowledgeSummary`/
-`searchKnowledge`/`listActivity`, and the exact `submitMessages` → `inspectSubmission` →
-`debugLastAssistantText` sequence the `/debug/message` route already proved). `create_task`/
-`get_task` are **not built** — this repo has no Task/background-run backend at all (no DO, no
-table), and inventing one as a side effect of wiring MCP would have been new scope, not this
-block's. Follow-up, tied to build-order item 12 when approvals get built.
+**Tool scope: 4 of the KB's originally-listed 5** (updated — `get_task` shipped with the
+approval path, item 12 below). `recall`, `get_activity`, `run_agent`, `get_task` shipped —
+all map onto plumbing that already existed or (for `get_task`) was purpose-built for the
+approval path (`TeamDO.getKnowledgeSummary`/`searchKnowledge`/`listActivity`, the exact
+`submitMessages` → `inspectSubmission` → `debugLastAssistantText` sequence the `/debug/message`
+route already proved, and `getRunAgentApproval`). **`create_task` is a deliberate non-goal,
+not deferred debt**: not building it until a second approval-gated/background action exists
+beyond `run_agent` — see item 12's note below for the full reasoning.
 
 **Permission-gated tool registration shipped as open decision #14's first concrete instance:**
 `run_agent` (triggers a real, BYOK-billed turn) is registered only for `role !== "member"`;
@@ -1426,6 +1459,40 @@ directly), and a scan of every agent DO's storage in the same local state came b
 object itself is still necessarily per-agent-DO (`this.mcp`, in-memory per instance) — only the
 OAuth token/state storage moved. Token-refresh behavior remains unverified, unchanged from
 above.
+
+**§14 item 14b (housekeeping schedule + `destroy()` path) — shipped (Aug 2026).** `this.destroy()`
+is an SDK-native method on `Agent` (drops all tables, deletes alarms, clears storage, aborts
+the context — confirmed against Cloudflare's docs, not a custom implementation), called
+directly on `TeamDO`/`StrandedAgent` stubs. Housekeeping is two separate pieces:
+
+- **Daily prune**: `TeamDO.pruneActivityLog()`, wired via a self-rescheduling cron schedule
+  (`this.schedule("0 3 * * *", ...)`, set up once in a new `onStart()` lifecycle hook, guarded
+  against duplicate scheduling). Scoped to `activity_log` only — high-volume, low-retained-
+  value — not `knowledge_meta`, which §9a.6's "supersede, don't delete" rule protects from any
+  generic sweep. Retention is a **per-team** value (`team_settings.retention_days`, default
+  90), not a hardcoded constant: §11a.9 names audit/activity retention as the Scale-tier
+  ($99) lever, so hardcoding one number for every team would have baked in pricing policy
+  before it's sold. No billing UI writes this yet — every team gets the default until one does.
+- **Offboarding**: a real gap found on plan review — `destroy()` alone does not offboard a
+  team. Still standing afterward would be better-auth's `organization`/`member`/`invitation`
+  rows in D1 (only reachable from `apps/web`, KB §14a.2) and, once multi-agent-per-team
+  ships, every agent beyond a single hardcoded one. Shipped as an explicit sequence, split
+  across both Workers because only `web` can touch D1: `apps/web`'s new orchestrating route
+  (`POST /api/team/offboard`, owner-only) calls `apps/agent`'s new `POST
+  /api/team/offboard/archive` (archives `TeamDO` and every name in a small `TEAM_AGENT_NAMES`
+  array — today just `["agent_default"]`, but a real loop, not a single lookup, so it doesn't
+  silently orphan tenant data the day a second agent name exists), then deletes the D1
+  `organization` row (`member`/`invitation`/`activation_event` all cascade off it already),
+  then calls `apps/agent`'s new `POST /api/team/offboard/destroy`. Order matters: archive
+  (harmless) → D1 rows (destructive, but the archive still exists) → DOs last, since destroy
+  is the one true point of no return and should only run after everything upstream has
+  actually succeeded. Archives exclude `credentials`/`vault_key` on purpose — an offboarding
+  team's stored API keys shouldn't survive as a permanent R2 object, encrypted or not. §9a.4's
+  per-team R2 skills prefix doesn't exist in this codebase yet (no R2 binding for it anywhere)
+  — the delete sequence has an explicit stubbed step for it so it can't be silently forgotten
+  once skills ship, not deletion code for a feature that isn't built. No web UI for this pass
+  — there's no subscription-cancellation flow to hang a "delete my team" button off yet; the
+  route itself was the actual ask ("get it right before billing ships").
 
 ---
 
@@ -1793,6 +1860,80 @@ an example) and will again.
 
 ---
 
+## 14d. Visual design system — decided (new, Aug 2026)
+
+**Closed.** "Modern-Brutalist" is the one visual system for the entire product — landing,
+auth, onboarding, and the authenticated app shell alike. It was ported pixel-for-pixel from
+`strandedx`, an earlier project of the founder's, and verified in a real Next.js build
+(`apps/web`) via Playwright screenshots at desktop and mobile widths before being written
+down here. **Do not design a second visual language for a later page "because it's a
+dashboard, not a landing page."** One system, everywhere.
+
+An earlier direction this session — a "salvage/marooned-crew" scrapbook aesthetic (torn
+paper, corkboard, twine, hand-lettering) — was fully built, screenshotted, and then
+discarded in favor of this one. Its components (`stamp.tsx`, `paper-card.tsx`, the
+Rye/Special-Elite/Kalam font trio) are deleted. If you find yourself reaching for that
+vocabulary again, stop — it was a deliberate rejection, not an oversight.
+
+### Tokens (`apps/web/src/app/globals.css`)
+
+- **Color** — OKLCH-based shadcn-style CSS variables (`--background`, `--foreground`,
+  `--primary`, `--muted`, `--border`, etc.), light mode only for now. Page background is a
+  flat `#f4f4f4`, not pure white. Text is near-black (`oklch(0.147 0.004 49.25)`), never a
+  muted mid-tone directly on a muted background — that combination already failed a
+  legibility pass once this session (see the "salvage" postmortem below) and is not worth
+  re-litigating on a different palette.
+- **Radius is zero, everywhere.** `--radius-sm/md/lg/xl` all resolve to `0px`. Sharp corners
+  on every card, button, input, and image are the single most load-bearing "brutalist" tell
+  — do not let a component library's rounded default slip through unstyled.
+- **Type** — `next/font/google`: **Geist** (`--font-geist-sans`), **Geist Mono**
+  (`--font-geist-mono`), **Lato** (`--font-lato`, weights 100–900 incl. italic). Body copy
+  and headings run on Lato/sans; labels, nav, buttons, and captions run on Geist Mono,
+  always `uppercase` with wide `tracking-widest`/`tracking-[0.2em]` letter-spacing. Giant
+  hero type mixes `font-thin` with `font-normal italic` line-by-line for rhythm — never set
+  a whole headline at one uniform weight.
+- **The signature hard shadow** — `.card-hover-effect` in `globals.css`: a 3px black border
+  plus a `4px 4px 0px black` offset shadow that grows to `8px 8px` and lifts
+  `translate(-4px,-4px)` on hover. This is the brutalist equivalent of what `shadow-plank`
+  was for the discarded salvage system — reach for it any time a card needs to read as
+  "physically stacked on the page."
+
+### Signature interaction patterns (reference implementations live in
+`apps/web/src/components/landing/`)
+
+- **`mix-blend-difference` fixed nav** (`Navbar.tsx`) — the desktop nav sits in a
+  `position: fixed` layer with `mix-blend-difference` and white text; it auto-inverts to
+  read correctly over both light and dark page regions without any scroll-tracking JS. The
+  logo sits in its own layer *outside* the blend so it never inverts.
+  `text-shadow`-stacked white/black outlines keep the wordmark legible mid-blend.
+- **Scroll-driven card deck** (`FeaturesSection.tsx`) — `motion/react`'s `useScroll` +
+  `useTransform` drive a sticky, full-height stack of cards that slide up, scale down, and
+  blur out as the next one arrives, keyed off scroll progress through a tall
+  (`features.length * 70vh`) container. This is the most expensive pattern to rebuild from
+  memory — read the existing file before reimplementing it elsewhere.
+- **`Reveal` / `GeometricBg`** (`HarmonyComponents.tsx`) — a small `IntersectionObserver`
+  fade-up-on-scroll wrapper, and three concentric `animate-ripple` rings behind hero
+  content. Reused as-is anywhere a section needs a scroll-triggered entrance or ambient
+  motion without a new dependency.
+- **Package choice: `motion` (imported as `motion/react`), not `framer-motion`.** Same API
+  surface (`useScroll`, `useTransform`, `motion.div`), already the installed dependency —
+  do not add `framer-motion` alongside it.
+- Supporting libs: `lucide-react` (icons — `Triangle`/`Square`/`Circle` as the recurring
+  geometric motif), `class-variance-authority` + `clsx` + `tailwind-merge` (the `cn()`
+  helper in `src/lib/utils.ts` and the `Button`/`LinkButton` variant system in
+  `src/components/ui/button.tsx`).
+
+### What this means for every page still unstyled
+
+Auth (`/login`, `/signup`), `/onboarding`, `/accept-invite`, `/org`, `/org/new`, and the
+authenticated shell (`/agents`, `/chat`, `/memory`, `/activity`, `/approvals`) are plain,
+unstyled HTML today. They inherit this system wholesale when built — same tokens, same
+`Button`/`LinkButton`, same sharp-corner/hard-shadow language, same mono-uppercase label
+convention. None of them need a bespoke visual identity; a dashboard page earns the same
+`card-hover-effect` a landing-page card gets.
+
+---
+
 ## 15. Do not build
 
 | Thing | Why |
@@ -1869,11 +2010,11 @@ reaches a vault we own.
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
 | 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job** |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
-| 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **DECIDED, not yet enforced — Phase 2. `maxSteps`: Think's own default (10/turn), already shipped, no override needed — the only tool on the scheduled digest path is `sentry_list_issues`, no mid-turn memory read/write tool exists, so real usage sits at ~2 steps, nowhere near the ceiling. Token ceiling: 100K tokens/turn. DO wall-clock ceiling: 5 min awake/run. Retry: 3 attempts (already set on `sentryTriageDigest`; adopt as the default elsewhere too). Halt-and-notify message: "Run stopped early after hitting its safety limit; check Activity for partial results." **Enforcement not built** — wiring `beforeStep`/`onStepFinish` to actually cut off token/time and log the halt, plus wrangler `limits.subrequests`/`limits.cpu_ms`, is real Phase 2 work, deliberately deferred: DO wall-clock runs ≈$0.0056/hour at 128MB (verified against Cloudflare's current pricing), so a stuck run at today's scale is a rounding error, not a bill-shock risk. Revisit before onboarding real paying traffic.** |
+| 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
 | 7 | ToS and liability position on agent actions | Open. Before first paid account |
 | 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
-| 9 | **Credential encryption scheme and accepted key types** | **Still open, still blocks the email agent (§8.2b).** Per-team envelope encryption shipped (Aug 2026, §8.8) — closes the old "one flat key for every team" gap and gives crypto-shredding on delete, but the root key is still one Worker secret, so full compromise of it still exposes every team. Closing #9 for real needs the root key in an actual KMS. Not shippable to a paying customer as-is |
+| 9 | **Credential encryption scheme and accepted key types** | **Nearly closed (Aug 2026) — one explicit step left.** Per-team envelope encryption (§8.8) closed the old "one flat key for every team" gap. The root key itself has now moved from a plain Worker secret to a Cloudflare Secrets Store binding — code shipped and verified in local dev, but **production still has the plain secret**; the real cutover (create the remote store, migrate the value, swap `wrangler.jsonc`, verify, delete the old secret) is a deliberate separate step, not run automatically, because getting it wrong breaks decryption for every team. Still blocks the email agent (§8.2b) until that step is done |
 | 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
 | 11 | ~~Does a tool-aggregation vendor remain a first-party or BYO path?~~ | **CLOSED v7.8 — no. Full removal, not economically useful. No BYO path either. §8** |
 | 12 | ~~Own harness, or build on Think?~~ | **CLOSED v7.5 — build on Think, wrapped. §10a** |
@@ -1882,6 +2023,7 @@ reaches a vault we own.
 | 15 | ~~UI framework~~ | **CLOSED v7.7 — Next.js via `@opennextjs/cloudflare`, in a separate `web` Worker. §14a** |
 | 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. §14a.3** |
 | 17 | ~~Database split~~ | **CLOSED v7.7 — D1 control plane, DO SQLite per-team, R2 for skills and archives. §9b.2** |
+| 18 | ~~Visual design system~~ | **CLOSED (Aug 2026) — "Modern-Brutalist," ported pixel-for-pixel from `strandedx`, one system for the whole product, no exceptions. §14d** |
 
 ---
 

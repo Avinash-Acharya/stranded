@@ -3,9 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { TeamNav } from "../team-nav";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 type ChatMessage = { id: string; role: string; parts: { type: string; text?: string }[] };
+
+const STATUS_TONE = {
+  connecting: "wait",
+  open: "ok",
+  closed: "neutral",
+  error: "err",
+} as const;
 
 export default function ChatPage() {
   const router = useRouter();
@@ -73,33 +84,59 @@ export default function ChatPage() {
   }
 
   return (
-    <main>
-      <TeamNav />
-      <h1>Chat</h1>
-      <p>Status: {status}</p>
-      {status === "open" && messages.length === 0 && (
-        <p>
-          No messages yet — if you haven&apos;t connected an LLM key,{" "}
-          <a href="/onboarding">add one</a> first.
-        </p>
-      )}
-      <div>
-        {messages.map((m) => (
-          <p key={m.id}>
-            <strong>{m.role}:</strong>{" "}
-            {m.parts
-              .filter((p) => p.type === "text")
-              .map((p) => p.text)
-              .join("")}
+    <AppShell>
+      <PageHeader
+        eyebrow="Live"
+        title="Chat"
+        action={<Badge tone={STATUS_TONE[status]}>{status}</Badge>}
+      />
+
+      <Card className="mb-4 min-h-[50vh]">
+        {status === "open" && messages.length === 0 && (
+          <p className="p-6 font-mono text-sm text-gray-500">
+            No messages yet — if you haven&apos;t connected an LLM key,{" "}
+            <a href="/onboarding" className="underline">
+              add one
+            </a>{" "}
+            first.
           </p>
-        ))}
-      </div>
-      <form onSubmit={send}>
-        <input value={input} onChange={(e) => setInput(e.target.value)} autoComplete="off" />
-        <button type="submit" disabled={status !== "open"}>
+        )}
+        <div className="divide-y divide-black/10">
+          {messages.map((m) => (
+            <div
+              key={m.id}
+              className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
+            >
+              <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                {m.role}
+              </p>
+              <p className="font-mono text-sm leading-relaxed">
+                {m.parts
+                  .filter((p) => p.type === "text")
+                  .map((p) => p.text)
+                  .join("")}
+              </p>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <form onSubmit={send} className="flex gap-3">
+        <Input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          autoComplete="off"
+          placeholder="Send a message…"
+          className="flex-1"
+        />
+        <button
+          type="submit"
+          disabled={status !== "open"}
+          className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
           Send
         </button>
       </form>
-    </main>
+    </AppShell>
   );
 }

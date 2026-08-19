@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { TeamNav } from "../team-nav";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Card } from "@/components/ui/card";
+import { LinkButton } from "@/components/ui/button";
 
 type KnowledgeRow = {
   key: string;
@@ -28,7 +30,8 @@ export default function MemoryPage() {
       .then((data) => {
         if (data.error) setError(data.error);
         else setEntries(data.entries ?? []);
-      });
+      })
+      .catch(() => setError("Something went wrong — try again."));
   }, [session]);
 
   if (isPending) return null;
@@ -38,35 +41,47 @@ export default function MemoryPage() {
   }
 
   return (
-    <main>
-      <TeamNav />
-      <h1>Memory</h1>
-      <p>
+    <AppShell>
+      <PageHeader eyebrow="Team memory" title="Memory" />
+      <p className="mb-6 font-mono text-xs text-gray-500">
         Facts are matched by exact key only — there is no similarity-based dedupe or
         usage-based decay yet.
       </p>
-      {error && <p role="alert">{error}</p>}
-      {!entries && !error && <p>Loading…</p>}
-      {entries?.length === 0 && (
-        <p>
-          No memory yet — <a href="/onboarding">add your keys</a> to get started.
+
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-700">
+          {error}
         </p>
       )}
-      <ul>
-        {entries?.map((e) => (
-          <li key={e.key}>
-            <strong>{e.key}</strong>: {e.content}
-            <br />
-            written by {e.written_by} · {e.agent_name} · run {e.run_id} · {e.created_at}
-            {e.superseded_value && (
-              <>
-                <br />
-                superseded: {e.superseded_value}
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-    </main>
+      {!entries && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {entries?.length === 0 && (
+        <Card className="p-8 text-center">
+          <p className="mb-4 font-mono text-sm text-gray-500">No memory yet.</p>
+          <LinkButton href="/onboarding">Add your keys</LinkButton>
+        </Card>
+      )}
+
+      {entries && entries.length > 0 && (
+        <Card>
+          <ul className="divide-y divide-black/10">
+            {entries.map((e) => (
+              <li key={e.key} className="px-5 py-4">
+                <p className="font-mono text-sm">
+                  <span className="font-bold">{e.key}</span>: {e.content}
+                </p>
+                <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  written by {e.written_by} · {e.agent_name} · run {e.run_id} · {e.created_at}
+                </p>
+                {e.superseded_value && (
+                  <p className="mt-1 font-mono text-xs text-gray-400 line-through">
+                    {e.superseded_value}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </AppShell>
   );
 }

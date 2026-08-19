@@ -1,0 +1,126 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import Image from "next/image";
+import { Menu, X } from "lucide-react";
+import { LinkButton } from "@/components/ui/button";
+
+export function Navbar() {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeMobileMenu = () => setMobileMenuOpen(false);
+
+  return (
+    <>
+      {/* Desktop logo — outside mix-blend-difference so it stays visible */}
+      <div className="pointer-events-auto fixed left-6 top-6 z-50 hidden items-center gap-3 md:left-10 md:top-10 md:flex">
+        <Link href="/" className="flex cursor-pointer items-center gap-3">
+          <div className="relative flex h-8 w-8 items-center justify-center">
+            <Image
+              src="/logo.svg"
+              alt=""
+              width={38}
+              height={38}
+              className="invert absolute border-0 outline-none"
+              aria-hidden="true"
+            />
+            <Image
+              src="/logo.svg"
+              alt="Stranded"
+              width={32}
+              height={32}
+              className="relative z-10 border-0 outline-none"
+            />
+          </div>
+          <span className="font-mono text-lg font-bold uppercase tracking-[0.2em] [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+            Stranded
+          </span>
+        </Link>
+      </div>
+
+      {/* Desktop nav — fixed corners, difference-blended over the whole page */}
+      <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white md:flex md:p-10">
+        <div className="flex items-start justify-between">
+          <div className="invisible flex items-center gap-3" aria-hidden="true">
+            <div className="h-8 w-8" />
+            <span className="font-mono text-lg font-bold uppercase tracking-[0.2em]">Stranded</span>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-8">
+            <Link
+              href="/login"
+              className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+            >
+              Log in
+            </Link>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-4">
+            <Link href="/signup">
+              <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                Sign up
+              </button>
+            </Link>
+          </div>
+        </div>
+      </nav>
+
+      {/* Mobile nav */}
+      <nav
+        className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 md:hidden ${
+          mobileMenuOpen ? "bg-[#f4f4f4]" : ""
+        }`}
+      >
+        <div className="flex items-center justify-between p-4">
+          <Link href="/" className="flex items-center gap-2">
+            <div className="relative flex h-6 w-6 items-center justify-center">
+              <Image
+                src="/logo.svg"
+                alt=""
+                width={30}
+                height={30}
+                className="invert absolute border-0 outline-none"
+                aria-hidden="true"
+              />
+              <Image
+                src="/logo.svg"
+                alt="Stranded"
+                width={24}
+                height={24}
+                className="relative z-10 border-0 outline-none"
+              />
+            </div>
+            <span className="font-mono text-sm font-bold uppercase tracking-widest [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+              Stranded
+            </span>
+          </Link>
+
+          <button
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="flex h-10 w-10 items-center justify-center text-black"
+            aria-label="Toggle menu"
+          >
+            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+
+        {mobileMenuOpen && (
+          <div className="absolute left-0 right-0 top-full border-b border-black bg-[#f4f4f4]">
+            <div className="flex flex-col space-y-6 p-6">
+              <Link
+                href="/login"
+                onClick={closeMobileMenu}
+                className="font-mono text-sm text-black uppercase tracking-widest transition-opacity hover:opacity-60"
+              >
+                Log in
+              </Link>
+              <LinkButton href="/signup" onClick={closeMobileMenu} className="w-full text-center">
+                Sign up
+              </LinkButton>
+            </div>
+          </div>
+        )}
+      </nav>
+    </>
+  );
+}

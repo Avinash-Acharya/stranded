@@ -1,0 +1,37 @@
+import type { ReactNode } from "react";
+import Link from "next/link";
+import Image from "next/image";
+
+export function AuthShell({
+  crossLinkHref,
+  crossLinkLabel,
+  children,
+}: {
+  crossLinkHref: string;
+  crossLinkLabel: string;
+  children: ReactNode;
+}) {
+  return (
+    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[#f4f4f4] px-6 py-16 text-black">
+      <div className="pointer-events-none fixed inset-0 z-0 m-3 border border-black" />
+
+      <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
+        <Link href="/" className="flex items-center gap-3">
+          <Image src="/logo.svg" alt="Stranded" width={28} height={28} />
+          <span className="font-mono text-sm font-bold uppercase tracking-[0.2em]">Stranded</span>
+        </Link>
+      </div>
+
+      <div className="fixed right-6 top-6 z-10 md:right-10 md:top-10">
+        <Link
+          href={crossLinkHref}
+          className="font-mono text-xs uppercase tracking-widest text-black transition-opacity hover:opacity-60"
+        >
+          {crossLinkLabel}
+        </Link>
+      </div>
+
+      <div className="relative z-10 w-full max-w-sm">{children}</div>
+    </main>
+  );
+}

@@ -3,7 +3,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { TeamNav } from "../team-nav";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AuthShell } from "@/components/app/auth-shell";
+import { Button, LinkButton } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Field, Input, Select } from "@/components/ui/input";
 
 export default function OrgPage() {
   const router = useRouter();
@@ -40,7 +45,13 @@ export default function OrgPage() {
     void refetch();
   }
 
-  if (orgPending || (!org && orgsPending)) return <p>Loading…</p>;
+  if (orgPending || (!org && orgsPending)) {
+    return (
+      <AppShell>
+        <p className="font-mono text-sm text-gray-500">Loading…</p>
+      </AppShell>
+    );
+  }
 
   if (!org) {
     // Block 10: a returning login with exactly one team already gets it
@@ -50,97 +61,128 @@ export default function OrgPage() {
     // worth a third branch for. Only a real choice (2+) gets a picker.
     if (orgs && orgs.length > 1) {
       return (
-        <main>
-          <TeamNav />
-          <p>Pick a team:</p>
-          <ul>
+        <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+            Multiple teams
+          </p>
+          <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
+            Pick a team
+          </h1>
+          <div className="space-y-3">
             {orgs.map((o) => (
-              <li key={o.id}>
-                <button
-                  onClick={async () => {
-                    await authClient.organization.setActive({ organizationId: o.id });
-                    void refetch();
-                  }}
-                >
-                  {o.name}
-                </button>
-              </li>
+              <button
+                key={o.id}
+                onClick={async () => {
+                  await authClient.organization.setActive({ organizationId: o.id });
+                  void refetch();
+                }}
+                className="block w-full border-2 border-black bg-white px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-black hover:text-white"
+              >
+                {o.name}
+              </button>
             ))}
-          </ul>
-        </main>
+          </div>
+        </AuthShell>
       );
     }
     return (
-      <main>
-        <TeamNav />
-        <p>No active team yet.</p>
-        <a href="/org/new">Create one</a>
-      </main>
+      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+          Almost there
+        </p>
+        <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
+          No active team yet
+        </h1>
+        <LinkButton href="/org/new" className="w-full justify-center">
+          Create one
+        </LinkButton>
+      </AuthShell>
     );
   }
 
+  const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
+
   return (
-    <main>
-      <TeamNav />
-      <h1>{org.name}</h1>
+    <AppShell>
+      <PageHeader eyebrow="Team" title={org.name} />
 
-      <h2>Members</h2>
-      <ul>
-        {org.members?.map((m) => (
-          <li key={m.id}>
-            {m.user?.email ?? m.userId} — {m.role}
-          </li>
-        ))}
-      </ul>
+      <section className="mb-10">
+        <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
+          Members
+        </h2>
+        <Card>
+          <ul className="divide-y divide-black/10">
+            {org.members?.map((m) => (
+              <li key={m.id} className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
+                <Badge>{m.role}</Badge>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </section>
 
-      {org.invitations && org.invitations.length > 0 && (
-        <>
-          <h2>Pending invitations</h2>
-          <ul>
-            {org.invitations
-              .filter((i) => i.status === "pending")
-              .map((i) => (
-                <li key={i.id}>
-                  {i.email} — {i.role ?? "member"}
+      {pendingInvitations.length > 0 && (
+        <section className="mb-10">
+          <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
+            Pending invitations
+          </h2>
+          <Card>
+            <ul className="divide-y divide-black/10">
+              {pendingInvitations.map((i) => (
+                <li key={i.id} className="flex items-center justify-between gap-4 px-5 py-3">
+                  <span className="font-mono text-sm">{i.email}</span>
+                  <Badge tone="wait">{i.role ?? "member"}</Badge>
                 </li>
               ))}
-          </ul>
-        </>
+            </ul>
+          </Card>
+        </section>
       )}
 
-      <h2>Invite a member</h2>
-      <form onSubmit={onInvite}>
-        <div>
-          <label>
-            Email
-            <input
-              type="email"
-              value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
-              required
-            />
-          </label>
-        </div>
-        <div>
-          <label>
-            Role
-            <select
-              value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as "member" | "admin")}
-            >
-              <option value="member">member</option>
-              <option value="admin">admin</option>
-            </select>
-          </label>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <button type="submit">Invite</button>
-      </form>
-      {inviteResult && (
-        <p>
-          Invite link (dev only — real send is logged server-side too): {inviteResult}
-        </p>
-      )}
-    </main>
+      <section>
+        <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
+          Invite a member
+        </h2>
+        <Card className="max-w-lg p-6">
+          <form onSubmit={onInvite} className="space-y-4">
+            <div className="flex flex-col gap-4 sm:flex-row">
+              <div className="flex-1">
+                <Field label="Email">
+                  <Input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(e) => setInviteEmail(e.target.value)}
+                    required
+                  />
+                </Field>
+              </div>
+              <div className="sm:w-40">
+                <Field label="Role">
+                  <Select
+                    value={inviteRole}
+                    onChange={(e) => setInviteRole(e.target.value as "member" | "admin")}
+                  >
+                    <option value="member">member</option>
+                    <option value="admin">admin</option>
+                  </Select>
+                </Field>
+              </div>
+            </div>
+            {error && (
+              <p role="alert" className="font-mono text-xs text-red-700">
+                {error}
+              </p>
+            )}
+            <Button type="submit">Invite</Button>
+          </form>
+          {inviteResult && (
+            <p className="mt-4 border-t border-black/10 pt-4 font-mono text-xs text-gray-500">
+              Invite link (dev only — real send is logged server-side too): {inviteResult}
+            </p>
+          )}
+        </Card>
+      </section>
+    </AppShell>
   );
 }
