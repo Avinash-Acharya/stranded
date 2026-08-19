@@ -1,6 +1,11 @@
 import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
 import {
+  discoverOAuthServerInfo,
+  refreshAuthorization,
+  selectResourceURL,
+} from "@modelcontextprotocol/client";
+import {
   decryptSecret,
   encryptSecret,
   generateDek,
@@ -8,6 +13,8 @@ import {
   unwrapDek,
   wrapDek,
 } from "./crypto";
+import { UNUSED_CALLBACK_URL, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import { vendorMcpServers } from "./tools/mcp-servers";
 
 const DEFAULT_SOUL =
   "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
@@ -19,7 +26,10 @@ interface KnowledgeMeta {
 }
 
 interface ActivityEntry {
-  kind: "chat" | "scheduled";
+  // "system" is for housekeeping notices with no user turn behind them
+  // (e.g. a vendor OAuth connection that needs reconnecting) - distinct
+  // from "scheduled", which is always a real Think turn (getScheduledTasks).
+  kind: "chat" | "scheduled" | "system";
   taskName?: string;
   agentName: string;
   runId: string;
@@ -37,6 +47,16 @@ const MAX_ACTIVITY_TEXT_CHARS = 2000;
 export class TeamDO extends Agent<Env> {
   private knowledge = new AgentSearchProvider(this);
   private ready = false;
+  // KB §9 rule 2 ("one refresh at a time per connection - use a lock...
+  // refreshes serialize for free"): moving the refresh call itself here
+  // (not just the token storage) closes the actual race - two agent DOs (or
+  // two overlapping wakes of the same one) both calling in no longer means
+  // two independent discover+refresh+save sequences racing the vendor's
+  // rotating refresh_token. A Durable Object only serializes JS execution
+  // between awaits, not across an entire multi-await async method, so this
+  // in-flight map is the real lock, not an assumption that "single DO"
+  // alone was enough.
+  private inFlightOAuthRefresh = new Map<string, Promise<void>>();
 
   // `AgentSearchProvider.init()` happens to be synchronous today, but the
   // interface only promises `void`, not a timing guarantee - guard it rather
@@ -366,5 +386,81 @@ export class TeamDO extends Agent<Env> {
 
   async mcpOAuthList(prefix: string): Promise<Map<string, unknown>> {
     return this.ctx.storage.list({ prefix });
+  }
+
+  // KB §9 ("the 3am problem") / build-order item 9. Called from every
+  // agent's configureSession() on wake (KB §9 rule 1: "on wake", not mid-
+  // turn), but the actual refresh work happens here, once, team-wide - see
+  // inFlightOAuthRefresh's comment above for why. Iterates the shared
+  // vendor catalog directly rather than trusting the calling agent's own
+  // view of which servers are "connected": a token this DO already holds
+  // is authoritative regardless of whether any agent's in-memory MCP
+  // connection object currently reflects it (e.g. right after a
+  // hibernation wake, before that agent's own self-heal has run).
+  async refreshVendorOAuthConnections(): Promise<void> {
+    await Promise.all(
+      vendorMcpServers
+        .filter((server) => server.auth.type === "oauth")
+        .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url)),
+    );
+  }
+
+  private refreshVendorOAuthConnectionOnce(serverId: string, serverUrl: string): Promise<void> {
+    const inFlight = this.inFlightOAuthRefresh.get(serverId);
+    if (inFlight) return inFlight;
+    const promise = this.doRefreshVendorOAuthConnection(serverId, serverUrl).finally(() => {
+      this.inFlightOAuthRefresh.delete(serverId);
+    });
+    this.inFlightOAuthRefresh.set(serverId, promise);
+    return promise;
+  }
+
+  private async doRefreshVendorOAuthConnection(serverId: string, serverUrl: string) {
+    // Only static OAuth client wired today - same one createMcpOAuthProvider
+    // (server.ts, the interactive first-consent path) knows about. Small,
+    // deliberate duplication rather than a shared-catalog refactor before a
+    // second OAuth vendor exists to justify it.
+    if (serverId !== "github") return;
+    const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
+      github: {
+        clientId: this.env.GITHUB_OAUTH_CLIENT_ID,
+        clientSecret: this.env.GITHUB_OAUTH_CLIENT_SECRET,
+      },
+    });
+    provider.serverId = serverId;
+    if (!(await provider.needsProactiveRefresh())) return;
+    const tokens = await provider.tokens();
+    const clientInformation = await provider.clientInformation();
+    if (!tokens?.refresh_token || !clientInformation) return;
+    try {
+      const { authorizationServerUrl, authorizationServerMetadata, resourceMetadata } =
+        await discoverOAuthServerInfo(serverUrl);
+      const resource = await selectResourceURL(serverUrl, provider, resourceMetadata);
+      const refreshed = await refreshAuthorization(authorizationServerUrl, {
+        metadata: authorizationServerMetadata,
+        clientInformation,
+        refreshToken: tokens.refresh_token,
+        resource,
+      });
+      await provider.saveTokens(refreshed);
+    } catch {
+      // KB §9 rule 4: on genuine failure, stop cleanly - never retry in a
+      // loop. markBroken() is what actually stops the loop: without it,
+      // every future wake would rediscover and re-attempt the same dead
+      // refresh_token forever. The model can still try the tool this turn
+      // and hit the SDK's existing reactive-401 error; this just also
+      // makes the break visible on /activity instead of silent.
+      await provider.markBroken();
+      await this.logActivity({
+        kind: "system",
+        taskName: `mcp:${serverId}`,
+        agentName: "TeamDO",
+        runId: crypto.randomUUID(),
+        triggeredBy: "scheduler",
+        userText: "",
+        assistantText: `${serverId} needs to be reconnected - its stored refresh token no longer works.`,
+        status: "error",
+      });
+    }
   }
 }

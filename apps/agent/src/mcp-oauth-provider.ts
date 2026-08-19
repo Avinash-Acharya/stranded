@@ -1,4 +1,5 @@
 import { DurableObjectOAuthClientProvider } from "agents/mcp/do-oauth-client-provider";
+import type { StoredOAuthTokens } from "@modelcontextprotocol/client";
 import type { TeamDO } from "./team";
 
 // KB §7: "doing an OAuth flow as a client" is fine now - zero paperwork for
@@ -13,6 +14,15 @@ interface StaticOAuthClient {
   clientId: string;
   clientSecret: string;
 }
+
+// Never dereferenced for a refresh-only provider instance (see team.ts's
+// refreshVendorOAuthConnections()) - refreshAuthorization() is called
+// directly, never the SDK's auth() orchestrator, so nothing ever reads
+// provider.redirectUrl. The base class constructor still requires a
+// non-empty string, so this exists to name that fact rather than pass a
+// bare "". `.invalid` is the IANA-reserved TLD for exactly this ("definitely
+// not a real domain").
+export const UNUSED_CALLBACK_URL = "https://unused.invalid/proactive-refresh";
 
 export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
   constructor(
@@ -59,6 +69,73 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
   ) {
     if (this.serverId && this.staticClients[this.serverId]) return;
     return super.saveClientInformation(...args);
+  }
+
+  // KB §9 rule 1 ("refresh before the run, not during it"): the base
+  // class's saveTokens() persists the wire OAuthTokens object verbatim -
+  // access_token, refresh_token, expires_in (a relative offset from
+  // issuance, not an absolute deadline) - with no record of *when* it was
+  // issued. Stamping obtained_at here is what makes "is this expiring soon"
+  // answerable at all. Confirmed against @modelcontextprotocol/client's
+  // actual saveTokens()/tokens() implementations (not the docs, which don't
+  // cover refresh timing at all) that nothing else in the OAuth flow reads
+  // or rejects an unrecognized extra field on the stored object.
+  //
+  // Also clears any prior "broken" mark (see markBroken()) - any tokens
+  // landing here, whether from a real refresh or a fresh human consent via
+  // /debug/mcp/connect, mean the connection currently works.
+  async saveTokens(
+    tokens: StoredOAuthTokens,
+    context?: Parameters<DurableObjectOAuthClientProvider["saveTokens"]>[1],
+  ) {
+    await super.saveTokens(
+      { ...tokens, obtained_at: Date.now() } as StoredOAuthTokens,
+      context,
+    );
+    await this.storage.delete(this.brokenKey());
+  }
+
+  // True once most of a refreshable token's life is gone, not at a flat
+  // time-before-expiry. A flat window (e.g. "always refresh in the last
+  // hour") turns into a refresh-every-wake treadmill for any vendor that
+  // issues short-lived tokens (plenty do), which is real, unnecessary churn
+  // against someone else's rate limit on a rotating refresh_token. 75%
+  // elapsed scales with the token's own lifetime instead. Also true when
+  // obtained_at is missing entirely (a token stored before this stamping
+  // shipped, or one whose provider omitted expires_in) - falls out of the
+  // same math for free: elapsed-since-epoch is enormous relative to any
+  // real token lifetime, so it reads as "long overdue," which is the
+  // correct call (attempting a refresh is harmless when a valid
+  // refresh_token exists; not attempting one risks an un-timed mid-turn
+  // 401 later).
+  async needsProactiveRefresh(elapsedFraction = 0.75): Promise<boolean> {
+    if (await this.isBroken()) return false;
+    const tokens = (await this.tokens()) as
+      | (StoredOAuthTokens & { obtained_at?: number })
+      | undefined;
+    if (!tokens?.refresh_token || !tokens.expires_in) return false;
+    const lifetimeMs = tokens.expires_in * 1000;
+    const elapsedMs = Date.now() - (tokens.obtained_at ?? 0);
+    return elapsedMs >= elapsedFraction * lifetimeMs;
+  }
+
+  // KB §9 rule 4 ("on genuine failure, stop cleanly... never retry in a
+  // loop"): a dead refresh_token (revoked grant, vendor-side reset) fails
+  // the exact same way on every subsequent wake forever unless something
+  // remembers it failed. Colocated with the token itself (same key prefix)
+  // rather than as separate TeamDO state, so it can never point at the
+  // wrong server/client pairing and is automatically stale-proofed by
+  // saveTokens() clearing it the moment a real reconnect succeeds.
+  private brokenKey() {
+    return `${this.keyPrefix(this.clientId)}/broken`;
+  }
+
+  async isBroken(): Promise<boolean> {
+    return !!(await this.storage.get(this.brokenKey()));
+  }
+
+  async markBroken(): Promise<void> {
+    await this.storage.put(this.brokenKey(), true);
   }
 }
 

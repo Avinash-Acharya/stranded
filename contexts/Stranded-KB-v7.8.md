@@ -1314,7 +1314,43 @@ warning above still holds. One candidate, built well, is the plan.
 8. **Credential vault** — encryption at rest, agent never sees the secret. **Shipped (Aug
    2026) as per-team envelope encryption, §8.8** — still gated on open decision #9 (root key
    is one Worker secret, not yet a real KMS)
-9. **Token refresh for bucket B** — proactive, locked, rotation-safe
+9. **Token refresh for bucket B** — proactive, locked, rotation-safe. **Shipped (Aug 2026,
+   §14c row 9), then corrected same day on review** — see below for what changed and why.
+   `VendorMcpOAuthProvider.saveTokens()` stamps `obtained_at` (the SDK's own stored-token
+   shape has no absolute expiry, only a relative `expires_in` from issuance — confirmed by
+   reading `@modelcontextprotocol/client`'s actual source, not the docs, which say nothing
+   about refresh timing at all). `configureSession()` — which the Think harness fires once
+   per DO wake, i.e. exactly "on wake" — triggers the check on every agent wake, but the
+   actual refresh work runs on `TeamDO` (`refreshVendorOAuthConnections()`), not the calling
+   agent, via `refreshAuthorization()` directly rather than the SDK's `auth()` orchestrator
+   (whose non-refresh branches need a real, request-derived redirect URL that a
+   scheduled/alarm turn doesn't have).
+   - **Staleness is elapsed-fraction (75% of lifetime gone), not a flat time-before-expiry
+     window.** The first pass used "expiring within the hour," which turns into a
+     refresh-every-wake treadmill against a vendor issuing short-lived tokens — real,
+     unnecessary churn on a rotating `refresh_token`. `needsProactiveRefresh()` now scales
+     with each token's own lifetime instead.
+   - **The refresh itself runs on the Team DO, not the agent — this is the rule-2 fix, not
+     an acceptance of the gap.** The first pass reasoned "only one agent per team today, so
+     no race" and left the actual discover+refresh+save sequence running per-agent-DO. That
+     was wrong on its own terms: a Durable Object only serializes JS *between* awaits, not
+     across an entire multi-await async method, so even a single agent DO waking twice in
+     quick succession could race itself, let alone a future second agent. Moving OAuth
+     *storage* to the Team DO earlier was necessary but not sufficient — `TeamDO` now also
+     does the refresh, guarded by an in-memory `Map<serverId, Promise<void>>` so a second
+     concurrent request for the same connection awaits the first attempt's result instead of
+     starting its own.
+   - **A dead refresh token now stays marked broken instead of retrying every wake
+     forever.** `VendorMcpOAuthProvider.markBroken()`/`isBroken()`, colocated with the token
+     under the same storage key prefix so it can't point at the wrong connection and is
+     automatically cleared the moment `saveTokens()` next succeeds (a real refresh or a
+     fresh human reconnect via `/debug/mcp/connect`).
+   - Rotation-safety needed no new code — `saveTokens()` already persists whatever token
+     object comes back verbatim, including a rotated `refresh_token`.
+   - Not yet verified against a real live GitHub OAuth connection — unit-tested (obtained_at
+     stamping, elapsed-fraction math, broken-marking) but no test team has completed the real
+     GitHub consent flow here, so only the SDK's existing reactive-401 path has run against
+     real GitHub tokens.
 10. **One** bucket-A tool the agent can actually use
 11. Loop policy — **mostly configuration now.** We supply only the *policy*: max steps,
     token ceiling, retry count, **DO wall-clock ceiling**, halt-and-notify. Underneath it,
@@ -1849,7 +1885,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 6 | Inbound MCP | **1** | 4 of 5 planned tools now (`get_task` shipped with §12; `create_task` deliberately still not built, §14 item 6/12's logs). better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
 | 7 | Tool layer (bucket A + B) | **1** | Bucket B's proactive token refresh (§9) is explicitly **unverified** elsewhere in this KB already — confirm before trusting it at scale |
 | 8 | Credential vault | **1** | Root key moved from a plain Worker secret to Secrets Store in code and local dev (§8.8) — **production cutover not done yet**, still a plain Worker secret there; open decision #9 stays open until that step runs |
-| 9 | Token refresh for bucket B | **0** | Not built — currently relies entirely on unverified SDK default behavior |
+| 9 | Token refresh for bucket B | **1** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Not yet verified against a real live GitHub OAuth connection (no test team has completed that consent flow) — only the SDK's existing reactive-401 path has ever run against real GitHub tokens |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Root-cause tier gaps: no multi-agent fan-out on the Approvals list (mirrors `/api/team/agents`'s existing `agent_default` hardcoding), no notification on a new pending approval (additive later, single choke point already exists) |

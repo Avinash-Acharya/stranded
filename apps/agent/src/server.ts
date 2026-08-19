@@ -516,6 +516,10 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
     await this.ensureVendorMcpServersConnected(team);
+    // KB §9 rule 1/2: proactive refresh runs team-side, not here - see
+    // TeamDO.refreshVendorOAuthConnections()'s comment for why the refresh
+    // itself, not just the token storage, has to live on the Team DO.
+    await team.refreshVendorOAuthConnections();
     return session
       .withContext("soul", { provider: teamSoul(team) })
       .withContext("memory", {
