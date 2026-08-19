@@ -21,7 +21,16 @@ export function createAuth(env: CloudflareEnv) {
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
-    emailAndPassword: { enabled: true },
+    // Google is the only sign-in method — no password to leak, reset, or
+    // hash. `disableImplicitSignUp` stays unset (default false): a first-time
+    // Google sign-in creates the account inline, since there's no separate
+    // password-collection step for a signup flow to gate.
+    socialProviders: {
+      google: {
+        clientId: env.GOOGLE_CLIENT_ID,
+        clientSecret: env.GOOGLE_CLIENT_SECRET,
+      },
+    },
     // Trap 2, second half (§14a.3): don't point the rate limiter at KV —
     // some endpoints pass a TTL under KV's 60s minimum and the write fails
     // silently. Leave rate limiting off this sprint.

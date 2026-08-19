@@ -1616,6 +1616,21 @@ instance: the D1 binding only exists inside the request, so export a factory tha
 binding per request. And do not point better-auth's rate limiter at KV — some endpoints pass
 a TTL below KV's 60-second minimum, and the writes fail silently.
 
+**Auth method (Aug 2026): Google only, not email/password.** `emailAndPassword` was removed
+from `createAuth()`'s config in favor of `socialProviders.google` — one pasted OAuth client
+ID/secret from a Google Cloud project, no password storage, hashing, or reset flow to own.
+`/login` and `/signup` are now a single "Continue with Google" button each (`signIn.social`);
+signup passes `newUserCallbackURL: "/org/new"` so a first-time signer lands straight on team
+creation, everyone else lands on `/org`, which already redirects a zero-membership session to
+`/org/new` on its own (self-heals the case where a returning user's callback path differs).
+Verified end to end in local dev with a real Google Cloud OAuth client: the button correctly
+reaches `accounts.google.com` with the right `client_id`/`redirect_uri`/PKCE challenge.
+**This is a different Google integration than §8's bucket-B OAuth** — sign-in only requests
+the `openid email profile` scopes, which Google does not gate behind app verification or a
+CASA assessment (§8.1's "public OAuth app" cost/review only applies to sensitive/restricted
+scopes like Gmail API access, not basic profile sign-in) — so this ships today with zero of
+§8.1's deferred paperwork.
+
 **What it does *not* give us:** billing tiers, seat limits on downgrade, and the mapping
 from a role to *may this person approve a $5k refund* (§10, open decision #14). Those stay
 ours.
@@ -1876,7 +1891,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 
 | # | Item | Tier | Gap to next tier |
 |---|---|---|---|
-| 1 | Auth/team (better-auth + org plugin) | **2** | — |
+| 1 | Auth/team (better-auth + org plugin) | **2** | Sign-in switched to Google only (Aug 2026) — no password storage/reset surface to secure, verified against a real Google OAuth client (§14a.3) |
 | 2 | Gateway / identity resolution (capability token) | **2** | — |
 | 3 | Agent class on Think (DO + SQLite core) | **2** | — |
 | 4 | `TeamSearchProvider` + soul + R2 skills | **2** | — |
@@ -2065,7 +2080,7 @@ reaches a vault we own.
 | 13 | ~~Team memory write path~~ | **CLOSED v7.5 — four rules, gated team writes, attribution. §9a.6** |
 | 14 | **Which actions require approval, and who may give it** | **Partly answered (Aug 2026) — `run_agent` for `member` role is the first real instance, not just role-hiding: gated via `RunAgentApprovalWorkflow`, decided by owner/admin, `decided_by` always resolved server-side from the verified JWT, never a client-supplied value (§14 item 12). Which *other* actions need this is still open — no second gated action exists yet** |
 | 15 | ~~UI framework~~ | **CLOSED v7.7 — Next.js via `@opennextjs/cloudflare`, in a separate `web` Worker. §14a** |
-| 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. §14a.3** |
+| 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. Sign-in method narrowed to Google-only (Aug 2026), no email/password. §14a.3** |
 | 17 | ~~Database split~~ | **CLOSED v7.7 — D1 control plane, DO SQLite per-team, R2 for skills and archives. §9b.2** |
 | 18 | ~~Visual design system~~ | **CLOSED (Aug 2026) — "Modern-Brutalist," ported pixel-for-pixel from `strandedx`, one system for the whole product, no exceptions. §14d** |
 

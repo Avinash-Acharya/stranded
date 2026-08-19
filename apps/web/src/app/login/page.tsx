@@ -1,27 +1,28 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { GoogleIcon } from "@/components/ui/google-icon";
 
 export default function LoginPage() {
-  const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
 
-  async function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function onGoogleSignIn() {
     setError(null);
-    const { error } = await authClient.signIn.email({ email, password });
+    setPending(true);
+    const { error } = await authClient.signIn.social({
+      provider: "google",
+      callbackURL: "/org",
+    });
     if (error) {
       setError(error.message ?? "Log in failed");
-      return;
+      setPending(false);
     }
-    router.push("/org");
+    // On success better-auth redirects the browser to Google - nothing left
+    // to do here.
   }
 
   return (
@@ -29,27 +30,21 @@ export default function LoginPage() {
       <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">Welcome back</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Log in</h1>
 
-      <form onSubmit={onSubmit} className="space-y-5">
-        <Field label="Email">
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        </Field>
-        <Field label="Password">
-          <Input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </Field>
-        {error && (
-          <p role="alert" className="font-mono text-xs text-red-700">
-            {error}
-          </p>
-        )}
-        <Button type="submit" className="w-full justify-center">
-          Log in
-        </Button>
-      </form>
+      {error && (
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full justify-center gap-3"
+        disabled={pending}
+        onClick={onGoogleSignIn}
+      >
+        <GoogleIcon className="size-4" />
+        {pending ? "Redirecting…" : "Continue with Google"}
+      </Button>
     </AuthShell>
   );
 }
