@@ -18,13 +18,19 @@
   "r2_buckets": [
     { "binding": "ARCHIVE", "bucket_name": "stranded-archive" }
   ],
-  // Open decision #9 (KB §8.8): the credential vault's root key, moved out
-  // of a plain Worker secret into Secrets Store. store_id here is the local
-  // dev store (created via `wrangler secrets-store secret create` with no
-  // --remote); production needs its own real store, created and cut over as
-  // an explicit separate step, not part of this change.
+  // Open decision #9 (KB §8.8): the credential vault's root key, in Secrets
+  // Store rather than a plain Worker secret. store_id is the account's
+  // single auto-provisioned `default_secrets_store` (Cloudflare caps
+  // accounts at one store; the ID is opaque, not the literal name) - cut
+  // over from the never-deployed `stranded-local` placeholder on 2026-08-20,
+  // which had been failing every prod deploy since f162e8d with "store ...
+  // not found" (code 10182). Same store_id serves local dev too: `wrangler
+  // dev` (no --remote) resolves secrets_store_secrets against local
+  // persisted state keyed by this id, not the real account, so the id
+  // doesn't need to "exist" locally - only `secret create ... --remote`
+  // touches the real store.
   "secrets_store_secrets": [
-    { "binding": "CREDENTIAL_KEY", "store_id": "stranded-local", "secret_name": "credential-root-key" }
+    { "binding": "CREDENTIAL_KEY", "store_id": "bcde5fdc673d4c4d971a01ee36630ab5", "secret_name": "credential-root-key" }
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] },
