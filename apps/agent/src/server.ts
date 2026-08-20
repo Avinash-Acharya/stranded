@@ -26,6 +26,16 @@ import {
   seedDefaultTaskIfEmpty,
 } from "./agent-profile";
 import { planAgentCreation } from "./agent-naming";
+import {
+  type DestroyAgentResult,
+  type DestroyDeps,
+  destroyAllTeamAgents,
+  destroyRegisteredAgent,
+  needsPrimaryBackfill,
+  planAgentDeletion,
+  planRetryDestroy,
+  PRIMARY_AGENT_NAME,
+} from "./agent-destroy";
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
@@ -202,12 +212,59 @@ function loopPolicyStopWhen(): Array<
   ];
 }
 
-// One agent per team today (same hardcoding /api/team/agents already
-// documents), listed here as a real array rather than a single lookup. In a
-// delete path, unlike a read path, that hardcoding stops being a UI
-// shortcut and starts being orphaned tenant data nobody can ever reach again
-// - this is the line to extend once a real per-team agent registry exists.
-const TEAM_AGENT_NAMES = ["agent_default"];
+// Task 4 of the onboarding redesign: this is where
+// `TEAM_AGENT_NAMES = ["agent_default"]` used to be - the hardcoded list both
+// offboarding routes iterated to decide which agent DOs to archive and
+// destroy. Task 3 made it possible for a team to create a second agent, at
+// which point that hardcode became exactly the orphaned-tenant-data bug its
+// own comment warned about: a second agent would silently survive its team's
+// offboarding as a still-live, still-billing DO holding credentials, with no
+// record of it anywhere. Both routes below now iterate Task 2's real
+// `team_agents` registry instead, and the teardown sequence itself lives in
+// agent-destroy.ts (where it is testable without a Workers runtime).
+//
+// The two helpers below are the only Workers-runtime-dependent parts:
+// resolving DO stubs. Everything they hand to agent-destroy.ts is structural.
+function destroyDeps(env: Env, team: DurableObjectStub<TeamDO>, teamId: string): DestroyDeps {
+  return {
+    team,
+    getAgentStub: (name: string) => getAgentByName(env.StrandedAgent, `${teamId}:${name}`),
+  };
+}
+
+/**
+ * The one shared teardown entry point: `markAgentDestroying` -> archive to R2
+ * -> the agent DO's own `destroy()` -> `removeAgent`, in that order, stopping
+ * (and leaving the row in 'destroying') on any failure. Used by the
+ * single-agent delete route, the retry-destroy route, and - one name at a
+ * time, via destroyAllTeamAgents - team offboarding. See agent-destroy.ts for
+ * why the ordering is what it is.
+ */
+async function destroyAgent(
+  env: Env,
+  teamId: string,
+  name: string,
+): Promise<DestroyAgentResult> {
+  const team = await getAgentByName(env.TeamDO, teamId);
+  return destroyRegisteredAgent(destroyDeps(env, team, teamId), name);
+}
+
+/**
+ * Backfills the primary agent's registry row for teams created before Task
+ * 8's calibration flow (which is what will register it at creation time).
+ * Called by both offboarding routes, ahead of anything that iterates the
+ * registry - see needsPrimaryBackfill's comment: without it, a purely
+ * registry-driven offboarding would walk past the one agent DO that every
+ * team definitely has. Scoped to the offboarding path on purpose; it is a
+ * bridge for existing teams, not a second creation path.
+ */
+async function ensurePrimaryAgentRegistered(
+  team: DurableObjectStub<TeamDO>,
+  createdBy: string,
+): Promise<void> {
+  if (!needsPrimaryBackfill(await team.listAgents())) return;
+  await team.registerAgent(PRIMARY_AGENT_NAME, "Default Agent", true, createdBy);
+}
 
 // Task 3 of the onboarding redesign: the "register + touch DO" sequence
 // shared by the POST /api/team/agent route below and Task 8's primary-agent
@@ -1126,6 +1183,62 @@ export default {
       return Response.json({ name: plan.name, displayName: plan.displayName, suffixed: plan.suffixed });
     }
 
+    // Task 4 of the onboarding redesign - the two single-agent teardown
+    // routes, both owner/admin only (same gate as the creation route above)
+    // and both funnelling into the one shared destroyAgent() sequence:
+    //
+    //   DELETE /api/team/agent/:name              - tear down one non-primary agent
+    //   POST   /api/team/agent/:name/retry-destroy - re-drive a row stuck in 'destroying'
+    //
+    // Dynamic path segments are matched with a prefix check + split, the same
+    // way /api/team/approvals/:workflowId above does, rather than introducing
+    // a router. The method/suffix shapes are matched exactly so a future
+    // /api/team/agent/:name/<something-else> route can't be swallowed here.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      (request.method === "DELETE" ||
+        (request.method === "POST" && url.pathname.endsWith("/retry-destroy")))
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const isRetry = request.method === "POST";
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== (isRetry ? 2 : 1)) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const agents = await team.listAgents();
+      // Retry has no primary-agent guard on purpose (see planRetryDestroy) -
+      // offboarding tears the primary down too, so a stuck primary row has to
+      // stay recoverable.
+      const plan = isRetry ? planRetryDestroy(agents, name) : planAgentDeletion(agents, name);
+      if (!plan.ok) {
+        return Response.json({ error: plan.error }, { status: plan.status });
+      }
+
+      const result = await destroyAgent(env, identity.teamId, name);
+      if (!result.ok) {
+        // 500, and the row is still there in 'destroying' - deliberately
+        // *not* cleaned up. The record outliving a possibly-still-live DO is
+        // the safe direction; the response says how to finish the job.
+        return Response.json(
+          {
+            destroyed: false,
+            name,
+            failedStep: result.failedStep,
+            error: result.error,
+            status: "destroying",
+            retry: `/api/team/agent/${name}/retry-destroy`,
+          },
+          { status: 500 },
+        );
+      }
+      return Response.json({ destroyed: true, name, archiveKey: result.archiveKey });
+    }
+
     if (url.pathname === "/api/team/memory" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       return Response.json({ entries: await team.listKnowledgeEntries() });
@@ -1178,26 +1291,71 @@ export default {
         return Response.json({ error: "owner required" }, { status: 403 });
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await ensurePrimaryAgentRegistered(team, identity.userId);
       const teamArchiveKey = await team.archiveToR2("offboard");
       const agentArchiveKeys: Record<string, string> = {};
-      for (const agentName of TEAM_AGENT_NAMES) {
-        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
-        agentArchiveKeys[agentName] = await agent.archiveToR2();
+      const skipped: string[] = [];
+      // Task 4: every registered agent, not a hardcoded one-entry list.
+      // Rows already in 'destroying' are skipped for the same reason the
+      // destroy pass skips them, plus one specific to this route: addressing
+      // an agent DO recreates it (Think's onStart re-seeds a default task and
+      // reschedules its alarm), so archiving a row whose DO may already be
+      // destroyed would resurrect a live, scheduled agent purely to snapshot
+      // an empty one. Their archive happens inside destroyAgent's own retry,
+      // which always archives before it destroys.
+      for (const row of await team.listAgents()) {
+        if (row.status === "destroying") {
+          skipped.push(row.name);
+          continue;
+        }
+        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${row.name}`);
+        agentArchiveKeys[row.name] = await agent.archiveToR2();
       }
-      return Response.json({ teamArchiveKey, agentArchiveKeys });
+      return Response.json({ teamArchiveKey, agentArchiveKeys, skipped });
     }
 
+    // Task 4: registry-driven, and reordered - the agents are torn down
+    // BEFORE the Team DO, for two reasons that are both load-bearing:
+    //
+    //   1. the registry (and markAgentDestroying/removeAgent) lives *in* the
+    //      Team DO, so destroying it first would erase the list of what still
+    //      has to be destroyed - the old code got away with that only because
+    //      the list was a hardcoded constant;
+    //   2. if any agent's teardown fails, its row stays in 'destroying' and
+    //      this route stops short of `team.destroy()` and reports a 500.
+    //      Destroying the Team DO on top of a stuck row would delete the only
+    //      record that a live agent DO is still out there - the orphan this
+    //      whole task exists to prevent. A stuck team is recoverable
+    //      (retry-destroy the named agent, then re-run this route); an
+    //      orphaned DO with no record is not.
     if (url.pathname === "/api/team/offboard/destroy" && request.method === "POST") {
       if (identity.role !== "owner") {
         return Response.json({ error: "owner required" }, { status: 403 });
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      await team.destroy();
-      for (const agentName of TEAM_AGENT_NAMES) {
-        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
-        await agent.destroy();
+      await ensurePrimaryAgentRegistered(team, identity.userId);
+      const report = await destroyAllTeamAgents(team, (name) =>
+        destroyAgent(env, identity.teamId, name),
+      );
+      if (report.remaining.length > 0) {
+        return Response.json(
+          {
+            destroyed: false,
+            error:
+              "Some agents could not be destroyed - the team was left intact so their records survive. Retry them, then re-run offboarding.",
+            agents: report.results,
+            skipped: report.skipped,
+            stuck: report.remaining.map((r) => ({
+              name: r.name,
+              status: r.status,
+              retry: `/api/team/agent/${r.name}/retry-destroy`,
+            })),
+          },
+          { status: 500 },
+        );
       }
-      return Response.json({ destroyed: true });
+      await team.destroy();
+      return Response.json({ destroyed: true, agents: report.results });
     }
 
     // Lets the onboarding UI populate a real model dropdown instead of a

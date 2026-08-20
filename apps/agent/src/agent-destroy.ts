@@ -1,0 +1,275 @@
+import type { TeamAgentRow } from "./team-agents";
+
+// Task 4 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
+// the one place that tears an agent down, plus the pure "is this teardown
+// allowed" decisions its routes delegate to (same idiom as agent-naming.ts's
+// planAgentCreation for Task 3).
+//
+// Why this is its own module rather than three functions inlined in
+// server.ts: this repo's vitest setup has no @cloudflare/vitest-pool-workers
+// (see agent-profile.ts / team-agents.ts headers for the same gap), so
+// nothing that touches a real `Env`/`getAgentByName` is reachable from a
+// test. Everything here is parameterized on the two narrow structural
+// interfaces below, which a real `DurableObjectStub<TeamDO>` and
+// `DurableObjectStub<StrandedAgent>` satisfy - so the ordering that actually
+// matters (mark -> archive -> destroy -> remove, and *stopping* partway) is
+// exercised by agent-destroy.test.ts against the real team_agents CRUD
+// (node:sqlite) plus fake DO stubs, instead of being untestable route body.
+//
+// The safety property this whole module exists to hold:
+//
+//   A `team_agents` row is deleted ONLY after that agent's Durable Object has
+//   been archived and its destroy() RPC has resolved without throwing.
+//
+// The failure mode it is defending against is a row that disappears while its
+// DO is still alive: an orphaned, still-billing Durable Object that still
+// holds credentials, with no record of its existence anywhere. A row stuck in
+// 'destroying' is the *correct* outcome of any failure here - visible,
+// listable, and retriable (see planRetryDestroy) - never a silent delete.
+
+/** The primary agent's fixed DO-name segment (`${teamId}:agent_default`),
+ *  hardcoded in server.ts's chat/approvals/debug routes since Day 1. Note
+ *  that agent-naming.ts's `slugify` maps every non-`[a-z0-9]` run to `-`, so
+ *  a user-created agent can never be named `agent_default` (underscore) -
+ *  this name is effectively reserved. */
+export const PRIMARY_AGENT_NAME = "agent_default";
+
+/** The bits of a `DurableObjectStub<StrandedAgent>` a teardown needs. */
+export interface DestroyableAgentStub {
+  archiveToR2(): Promise<string>;
+  destroy(): Promise<void>;
+}
+
+/** The bits of a `DurableObjectStub<TeamDO>` a teardown needs (Task 2's
+ *  registry RPCs). */
+export interface TeamAgentRegistry {
+  listAgents(): Promise<TeamAgentRow[]>;
+  markAgentDestroying(name: string): Promise<void>;
+  removeAgent(name: string): Promise<void>;
+}
+
+export interface DestroyDeps {
+  team: TeamAgentRegistry;
+  /** `getAgentByName(env.StrandedAgent, `${teamId}:${name}`)` in production. */
+  getAgentStub: (name: string) => Promise<DestroyableAgentStub>;
+}
+
+/** Which of the four steps failed, for the operator/UI - `mark` and `remove`
+ *  are registry writes, `archive`/`destroy` are the agent DO's own RPCs. */
+export type DestroyStep = "mark" | "archive" | "destroy" | "remove";
+
+export type DestroyAgentResult =
+  | { ok: true; name: string; archiveKey: string }
+  | { ok: false; name: string; failedStep: DestroyStep; error: string };
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * The teardown sequence. The order is the whole point and none of it may be
+ * reordered or skipped:
+ *
+ *   1. `markAgentDestroying(name)` - first, before anything irreversible, so
+ *      an interrupted teardown (isolate eviction, a thrown RPC, a Worker
+ *      redeploy mid-flight) still leaves a durable record that this agent is
+ *      half-torn-down.
+ *   2. `archiveToR2()` - KB §9c.5: "this.destroy() is permanent. Archive to
+ *      R2 first." This calls the agent DO's own existing archive method (the
+ *      same one today's /api/team/offboard/archive route calls) - there is
+ *      deliberately no second archive implementation.
+ *   3. `destroy()` - the Agents SDK's own inherited destroy(): drops its
+ *      internal tables, deletes the alarm, `storage.deleteAll()`, then aborts
+ *      the isolate (confirmed by reading node_modules/agents' `async
+ *      destroy()`). Treated as confirmed only if the RPC resolves without
+ *      throwing.
+ *   4. `removeAgent(name)` - only now is the row allowed to disappear.
+ *
+ * A failure at any step returns `ok: false` and leaves the row in
+ * 'destroying'. It never throws: both callers (single-agent delete and team
+ * offboarding) need to keep going / report rather than unwind, and a thrown
+ * error out of here would be far easier to accidentally swallow at a call
+ * site than a returned result.
+ *
+ * Idempotent by construction, which is what makes `retry-destroy` safe:
+ *   - re-marking an already-'destroying' row is an UPDATE to the same value;
+ *   - re-archiving writes a *second*, timestamp-keyed R2 object (archiveToR2
+ *     keys on `new Date().toISOString()`) - wasteful, never destructive, and
+ *     never an error;
+ *   - re-destroying runs `DROP TABLE IF EXISTS` + `deleteAll()` against an
+ *     already-empty DO, which is a no-op, not an "already destroyed" error;
+ *   - re-removing a row that is already gone is a DELETE matching zero rows
+ *     (team-agents.ts documents exactly that).
+ *
+ * Known, accepted cost of that retry path: resolving the stub for step 2/3
+ * *recreates* the (empty) Durable Object, and Think's onStart re-seeds a
+ * default `agent_tasks` row and reschedules its alarm - so a retry briefly
+ * resurrects the agent before destroying it again. That is why nothing here
+ * ever "probes" a destroyed DO to confirm it is gone: a probe would resurrect
+ * a live, scheduled, billing agent as a side effect of checking that it is
+ * dead. Confirmation is the destroy() RPC resolving, nothing else.
+ */
+export async function destroyRegisteredAgent(
+  deps: DestroyDeps,
+  name: string,
+): Promise<DestroyAgentResult> {
+  try {
+    await deps.team.markAgentDestroying(name);
+  } catch (e) {
+    // Nothing irreversible has happened yet - refuse to continue rather than
+    // destroy a DO whose row still says 'active'.
+    return { ok: false, name, failedStep: "mark", error: errorText(e) };
+  }
+
+  let agent: DestroyableAgentStub;
+  let archiveKey: string;
+  try {
+    // Resolved once and reused for both RPCs below, so archive and destroy
+    // can never end up addressing two different instances.
+    agent = await deps.getAgentStub(name);
+    archiveKey = await agent.archiveToR2();
+  } catch (e) {
+    return { ok: false, name, failedStep: "archive", error: errorText(e) };
+  }
+
+  try {
+    await agent.destroy();
+  } catch (e) {
+    return { ok: false, name, failedStep: "destroy", error: errorText(e) };
+  }
+
+  try {
+    await deps.team.removeAgent(name);
+  } catch (e) {
+    // The DO is gone but the row survives in 'destroying'. That is the safe
+    // direction of failure (a visible, retriable record of something that no
+    // longer exists) rather than the dangerous one, and a retry converges.
+    return { ok: false, name, failedStep: "remove", error: errorText(e) };
+  }
+
+  return { ok: true, name, archiveKey };
+}
+
+export interface OffboardDestroyReport {
+  results: DestroyAgentResult[];
+  /** Rows that were already 'destroying' when offboarding started, so this
+   *  pass deliberately did not re-drive them. */
+  skipped: string[];
+  /** Registry rows still present after the pass - i.e. every agent whose DO
+   *  is not confirmed destroyed. MUST be empty before the caller destroys the
+   *  Team DO itself. */
+  remaining: TeamAgentRow[];
+}
+
+/**
+ * The team-offboarding pass: iterate the *real registry* rather than a
+ * hardcoded name list, so an agent created after Day 1 can never survive its
+ * team's offboarding as an orphan.
+ *
+ * `destroyOne` is injected rather than taking `DestroyDeps` directly so the
+ * offboard route can literally call the same `destroyAgent(env, teamId,
+ * name)` entry point the single-agent delete route uses.
+ *
+ * Rows already in 'destroying' are skipped, not re-driven: a concurrent
+ * teardown may be in flight against that exact DO, and re-entering the
+ * sequence underneath it buys nothing. They still show up in `remaining`,
+ * which is what stops offboarding short - see the route.
+ */
+export async function destroyAllTeamAgents(
+  team: TeamAgentRegistry,
+  destroyOne: (name: string) => Promise<DestroyAgentResult>,
+): Promise<OffboardDestroyReport> {
+  const results: DestroyAgentResult[] = [];
+  const skipped: string[] = [];
+  for (const a of await team.listAgents()) {
+    if (a.status !== "destroying") {
+      results.push(await destroyOne(a.name));
+    } else {
+      skipped.push(a.name);
+    }
+  }
+  // Re-read rather than deriving from `results`: the registry is the single
+  // source of truth for "does a record of a live DO still exist", and this
+  // read is what the caller gates `team.destroy()` on.
+  return { results, skipped, remaining: await team.listAgents() };
+}
+
+export type AgentTeardownPlan =
+  | { ok: true; row: TeamAgentRow }
+  | { ok: false; status: number; error: string };
+
+/**
+ * DELETE /api/team/agent/:name. Role gating happens one layer up in
+ * server.ts, before this is called.
+ *
+ * The primary agent is rejected outright: it is the agent every chat,
+ * approval and MCP route in server.ts addresses by its fixed name, so
+ * deleting it individually would leave a team logged in to a product with no
+ * agent behind it. It is removable only by offboarding the whole team.
+ */
+export function planAgentDeletion(
+  agents: readonly TeamAgentRow[],
+  name: string,
+): AgentTeardownPlan {
+  const row = agents.find((a) => a.name === name);
+  if (!row) {
+    return { ok: false, status: 404, error: `No agent named '${name}' in this team.` };
+  }
+  if (row.is_primary === 1) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        "The primary agent can't be deleted on its own - it is removed by offboarding the whole team.",
+    };
+  }
+  return { ok: true, row };
+}
+
+/**
+ * POST /api/team/agent/:name/retry-destroy - the affordance for a row left
+ * stuck in 'destroying' by a failed teardown.
+ *
+ * Deliberately has NO primary-agent guard, unlike planAgentDeletion: team
+ * offboarding tears the primary agent down too, so a teardown that fails
+ * partway through leaves the *primary* row stuck. Guarding it here would make
+ * that state unrecoverable, which is the exact opposite of this route's job.
+ * The guard that matters here is the status check - retry only re-drives a
+ * teardown that is already in progress, it never starts one.
+ */
+export function planRetryDestroy(
+  agents: readonly TeamAgentRow[],
+  name: string,
+): AgentTeardownPlan {
+  const row = agents.find((a) => a.name === name);
+  if (!row) {
+    return { ok: false, status: 404, error: `No agent named '${name}' in this team.` };
+  }
+  if (row.status !== "destroying") {
+    return {
+      ok: false,
+      status: 409,
+      error: `Agent '${name}' isn't mid-destroy (status: ${row.status}) - use DELETE /api/team/agent/${name}.`,
+    };
+  }
+  return { ok: true, row };
+}
+
+/**
+ * True when this team has no registry row for its primary agent.
+ *
+ * Every team has an `agent_default` Durable Object - server.ts has addressed
+ * it by that fixed name since Day 1 - but nothing registers it in
+ * `team_agents` yet (Task 8's calibration flow is what will). Offboarding now
+ * iterates the registry instead of the old hardcoded
+ * `TEAM_AGENT_NAMES = ["agent_default"]`, so for every team created before
+ * Task 8 ships, a purely registry-driven loop would walk straight past the
+ * one agent DO that definitely exists and orphan it - the precise bug this
+ * task exists to prevent, just re-aimed at the primary agent. The offboarding
+ * routes therefore backfill the row first (server.ts's
+ * ensurePrimaryAgentRegistered) so the registry describes reality before
+ * anything is destroyed.
+ */
+export function needsPrimaryBackfill(agents: readonly TeamAgentRow[]): boolean {
+  return !agents.some((a) => a.name === PRIMARY_AGENT_NAME);
+}
