@@ -752,12 +752,57 @@ declare global {
     // KB §9c.5: the offboarding path archives a team's (and its agents')
     // data here before permanently destroying the DOs.
     ARCHIVE: R2Bucket;
+    // Session-cache KV (KB §14a.1's stack table) - the fixed /mcp/callback
+    // route's only job is routing an unauthenticated redirect to the right
+    // team's DO, so this holds a short-lived state -> teamId mapping, not
+    // real app state.
+    OAUTH_CALLBACK_TEAMS: KVNamespace;
   }
 }
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
+
+    // A vendor's OAuth redirect (GitHub, so far) is an unauthenticated
+    // browser GET carrying only ?code/state/iss - it can never carry our own
+    // Bearer/?token= capability token, so it can't pass resolveIdentity()
+    // like every other route here. That's fine: the Agents SDK wraps every
+    // StrandedAgent DO request in an automatic callback check
+    // (Agent.onRequest -> handleMcpOAuthCallback, see node_modules/agents)
+    // that does the real validation - state must match a pending connection
+    // actually registered in *that* DO's own storage, PKCE verifier must
+    // match - so this only has to get the request to the right DO instance,
+    // not authenticate it.
+    //
+    // teamId can't come from `state` itself (the SDK's own state is just a
+    // nonce + vendor id, never a team - confirmed by reading node_modules/
+    // agents' do-oauth-client-provider.js), and it can't live in the
+    // callback path either: GitHub OAuth Apps validate redirect_uri by exact
+    // match against the registered callback URL by default (confirmed via
+    // GitHub's own docs), so a per-team path would 404 at GitHub before ever
+    // reaching us, and the alternative (GitHub's opt-in "wildcard matching")
+    // widens what redirect targets GitHub will accept - not a trade worth
+    // making for a routing problem that's entirely ours. So this stores
+    // state -> teamId in KV at connect time (below) with a short TTL, purely
+    // to route the unauthenticated redirect to the right DO instance. A
+    // forged/expired state just misses the KV lookup and falls through to
+    // the normal 401 - no team-existence oracle, and the SDK's own state/
+    // PKCE check inside the DO is still the real authentication.
+    if (
+      url.pathname === "/mcp/callback" &&
+      request.method === "GET" &&
+      url.searchParams.has("code") &&
+      url.searchParams.has("state")
+    ) {
+      const state = url.searchParams.get("state")!;
+      const teamId = await env.OAUTH_CALLBACK_TEAMS.get(state);
+      if (teamId) {
+        await env.OAUTH_CALLBACK_TEAMS.delete(state);
+        const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
+        return agent.fetch(request);
+      }
+    }
 
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
@@ -836,7 +881,28 @@ export default {
         callbackHost: new URL(request.url).origin,
         callbackPath: "/mcp/callback",
       });
+      // Lets the fixed, unauthenticated /mcp/callback route (top of this
+      // handler) find its way back to this team's DO - see that route's
+      // comment. 30 min covers a slow human at a consent screen; the SDK's
+      // own state/PKCE check is still what actually authenticates the
+      // callback, this is routing only.
+      const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
+      if (state) {
+        await env.OAUTH_CALLBACK_TEAMS.put(state, identity.teamId, { expirationTtl: 1800 });
+      }
       return Response.json(result);
+    }
+
+    // TEMPORARY — debugging aid only. Forces a real refresh_token exchange
+    // for a vendor OAuth connection right now, bypassing the proactive-
+    // refresh age check (KB build-order item 9) — verifying the refresh
+    // mechanics work against a real connection without waiting for (or
+    // fabricating) a near-expiry token.
+    if (url.pathname === "/debug/mcp/refresh" && request.method === "POST") {
+      const { id } = await request.json<{ id: string }>();
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.debugForceRefreshVendorOAuthConnection(id);
+      return Response.json({ ok: true });
     }
 
     // TEMPORARY — clears a stale connection (e.g. one stuck in "failed"

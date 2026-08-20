@@ -405,6 +405,18 @@ export class TeamDO extends Agent<Env> {
     );
   }
 
+  // TEMPORARY — debugging aid only, same spirit as /debug/mcp/connect.
+  // Forces doRefreshVendorOAuthConnection's real refresh_token exchange to
+  // run by passing elapsedFraction: 0 (needsProactiveRefresh's own gate,
+  // unchanged), rather than fabricating a stored token's obtained_at to
+  // fake near-expiry - proves the refresh mechanics work against a real
+  // vendor connection without touching the token's stored bytes directly.
+  async debugForceRefreshVendorOAuthConnection(serverId: string): Promise<void> {
+    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth");
+    if (!server) return;
+    await this.doRefreshVendorOAuthConnection(server.id, server.url, 0);
+  }
+
   private refreshVendorOAuthConnectionOnce(serverId: string, serverUrl: string): Promise<void> {
     const inFlight = this.inFlightOAuthRefresh.get(serverId);
     if (inFlight) return inFlight;
@@ -415,7 +427,11 @@ export class TeamDO extends Agent<Env> {
     return promise;
   }
 
-  private async doRefreshVendorOAuthConnection(serverId: string, serverUrl: string) {
+  private async doRefreshVendorOAuthConnection(
+    serverId: string,
+    serverUrl: string,
+    elapsedFraction = 0.75,
+  ) {
     // Only static OAuth client wired today - same one createMcpOAuthProvider
     // (server.ts, the interactive first-consent path) knows about. Small,
     // deliberate duplication rather than a shared-catalog refactor before a
@@ -428,7 +444,7 @@ export class TeamDO extends Agent<Env> {
       },
     });
     provider.serverId = serverId;
-    if (!(await provider.needsProactiveRefresh())) return;
+    if (!(await provider.needsProactiveRefresh(elapsedFraction))) return;
     const tokens = await provider.tokens();
     const clientInformation = await provider.clientInformation();
     if (!tokens?.refresh_token || !clientInformation) return;
