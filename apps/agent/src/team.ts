@@ -14,6 +14,8 @@ import {
   wrapDek,
 } from "./crypto";
 import { UNUSED_CALLBACK_URL, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import * as teamAgents from "./team-agents";
+import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers } from "./tools/mcp-servers";
 
 const DEFAULT_SOUL =
@@ -149,6 +151,28 @@ export class TeamDO extends Agent<Env> {
       CREATE TABLE IF NOT EXISTS team_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         retention_days INTEGER NOT NULL DEFAULT 90
+      )
+    `;
+    // Task 2 of the onboarding redesign: the registry of which agents exist
+    // for this team - a pointer/index only (name, display name, status, two
+    // display-hint columns), never the agent's actual config, which stays on
+    // that agent's own Durable Object per Task 1's agent_profile/agent_tasks
+    // tables. Query logic against this table lives in team-agents.ts, not
+    // inline here, so it's unit-testable without a real Durable Object
+    // SQLite instance (see that file's header comment) - this DDL is the one
+    // piece that has to stay in this exact ensure-ready path, matching
+    // team_soul/activity_log's idiom above.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_agents (
+        name             TEXT PRIMARY KEY,
+        display_name     TEXT NOT NULL,
+        is_primary       INTEGER NOT NULL DEFAULT 0,
+        status           TEXT NOT NULL DEFAULT 'active',
+        task_count       INTEGER NOT NULL DEFAULT 0,
+        schedule_summary TEXT,
+        created_by       TEXT NOT NULL,
+        created_at       TEXT NOT NULL,
+        updated_at       TEXT NOT NULL
       )
     `;
     this.ready = true;
@@ -296,6 +320,51 @@ export class TeamDO extends Agent<Env> {
       SELECT key, content, superseded_value, written_by, agent_name, run_id, created_at
       FROM knowledge_meta ORDER BY created_at DESC LIMIT 500
     `;
+  }
+
+  // Task 2 of the onboarding redesign: the team-wide agent registry. Task 3
+  // is expected to call getCredential-style, i.e. via a
+  // `DurableObjectStub<TeamDO>` the same way server.ts already calls
+  // `team.getCredential(...)`. `destroyAgent` (archive -> destroy -> remove)
+  // is explicitly out of scope here (Task 4); markAgentDestroying/
+  // removeAgent below are two of that sequence's five steps, not the whole
+  // thing.
+  async listAgents(): Promise<TeamAgentRow[]> {
+    this.ensureReady();
+    return teamAgents.listAgents(this.sql.bind(this));
+  }
+
+  async registerAgent(
+    name: string,
+    displayName: string,
+    isPrimary: boolean,
+    createdBy: string,
+  ): Promise<void> {
+    this.ensureReady();
+    teamAgents.registerAgent(this.sql.bind(this), name, displayName, isPrimary, createdBy);
+  }
+
+  async updateAgentSummary(
+    name: string,
+    summary: { taskCount: number; scheduleSummary: string | null },
+  ): Promise<void> {
+    this.ensureReady();
+    teamAgents.updateAgentSummary(this.sql.bind(this), name, summary);
+  }
+
+  async markAgentDestroying(name: string): Promise<void> {
+    this.ensureReady();
+    teamAgents.markAgentDestroying(this.sql.bind(this), name);
+  }
+
+  async removeAgent(name: string): Promise<void> {
+    this.ensureReady();
+    teamAgents.removeAgent(this.sql.bind(this), name);
+  }
+
+  async setAgentDisplayName(name: string, displayName: string): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentDisplayName(this.sql.bind(this), name, displayName);
   }
 
   // Lazily creates and returns this team's DEK. DOs are single-threaded only

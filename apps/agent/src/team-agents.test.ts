@@ -1,0 +1,147 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import {
+  listAgents,
+  markAgentDestroying,
+  registerAgent,
+  removeAgent,
+  setAgentDisplayName,
+  type SqlTaggedTemplate,
+  updateAgentSummary,
+} from "./team-agents";
+
+// Minimal stand-in for a DO's own `this.sql` tagged template, backed by a
+// real embedded SQLite (node:sqlite) rather than a hand-rolled Map. This
+// repo's vitest setup has no @cloudflare/vitest-pool-workers (same gap
+// agent-profile.ts's header comment documents), and this table's "reject a
+// duplicate name" behavior is a PRIMARY KEY constraint, not app-level logic -
+// a fake that didn't actually enforce it wouldn't exercise real behavior.
+function fakeSql(db: DatabaseSync): SqlTaggedTemplate {
+  return <T = Record<string, unknown>>(
+    strings: TemplateStringsArray,
+    ...values: (string | number | boolean | null)[]
+  ): T[] => {
+    let text = strings[0];
+    for (let i = 0; i < values.length; i++) {
+      text += "?" + strings[i + 1];
+    }
+    // node:sqlite's own parameter type (SQLInputValue) doesn't include
+    // `boolean`, unlike the wider SqlTaggedTemplate signature this fake is
+    // standing in for - convert the same way Cloudflare's real SQLite
+    // binding does, since nothing here ever actually sends a boolean
+    // (registerAgent's `isPrimary` is already 0/1 by the time it reaches
+    // `sql` - see team-agents.ts).
+    const bound = values.map((v) => (typeof v === "boolean" ? (v ? 1 : 0) : v));
+    const stmt = db.prepare(text);
+    if (/^\s*select/i.test(text)) {
+      return stmt.all(...bound) as T[];
+    }
+    stmt.run(...bound);
+    return [] as T[];
+  };
+}
+
+// Same DDL as team.ts's ensureReady() - kept literally in sync there rather
+// than shared as a string constant, since `this.sql`/the fake `sql` here are
+// both tagged-template functions that treat interpolated values as bind
+// parameters, not raw SQL text (no clean way to splice a shared string into
+// either without breaking that).
+function makeDb(): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE team_agents (
+      name             TEXT PRIMARY KEY,
+      display_name     TEXT NOT NULL,
+      is_primary       INTEGER NOT NULL DEFAULT 0,
+      status           TEXT NOT NULL DEFAULT 'active',
+      task_count       INTEGER NOT NULL DEFAULT 0,
+      schedule_summary TEXT,
+      created_by       TEXT NOT NULL,
+      created_at       TEXT NOT NULL,
+      updated_at       TEXT NOT NULL
+    )
+  `);
+  return db;
+}
+
+describe("team_agents registry (Task 2)", () => {
+  it("register + list round-trip", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    const rows = listAgents(sql);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      name: "agent_default",
+      display_name: "Default Agent",
+      is_primary: 1,
+      status: "active",
+      task_count: 0,
+      schedule_summary: null,
+      created_by: "u_dev",
+    });
+  });
+
+  it("rejects a duplicate name instead of silently overwriting", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    expect(() => registerAgent(sql, "agent_default", "Second try", false, "u_dev")).toThrow();
+    // the original row is untouched by the rejected insert
+    const rows = listAgents(sql);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].display_name).toBe("Default Agent");
+  });
+
+  it("updateAgentSummary no-ops on a nonexistent name rather than throwing", () => {
+    const sql = fakeSql(makeDb());
+    expect(() =>
+      updateAgentSummary(sql, "does_not_exist", { taskCount: 3, scheduleSummary: "daily" }),
+    ).not.toThrow();
+    expect(listAgents(sql)).toHaveLength(0);
+  });
+
+  it("updateAgentSummary updates only the two display-hint columns plus updated_at", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    updateAgentSummary(sql, "agent_default", { taskCount: 5, scheduleSummary: "every day at 09:00" });
+    const row = listAgents(sql)[0];
+    expect(row.task_count).toBe(5);
+    expect(row.schedule_summary).toBe("every day at 09:00");
+    expect(row.display_name).toBe("Default Agent");
+    expect(row.status).toBe("active");
+  });
+
+  it("markAgentDestroying then removeAgent leaves listAgents() without that row", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_second", "Second Agent", false, "u_dev");
+    markAgentDestroying(sql, "agent_second");
+    expect(listAgents(sql)).toHaveLength(1);
+    expect(listAgents(sql)[0].status).toBe("destroying");
+    removeAgent(sql, "agent_second");
+    expect(listAgents(sql)).toHaveLength(0);
+  });
+
+  it("removeAgent on a nonexistent name is a harmless no-op", () => {
+    const sql = fakeSql(makeDb());
+    expect(() => removeAgent(sql, "does_not_exist")).not.toThrow();
+  });
+
+  it("setAgentDisplayName updates only display_name (and updated_at), leaving other fields intact", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Old Name", true, "u_dev");
+    setAgentDisplayName(sql, "agent_default", "New Name");
+    const row = listAgents(sql)[0];
+    expect(row.display_name).toBe("New Name");
+    expect(row.is_primary).toBe(1);
+    expect(row.status).toBe("active");
+    expect(row.created_by).toBe("u_dev");
+  });
+
+  it("listAgents returns all rows regardless of status", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    registerAgent(sql, "agent_second", "Second Agent", false, "u_dev");
+    markAgentDestroying(sql, "agent_second");
+    const rows = listAgents(sql);
+    expect(rows.map((r) => r.name).sort()).toEqual(["agent_default", "agent_second"]);
+  });
+});
