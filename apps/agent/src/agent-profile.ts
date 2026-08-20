@@ -1,0 +1,188 @@
+import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think";
+import type { BucketATool } from "./tools/registry";
+import { sentryTool } from "./tools/sentry";
+
+// Task 1 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
+// turns the single hardcoded agent (fixed tools, fixed daily Sentry digest,
+// no instructions block) into a stored, editable row the agent DO reads on
+// wake. This module holds the DO-independent logic - row shapes, the
+// id -> BucketATool catalog, the default-seed row, and the pure mapping from
+// `agent_tasks` rows to `ThinkScheduledTasks` - so it can be unit tested
+// without a real Durable Object SQLite instance (this repo's vitest setup
+// has no @cloudflare/vitest-pool-workers; every other DO-backed table in
+// server.ts/team.ts is likewise untested at the `this.sql` layer). The
+// `this.sql` CREATE TABLE / SELECT / INSERT glue itself stays in
+// server.ts's `StrandedAgent`, mirroring how `agent_meta`
+// (ensureAgentMetaReady) is already done there.
+
+export interface AgentProfileRow {
+  id: number;
+  name: string;
+  instructions: string;
+  tools: string; // JSON array of tool ids, e.g. ["sentry"]
+  model_override: string | null;
+  updated_at: string;
+}
+
+export interface AgentTaskRow {
+  id: string;
+  name: string;
+  schedule: string; // Think DSL string - see Global Constraint 3
+  timezone: string;
+  prompt: string;
+  tools: string | null; // JSON array or NULL (NULL = use agent_profile.tools)
+  enabled: number; // SQLite boolean: 0 or 1
+  last_run_at: string | null;
+  last_run_status: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// Task 3's seam: the id -> BucketATool catalog lives in exactly one place,
+// so adding a second bucket-A tool (or Task 7's conditional `propose_config`)
+// is a new entry here, not new wiring in server.ts.
+const TOOL_CATALOG: Record<string, BucketATool<any>> = {
+  sentry: sentryTool,
+};
+
+export const DEFAULT_PROFILE_TOOL_IDS: string[] = ["sentry"];
+
+export const DEFAULT_TASK_NAME = "Sentry triage digest";
+// Think's scheduling DSL (Global Constraint 3): `every day at HH:mm`.
+export const DEFAULT_TASK_SCHEDULE = "every day at 09:00";
+export const DEFAULT_TASK_TIMEZONE = "UTC";
+
+// Verbatim from the pre-Task-1 hardcoded handler (server.ts, the
+// sentryTriageDigest literal) - preserves the zero-configuration default for
+// a brand-new agent exactly as it behaved before this table existed.
+export const DEFAULT_TASK_PROMPT =
+  "This is a scheduled daily check, not a user request. Look up the " +
+  "team's unresolved Sentry issues sorted by frequency. Before writing " +
+  "the digest, search the team's knowledge for each issue by title or " +
+  "keyword - the knowledge block only shows a count until you search it, " +
+  "so you must call search_context yourself, it will not appear on its " +
+  "own. If the team has already noted an issue as noise, already fixed, " +
+  "or otherwise handled, say so instead of just repeating the raw Sentry " +
+  "fields. Then give a short digest of the top ones (title, how often, " +
+  "how many users affected). If there are none, or no Sentry project is " +
+  "connected yet, say so in one sentence - don't pad it out.";
+
+// Pure builder for the one seed row a brand-new agent gets - kept separate
+// from the INSERT itself so the exact field values are directly testable
+// without touching `this.sql`.
+export function buildDefaultTaskRow(id: string, now: string): AgentTaskRow {
+  return {
+    id,
+    name: DEFAULT_TASK_NAME,
+    schedule: DEFAULT_TASK_SCHEDULE,
+    timezone: DEFAULT_TASK_TIMEZONE,
+    prompt: DEFAULT_TASK_PROMPT,
+    tools: null,
+    enabled: 1,
+    last_run_at: null,
+    last_run_status: null,
+    created_at: now,
+    updated_at: now,
+  };
+}
+
+// Brief item 2's "seed-on-empty" decision, isolated as a pure function of
+// "what rows already exist" so it's testable independent of `this.sql`:
+// zero existing rows means a brand-new agent, so it gets exactly the one
+// default row; any existing rows (including a team that deliberately
+// deleted every task) are returned unchanged - never re-seeded.
+export function seedDefaultTaskIfEmpty(
+  existingRows: AgentTaskRow[],
+  id: string,
+  now: string,
+): AgentTaskRow[] {
+  if (existingRows.length > 0) return existingRows;
+  return [buildDefaultTaskRow(id, now)];
+}
+
+// Safe JSON-array-of-strings parse, used for both agent_profile.tools and a
+// task row's own tools override. Malformed/non-array JSON falls back rather
+// than throwing - a bad row here must never take down a scheduled run or a
+// chat turn's tool set.
+export function parseToolIds(json: string | null | undefined, fallback: string[]): string[] {
+  if (!json) return fallback;
+  try {
+    const parsed = JSON.parse(json);
+    if (Array.isArray(parsed) && parsed.every((v) => typeof v === "string")) {
+      return parsed;
+    }
+    return fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Task 3: unknown ids are dropped rather than throwing - a stale id left
+// over from a removed catalog entry shouldn't break tool resolution for the
+// rest of the list.
+export function resolveTools(ids: string[]): BucketATool<any>[] {
+  return ids.map((id) => TOOL_CATALOG[id]).filter((t): t is BucketATool<any> => Boolean(t));
+}
+
+export function profileToolIdsFromRow(row: AgentProfileRow | null): string[] {
+  if (!row) return DEFAULT_PROFILE_TOOL_IDS;
+  return parseToolIds(row.tools, DEFAULT_PROFILE_TOOL_IDS);
+}
+
+// A scheduled task's tool set: its own `tools` override if set, otherwise
+// the agent's own agent_profile.tools (brief item 2's "NULL = use
+// agent_profile.tools").
+export function taskToolIds(row: AgentTaskRow, profileToolIds: string[]): string[] {
+  return parseToolIds(row.tools, profileToolIds);
+}
+
+// The credential-guard set for one task row: always "llm" (a scheduled turn
+// needs a model to run at all, same as the pre-Task-1 hardcoded check) plus
+// every credential the row's resolved tools need. Deduped since two tools
+// could in principle share a credentialProvider.
+export function requiredCredentialProviders(row: AgentTaskRow, profileToolIds: string[]): string[] {
+  const tools = resolveTools(taskToolIds(row, profileToolIds));
+  return Array.from(new Set(["llm", ...tools.map((t) => t.credentialProvider)]));
+}
+
+export interface ScheduledTaskDeps {
+  // Batch credential check for one row's required providers - true only if
+  // every required credential is present. Kept as one call per row (not
+  // per-provider) so the caller can fetch the Team DO stub once per row,
+  // mirroring the original `Promise.all([team.getCredential("llm"), ...])`
+  // shape.
+  checkCredentials: (providers: string[]) => Promise<boolean>;
+  // Runs the row's prompt as a real turn - parameterized submission logic,
+  // reusing exactly how the old hardcoded handler submitted its message.
+  submit: (row: AgentTaskRow) => Promise<void>;
+}
+
+// Replaces the old single hardcoded `sentryTriageDigest` entry: maps every
+// `enabled = 1` row into a ThinkScheduledTask, schedule/timezone carried
+// through unchanged, credential-guarded per row (brief item 2's "keep the
+// existing credential-guard behavior... apply it per-row").
+export function buildScheduledTasks(
+  rows: AgentTaskRow[],
+  profileToolIds: string[],
+  deps: ScheduledTaskDeps,
+): ThinkScheduledTasks {
+  const tasks: ThinkScheduledTasks = {};
+  for (const row of rows) {
+    if (!row.enabled) continue;
+    tasks[row.id] = {
+      // Think's DSL type is a template-literal union; the DB column is a
+      // plain TEXT column with no validator yet (Task 6's job per Global
+      // Constraint 3) - cast at this one boundary rather than widening the
+      // type everywhere else.
+      schedule: row.schedule,
+      timezone: row.timezone,
+      retry: { maxAttempts: 3 },
+      handler: async () => {
+        const required = requiredCredentialProviders(row, profileToolIds);
+        if (!(await deps.checkCredentials(required))) return;
+        await deps.submit(row);
+      },
+    } as ThinkScheduledTask;
+  }
+  return tasks;
+}

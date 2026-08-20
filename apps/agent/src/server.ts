@@ -17,6 +17,14 @@ import type {
   SearchProvider,
 } from "agents/experimental/memory/session";
 import { createMcpHandler } from "agents/mcp/server";
+import {
+  type AgentProfileRow,
+  type AgentTaskRow,
+  buildScheduledTasks,
+  profileToolIdsFromRow,
+  resolveTools,
+  seedDefaultTaskIfEmpty,
+} from "./agent-profile";
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
@@ -25,7 +33,6 @@ import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-p
 import { TeamDO } from "./team";
 import { vendorMcpServers } from "./tools/mcp-servers";
 import { buildToolSet } from "./tools/registry";
-import { sentryTool } from "./tools/sentry";
 
 export { TeamDO } from "./team";
 export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
@@ -222,6 +229,15 @@ export class StrandedAgent extends Think<Env> {
   // field to survive exactly that kind of gap (currentUserId, KB Block 10).
   currentRunKind?: "scheduled";
 
+  // Task 1 of the onboarding redesign: sibling to currentRunKind above, same
+  // safety reasoning (plain field, set and read within one continuous
+  // handler invocation). Previously the activity log's taskName for a
+  // scheduled run was the hardcoded literal "sentryTriageDigest" - now that
+  // getScheduledTasks() can run any row from `agent_tasks`, the row's own
+  // `name` has to travel from the handler to onChatResponse the same way
+  // currentRunKind does.
+  currentTaskName?: string;
+
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
   // onConnect but read back as undefined in onChatResponse on real
@@ -244,6 +260,80 @@ export class StrandedAgent extends Think<Env> {
       )
     `;
     this.agentMetaReady = true;
+  }
+
+  // Task 1 of the onboarding redesign: this agent's own stored, editable
+  // row (behavior that used to be hardcoded - tools, schedule, instructions)
+  // and its scheduled tasks. Same lazy-create idiom as agent_meta above and
+  // as team.ts's ensureReady() - guarded with its own ready flag rather than
+  // folded into ensureAgentMetaReady, since agent_meta's key/value shape is
+  // unrelated bookkeeping (currentUserId etc.) that predates this feature.
+  private agentProfileReady = false;
+  private ensureAgentProfileReady(): void {
+    if (this.agentProfileReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_profile (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        name           TEXT NOT NULL,
+        instructions   TEXT NOT NULL DEFAULT '',
+        tools          TEXT NOT NULL DEFAULT '[]',
+        model_override TEXT,
+        updated_at     TEXT NOT NULL
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_tasks (
+        id              TEXT PRIMARY KEY,
+        name            TEXT NOT NULL,
+        schedule        TEXT NOT NULL,
+        timezone        TEXT NOT NULL DEFAULT 'UTC',
+        prompt          TEXT NOT NULL,
+        tools           TEXT,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        last_run_at     TEXT,
+        last_run_status TEXT,
+        created_at      TEXT NOT NULL,
+        updated_at      TEXT NOT NULL
+      )
+    `;
+    this.agentProfileReady = true;
+  }
+
+  private getAgentProfileRow(): AgentProfileRow | null {
+    this.ensureAgentProfileReady();
+    const rows = this.sql<AgentProfileRow>`SELECT * FROM agent_profile WHERE id = 1`;
+    return rows[0] ?? null;
+  }
+
+  // Read fresh every call (Global Constraint 4 / configureSession below) -
+  // never cached on an instance field, so a profile edit (Task 6's write
+  // route) takes effect on the very next turn's context, the same way
+  // team.getSoul() already works for the existing `soul` block.
+  private getAgentInstructions(): string {
+    return this.getAgentProfileRow()?.instructions ?? "";
+  }
+
+  private getProfileToolIds(): string[] {
+    return profileToolIdsFromRow(this.getAgentProfileRow());
+  }
+
+  // Seed-on-empty (brief item 2): a brand-new agent DO has zero agent_tasks
+  // rows, so this reproduces the one pre-Task-1 hardcoded default exactly
+  // once, the first time getScheduledTasks() runs. Never re-seeds once any
+  // row exists, including a team that deliberately deleted every task.
+  private ensureDefaultTaskSeeded(): void {
+    this.ensureAgentProfileReady();
+    const existing = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
+    const seeded = seedDefaultTaskIfEmpty(existing, crypto.randomUUID(), new Date().toISOString());
+    if (seeded === existing) return;
+    const row = seeded[0];
+    this.sql`
+      INSERT INTO agent_tasks
+        (id, name, schedule, timezone, prompt, tools, enabled, last_run_at, last_run_status, created_at, updated_at)
+      VALUES
+        (${row.id}, ${row.name}, ${row.schedule}, ${row.timezone}, ${row.prompt}, ${row.tools},
+         ${row.enabled}, ${row.last_run_at}, ${row.last_run_status}, ${row.created_at}, ${row.updated_at})
+    `;
   }
 
   private setCurrentUserId(userId: string | undefined): void {
@@ -522,6 +612,15 @@ export class StrandedAgent extends Think<Env> {
     await team.refreshVendorOAuthConnections();
     return session
       .withContext("soul", { provider: teamSoul(team) })
+      // Task 1 of the onboarding redesign: this agent's own editable
+      // instructions, alongside the team-wide `soul` block above. Same
+      // provider-function pattern (Global Constraint 4: no mid-turn
+      // system-prompt refresh) - `get()` re-reads agent_profile fresh once
+      // per turn, never mutated mid-stream.
+      .withContext("instructions", {
+        description: "This agent's own operating instructions",
+        provider: { get: async () => this.getAgentInstructions() },
+      })
       .withContext("memory", {
         description: "Learned facts and short-term notes",
         maxTokens: 1100,
@@ -585,74 +684,54 @@ export class StrandedAgent extends Think<Env> {
     // step.
     const teamId = this.name.split(":")[0];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
-    return buildToolSet(team, [sentryTool]);
+    // Task 1 of the onboarding redesign: reads agent_profile.tools (a JSON
+    // array of tool ids) instead of the old hardcoded `[sentryTool]`
+    // literal. Task 7's seam: `propose_config` gets conditionally appended
+    // to this same base array once it exists - not implemented here.
+    const toolIds = this.getProfileToolIds();
+    return buildToolSet(team, resolveTools(toolIds));
   }
 
   // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
   // Day 1): "something a team currently does badly by hand" - a daily Sentry
   // triage digest, bucket-A only, zero configuration beyond the pasted key
-  // already wired in Block 3. A handler (Block 8: was a bare `prompt`, see
-  // currentRunKind above for why) that submits the exact same prompt text
-  // as a user turn: the model calls sentry_list_issues itself, the reply
-  // lands in the transcript via the same broadcast every chat message uses
-  // (so an open tab sees it appear with no extra plumbing), and it flows
-  // through onChatResponse into the Block 5 write path like any other turn.
-  // Block 9: if there's no Sentry credential, buildToolSet's execute() used
-  // to just throw a clear error the model would relay - true, but it meant a
-  // keyless team's activity log filled up with one refusal per day, forever,
-  // starting the moment they signed up. Now guarded before submission: a
-  // team missing either credential gets no scheduled run at all (no
-  // currentRunKind set, no activity row written) until they finish
-  // onboarding. beforeTurn() above handles the "no Anthropic key" case for
-  // chat turns; this handles it for the one turn nothing here ever prompts
-  // the user to retry - a scheduled run they can't see happen.
+  // already wired in Block 3. Task 1 of the onboarding redesign: this no
+  // longer hardcodes that one digest - it reads `agent_tasks` (seeding the
+  // exact same default on a brand-new agent's first read, brief item 2) and
+  // maps every `enabled = 1` row into a ThinkScheduledTask via
+  // buildScheduledTasks (agent-profile.ts), schedule/timezone carried
+  // through unchanged. `submit` below reuses the original handler's
+  // submission shape verbatim, just parameterized by the row's own prompt.
+  // Block 9's credential guard is preserved, generalized per-row: a team
+  // missing any of a task's required credentials (always "llm", plus every
+  // resolved tool's credentialProvider) gets no scheduled run at all for
+  // that row - no currentRunKind set, no activity row written - same as
+  // before.
   getScheduledTasks(): ThinkScheduledTasks {
-    return {
-      sentryTriageDigest: {
-        schedule: "every day at 09:00",
-        timezone: "UTC",
-        retry: { maxAttempts: 3 },
-        handler: async () => {
-          const teamId = this.name.split(":")[0];
-          const team = await getAgentByName(this.env.TeamDO, teamId);
-          const [llmKey, sentryKey] = await Promise.all([
-            team.getCredential("llm"),
-            team.getCredential("sentry"),
-          ]);
-          if (!llmKey || !sentryKey) return;
-
-          // Set here, not cleared here: submitMessages() resolves once the
-          // submission is accepted, not once the turn (and onChatResponse)
-          // completes - /debug/message already has to poll
-          // inspectSubmission() rather than just await submitMessages() for
-          // exactly this reason. onChatResponse reads and clears this
-          // itself, whenever it next fires.
-          this.currentRunKind = "scheduled";
-          await this.submitMessages([
-            {
-              id: crypto.randomUUID(),
-              role: "user",
-              parts: [
-                {
-                  type: "text",
-                  text:
-                    "This is a scheduled daily check, not a user request. Look up the " +
-                    "team's unresolved Sentry issues sorted by frequency. Before writing " +
-                    "the digest, search the team's knowledge for each issue by title or " +
-                    "keyword - the knowledge block only shows a count until you search it, " +
-                    "so you must call search_context yourself, it will not appear on its " +
-                    "own. If the team has already noted an issue as noise, already fixed, " +
-                    "or otherwise handled, say so instead of just repeating the raw Sentry " +
-                    "fields. Then give a short digest of the top ones (title, how often, " +
-                    "how many users affected). If there are none, or no Sentry project is " +
-                    "connected yet, say so in one sentence - don't pad it out.",
-                },
-              ],
-            },
-          ]);
-        },
+    this.ensureDefaultTaskSeeded();
+    const rows = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
+    const profileToolIds = this.getProfileToolIds();
+    return buildScheduledTasks(rows, profileToolIds, {
+      checkCredentials: async (providers) => {
+        const teamId = this.name.split(":")[0];
+        const team = await getAgentByName(this.env.TeamDO, teamId);
+        const creds = await Promise.all(providers.map((p) => team.getCredential(p)));
+        return creds.every(Boolean);
       },
-    };
+      submit: async (row) => {
+        // Set here, not cleared here: submitMessages() resolves once the
+        // submission is accepted, not once the turn (and onChatResponse)
+        // completes - /debug/message already has to poll
+        // inspectSubmission() rather than just await submitMessages() for
+        // exactly this reason. onChatResponse reads and clears both fields
+        // itself, whenever it next fires.
+        this.currentRunKind = "scheduled";
+        this.currentTaskName = row.name;
+        await this.submitMessages([
+          { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: row.prompt }] },
+        ]);
+      },
+    });
   }
 
   // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
@@ -689,6 +768,8 @@ export class StrandedAgent extends Think<Env> {
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const scheduledKind = this.currentRunKind;
     this.currentRunKind = undefined;
+    const scheduledTaskName = this.currentTaskName;
+    this.currentTaskName = undefined;
     const approvedRunKind = this.getAndClearCurrentRunKind();
     const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
@@ -697,7 +778,7 @@ export class StrandedAgent extends Think<Env> {
       kind,
       taskName:
         scheduledKind === "scheduled"
-          ? "sentryTriageDigest"
+          ? (scheduledTaskName ?? "scheduled")
           : approvedRunKind === "approved"
             ? "run_agent"
             : undefined,

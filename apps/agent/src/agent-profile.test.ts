@@ -1,0 +1,184 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  type AgentTaskRow,
+  buildScheduledTasks,
+  DEFAULT_TASK_PROMPT,
+  DEFAULT_TASK_SCHEDULE,
+  DEFAULT_TASK_TIMEZONE,
+  parseToolIds,
+  profileToolIdsFromRow,
+  requiredCredentialProviders,
+  resolveTools,
+  seedDefaultTaskIfEmpty,
+} from "./agent-profile";
+import { buildToolSet } from "./tools/registry";
+import { sentryTool } from "./tools/sentry";
+import type { TeamDO } from "./team";
+
+// Minimal stand-in for a `DurableObjectStub<TeamDO>` - only the RPC methods
+// buildToolSet/getScheduledTasks actually call, same spirit as
+// mcp-oauth-provider.test.ts's fakeStorage().
+function fakeTeamStub(credentials: Record<string, string | null>): DurableObjectStub<TeamDO> {
+  return {
+    getCredential: (provider: string) => Promise.resolve(credentials[provider] ?? null),
+  } as unknown as DurableObjectStub<TeamDO>;
+}
+
+function taskRow(overrides: Partial<AgentTaskRow> = {}): AgentTaskRow {
+  return {
+    id: "task_1",
+    name: "Custom task",
+    schedule: "every 30 minutes",
+    timezone: "America/New_York",
+    prompt: "Do the thing.",
+    tools: null,
+    enabled: 1,
+    last_run_at: null,
+    last_run_status: null,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("seedDefaultTaskIfEmpty (brief item 2: seed-on-empty)", () => {
+  it("seeds exactly the one default row when agent_tasks is empty (brand-new agent, first read)", () => {
+    const seeded = seedDefaultTaskIfEmpty([], "task_new", "2026-08-20T09:00:00.000Z");
+    expect(seeded).toHaveLength(1);
+    expect(seeded[0]).toMatchObject({
+      id: "task_new",
+      name: "Sentry triage digest",
+      schedule: DEFAULT_TASK_SCHEDULE,
+      timezone: DEFAULT_TASK_TIMEZONE,
+      prompt: DEFAULT_TASK_PROMPT,
+      tools: null,
+      enabled: 1,
+    });
+    // Global Constraint 3: the seeded schedule string must match Think's
+    // DSL grammar exactly - "every day at HH:mm".
+    expect(seeded[0].schedule).toBe("every day at 09:00");
+  });
+
+  it("does not re-seed when a row already exists, even a disabled/custom one", () => {
+    const existing = [taskRow({ id: "existing", name: "Something else" })];
+    const seeded = seedDefaultTaskIfEmpty(existing, "task_new", "2026-08-20T09:00:00.000Z");
+    expect(seeded).toBe(existing);
+    expect(seeded).toHaveLength(1);
+    expect(seeded[0].id).toBe("existing");
+  });
+});
+
+describe("agent_profile.tools -> tool set (brief item 3)", () => {
+  it("defaults to [\"sentry\"] when no agent_profile row exists yet", () => {
+    expect(profileToolIdsFromRow(null)).toEqual(["sentry"]);
+  });
+
+  it("reads a stored agent_profile.tools = [\"sentry\"] and produces a tool set containing the Sentry tool", () => {
+    const profileRow = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+    };
+    const toolIds = profileToolIdsFromRow(profileRow);
+    expect(toolIds).toEqual(["sentry"]);
+
+    const tools = resolveTools(toolIds);
+    expect(tools).toEqual([sentryTool]);
+
+    const toolSet = buildToolSet(fakeTeamStub({ sentry: "creds" }), tools);
+    expect(Object.keys(toolSet)).toContain("sentry_list_issues");
+  });
+
+  it("falls back to the default id list on malformed JSON rather than throwing", () => {
+    expect(parseToolIds("not json", ["sentry"])).toEqual(["sentry"]);
+    expect(parseToolIds("{}", ["sentry"])).toEqual(["sentry"]);
+  });
+
+  it("drops unknown tool ids instead of throwing", () => {
+    expect(resolveTools(["sentry", "not-a-real-tool"])).toEqual([sentryTool]);
+  });
+});
+
+describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)", () => {
+  it("maps custom agent_tasks rows to matching ThinkScheduledTasks entries, schedule/timezone unchanged", () => {
+    const rows = [
+      taskRow({ id: "task_a", schedule: "every 30 minutes", timezone: "America/New_York" }),
+      taskRow({ id: "task_b", schedule: "every week on monday at 08:00", timezone: "Europe/London" }),
+    ];
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      checkCredentials: async () => true,
+      submit: async () => {},
+    });
+
+    expect(Object.keys(tasks).sort()).toEqual(["task_a", "task_b"]);
+    expect(tasks.task_a).toMatchObject({ schedule: "every 30 minutes", timezone: "America/New_York" });
+    expect(tasks.task_b).toMatchObject({
+      schedule: "every week on monday at 08:00",
+      timezone: "Europe/London",
+    });
+    expect(tasks.task_a.retry).toEqual({ maxAttempts: 3 });
+  });
+
+  it("excludes disabled rows from the returned schedule", () => {
+    const rows = [taskRow({ id: "off", enabled: 0 })];
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      checkCredentials: async () => true,
+      submit: async () => {},
+    });
+    expect(Object.keys(tasks)).toHaveLength(0);
+  });
+
+  it("the default seeded row produces a matching ThinkScheduledTasks entry", () => {
+    const rows = seedDefaultTaskIfEmpty([], "task_default", "2026-08-20T09:00:00.000Z");
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      checkCredentials: async () => true,
+      submit: async () => {},
+    });
+    expect(Object.keys(tasks)).toEqual(["task_default"]);
+    expect(tasks.task_default).toMatchObject({
+      schedule: "every day at 09:00",
+      timezone: "UTC",
+    });
+  });
+
+  it("skips a scheduled run (no submit call) when a required credential is missing - the per-row guard", async () => {
+    const rows = [taskRow({ tools: null })];
+    const submit = vi.fn(async () => {});
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      // Simulates a team with an LLM key but no Sentry credential yet.
+      checkCredentials: async (providers) => !providers.includes("sentry"),
+      submit,
+    });
+    await tasks.task_1.handler?.({} as never);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("runs the row's prompt via submit once every required credential is present", async () => {
+    const rows = [taskRow({ id: "task_ok", prompt: "run this exact prompt" })];
+    const submit = vi.fn(async () => {});
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      checkCredentials: async () => true,
+      submit,
+    });
+    await tasks.task_ok.handler?.({} as never);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledWith(rows[0]);
+  });
+});
+
+describe("requiredCredentialProviders", () => {
+  it("always requires \"llm\" plus each resolved tool's credentialProvider", () => {
+    const row = taskRow({ tools: null });
+    expect(requiredCredentialProviders(row, ["sentry"])).toEqual(
+      expect.arrayContaining(["llm", "sentry"]),
+    );
+  });
+
+  it("uses the row's own tools override instead of the profile default when set", () => {
+    const row = taskRow({ tools: JSON.stringify([]) });
+    expect(requiredCredentialProviders(row, ["sentry"])).toEqual(["llm"]);
+  });
+});
