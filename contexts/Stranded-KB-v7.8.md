@@ -505,6 +505,57 @@ changes, we pay nothing and maintain nothing.
 **Every vendor that ships one is a tool we get for free without building or renting
 anything.**
 
+### 8.4a MCP OAuth callback routing — decided (Aug 2026)
+
+Not previously covered anywhere in this KB — §14a.4's `resolveIdentity()` gate runs before
+route matching in `apps/agent/src/server.ts`, but a vendor's OAuth redirect (GitHub is the
+only one wired so far) is an unauthenticated browser GET carrying only `?code/state/iss`. It
+can never carry our own Bearer/`?token=` capability token, so it can't pass that gate like
+every other route. Consequence, found the hard way: every bucket-B connect attempt since the
+feature was built had been failing silently at the callback — local storage across every prior
+attempt (including one from before real auth existed, under the `team_dev` stub identity) only
+ever had pending `state`/`code_verifier` keys, never a saved token. The connect flow had
+apparently never completed once.
+
+**The fix does not touch authentication, only routing.** The Cloudflare Agents SDK already
+wraps every `StrandedAgent` DO request in an automatic callback check
+(`Agent.onRequest` → `handleMcpOAuthCallback`, confirmed by reading the SDK's own source, not
+assumed) that does the real validation — the OAuth `state` must match a pending connection
+actually registered in *that* DO instance's own storage, PKCE verifier must match — so getting
+the request to the right DO instance was the only missing piece, not a token-exchange
+implementation.
+
+The first attempt embedded `teamId` in the callback path itself (`/mcp/callback/{teamId}`) so
+an unauthenticated request could self-route without needing identity. **This breaks against a
+real vendor**: GitHub OAuth Apps validate `redirect_uri` by exact match against the registered
+callback URL by default (confirmed against GitHub's own docs) — a per-team path 404s at GitHub
+before ever reaching us. GitHub's opt-in "wildcard matching" would fix that, but widens what
+redirect targets GitHub accepts (subdirectory wildcarding was part of what GitHub's own Aug
+2022 callback-security hardening reined in) — not a trade worth making for a routing problem
+that's entirely ours to solve.
+
+**Decision: the callback path and host stay exactly what's registered with the vendor.** A
+new KV namespace (`OAUTH_CALLBACK_TEAMS` — this is the "Session cache | KV, cautiously" row
+in §14a.1's stack table, not a new storage layer) holds a short-TTL (`state` → `teamId`)
+mapping, written at connect time (`/debug/mcp/connect`) and consumed once by the now-fixed
+`/mcp/callback` route before `resolveIdentity()`'s gate. A forged or expired `state` simply
+misses the KV lookup and falls through to the ordinary 401 — no team-existence oracle, and the
+SDK's own state/PKCE check inside the DO remains the actual authentication; KV only answers
+"which DO instance should even get a chance to check."
+
+Verified end to end with a real GitHub account, twice: once for the connect flow itself (full
+consent → callback → token-saved round trip, the first time this had ever completed), and once
+for proactive refresh (§9) — a temporary `/debug/mcp/refresh` route (same pattern as the other
+`/debug/mcp/*` aids) forces `doRefreshVendorOAuthConnection`'s real `refresh_token` exchange to
+run immediately via `needsProactiveRefresh`'s existing `elapsedFraction` parameter (`0` instead
+of the default `0.75`), rather than fabricating a stored token's `obtained_at` by hand-editing
+Durable Object storage. Confirmed by the stored token's bytes changing and a clean run with no
+`markBroken()`/error activity logged — a real refresh_token exchange against GitHub's servers,
+not a simulated one. The test connection used the developer's primary GitHub account (broad
+scopes: `repo`, `delete_repo`, `workflow`, etc.) since no throwaway account was on hand —
+revoked from the GitHub side immediately after verification. A fresh authorization (ideally
+against a dedicated test account) is needed before this local-dev connection is usable again.
+
 ### 8.5 Decision
 
 **Ship A, B and vendor MCP servers. That is the entire tool layer. There is no fourth
@@ -1898,9 +1949,9 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 4b | Plan-as-state (§9c.4) | **0** | Not implemented. Today's scheduled run (one Sentry API call) is short enough not to need it yet — nothing prevents context loss on a longer one |
 | 5 | Web chat (WebSocket Hibernation) | **2** | — |
 | 6 | Inbound MCP | **1** | 4 of 5 planned tools now (`get_task` shipped with §12; `create_task` deliberately still not built, §14 item 6/12's logs). better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
-| 7 | Tool layer (bucket A + B) | **1** | Bucket B's proactive token refresh (§9) is explicitly **unverified** elsewhere in this KB already — confirm before trusting it at scale |
-| 8 | Credential vault | **1** | Root key moved from a plain Worker secret to Secrets Store in code and local dev (§8.8) — **production cutover not done yet**, still a plain Worker secret there; open decision #9 stays open until that step runs |
-| 9 | Token refresh for bucket B | **1** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Not yet verified against a real live GitHub OAuth connection (no test team has completed that consent flow) — only the SDK's existing reactive-401 path has ever run against real GitHub tokens |
+| 7 | Tool layer (bucket A + B) | **1** | Bucket B's connect flow had never actually completed for any vendor — an unrelated identity-gate bug 401'd every vendor's OAuth callback silently (§8.4a). Fixed and verified end-to-end for GitHub (connect + proactive refresh, both against a real account); still only one vendor wired, still no monitoring beyond the activity log |
+| 8 | Credential vault | **2** | Root key is a Secrets Store binding in both local dev and production (§8.8, open decision #9 now closed) — production cutover done 2026-08-20 |
+| 9 | Token refresh for bucket B | **2** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Now verified against a real live GitHub OAuth connection after fixing the callback-routing bug that had silently blocked every connect attempt (§8.4a) — a forced refresh produced a real new token from GitHub's servers |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Root-cause tier gaps: no multi-agent fan-out on the Approvals list (mirrors `/api/team/agents`'s existing `agent_default` hardcoding), no notification on a new pending approval (additive later, single choke point already exists) |
@@ -2073,7 +2124,7 @@ reaches a vault we own.
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
 | 7 | ToS and liability position on agent actions | Open. Before first paid account |
 | 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
-| 9 | **Credential encryption scheme and accepted key types** | **Nearly closed (Aug 2026) — one explicit step left.** Per-team envelope encryption (§8.8) closed the old "one flat key for every team" gap. The root key itself has now moved from a plain Worker secret to a Cloudflare Secrets Store binding — code shipped and verified in local dev, but **production still has the plain secret**; the real cutover (create the remote store, migrate the value, swap `wrangler.jsonc`, verify, delete the old secret) is a deliberate separate step, not run automatically, because getting it wrong breaks decryption for every team. Still blocks the email agent (§8.2b) until that step is done |
+| 9 | ~~Credential encryption scheme and accepted key types~~ | **CLOSED (2026-08-20).** Per-team envelope encryption (§8.8) closed the old "one flat key for every team" gap; the root key itself is now a Cloudflare Secrets Store binding in both local dev and production. Production had actually been running with **no valid `CREDENTIAL_KEY` binding at all** for four commits — `wrangler.jsonc` pointed it at `stranded-local`, a store id that only ever existed locally, so every deploy since it landed had been failing outright at `wrangler deploy` (`store ... not found`, code 10182), not silently degrading. Confirmed with the user that nothing had been saved through the vault in production yet, so no decrypt-preservation step was needed — cut over to the account's single auto-provisioned `default_secrets_store` (Cloudflare caps accounts at one store; 100 is the per-account *secret* quota, not a store count) with a freshly generated key, written via `wrangler secrets-store secret create ... --remote` piped from a scratch file so the value never appeared in any tool output or chat transcript. The old plain `CREDENTIAL_KEY` secret was gone from the account the moment the binding type changed — nothing left to separately delete. Unblocks the email agent (§8.2b) |
 | 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
 | 11 | ~~Does a tool-aggregation vendor remain a first-party or BYO path?~~ | **CLOSED v7.8 — no. Full removal, not economically useful. No BYO path either. §8** |
 | 12 | ~~Own harness, or build on Think?~~ | **CLOSED v7.5 — build on Think, wrapped. §10a** |
