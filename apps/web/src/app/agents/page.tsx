@@ -12,12 +12,13 @@ type AgentEntry = { id: string; name: string; model: string; scheduledTasks: Sch
 
 export default function AgentsPage() {
   const router = useRouter();
-  const { data: session, isPending } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [agents, setAgents] = useState<AgentEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session) return;
+    if (!org) return;
     fetch("/api/team/agents")
       .then((res) => res.json() as Promise<{ error?: string; agents?: AgentEntry[] }>)
       .then((data) => {
@@ -25,11 +26,15 @@ export default function AgentsPage() {
         else setAgents(data.agents ?? []);
       })
       .catch(() => setError("Something went wrong — try again."));
-  }, [session]);
+  }, [org]);
 
-  if (isPending) return null;
+  if (sessionPending || orgPending) return null;
   if (!session) {
     router.push("/login");
+    return null;
+  }
+  if (!org) {
+    router.push("/org");
     return null;
   }
 

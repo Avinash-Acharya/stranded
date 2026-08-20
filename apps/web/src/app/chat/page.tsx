@@ -20,7 +20,8 @@ const STATUS_TONE = {
 
 export default function ChatPage() {
   const router = useRouter();
-  const { data: session, isPending } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">(
@@ -29,7 +30,7 @@ export default function ChatPage() {
   const wsRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    if (!session) return;
+    if (!org) return;
     let cancelled = false;
     let ws: WebSocket | null = null;
 
@@ -56,7 +57,7 @@ export default function ChatPage() {
       cancelled = true;
       ws?.close();
     };
-  }, [session]);
+  }, [org]);
 
   function send(e: React.FormEvent) {
     e.preventDefault();
@@ -77,9 +78,13 @@ export default function ChatPage() {
     setInput("");
   }
 
-  if (isPending) return null;
+  if (sessionPending || orgPending) return null;
   if (!session) {
     router.push("/login");
+    return null;
+  }
+  if (!org) {
+    router.push("/org");
     return null;
   }
 

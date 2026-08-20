@@ -20,7 +20,8 @@ type ApprovalRow = {
 
 export default function ApprovalsPage() {
   const router = useRouter();
-  const { data: session, isPending } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [approvals, setApprovals] = useState<ApprovalRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,13 +50,17 @@ export default function ApprovalsPage() {
   }
 
   useEffect(() => {
-    if (session) load();
+    if (org) load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
+  }, [org]);
 
-  if (isPending) return null;
+  if (sessionPending || orgPending) return null;
   if (!session) {
     router.push("/login");
+    return null;
+  }
+  if (!org) {
+    router.push("/org");
     return null;
   }
 
