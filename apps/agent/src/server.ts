@@ -25,6 +25,7 @@ import {
   resolveTools,
   seedDefaultTaskIfEmpty,
 } from "./agent-profile";
+import { planAgentCreation } from "./agent-naming";
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
@@ -207,6 +208,32 @@ function loopPolicyStopWhen(): Array<
 // shortcut and starts being orphaned tenant data nobody can ever reach again
 // - this is the line to extend once a real per-team agent registry exists.
 const TEAM_AGENT_NAMES = ["agent_default"];
+
+// Task 3 of the onboarding redesign: the "register + touch DO" sequence
+// shared by the POST /api/team/agent route below and Task 8's primary-agent
+// creation inside the calibration flow (which calls this with isPrimary=true
+// and is exempt from the maxAgents check - that check is the *caller's*
+// job, not this helper's, so it stays reusable for both paths). Writes the
+// team_agents registry row first, then touches the new agent's own DO via
+// getAgentByName() - no explicit seed call is needed: partyserver's
+// getServerByName (what getAgentByName wraps) awaits the DO's onStart()
+// before returning, and Think's onStart already runs
+// _reconcileDeclaredScheduledTasks() -> getScheduledTasks(), which is
+// exactly the path that seeds a brand-new agent's agent_profile/agent_tasks
+// tables (Task 1). Confirmed by reading node_modules/@cloudflare/think's
+// startThink() and node_modules/partyserver's getServerByName().
+async function registerAndTouchAgent(
+  env: Env,
+  team: DurableObjectStub<TeamDO>,
+  teamId: string,
+  name: string,
+  displayName: string,
+  isPrimary: boolean,
+  createdBy: string,
+): Promise<void> {
+  await team.registerAgent(name, displayName, isPrimary, createdBy);
+  await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
+}
 
 export class StrandedAgent extends Think<Env> {
   // Defensive against a cold DO wake: without this, a turn could race ahead
@@ -1058,6 +1085,45 @@ export default {
           },
         ],
       });
+    }
+
+    // Task 3 of the onboarding redesign: lets a team create a new,
+    // non-primary agent. Gated to owner/admin - a `member` is rejected
+    // before any registry read or write happens (checked first, ahead of
+    // even parsing the body). Slug uniqueness and the per-plan agent-count
+    // ceiling are both resolved before the one registerAgent() write, so a
+    // rejected request (member role, over the limit, bad body) never leaves
+    // a partial team_agents row. Primary-agent creation is a separate path
+    // (Task 8's calibration flow) that shares registerAndTouchAgent() above
+    // rather than duplicating this logic, and is exempt from the maxAgents
+    // check below.
+    if (url.pathname === "/api/team/agent" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+
+      const { displayName } = await request.json<{ displayName?: string }>();
+      if (typeof displayName !== "string" || !displayName.trim()) {
+        return Response.json({ error: "displayName is required" }, { status: 400 });
+      }
+
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const existingAgents = await team.listAgents();
+      const plan = planAgentCreation(existingAgents, identity.maxAgents, displayName);
+      if (!plan.ok) {
+        return Response.json({ error: plan.error }, { status: plan.status });
+      }
+
+      await registerAndTouchAgent(
+        env,
+        team,
+        identity.teamId,
+        plan.name,
+        plan.displayName,
+        /* isPrimary */ false,
+        identity.userId,
+      );
+      return Response.json({ name: plan.name, displayName: plan.displayName, suffixed: plan.suffixed });
     }
 
     if (url.pathname === "/api/team/memory" && request.method === "GET") {

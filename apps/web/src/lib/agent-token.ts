@@ -3,6 +3,29 @@ import { createAuth } from "@/lib/auth";
 
 export const AGENT_TOKEN_TTL_SECONDS = 5 * 60;
 
+// Task 3 of the onboarding redesign: `apps/agent` never reads D1 directly
+// (CLAUDE.md), so the per-team agent-count ceiling has to arrive as a signed
+// claim on the capability token, sourced here where D1 access actually
+// lives. `organization` (schema.ts) has no plan-tier column yet - there is
+// no real billing feature to look up - so every team resolves to `free` for
+// now. This map exists so wiring in a real tier lookup later is a one-line
+// change in resolveMaxAgents, not a new mechanism.
+const PLAN_AGENT_LIMITS = {
+  free: 1,
+  pro: 5,
+  // A JWT payload round-trips through JSON, and `JSON.stringify(Infinity)`
+  // serializes to `null` - Number.MAX_SAFE_INTEGER is the practical
+  // "unlimited" value for this claim instead of the literal Infinity the
+  // plan sketch used.
+  scale: Number.MAX_SAFE_INTEGER,
+} as const satisfies Record<string, number>;
+
+// `teamId` is intentionally unused until a real plan-tier lookup exists -
+// kept as a parameter so call sites don't need to change when that lands.
+function resolveMaxAgents(_teamId: string): number {
+  return PLAN_AGENT_LIMITS.free;
+}
+
 export type MintedAgentToken =
   | { ok: true; token: string; teamId: string; role: string }
   | { ok: false; status: number; error: string };
@@ -41,7 +64,11 @@ export async function signAgentToken(
   env: CloudflareEnv,
 ): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
-  return new SignJWT({ teamId: identity.teamId, role: identity.role })
+  return new SignJWT({
+    teamId: identity.teamId,
+    role: identity.role,
+    maxAgents: resolveMaxAgents(identity.teamId),
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(identity.userId)
     .setIssuedAt()

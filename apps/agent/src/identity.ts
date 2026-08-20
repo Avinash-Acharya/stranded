@@ -4,6 +4,11 @@ export interface Identity {
   userId: string;
   teamId: string;
   role: "owner" | "admin" | "member";
+  // Task 3 of the onboarding redesign: the per-team agent-count ceiling,
+  // sourced from a plan-tier -> limit map on the `web` side (which has D1
+  // access) and carried here as a signed claim - `apps/agent` never reads D1
+  // directly (CLAUDE.md), so this is the only way it learns the limit.
+  maxAgents: number;
 }
 
 /**
@@ -39,11 +44,18 @@ export async function resolveIdentity(
     if (
       typeof payload.sub !== "string" ||
       typeof payload.teamId !== "string" ||
-      (payload.role !== "owner" && payload.role !== "admin" && payload.role !== "member")
+      (payload.role !== "owner" && payload.role !== "admin" && payload.role !== "member") ||
+      typeof payload.maxAgents !== "number" ||
+      !Number.isFinite(payload.maxAgents)
     ) {
       return null;
     }
-    return { userId: payload.sub, teamId: payload.teamId, role: payload.role };
+    return {
+      userId: payload.sub,
+      teamId: payload.teamId,
+      role: payload.role,
+      maxAgents: payload.maxAgents,
+    };
   } catch {
     return null; // missing/expired/bad signature/malformed — all collapse to null
   }
