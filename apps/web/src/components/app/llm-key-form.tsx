@@ -5,11 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq";
+export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "custom";
 
 // Mirrors apps/agent/src/server.ts's LLM_PROVIDERS defaults - only used here
-// to pre-fill the model field before "Load models" is ever clicked.
-const DEFAULT_MODELS: Record<LlmProvider, string> = {
+// to pre-fill the model field before "Load models" is ever clicked. No entry
+// for "custom" - there's no sensible default across arbitrary OpenAI-
+// compatible servers (Together, Fireworks, DeepSeek, Mistral, a self-hosted
+// vLLM/Ollama, ...).
+const DEFAULT_MODELS: Record<Exclude<LlmProvider, "custom">, string> = {
   anthropic: "claude-sonnet-5",
   openai: "gpt-5.6-terra",
   openrouter: "openai/gpt-oss-20b:free",
@@ -25,17 +28,22 @@ const DEFAULT_MODELS: Record<LlmProvider, string> = {
 // form.
 export function LlmKeyForm({
   initialProvider = "anthropic",
+  initialBaseURL = "",
   submitLabel = "Save key",
   onSaved,
 }: {
   initialProvider?: LlmProvider;
+  initialBaseURL?: string;
   submitLabel?: string;
   onSaved: () => void;
 }) {
   const [provider, setProvider] = useState<LlmProvider>(initialProvider);
   const [apiKey, setApiKey] = useState("");
+  const [baseURL, setBaseURL] = useState(initialBaseURL);
   const [models, setModels] = useState<string[] | null>(null);
-  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODELS[initialProvider]);
+  const [selectedModel, setSelectedModel] = useState(
+    initialProvider === "custom" ? "" : DEFAULT_MODELS[initialProvider],
+  );
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [showAllOpenRouterModels, setShowAllOpenRouterModels] = useState(false);
@@ -46,7 +54,7 @@ export function LlmKeyForm({
     setProvider(next);
     setModels(null);
     setModelsError(null);
-    setSelectedModel(DEFAULT_MODELS[next]);
+    setSelectedModel(next === "custom" ? "" : DEFAULT_MODELS[next]);
     setShowAllOpenRouterModels(false);
   }
 
@@ -57,7 +65,11 @@ export function LlmKeyForm({
   async function onLoadModels() {
     setModelsError(null);
     setLoadingModels(true);
-    const res = await fetch(`/api/team/models?provider=${provider}`, {
+    const query =
+      provider === "custom"
+        ? `provider=${provider}&baseURL=${encodeURIComponent(baseURL)}`
+        : `provider=${provider}`;
+    const res = await fetch(`/api/team/models?${query}`, {
       headers: { "X-Llm-Api-Key": apiKey },
     });
     setLoadingModels(false);
@@ -83,7 +95,11 @@ export function LlmKeyForm({
     const res = await fetch("/api/team/credential", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider, apiKey, model: selectedModel }),
+      body: JSON.stringify(
+        provider === "custom"
+          ? { provider, apiKey, model: selectedModel, baseURL }
+          : { provider, apiKey, model: selectedModel },
+      ),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     setSubmitting(false);
@@ -105,8 +121,8 @@ export function LlmKeyForm({
         <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
           Provider
         </span>
-        <div className="grid grid-cols-4 gap-2">
-          {(["anthropic", "openai", "openrouter", "groq"] as LlmProvider[]).map((p) => (
+        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+          {(["anthropic", "openai", "openrouter", "groq", "custom"] as LlmProvider[]).map((p) => (
             <button
               key={p}
               type="button"
@@ -126,6 +142,27 @@ export function LlmKeyForm({
         <Input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} required />
       </Field>
 
+      {provider === "custom" && (
+        <>
+          <Field label="Base URL">
+            <Input
+              type="url"
+              placeholder="https://api.example.com/v1"
+              value={baseURL}
+              onChange={(e) => setBaseURL(e.target.value)}
+              required
+            />
+          </Field>
+          <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+            Any OpenAI-compatible endpoint (Together, Fireworks, DeepSeek, Mistral, xAI, ...) - the
+            base URL your provider&apos;s own docs give for their Chat Completions API, e.g.{" "}
+            <code className="bg-black/5 px-1">https://api.provider.com/v1</code>. A local server
+            (Ollama, LM Studio) only works while running this app locally too - Cloudflare&apos;s
+            production edge can&apos;t reach your machine&apos;s <code className="bg-black/5 px-1">localhost</code>.
+          </p>
+        </>
+      )}
+
       {provider === "openrouter" && (
         <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
           Free to test, no card needed — a no-card OpenRouter key is capped at 50 requests/day,
@@ -141,7 +178,9 @@ export function LlmKeyForm({
           variant="outline"
           size="sm"
           onClick={onLoadModels}
-          disabled={loadingModels || apiKey.length < 10}
+          disabled={
+            loadingModels || apiKey.length < 10 || (provider === "custom" && baseURL.length < 8)
+          }
         >
           {loadingModels ? "Loading…" : "Load models"}
         </Button>

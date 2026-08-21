@@ -28,7 +28,7 @@ type BucketBEntry = {
   state: string | null;
   authUrl: string | null;
 };
-type LlmEntry = { provider: string; model: string };
+type LlmEntry = { provider: string; model: string; baseURL?: string };
 type ConnectionsResponse = {
   bucketA?: BucketAEntry[];
   bucketB?: BucketBEntry[];
@@ -196,6 +196,9 @@ export default function ConnectionsPage() {
                       <>
                         <p className="font-sans text-base font-bold">{llm.provider}</p>
                         <p className="mt-1 font-mono text-xs text-gray-500">{llm.model}</p>
+                        {llm.baseURL && (
+                          <p className="mt-1 font-mono text-xs text-gray-400">{llm.baseURL}</p>
+                        )}
                       </>
                     ) : (
                       <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
@@ -208,6 +211,7 @@ export default function ConnectionsPage() {
               ) : (
                 <LlmKeyForm
                   initialProvider={(llm?.provider as LlmProvider) ?? "anthropic"}
+                  initialBaseURL={llm?.baseURL ?? ""}
                   submitLabel={llm ? "Save changes" : "Save key"}
                   onSaved={() => {
                     setEditingLlm(false);

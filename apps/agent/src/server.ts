@@ -166,12 +166,21 @@ function noLlmKeyModel(): MockLanguageModelV4 {
 // your own model key" - the Anthropic-only build was an unstated assumption,
 // corrected here). Two code shapes, not one-per-vendor: Anthropic's native
 // SDK, and everything else via createOpenAI's baseURL override, since
-// OpenRouter's API is OpenAI-compatible. Adding a fourth provider later is a
-// new row in this map, not new code or a new dependency.
-type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq";
+// OpenRouter's API is OpenAI-compatible.
+//
+// Stopped after Groq (the fourth named row) rather than keep adding one row
+// per OpenAI-compatible vendor (Together, Fireworks, DeepSeek, Mistral,
+// xAI, ... - there are dozens, and the list never ends). "custom" is the
+// escape hatch instead: the team supplies its own baseURL alongside the key,
+// so it's not a row in LLM_PROVIDERS at all - see resolveCustomProviderConfig
+// below and its three call sites (GET /api/team/models, POST
+// /api/team/credential, beforeTurn).
+type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "custom";
 
+// Named providers only - "custom" has no fixed entry here since its baseURL
+// is team-supplied per request, not something this table can hardcode.
 const LLM_PROVIDERS: Record<
-  LlmProvider,
+  Exclude<LlmProvider, "custom">,
   {
     defaultModel: string;
     baseURL?: string; // absent for anthropic - native SDK takes no baseURL
@@ -213,8 +222,59 @@ const LLM_PROVIDERS: Record<
 
 function isLlmProvider(value: unknown): value is LlmProvider {
   return (
-    value === "anthropic" || value === "openai" || value === "openrouter" || value === "groq"
+    value === "anthropic" ||
+    value === "openai" ||
+    value === "openrouter" ||
+    value === "groq" ||
+    value === "custom"
   );
+}
+
+// http(s) only (a Worker can't usefully reach anything else anyway) and
+// trailing-slash-stripped so `${baseURL}/models` never ends up with a
+// doubled slash. Rejects garbage input at the door rather than letting a
+// malformed baseURL surface later as a confusing fetch failure.
+function normalizeBaseUrl(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return raw.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+// The "custom" provider's equivalent of one LLM_PROVIDERS row, built from a
+// team-supplied baseURL instead of a hardcoded one. Most OpenAI-compatible
+// servers (unlike OpenRouter) don't have a separate key-status endpoint, so
+// validateUrl and modelsUrl are the same call - listing models doubles as
+// the live validation check. Returns an error string instead of throwing so
+// both call sites (GET /api/team/models, POST /api/team/credential) can
+// turn a bad baseURL into the same 400 response shape they already use for
+// a bad apiKey.
+function resolveCustomProviderConfig(rawBaseUrl: unknown):
+  | {
+      // No sensible default across arbitrary OpenAI-compatible servers -
+      // present (as undefined) only so this shares a shape with
+      // LLM_PROVIDERS' entries and both call sites can write
+      // `config.defaultModel` without a separate `provider === "custom"`
+      // narrowing check.
+      defaultModel: undefined;
+      baseURL: string;
+      modelsUrl: string;
+      validateUrl: string;
+      validateHeaders(apiKey: string): HeadersInit;
+    }
+  | { error: string } {
+  const baseURL = typeof rawBaseUrl === "string" ? normalizeBaseUrl(rawBaseUrl) : null;
+  if (!baseURL) return { error: "a valid http(s) baseURL is required for a custom provider" };
+  return {
+    defaultModel: undefined,
+    baseURL,
+    modelsUrl: `${baseURL}/models`,
+    validateUrl: `${baseURL}/models`,
+    validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  };
 }
 
 // KB §12 ("ship with billing, not after") / open decision #5: the two
@@ -855,15 +915,23 @@ export class StrandedAgent extends Think<Env> {
     // the old name).
     const credential = await team.getCredential("llm");
     if (!credential) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
-    const { provider, apiKey, model } = JSON.parse(credential) as {
+    const { provider, apiKey, model, baseURL } = JSON.parse(credential) as {
       provider: unknown;
       apiKey: string;
       model?: string;
+      baseURL?: string; // only ever set when provider === "custom"
     };
     if (!isLlmProvider(provider)) {
       return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     }
-    const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
+    // "custom" has no LLM_PROVIDERS row to fall back to - POST
+    // /api/team/credential always requires a model for it (there's no
+    // sensible default across arbitrary OpenAI-compatible servers), so a
+    // missing model here means corrupted/pre-migration credential state,
+    // not a normal path.
+    const resolvedModel = model ?? (provider === "custom" ? null : LLM_PROVIDERS[provider].defaultModel);
+    if (!resolvedModel) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
+    const resolvedBaseURL = provider === "custom" ? baseURL : LLM_PROVIDERS[provider].baseURL;
     // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
     // Responses API (@ai-sdk/openai's own dist/index.js literally throws
     // createOpenAIResponsesChatCompletionsMismatchError with "use
@@ -871,21 +939,21 @@ export class StrandedAgent extends Think<Env> {
     // Completions-compatible endpoint" when it gets a Chat Completions
     // stream back). Only real OpenAI (baseURL unchanged, provider ===
     // "openai") actually implements the Responses API - every other
-    // OpenAI-compatible provider in this table (OpenRouter, Groq, and
-    // whatever's added next) is Chat Completions-only, so they all go
-    // through `.chat(resolvedModel)`. OpenRouter's default free model hit
-    // this directly: production logs (2026-08-21) showed intermittent
-    // mid-stream `type: "response.failed"` / `server_error` failures
-    // ("Upstream error from Darkbloom: inference generation failed"), which
-    // was the Responses-API event shape leaking through OpenRouter's
-    // (apparently unreliable) Responses-API compatibility shim, not a real
+    // OpenAI-compatible provider (OpenRouter, Groq, and any "custom"
+    // baseURL) is Chat Completions-only, so they all go through
+    // `.chat(resolvedModel)`. OpenRouter's default free model hit this
+    // directly: production logs (2026-08-21) showed intermittent mid-stream
+    // `type: "response.failed"` / `server_error` failures ("Upstream error
+    // from Darkbloom: inference generation failed"), which was the
+    // Responses-API event shape leaking through OpenRouter's (apparently
+    // unreliable) Responses-API compatibility shim, not a real
     // free-tier-model problem.
     const resolvedLlm =
       provider === "anthropic"
         ? createAnthropic({ apiKey })(resolvedModel)
         : provider === "openai"
-          ? createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel)
-          : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL }).chat(resolvedModel);
+          ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
+          : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 
@@ -1850,7 +1918,14 @@ export default {
           { status: 400 },
         );
       }
-      const config = LLM_PROVIDERS[provider];
+      // "custom" has no LLM_PROVIDERS row - its config is built from the
+      // baseURL the onboarding/Connections form sent alongside the key
+      // (query param, not a header - it's not a secret).
+      const config =
+        provider === "custom"
+          ? resolveCustomProviderConfig(url.searchParams.get("baseURL"))
+          : LLM_PROVIDERS[provider];
+      if ("error" in config) return Response.json({ error: config.error }, { status: 400 });
       const headers = config.validateHeaders(apiKey);
       const authCheck = await fetch(config.validateUrl, {
         headers,
@@ -1881,11 +1956,17 @@ export default {
       const { provider, ...rest } = body;
 
       if (isLlmProvider(provider)) {
-        const { apiKey, model } = rest as { apiKey?: unknown; model?: unknown };
+        const { apiKey, model, baseURL: rawBaseUrl } = rest as {
+          apiKey?: unknown;
+          model?: unknown;
+          baseURL?: unknown;
+        };
         if (typeof apiKey !== "string" || apiKey.length < 10) {
           return Response.json({ error: "apiKey is required" }, { status: 400 });
         }
-        const config = LLM_PROVIDERS[provider];
+        const config =
+          provider === "custom" ? resolveCustomProviderConfig(rawBaseUrl) : LLM_PROVIDERS[provider];
+        if ("error" in config) return Response.json({ error: config.error }, { status: 400 });
         const check = await fetch(config.validateUrl, {
           headers: config.validateHeaders(apiKey),
           signal: AbortSignal.timeout(10000),
@@ -1893,9 +1974,24 @@ export default {
         if (!check.ok) {
           return Response.json({ error: "that key didn't work" }, { status: 400 });
         }
+        // "custom" has no LLM_PROVIDERS.defaultModel to fall back to - there
+        // is no sensible default across arbitrary OpenAI-compatible servers,
+        // so a model is required for it (the Connections/onboarding form
+        // always sends one, picked from the live list this same config just
+        // validated against).
         const resolvedModel = typeof model === "string" && model ? model : config.defaultModel;
+        if (!resolvedModel) {
+          return Response.json({ error: "model is required for a custom provider" }, { status: 400 });
+        }
         const team = await getAgentByName(env.TeamDO, identity.teamId);
-        await team.setCredential("llm", JSON.stringify({ provider, apiKey, model: resolvedModel }));
+        await team.setCredential(
+          "llm",
+          JSON.stringify(
+            provider === "custom"
+              ? { provider, apiKey, model: resolvedModel, baseURL: config.baseURL }
+              : { provider, apiKey, model: resolvedModel },
+          ),
+        );
         return Response.json({ ok: true });
       }
 
@@ -1998,11 +2094,12 @@ export default {
       const llmCredential = await team.getCredential("llm");
       const llm = llmCredential
         ? (() => {
-            const { provider, model } = JSON.parse(llmCredential) as {
+            const { provider, model, baseURL } = JSON.parse(llmCredential) as {
               provider: string;
               model: string;
+              baseURL?: string;
             };
-            return { provider, model };
+            return { provider, model, baseURL };
           })()
         : null;
       const bucketA = await Promise.all(
