@@ -61,6 +61,13 @@ export default function ChatClient() {
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">(
     "connecting",
   );
+  // Optimistic send: the DO only reports back what the user actually typed
+  // once it broadcasts the next `cf_agent_chat_messages` update, which can
+  // take a while (cold DO, LLM round-trip). Without this, hitting Enter
+  // clears the input with zero feedback until that update lands - reads as
+  // "my message vanished" and invites resending the same thing.
+  const [pending, setPending] = useState<ChatMessage | null>(null);
+  const [awaitingReply, setAwaitingReply] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
@@ -85,6 +92,8 @@ export default function ChatClient() {
     let ws: WebSocket | null = null;
     setStatus("connecting");
     setMessages([]);
+    setPending(null);
+    setAwaitingReply(false);
 
     (async () => {
       const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(agentName)}`);
@@ -101,7 +110,11 @@ export default function ChatClient() {
       ws.addEventListener("error", () => setStatus("error"));
       ws.addEventListener("message", (event) => {
         const msg = JSON.parse(event.data);
-        if (msg.type === "cf_agent_chat_messages") setMessages(msg.messages);
+        if (msg.type === "cf_agent_chat_messages") {
+          setMessages(msg.messages);
+          setPending(null);
+          setAwaitingReply(false);
+        }
       });
     })();
 
@@ -115,6 +128,7 @@ export default function ChatClient() {
     e.preventDefault();
     const text = input.trim();
     if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    const messageId = crypto.randomUUID();
     wsRef.current.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
@@ -122,13 +136,21 @@ export default function ChatClient() {
         init: {
           method: "POST",
           body: JSON.stringify({
-            messages: [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+            messages: [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
           }),
         },
       }),
     );
+    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    setAwaitingReply(true);
     setInput("");
   }
+
+  // The real transcript wins once the DO reports it; `pending` only fills
+  // the gap until the first update after send() lands (see the WS message
+  // handler above, which clears it).
+  const displayMessages =
+    pending && !messages.some((m) => m.id === pending.id) ? [...messages, pending] : messages;
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -157,7 +179,7 @@ export default function ChatClient() {
       )}
 
       <Card className="mb-4 min-h-[50vh]">
-        {status === "open" && messages.length === 0 && (
+        {status === "open" && displayMessages.length === 0 && (
           <p className="p-6 font-mono text-sm text-gray-500">
             No messages yet — if you haven&apos;t connected an LLM key,{" "}
             <a href="/onboarding" className="underline">
@@ -176,7 +198,7 @@ export default function ChatClient() {
           </p>
         )}
         <div className="divide-y divide-black/10">
-          {messages.map((m) => (
+          {displayMessages.map((m) => (
             <div
               key={m.id}
               className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
@@ -201,6 +223,14 @@ export default function ChatClient() {
               )}
             </div>
           ))}
+          {awaitingReply && (
+            <div className="px-5 py-4">
+              <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                assistant
+              </p>
+              <p className="font-mono text-sm text-gray-400">Thinking…</p>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -215,7 +245,7 @@ export default function ChatClient() {
           // empty; once a conversation exists the generic placeholder is
           // enough context.
           placeholder={
-            messages.length === 0
+            displayMessages.length === 0
               ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
               : "Send a message…"
           }

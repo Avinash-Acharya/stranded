@@ -855,10 +855,27 @@ export class StrandedAgent extends Think<Env> {
       return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     }
     const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
+    // createOpenAI(...)(modelId) - the bare callable used below for the
+    // "openai" branch - defaults to OpenAI's Responses API (@ai-sdk/openai's
+    // own dist/index.js literally throws
+    // createOpenAIResponsesChatCompletionsMismatchError with "use
+    // openai.chat('model-id') ... if your custom baseURL targets a Chat
+    // Completions-compatible endpoint" when it gets a Chat Completions
+    // stream back). OpenRouter's API is Chat Completions-compatible, not
+    // Responses - production logs (2026-08-21) showed intermittent
+    // mid-stream `type: "response.failed"` / `server_error` failures
+    // ("Upstream error from Darkbloom: inference generation failed") on the
+    // default OpenRouter free model, which is exactly the Responses-API
+    // event shape leaking through OpenRouter's (apparently unreliable)
+    // Responses-API compatibility shim rather than a real free-tier-model
+    // problem. `.chat(resolvedModel)` targets OpenRouter's actual, fully
+    // documented /chat/completions endpoint instead.
     const resolvedLlm =
       provider === "anthropic"
         ? createAnthropic({ apiKey })(resolvedModel)
-        : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel);
+        : provider === "openrouter"
+          ? createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL }).chat(resolvedModel)
+          : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel);
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 
@@ -1200,6 +1217,10 @@ declare global {
     GITHUB_OAUTH_CLIENT_ID: string;
     GITHUB_OAUTH_CLIENT_SECRET: string;
     AGENT_TOKEN_SECRET: string;
+    // This Worker's own public origin - see wrangler.jsonc's comment on this
+    // var. Vendor OAuth callback URLs must use this, never request.url's
+    // origin (unsafe across the web->agent service binding).
+    AGENT_PUBLIC_URL: string;
     // KB §9c.5: the offboarding path archives a team's (and its agents')
     // data here before permanently destroying the DOs.
     ARCHIVE: R2Bucket;
@@ -1305,12 +1326,7 @@ export default {
     // automated from here.
     if (url.pathname === "/debug/mcp/connect" && request.method === "POST") {
       const { id } = await request.json<{ id: string }>();
-      const result = await connectVendorMcpServer(
-        env,
-        identity.teamId,
-        id,
-        new URL(request.url).origin,
-      );
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -1923,12 +1939,7 @@ export default {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
       const { id } = await request.json<{ id: string }>();
-      const result = await connectVendorMcpServer(
-        env,
-        identity.teamId,
-        id,
-        new URL(request.url).origin,
-      );
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
       return Response.json(result.body, { status: result.status });
     }
 

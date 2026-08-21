@@ -71,4 +71,19 @@
   "dev": {
     "port": 8787
   }
+  // AGENT_PUBLIC_URL (this Worker's own public origin, needed so vendor
+  // OAuth callback URLs - connectVendorMcpServer, below - are
+  // exact-match-registerable with e.g. GitHub, and stable regardless of how
+  // a request reached this Worker: request.url's origin is NOT safe for
+  // this, since over the web->agent service binding, the real production
+  // path for /api/team/mcp/connect, it's the synthetic "https://agent"
+  // placeholder, not a real reachable host) is intentionally NOT a `vars`
+  // entry here - same reasoning as GITHUB_OAUTH_CLIENT_ID/AGENT_TOKEN_SECRET
+  // below: this Worker has no wrangler `env.production` block (unlike
+  // apps/web), so a top-level `vars` value would apply to the deployed
+  // Worker too and silently win over any .dev.vars override (confirmed:
+  // wrangler dev prefers wrangler.jsonc `vars` over `.dev.vars` for a
+  // colliding key). Set for local dev via .dev.vars
+  // (http://localhost:8787, matching the pinned port above) and for
+  // production via `wrangler secret put AGENT_PUBLIC_URL`.
 }
