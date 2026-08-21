@@ -429,10 +429,22 @@ Cloud (client ID + secret) — not a new Gmail account, a permission mechanism t
 software reach the accounts they already have. Google does not review an app that only
 touches the org that made it.
 
-**There is no bucket C.** A random person clicking "connect my personal Gmail" with no
-admin behind them requires us to be a verified public OAuth app — weeks of review plus a
-paid security assessment, run ourselves, with no shortcut. **That buyer is out of scope for
-Phase 1 and probably longer.** See §8.3.
+**Correction to the record (Aug 2026): "there is no bucket C" was wrong outside Google.**
+Bucket C — us as the registered app, a one-click "connect your account" with no customer
+admin in the loop — is not a uniform wall. For most vendors (Linear, Notion, Figma,
+Airtable, Discord, and similar), registering a public OAuth app is a self-service, roughly
+ten-minute console flow: no external review, no paid audit, cost close to bucket A's. **The
+expensive exceptions are Google's sensitive/restricted scopes (CASA: weeks of review plus a
+paid third-party security assessment) and a short list of vendors with enterprise
+directory-listing programs — Slack's App Directory, the Atlassian Marketplace, HubSpot's App
+Marketplace — not the rule.**
+
+The real cost of bucket C was never the paperwork; it's concentration. One registered app
+means one client secret, and a leaked bucket-C secret exposes **every** customer's connection
+to that vendor at once — unlike bucket B, where each customer's admin holds their own app and
+their own blast radius. That is why bucket C waits on the credential vault being real, not on
+review cost — and the vault work is now done (§8.8, open decision #9, closed 2026-08-20). See
+§8.2c.
 
 ### 8.2b Email is bucket A, by app password (Aug 2026)
 
@@ -485,6 +497,23 @@ tool ships first) is now partly answered — IMAP is a second reachable bucket-A
 — but the Sentry-triage candidate (§13) remains the one under active development. What email
 would do on day one that a Gmail filter can't is unanswered, and per §13/§14c that question
 waits for the MVP-validation phase, not this one.
+
+### 8.2c Bucket C — the request form, deferred with a trigger
+
+| | Bucket B (customer's OAuth app) | Bucket C (our OAuth app) |
+|---|---|---|
+| Who registers | The customer's admin, inside their own workspace | Us |
+| Blast radius of a leaked secret | One customer | **Every** customer connected to that vendor |
+| Cost — most vendors (Linear, Notion, Figma, Airtable, Discord-class) | $0, no review | $0, self-service registration, no review |
+| Cost — Google-class / directory-listed vendors (Google sensitive scopes; Slack App Directory, Atlassian Marketplace, HubSpot App Marketplace) | N/A — customer's own app, no review of us | Weeks of review + paid CASA assessment, or a directory-listing review |
+
+**Not Phase 1. Trigger to revisit: before building the first one-click bucket-C connection,
+run a request form** — let users and prospects name the specific tool they want a
+no-admin-required "just connect it" experience for. This is a demand instrument, not a
+stopgap: it tells us which vendor to register against instead of guessing, and separates the
+cheap self-service vendors from the ones that need a CASA-class review before we commit to
+one. Same shape as §8.9's Code Mode entry — deferred, with a named trigger, not an open
+question.
 
 ### 8.3 Why two buckets is enough for our buyer
 
@@ -945,6 +974,31 @@ Think enables `chatRecovery` by default. Recovery cost varies by provider — ne
 OpenAI's Responses API, low on Workers AI, medium on Anthropic.
 
 Use `ctx.createdAt` to suppress stale recoveries.
+
+### 9c.7 Think's scheduling DSL — a timezone is per-schedule-kind, not universal (found Aug 2026)
+
+**A schedule string and its timezone are not independent fields to Think's real reconciler.**
+For the two interval forms (`every N minute(s)`/`hour(s)`), passing a timezone **at all** —
+even `"UTC"` — throws `"Interval schedules cannot specify a timezone"` the moment Think tries
+to reconcile it (`parseDeclaredTaskScheduleUnchecked`, `think.js`). Only the three wall-clock
+forms (`every day at HH:mm`, `every weekday at HH:mm`, `every week on <days> at HH:mm`) accept
+one — and the type-level contract already says so (`ThinkScheduledTask`'s interval variant
+declares `timezone?: never`), it's just easy to lose that distinction the moment a plain
+`string` column gets cast into it.
+
+**No unit test could have caught this.** This repo has no `@cloudflare/vitest-pool-workers`,
+so nothing in the onboarding redesign's 173 agent-side tests ever called Think's actual
+parser — every one of them asserted against a returned object's shape, not against whether
+Think would accept it. The bug (agent-tasks' `timezone` column is `NOT NULL`, so every row
+always carried one, including interval-schedule rows) was only found by running a real
+`wrangler dev` Durable Object and PATCHing a live agent to an interval schedule — it 500'd.
+Fixed by `scheduleAcceptsTimezone()` (`schedule-validation.ts`), the one place that now
+decides whether a given schedule string may carry a timezone at all; `buildScheduledTasks`
+omits it otherwise. **Lesson for future scheduling work:** a schema column being `NOT NULL`
+does not mean every consumer of that column should always see the value — check what the
+consuming system's own type/parser actually accepts before assuming "pass everything
+through" is safe, and where possible, verify against the SDK's real code live, not just a
+mock of it.
 
 ---
 
@@ -1544,8 +1598,8 @@ Verified locally: triggering the GitHub OAuth connect flow through one agent wro
 directly), and a scan of every agent DO's storage in the same local state came back with zero
 `github`-prefixed keys — the per-agent silo is gone, not duplicated. The live MCP connection
 object itself is still necessarily per-agent-DO (`this.mcp`, in-memory per instance) — only the
-OAuth token/state storage moved. Token-refresh behavior remains unverified, unchanged from
-above.
+OAuth token/state storage moved. Token-refresh behavior is no longer unverified — see §8.4a:
+proactive refresh has since been confirmed against a real GitHub OAuth connection.
 
 **§14 item 14b (housekeeping schedule + `destroy()` path) — shipped (Aug 2026).** `this.destroy()`
 is an SDK-native method on `Agent` (drops all tables, deletes alarms, clears storage, aborts
@@ -1954,7 +2008,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 9 | Token refresh for bucket B | **2** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Now verified against a real live GitHub OAuth connection after fixing the callback-routing bug that had silently blocked every connect attempt (§8.4a) — a forced refresh produced a real new token from GitHub's servers |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
-| 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Root-cause tier gaps: no multi-agent fan-out on the Approvals list (mirrors `/api/team/agents`'s existing `agent_default` hardcoding), no notification on a new pending approval (additive later, single choke point already exists) |
+| 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Multi-agent fan-out on the Approvals list shipped (Aug 2026, onboarding redesign) — `agentNamesForFanout()` replaces the old `agent_default` hardcoding on both `/api/team/approvals` and `/api/team/activity`; see item 19 below. Remaining gap: no notification on a new pending approval (additive later, single choke point already exists) |
 | 12b | Memory write path (four rules) | **1** | Rules 1–3 shipped; rule 4 (decay by use) deferred — no cheap way to stamp `last_retrieved` today (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
 | 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today |
@@ -1963,6 +2017,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 16 | Billing | **0** | Not started |
 | 17 | Metering | **0** | Not started |
 | 18 | Observability config | **2** | Already wired in `wrangler.jsonc` — traces on, `storeMessages`/`storeTools` correctly left off |
+| 19 | Multi-agent per team (agent registry) | **1** | **New, Aug 2026 (onboarding redesign, 9-task plan + final review, all merged to `main`).** A team is no longer hardcoded to exactly one agent: `team_agents` (index on `TeamDO`) plus per-agent `agent_profile`/`agent_tasks` (on each agent's own `StrandedAgent` DO) make instructions/tools/schedule/tasks stored and chat-editable (`propose_config` tool, gated off scheduled/approved runs — see §16 note below) or form-editable (`/agents`, `/agents/[name]`). Creation is slug-named, plan-capped (`maxAgents` JWT claim); destroy is a strict 4-step sequence (mark → archive to R2 → destroy DO → remove from registry, never proceeding past a failed step) — **live-verified against a real `wrangler dev` Durable Object, not just unit tests**: created 3 extra agents, deleted one directly, ran team offboarding, then re-touched all 4 DO ids (recreating the 3 non-primary ones under their now-freed identical slugs, which necessarily addresses the same DO id) and confirmed every one came back pristine — no leftover config, proving genuine storage wipe, not just a registry-row removal. Gap to Tier 2: legacy (pre-this-feature) teams' primary agent isn't in the registry until they touch a route that backfills it (`agentsWithPrimaryFallback`/`ensurePrimaryAgentRegistered` paper over this everywhere it matters, but there's no proactive migration); no monitoring beyond the activity log. **Known follow-up, not yet built: per-agent chat routing** — `/chat` still hardcodes every team to `agent_default` (KB §9d.2's "DO id never derived from a raw request value" is the reason, not an oversight); a team's 2nd+ agent can be configured via the plain form or via chat-driven creation (the model proposing a brand-new named agent mid-conversation already works), but not by opening chat *against* an already-created secondary agent to edit it further. See open decision #19. |
 
 **Re-derive this table by reading the code, not by trusting it verbatim next session.** It's a
 snapshot — this KB has gone stale against the code before (§14's own inbound-MCP correction is
@@ -2118,7 +2173,7 @@ reaches a vault we own.
 |---|---|---|
 | 1 | ~~The first job / prebuilt agent (§13)~~ | **Candidate settled for the current build phase (Aug 2026) — Sentry issue-triage digest (`sentryTriageDigest`). User-validation of the choice is deliberately deferred to the MVP-validation phase, not tracked as an open/blocking decision right now. §13, §14c** |
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
-| 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job** |
+| 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job. Bucket C (§8.2c) is now unblocked — the vault work it was gated on (decision #9) closed 2026-08-20 — but remains unbuilt, gated on the request form rather than on review cost** |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
@@ -2134,6 +2189,7 @@ reaches a vault we own.
 | 16 | ~~Auth and team management~~ | **CLOSED v7.7 — better-auth + organization plugin. Sign-in method narrowed to Google-only (Aug 2026), no email/password. §14a.3** |
 | 17 | ~~Database split~~ | **CLOSED v7.7 — D1 control plane, DO SQLite per-team, R2 for skills and archives. §9b.2** |
 | 18 | ~~Visual design system~~ | **CLOSED (Aug 2026) — "Modern-Brutalist," ported pixel-for-pixel from `strandedx`, one system for the whole product, no exceptions. §14d** |
+| 19 | Per-agent chat routing | **Open, new (Aug 2026, onboarding redesign follow-up).** `/chat` hardcodes every team's WebSocket to `${teamId}:agent_default` — a deliberate reading of §9d.2's "DO id never derived from a raw request value," not an oversight, and already deferred once, by name, in two of the onboarding redesign's 9 tasks. A team's 2nd+ agent (§14c item 19) can be configured via its plain form, or created via a chat conversation proposing its own name and config — but a user cannot open chat *against* an already-created secondary agent to keep editing it further. Real fix means threading a client-supplied agent name through `/chat`'s page, its token minting, and the agent Worker's WS upgrade handler, validated against the team's registry the same way every other route in §14c item 19 already does (`agentNamesForFanout`) so a bad name can't resurrect/address the wrong DO. Deliberately not built as part of the redesign — real routing/token-scoping design work, correctly scoped out of a fix-loop round, parked with a ruling rather than shipped unreviewed. **This is the most user-visible gap against the "chat-buildable config" pitch once a team has more than one agent — worth prioritizing before that's marketed as a headline feature.** |
 
 ---
 
