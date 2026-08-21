@@ -44,3 +44,36 @@ export function agentNamesForFanout(
   }
   return [...names];
 }
+
+// Final whole-branch review finding: GET /api/team/agents (the `/agents`
+// list/count UI) and planAgentCreation's activeCount/uniqueness check
+// (agent-naming.ts) read `team.listAgents()` raw, without applying the
+// force-include-the-primary rule above - so a legacy team whose primary was
+// never backfilled into the registry (point 1's whole reason for existing)
+// silently disappears from the agent list ("No agents yet" for a team with a
+// real, running primary), and a free-tier team (maxAgents: 1) can create a
+// *second* agent via "+ New agent" without ever hitting its real cap, since
+// activeCount was computed from a registry missing its one real agent.
+//
+// `agentNamesForFanout` itself can't fix this: it only returns bare names,
+// which is enough to address a DO by RPC but not enough to render a display
+// row (display name, status, task count) or a `TeamAgentRow`-shaped item
+// `planAgentCreation` can filter by `status`. This is the generalized sibling
+// - same "is there really a row for the primary" check, but it returns full
+// rows (real ones untouched, synthesizing a stand-in only when one is
+// genuinely missing) instead of collapsing everything down to a name.
+//
+// Deliberately does NOT reproduce agentNamesForFanout's "exclude a
+// destroying primary" half: that rule exists so a fan-out never RPCs a
+// Durable Object stub that would resurrect on contact (see point 2 above) -
+// it has nothing to do with rendering a list or counting active agents. A
+// primary row that already exists, in whatever status, is real data and is
+// returned unchanged; only a row that is missing entirely gets a synthesized
+// stand-in, exactly mirroring the `!primaryRow` half of the check above.
+export function agentsWithPrimaryFallback<T extends Pick<TeamAgentRow, "name" | "status">>(
+  agents: readonly T[],
+  synthesizePrimary: () => T,
+): T[] {
+  const hasPrimaryRow = agents.some((a) => a.name === PRIMARY_AGENT_NAME);
+  return hasPrimaryRow ? [...agents] : [synthesizePrimary(), ...agents];
+}

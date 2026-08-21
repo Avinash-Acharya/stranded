@@ -33,7 +33,7 @@ import {
   type ApplyConfigPatchResult,
   type ConfigPatchBody,
 } from "./agent-config";
-import { agentNamesForFanout } from "./agent-fanout";
+import { agentNamesForFanout, agentsWithPrimaryFallback } from "./agent-fanout";
 import { planAgentCreation } from "./agent-naming";
 import {
   type DestroyAgentResult,
@@ -575,6 +575,28 @@ export class StrandedAgent extends Think<Env> {
     return rows[0]?.value === "approved" ? "approved" : undefined;
   }
 
+  // Final whole-branch review finding 2: non-destructive sibling of
+  // getAndClearCurrentRunKind above, for getTools() (below) to read. Can't
+  // reuse getAndClearCurrentRunKind itself there - getTools() can be called
+  // more than once across a single approved turn's tool-call loop (every
+  // round Think re-resolves the tool set), and clearing the flag on the
+  // first read would let propose_config back in on a later round of the
+  // exact same turn. Only onChatResponse's own read-and-clear call (already
+  // wired up for Block 12's activity-log attribution) ever clears this row;
+  // this just peeks at it. Same `this.sql`-backed table as
+  // setCurrentRunKind/getAndClearCurrentRunKind, for the same hibernation-
+  // survival reason documented on those two and on `currentRunKind` itself
+  // - `runApprovedTurn` can run for minutes across tool calls, so a plain
+  // instance field read here could miss a gap the same way currentUserId
+  // once did (KB Block 10).
+  private hasApprovedRunKind(): boolean {
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`
+      SELECT value FROM agent_meta WHERE key = 'currentApprovedRunKind'
+    `;
+    return rows[0]?.value === "approved";
+  }
+
   // Block 12: one mutable row per run_agent approval request - doubles as
   // the "pending approvals" list (no distinct "waiting" status exists on a
   // parked Workflow; confirmed empirically via a throwaway spike, see KB
@@ -948,7 +970,20 @@ export class StrandedAgent extends Think<Env> {
     // field. The actual include/exclude decision lives in
     // tools/propose-config.ts's `withProposeConfigIfLive`, so it's
     // unit-testable without a DO runtime.
-    return withProposeConfigIfLive(toolSet, this.currentRunKind);
+    //
+    // Final whole-branch review finding 2: the scheduled case above isn't
+    // the only unattended-turn path. `runApprovedTurn` (an owner/admin's
+    // `run_agent` MCP call that runs immediately, or a member's request
+    // once it clears approval) is exactly the same threat model - its
+    // `text` argument can originate from any MCP client holding team
+    // credentials - but it sets its run-kind via the `this.sql`-backed
+    // setCurrentRunKind("approved")/hasApprovedRunKind pair, not this plain
+    // field, so it must be checked separately here too.
+    return withProposeConfigIfLive(
+      toolSet,
+      this.currentRunKind,
+      this.hasApprovedRunKind() ? "approved" : undefined,
+    );
   }
 
   // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
@@ -1357,7 +1392,30 @@ export default {
     // so that stale claim isn't carried forward here.
     if (url.pathname === "/api/team/agents" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const agents = (await team.listAgents()).map((row) => ({
+      // Final whole-branch review finding: force-include the primary agent
+      // the same way agentNamesForFanout already does for every other route
+      // that addresses an agent DO (approvals, activity, config, run) - a
+      // team that finished onboarding before Task 8's calibration flow
+      // shipped has a real, running `agent_default` DO with no team_agents
+      // row for it at all. Deliberately does NOT call
+      // ensurePrimaryAgentRegistered here to backfill the row for real: this
+      // is a GET, and per getAgentEditConfig's own comment above, a GET
+      // route must not write as a side effect of any member merely viewing
+      // a page. agentsWithPrimaryFallback (agent-fanout.ts) synthesizes a
+      // display-only stand-in row instead - real backfill still only
+      // happens via POST /api/team/agent/primary or the offboarding path's
+      // ensurePrimaryAgentRegistered.
+      const agents = agentsWithPrimaryFallback(await team.listAgents(), () => ({
+        name: PRIMARY_AGENT_NAME,
+        display_name: "Default Agent",
+        is_primary: 1,
+        status: "active" as const,
+        task_count: 0,
+        schedule_summary: null,
+        created_by: identity.userId,
+        created_at: new Date(0).toISOString(),
+        updated_at: new Date(0).toISOString(),
+      })).map((row) => ({
         name: row.name,
         displayName: row.display_name,
         isPrimary: row.is_primary === 1,

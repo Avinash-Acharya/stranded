@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentNamesForFanout } from "./agent-fanout";
+import { agentNamesForFanout, agentsWithPrimaryFallback } from "./agent-fanout";
 import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 
 describe("agentNamesForFanout", () => {
@@ -64,6 +64,47 @@ async function simulateApprovalsFanout(
   );
   return results.flat();
 }
+
+// Final whole-branch review finding 1: GET /api/team/agents and
+// planAgentCreation both need full-row (or at least name+status) display
+// data with the primary force-included, not just the bare names
+// agentNamesForFanout returns.
+describe("agentsWithPrimaryFallback", () => {
+  it("synthesizes a stand-in primary row when the registry has no row for it", () => {
+    const synth = { name: PRIMARY_AGENT_NAME, status: "active" as const };
+    const result = agentsWithPrimaryFallback([], () => synth);
+    expect(result).toEqual([synth]);
+  });
+
+  it("leaves the registry untouched when the primary is already registered active", () => {
+    const rows = [
+      { name: PRIMARY_AGENT_NAME, status: "active" as const },
+      { name: "agent_billing-bot", status: "active" as const },
+    ];
+    const result = agentsWithPrimaryFallback(rows, () => {
+      throw new Error("should not be called - a real primary row already exists");
+    });
+    expect(result).toEqual(rows);
+  });
+
+  it("returns a real 'destroying' primary row unchanged - does not exclude it like agentNamesForFanout does", () => {
+    // Unlike agentNamesForFanout (which must never RPC a destroying DO),
+    // display/count callers want to see the real status, not have it
+    // silently dropped.
+    const rows = [{ name: PRIMARY_AGENT_NAME, status: "destroying" as const }];
+    const result = agentsWithPrimaryFallback(rows, () => {
+      throw new Error("should not be called - a row already exists, even if destroying");
+    });
+    expect(result).toEqual(rows);
+  });
+
+  it("prepends the synthesized primary ahead of real non-primary agents", () => {
+    const rows = [{ name: "agent_billing-bot", status: "active" as const }];
+    const synth = { name: PRIMARY_AGENT_NAME, status: "active" as const };
+    const result = agentsWithPrimaryFallback(rows, () => synth);
+    expect(result).toEqual([synth, ...rows]);
+  });
+});
 
 describe("approvals fan-out simulation (GET /api/team/approvals' route logic)", () => {
   it("surfaces a non-primary agent's pending approval tagged with its own agent_name, not just the primary's", async () => {

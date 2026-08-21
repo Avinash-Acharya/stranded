@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { getAgentByName } from "agents";
 import { z } from "zod";
+import { agentNamesForFanout } from "./agent-fanout";
 import type { Identity } from "./identity";
 import type { TeamDO } from "./team";
 
@@ -48,19 +49,44 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
   // is gated behind an owner/admin decision via RunAgentApprovalWorkflow
   // instead of the tool not existing for them at all. Always registered now
   // - the role check moved inside the handler, branching on which path runs.
+  //
+  // Final whole-branch review finding 3: `agentName` is client-supplied and
+  // was previously passed straight into getAgentByName with no validation
+  // against the team's registry. getAgentByName lazily creates a DO for any
+  // name it's given, so any MCP-authenticated team member could spin up an
+  // arbitrary, unregistered agent DO - invisible to the /agents UI, and
+  // unreachable by destroyAllTeamAgents (agent-destroy.ts) during team
+  // offboarding, since that only ever iterates team.listAgents()'s registry
+  // rows. This is the exact "registry is the single source of truth for
+  // which agent DOs exist" invariant every other route that addresses a DO
+  // by client-supplied name already enforces (the config route, the
+  // run-task route, the approvals decision route - all via
+  // agentNamesForFanout) - this is now the same check, so an unknown name is
+  // rejected instead of silently creating/addressing whatever string
+  // arrives.
   server.registerTool(
     "run_agent",
     {
       description:
         "Send a message to one of this team's agents. Owners/admins get an immediate reply; " +
-        "members get a pending approval - use get_task with the returned id to check status.",
+        "members get a pending approval - use get_task with the returned id (and this same " +
+        "agentName, if one was given) to check status.",
       inputSchema: { text: z.string(), agentName: z.string().optional() },
     },
     async ({ text, agentName }) => {
-      const agent = await getAgentByName(
-        env.StrandedAgent,
-        `${identity.teamId}:${agentName ?? DEFAULT_AGENT_NAME}`,
-      );
+      const targetName = agentName ?? DEFAULT_AGENT_NAME;
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(targetName)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Unknown or unavailable agent '${targetName}'. This team's agents: ${validNames.join(", ")}`,
+            },
+          ],
+        };
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetName}`);
       if (identity.role !== "member") {
         const reply = await agent.runApprovedTurn(text, identity.userId);
         return { content: [{ type: "text", text: reply ?? "(no reply)" }] };
@@ -72,21 +98,43 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
             type: "text",
             text:
               `Approval required - an owner or admin must approve this before it runs. ` +
-              `Task id: ${workflowId}. Use get_task to check status.`,
+              `Task id: ${workflowId}. Use get_task with this task id` +
+              (targetName !== DEFAULT_AGENT_NAME ? ` and agentName: '${targetName}'` : "") +
+              ` to check status.`,
           },
         ],
       };
     },
   );
 
+  // `agentName` mirrors run_agent's own optional param above: each agent's
+  // `run_agent_approvals` table lives on that agent's own DO SQLite (not a
+  // shared one), so a get_task call for a request that run_agent routed to a
+  // non-default agent has to be pointed at that same agent, or it queries
+  // the wrong DO and reports "(not found)" for a task that really exists.
+  // Same registry validation as run_agent above, for the same reason.
   server.registerTool(
     "get_task",
     {
-      description: "Check the status of a run_agent request that needed approval.",
-      inputSchema: { taskId: z.string() },
+      description:
+        "Check the status of a run_agent request that needed approval. Pass the same " +
+        "agentName run_agent was called with, if any.",
+      inputSchema: { taskId: z.string(), agentName: z.string().optional() },
     },
-    async ({ taskId }) => {
-      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${DEFAULT_AGENT_NAME}`);
+    async ({ taskId, agentName }) => {
+      const targetName = agentName ?? DEFAULT_AGENT_NAME;
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(targetName)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Unknown or unavailable agent '${targetName}'. This team's agents: ${validNames.join(", ")}`,
+            },
+          ],
+        };
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetName}`);
       const row = await agent.getRunAgentApproval(taskId);
       return { content: [{ type: "text", text: row ? JSON.stringify(row) : "(not found)" }] };
     },

@@ -109,15 +109,30 @@ describe("proposeConfigInputSchema", () => {
 // exists somewhere.
 describe("withProposeConfigIfLive - the currentRunKind security gate", () => {
   it("excludes propose_config when currentRunKind is 'scheduled'", () => {
-    const tools = withProposeConfigIfLive({ someOtherTool: {} as never }, "scheduled");
+    const tools = withProposeConfigIfLive({ someOtherTool: {} as never }, "scheduled", undefined);
     expect(tools).not.toHaveProperty("propose_config");
     expect(tools).toHaveProperty("someOtherTool"); // other tools are untouched
   });
 
-  it("includes propose_config when currentRunKind is unset (a live chat turn)", () => {
-    const tools = withProposeConfigIfLive({}, undefined);
+  it("includes propose_config when both run-kinds are unset (a live chat turn)", () => {
+    const tools = withProposeConfigIfLive({}, undefined, undefined);
     expect(tools).toHaveProperty("propose_config");
     expect(tools.propose_config).toBe(proposeConfigTool);
+  });
+
+  // Final whole-branch review finding 2: runApprovedTurn (an owner/admin's
+  // immediate run_agent MCP call, or a member's request post-approval) is a
+  // second unattended-turn path this gate must also cover - it sets the
+  // SQL-backed approvedRunKind, not the plain scheduled one.
+  it("excludes propose_config when approvedRunKind is 'approved', even with scheduledRunKind unset", () => {
+    const tools = withProposeConfigIfLive({ someOtherTool: {} as never }, undefined, "approved");
+    expect(tools).not.toHaveProperty("propose_config");
+    expect(tools).toHaveProperty("someOtherTool");
+  });
+
+  it("excludes propose_config when both run-kinds somehow indicate an unattended turn", () => {
+    const tools = withProposeConfigIfLive({}, "scheduled", "approved");
+    expect(tools).not.toHaveProperty("propose_config");
   });
 });
 

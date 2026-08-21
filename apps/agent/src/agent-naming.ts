@@ -1,3 +1,5 @@
+import { PRIMARY_AGENT_NAME } from "./agent-destroy";
+import { agentsWithPrimaryFallback } from "./agent-fanout";
 import type { TeamAgentRow } from "./team-agents";
 
 // Task 3 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
@@ -71,13 +73,25 @@ export type AgentCreationPlan =
  * uniqueness so a rejected request never even computes a name that would
  * then go unused - not load-bearing, just avoids doing extra work for a
  * request that's about to be rejected either way.
+ *
+ * Final whole-branch review finding: `existingAgents` is run through
+ * `agentsWithPrimaryFallback` (agent-fanout.ts) before either check below -
+ * a legacy team whose primary was never backfilled into `team_agents` has a
+ * real, running `agent_default` DO that `team.listAgents()` doesn't know
+ * about. Without this, `activeCount` undercounts by one for exactly that
+ * team, and a free-tier team (maxAgents: 1) could create a *second* agent
+ * via "+ New agent" without ever hitting its real cap.
  */
 export function planAgentCreation(
   existingAgents: readonly Pick<TeamAgentRow, "name" | "status">[],
   maxAgents: number,
   displayName: string,
 ): AgentCreationPlan {
-  const activeCount = existingAgents.filter((a) => a.status === "active").length;
+  const agents = agentsWithPrimaryFallback(existingAgents, () => ({
+    name: PRIMARY_AGENT_NAME,
+    status: "active" as const,
+  }));
+  const activeCount = agents.filter((a) => a.status === "active").length;
   if (activeCount >= maxAgents) {
     return {
       ok: false,
@@ -88,7 +102,7 @@ export function planAgentCreation(
 
   const { name, suffixed } = uniqueAgentName(
     displayName,
-    existingAgents.map((a) => a.name),
+    agents.map((a) => a.name),
   );
   return { ok: true, name, displayName, suffixed };
 }

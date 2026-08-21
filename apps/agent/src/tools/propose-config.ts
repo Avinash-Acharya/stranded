@@ -89,10 +89,22 @@ export const proposeConfigTool = tool({
 // Isolated as its own pure function (rather than inlined in server.ts's
 // getTools()) specifically so the include/exclude decision is directly
 // testable without a Durable Object runtime.
+//
+// Final whole-branch review finding 2: the same threat model applies to
+// `runApprovedTurn` (server.ts) - an owner/admin's `run_agent` MCP call that
+// runs immediately, or a member's request once it clears approval. Its
+// `text` argument can originate from any MCP client holding team
+// credentials, which is plausibly just as untrusted a vector as the
+// scheduled-digest case this gate was originally built for. server.ts
+// tracks that run-kind separately (a `this.sql`-backed pair, since an
+// approved turn can run for minutes across tool calls, unlike the plain
+// `currentRunKind` field the scheduled case uses) - so this now takes both
+// and excludes `propose_config` if *either* says the turn is unattended.
 export function withProposeConfigIfLive(
   baseTools: ToolSet,
-  runKind: "scheduled" | undefined,
+  scheduledRunKind: "scheduled" | undefined,
+  approvedRunKind: "approved" | undefined,
 ): ToolSet {
-  if (runKind === "scheduled") return baseTools;
+  if (scheduledRunKind === "scheduled" || approvedRunKind === "approved") return baseTools;
   return { ...baseTools, propose_config: proposeConfigTool };
 }
