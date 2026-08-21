@@ -16,6 +16,11 @@ type ApprovalRow = {
   reason: string | null;
   reply: string | null;
   created_at: string;
+  // Task 5 of the onboarding redesign: which agent DO this approval came
+  // from - tagged server-side by /api/team/approvals' fan-out across every
+  // agent in the team, not just the primary. Sent back on decide() so the
+  // route knows which agent DO to target.
+  agent_name: string;
 };
 
 export default function ApprovalsPage() {
@@ -35,11 +40,11 @@ export default function ApprovalsPage() {
       .catch(() => setError("Something went wrong — try again."));
   }
 
-  function decide(workflowId: string, decision: "approved" | "rejected") {
+  function decide(workflowId: string, agentName: string, decision: "approved" | "rejected") {
     fetch(`/api/team/approvals/${workflowId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, agentName }),
     })
       .then((res) => res.json() as Promise<{ error?: string }>)
       .then((data) => {
@@ -94,17 +99,17 @@ export default function ApprovalsPage() {
           return (
             <Card key={a.workflow_id} hover className="p-5">
               <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
-                requested by {a.requested_by} at {a.created_at}
+                {a.agent_name} · requested by {a.requested_by} at {a.created_at}
               </p>
               <blockquote className="mb-4 border-l-2 border-black bg-black/[0.03] px-4 py-3 font-serif italic leading-snug">
                 &ldquo;{input.text}&rdquo;
               </blockquote>
               <div className="flex gap-3">
-                <Button onClick={() => decide(a.workflow_id, "approved")}>Approve</Button>
+                <Button onClick={() => decide(a.workflow_id, a.agent_name, "approved")}>Approve</Button>
                 <Button
                   variant="outline"
                   className="border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
-                  onClick={() => decide(a.workflow_id, "rejected")}
+                  onClick={() => decide(a.workflow_id, a.agent_name, "rejected")}
                 >
                   Reject
                 </Button>

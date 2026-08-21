@@ -25,6 +25,7 @@ import {
   resolveTools,
   seedDefaultTaskIfEmpty,
 } from "./agent-profile";
+import { agentNamesForFanout } from "./agent-fanout";
 import { planAgentCreation } from "./agent-naming";
 import {
   type DestroyAgentResult,
@@ -845,6 +846,14 @@ export class StrandedAgent extends Think<Env> {
       : "";
 
     const teamId = this.name.split(":")[0];
+    // Task 5 of the onboarding redesign: this DO's own registry name (the
+    // part of `this.name` after the ':'). Previously this whole function used
+    // `this.constructor.name` for the activity log's `agentName` - that's
+    // always the literal string "StrandedAgent" for every agent DO, since
+    // it's the class name, not the instance name. Every team's activity rows
+    // collapsed onto one indistinguishable label, which defeats per-agent
+    // attribution the moment a team has more than one agent.
+    const agentName = this.name.split(":")[1] ?? this.name;
     // Same form as configureSession() - not the idFromName/.get() form
     // getTools() uses, to keep this and getScheduledTasks' write path
     // resolving to the exact same DO instance every other read/write here
@@ -866,7 +875,7 @@ export class StrandedAgent extends Think<Env> {
           : approvedRunKind === "approved"
             ? "run_agent"
             : undefined,
-      agentName: this.constructor.name,
+      agentName,
       runId: result.requestId,
       triggeredBy: scheduledKind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
       userText,
@@ -882,7 +891,7 @@ export class StrandedAgent extends Think<Env> {
       { userText, assistantText },
       {
         writtenBy: currentUserId ?? "u_dev",
-        agentName: this.constructor.name,
+        agentName,
         runId: result.requestId,
       },
     );
@@ -1251,30 +1260,54 @@ export default {
       return Response.json({ entries: await team.listActivity(limit) });
     }
 
-    // Block 12 (approval path, KB §14 item 12). One hardcoded agent, same as
-    // /api/team/agents above - multi-agent-per-team would need this to list
-    // across every agent DO, not just agent_default.
+    // Block 12 (approval path, KB §14 item 12). Task 5 of the onboarding
+    // redesign: fan out across every agent DO the team actually has, not
+    // just agent_default - `agentNamesForFanout` (agent-fanout.ts) is what
+    // resolves that set, including the primary-registration gap and the
+    // "never RPC a destroying agent" rule documented there. Bounded by agent
+    // count and only called on page load, not per turn (KB §9b.4).
     if (url.pathname === "/api/team/approvals" && request.method === "GET") {
-      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:agent_default`);
-      return Response.json({ approvals: await agent.listPendingRunAgentApprovals() });
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const names = agentNamesForFanout(await team.listAgents());
+      const approvals = (
+        await Promise.all(
+          names.map(async (name) => {
+            const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+            const pending = await agent.listPendingRunAgentApprovals();
+            return pending.map((row) => ({ ...row, agent_name: name }));
+          }),
+        )
+      ).flat();
+      return Response.json({ approvals });
     }
 
     // This route has a dynamic segment (:workflowId) - every other route in
     // this file matches an exact pathname, so this is handled with a prefix
     // check + split rather than introducing a router for one route.
+    //
+    // Task 5: `workflowId` alone doesn't say which agent DO holds the row -
+    // each agent's `run_agent_approvals` table is on its own DO's SQLite, so
+    // now that more than one agent can exist, the caller has to say which
+    // one. The GET route above tags every row with `agent_name`, so the
+    // approvals UI already has it to send back. `agentName` is optional and
+    // defaults to the primary agent so this route still behaves exactly as
+    // before for any caller that doesn't send it.
     if (url.pathname.startsWith("/api/team/approvals/") && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
       const workflowId = url.pathname.slice("/api/team/approvals/".length).split("/")[0];
-      const { decision, reason } = await request.json<{
+      const { decision, reason, agentName } = await request.json<{
         decision?: string;
         reason?: string;
+        agentName?: string;
       }>();
       if (decision !== "approved" && decision !== "rejected") {
         return Response.json({ error: "decision must be 'approved' or 'rejected'" }, { status: 400 });
       }
-      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:agent_default`);
+      const targetAgentName =
+        typeof agentName === "string" && agentName.trim() ? agentName : PRIMARY_AGENT_NAME;
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetAgentName}`);
       const result = await agent.decideRunAgentApproval(workflowId, decision, identity.userId, reason);
       return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
     }
