@@ -144,15 +144,20 @@ export default function AgentsPage() {
               <Button type="submit" size="sm" disabled={creating}>
                 {creating ? "Creating…" : "Create"}
               </Button>
-              <button
-                type="button"
-                onClick={() => router.push("/chat")}
-                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
-              >
-                Or let chat name it
-              </button>
             </div>
           </form>
+          <p className="mt-4 font-mono text-[11px] leading-relaxed text-gray-500">
+            Prefer to talk it through instead? Start a new conversation in{" "}
+            <button
+              type="button"
+              onClick={() => router.push("/chat")}
+              className="text-black underline-offset-4 hover:underline"
+            >
+              Chat
+            </button>{" "}
+            and describe the job — it can propose its own name and config and create a brand
+            new agent for you.
+          </p>
         </Card>
       )}
 
