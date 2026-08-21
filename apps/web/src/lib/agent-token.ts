@@ -38,6 +38,13 @@ export type MintedAgentToken =
 export async function mintAgentToken(
   env: CloudflareEnv,
   headers: Headers,
+  // Open decision #19: which agent DO the token's holder may open a chat
+  // WebSocket against (apps/agent's server.ts validates it against the
+  // team's registry before addressing a DO - this is routing, not the
+  // security boundary, so an omitted value defaulting to the primary agent
+  // is correct for every other api/team/* route that mints a token and
+  // never reads this claim at all).
+  agentName?: string,
 ): Promise<MintedAgentToken> {
   const auth = createAuth(env);
   const session = await auth.api.getSession({ headers });
@@ -49,7 +56,7 @@ export async function mintAgentToken(
   const memberRole = await auth.api.getActiveMemberRole({ headers });
 
   const token = await signAgentToken(
-    { userId: session.user.id, teamId, role: memberRole.role },
+    { userId: session.user.id, teamId, role: memberRole.role, agentName },
     env,
   );
   return { ok: true, token, teamId, role: memberRole.role };
@@ -60,7 +67,7 @@ export async function mintAgentToken(
 // resolved a different way - a better-auth mcp-plugin OAuth session, not a
 // browser session cookie - without duplicating the JWT construction.
 export async function signAgentToken(
-  identity: { userId: string; teamId: string; role: string },
+  identity: { userId: string; teamId: string; role: string; agentName?: string },
   env: CloudflareEnv,
 ): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
@@ -68,6 +75,10 @@ export async function signAgentToken(
     teamId: identity.teamId,
     role: identity.role,
     maxAgents: resolveMaxAgents(identity.teamId),
+    // Literal default, not an import of apps/agent's PRIMARY_AGENT_NAME -
+    // the two Workers deliberately share no code (CLAUDE.md), same reason
+    // chat/page.tsx's own CURRENT_AGENT_NAME constant is a literal too.
+    agentName: identity.agentName ?? "agent_default",
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(identity.userId)

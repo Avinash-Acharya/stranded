@@ -14,10 +14,13 @@ import { Field, Input, Textarea } from "@/components/ui/input";
 // agent's row - name (read-only), display name, instructions, tools
 // (checkbox list against the known catalog), and its full task list
 // (schedule/timezone/prompt/enable toggle). Submitting calls the PATCH
-// route added to apps/agent's server.ts in this same task. Chat-based
-// configuration isn't wired up for this page yet (per-agent chat routing
-// is parked as a follow-up) - this form is the way to configure an agent
-// today.
+// route added to apps/agent's server.ts in this same task.
+//
+// Open decision #19, closed: "Open chat" below now links to
+// `/chat?agent=:name`, which threads this agent's real name through
+// /api/agent-token's signed `agentName` claim to apps/agent's WS upgrade
+// handler - editing an already-created agent by chatting with it (not just
+// this form) finally works, closing the gap b7bb3e8's comment described.
 
 type ToolCatalogEntry = { id: string; label: string; description: string };
 type AgentTaskRow = {
@@ -195,7 +198,14 @@ export default function AgentEditPage() {
       <PageHeader
         eyebrow="Fleet"
         title={displayName || name}
-        action={isPrimary ? <Badge tone="neutral">Primary</Badge> : undefined}
+        action={
+          <div className="flex items-center gap-3">
+            {isPrimary && <Badge tone="neutral">Primary</Badge>}
+            <LinkButton href={`/chat?agent=${encodeURIComponent(name)}`} variant="outline" size="sm">
+              Open chat
+            </LinkButton>
+          </div>
+        }
       />
 
       {loading && <p className="font-mono text-sm text-gray-500">Loading…</p>}
@@ -207,12 +217,11 @@ export default function AgentEditPage() {
 
       {!loading && !loadError && !isPrimary && !instructions && tasks.length === 0 && (
         <p className="mb-4 max-w-2xl font-mono text-xs leading-relaxed text-gray-500">
-          Chat-based setup for additional agents isn&apos;t available yet — use the form below,
-          or start a new conversation in{" "}
-          <Link href="/chat" className="text-black underline-offset-4 hover:underline">
-            Chat
+          Use the form below, or{" "}
+          <Link href={`/chat?agent=${encodeURIComponent(name)}`} className="text-black underline-offset-4 hover:underline">
+            open chat
           </Link>{" "}
-          to describe a job and let it propose a whole new agent.
+          and describe the job you want this agent to do.
         </p>
       )}
 

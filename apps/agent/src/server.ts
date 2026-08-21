@@ -2018,11 +2018,30 @@ export default {
       });
     }
 
-    // KB §9d.2: the DO instance id is `${team}:agent_default`, never derived
-    // from a raw request/conversation/user value.
+    // Open decision #19 (per-agent chat routing), closed: the DO instance
+    // id is `${team}:${agentName}` - still never derived from a raw
+    // request/conversation/user value (KB §9d.2), just no longer hardcoded
+    // to the primary. `identity.agentName` arrived as a *signed* claim
+    // (identity.ts), but the signature only proves it wasn't tampered with
+    // in transit - it says nothing about whether that name is still a real,
+    // live agent this team owns (a chat tab left open across an archive, a
+    // stale bookmark, a forged name inside an otherwise-valid team's token).
+    // Validated against the registry the same way every other :name-taking
+    // route already does (agentNamesForFanout, e.g. the config/tasks/
+    // approvals routes above) - a bad name gets rejected outright, not
+    // silently redirected to the primary, so this can't be used to
+    // resurrect/address the wrong DO.
+    const team = await getAgentByName(env.TeamDO, identity.teamId);
+    const validAgentNames = agentNamesForFanout(await team.listAgents());
+    if (!validAgentNames.includes(identity.agentName)) {
+      return Response.json(
+        { error: `unknown or unavailable agent '${identity.agentName}'` },
+        { status: 404 },
+      );
+    }
     const agent = await getAgentByName(
       env.StrandedAgent,
-      `${identity.teamId}:agent_default`,
+      `${identity.teamId}:${identity.agentName}`,
     );
     // Internal header from our own Worker to our own DO (never
     // attacker-controlled - the browser can't reach the DO directly, and

@@ -8,14 +8,21 @@ import { mintAgentToken, AGENT_TOKEN_TTL_SECONDS } from "@/lib/agent-token";
 // use case — see apps/agent/src/server.ts's resolveIdentity()).
 export async function GET(request: Request) {
   const { env } = await getCloudflareContext({ async: true });
-  const minted = await mintAgentToken(env, request.headers);
+  const url = new URL(request.url);
+  // Open decision #19: `/chat?agent=<name>` passes the requested agent
+  // straight through as the token's `agentName` claim - not validated here
+  // (this route has no cheap way to read the agent Worker's team_agents
+  // registry, and doesn't need to: apps/agent's server.ts is the real
+  // enforcement point, same "agent-side route re-derives ... the real
+  // enforcement point" pattern as every other api/team/* proxy route).
+  const minted = await mintAgentToken(env, request.headers, url.searchParams.get("agent") ?? undefined);
   if (!minted.ok) {
     return Response.json({ error: minted.error }, { status: minted.status });
   }
 
   // ?verify=1 is a Block-7 verification convenience only (proves the
   // service binding + token round-trip end to end), not a product feature.
-  if (new URL(request.url).searchParams.get("verify") === "1") {
+  if (url.searchParams.get("verify") === "1") {
     const agentResponse = await env.AGENT.fetch("https://agent/debug/team", {
       headers: { Authorization: `Bearer ${minted.token}` },
     });

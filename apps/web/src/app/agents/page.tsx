@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
@@ -223,6 +224,15 @@ export default function AgentsPage() {
                   {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
                 </p>
               </button>
+              {/* Open decision #19, closed: every agent - not just the
+                  primary - can now open a real chat session against itself. */}
+              <Link
+                href={`/chat?agent=${encodeURIComponent(a.name)}`}
+                onClick={(e) => e.stopPropagation()}
+                className="mt-3 inline-block font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+              >
+                Chat →
+              </Link>
             </Card>
           );
         })}

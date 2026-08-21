@@ -9,6 +9,21 @@ export interface Identity {
   // access) and carried here as a signed claim - `apps/agent` never reads D1
   // directly (CLAUDE.md), so this is the only way it learns the limit.
   maxAgents: number;
+  // Open decision #19 (per-agent chat routing): which agent DO the WS
+  // upgrade at server.ts's final fallback block should address, carried as
+  // a signed claim rather than an unsigned query param so it travels the
+  // same way every other identity-derived value on this token does. Not
+  // itself the enforcement boundary - server.ts still validates this name
+  // against agentNamesForFanout(team.listAgents()) before addressing a DO,
+  // the same way every other :name-taking route already does, so a stale or
+  // forged claim can't resurrect/address the wrong DO. Defaults to
+  // "agent_default" (a string literal, not an import of agent-destroy.ts's
+  // PRIMARY_AGENT_NAME - this module stays a pure Request/secret-only unit,
+  // same reasoning as the rest of this file's doc comment) for every token
+  // minted before this field existed, and for every other mintAgentToken()
+  // call site (all of `web`'s api/team/* proxy routes) that never passes
+  // one at all.
+  agentName: string;
 }
 
 /**
@@ -55,6 +70,7 @@ export async function resolveIdentity(
       teamId: payload.teamId,
       role: payload.role,
       maxAgents: payload.maxAgents,
+      agentName: typeof payload.agentName === "string" ? payload.agentName : "agent_default",
     };
   } catch {
     return null; // missing/expired/bad signature/malformed — all collapse to null
