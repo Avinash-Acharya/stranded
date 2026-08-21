@@ -116,6 +116,35 @@ describe("validateConfigPatch", () => {
     expect(result.ok).toBe(false);
   });
 
+  // KB §14c item 7: a hallucinated tool id (e.g. "bash", proposed for a
+  // "watch for errors" request with no real tool wired to match) used to
+  // write clean and only get silently dropped later at resolveTools() read
+  // time - leaving the agent with zero real tools and no error anywhere.
+  // This is the fix, checked at the same PATCH gate a bad schedule already
+  // goes through.
+  it("rejects profile.tools containing an id outside the real tool catalog", () => {
+    const result = validateConfigPatch({ profile: { tools: ["sentry", "bash"] } });
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining("bash"),
+    });
+  });
+
+  it("rejects a task's tools override containing an unknown id", () => {
+    const result = validateConfigPatch({
+      tasks: [taskInput({ tools: ["not-a-real-tool"] })],
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining("not-a-real-tool"),
+    });
+  });
+
+  it("accepts a task's tools override of null (explicitly inherit agent_profile.tools)", () => {
+    const result = validateConfigPatch({ tasks: [taskInput({ tools: null })] });
+    expect(result).toEqual({ ok: true });
+  });
+
   it("rejects a malformed schedule and names the offending task", () => {
     const result = validateConfigPatch({
       tasks: [taskInput({ name: "Sentry triage digest", schedule: "tomorrow-ish" })],

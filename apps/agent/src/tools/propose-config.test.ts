@@ -195,6 +195,30 @@ describe("a propose_config proposal with an invalid schedule, applied via Task 6
     expect(getAgentTaskRows(sql)).toHaveLength(0);
   });
 
+  // KB §14c item 7: proves the fix end-to-end for a real propose_config-
+  // shaped payload, not just validateConfigPatch's own unit tests - a
+  // hallucinated tool id like "bash" is rejected at the same confirm-card
+  // PATCH a bad schedule already goes through, before anything is written.
+  it("a proposal naming a tool id outside the real catalog is rejected, and writes nothing", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+    const proposal = validProposal({ tools: ["sentry", "bash"] });
+
+    const result = await applyConfigPatch(
+      { sql, reconcile, now: () => "now", genId: () => "id" },
+      "agent_default",
+      {
+        profile: { instructions: proposal.instructions, tools: proposal.tools },
+        tasks: proposal.tasks,
+      },
+    );
+
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("bash") });
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(getAgentProfileRow(sql)).toBeNull();
+    expect(getAgentTaskRows(sql)).toHaveLength(0);
+  });
+
   it("a well-formed proposal writes cleanly and reconciles once", async () => {
     const sql = fakeSql(makeDb());
     const reconcile = vi.fn(async () => {});

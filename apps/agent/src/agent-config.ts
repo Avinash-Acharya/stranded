@@ -2,6 +2,7 @@ import {
   type AgentProfileRow,
   type AgentTaskRow,
   DEFAULT_PROFILE_TOOL_IDS,
+  TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
 import { validateSchedule } from "./schedule-validation";
 import type { SqlTaggedTemplate } from "./team-agents";
@@ -55,6 +56,28 @@ export interface ConfigPatchBody {
 
 export type ValidationResult = { ok: true } | { ok: false; error: string };
 
+// KB §14c item 7's tool-catalog validation gap, closed here: `tools` was
+// only ever shape-checked ("is this an array of strings"), never checked
+// against the real catalog. A model can propose (and a human can
+// good-faith-confirm) a nonexistent id like "bash" - it used to write
+// clean, then resolveTools() (agent-profile.ts) would silently drop the
+// unknown id at read time, leaving the agent with zero real tools and no
+// error surfaced anywhere. Same fix shape as the existing schedule
+// validation just below: reject at PATCH time with a plain error naming the
+// bad id(s), before anything is written - the confirm-card
+// (propose-config-card.tsx) already renders `patchData.error` verbatim, the
+// same surface a bad schedule string already uses.
+const KNOWN_TOOL_IDS = new Set(TOOL_CATALOG_ENTRIES.map((entry) => entry.id));
+
+function unknownToolIds(ids: readonly string[]): string[] {
+  return ids.filter((id) => !KNOWN_TOOL_IDS.has(id));
+}
+
+function unknownToolIdsError(label: string, ids: readonly string[]): string {
+  const known = [...KNOWN_TOOL_IDS].join(", ") || "(none configured)";
+  return `${label} contains unknown tool id(s): ${ids.join(", ")}. Known tools: ${known}`;
+}
+
 /**
  * Body-shape + schedule validation only - no `this.sql` involved, so this
  * can run ahead of any write. Checked task-by-task so the error names which
@@ -69,6 +92,12 @@ export function validateConfigPatch(patch: ConfigPatchBody): ValidationResult {
     }
     if (tools !== undefined && (!Array.isArray(tools) || !tools.every((t) => typeof t === "string"))) {
       return { ok: false, error: "profile.tools must be an array of strings" };
+    }
+    if (tools !== undefined) {
+      const bad = unknownToolIds(tools);
+      if (bad.length > 0) {
+        return { ok: false, error: unknownToolIdsError("profile.tools", bad) };
+      }
     }
   }
 
@@ -97,12 +126,14 @@ export function validateConfigPatch(patch: ConfigPatchBody): ValidationResult {
       if (typeof task.enabled !== "boolean") {
         return { ok: false, error: `task "${label}" is missing enabled (boolean)` };
       }
-      if (
-        task.tools !== undefined &&
-        task.tools !== null &&
-        (!Array.isArray(task.tools) || !task.tools.every((t) => typeof t === "string"))
-      ) {
-        return { ok: false, error: `task "${label}".tools must be an array of strings or null` };
+      if (task.tools !== undefined && task.tools !== null) {
+        if (!Array.isArray(task.tools) || !task.tools.every((t) => typeof t === "string")) {
+          return { ok: false, error: `task "${label}".tools must be an array of strings or null` };
+        }
+        const bad = unknownToolIds(task.tools);
+        if (bad.length > 0) {
+          return { ok: false, error: unknownToolIdsError(`task "${label}".tools`, bad) };
+        }
       }
     }
   }
