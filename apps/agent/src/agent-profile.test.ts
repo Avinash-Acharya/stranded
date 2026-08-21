@@ -121,9 +121,8 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
 });
 
 describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)", () => {
-  it("maps custom agent_tasks rows to matching ThinkScheduledTasks entries, schedule/timezone unchanged", () => {
+  it("maps a wall-clock agent_tasks row to a matching ThinkScheduledTasks entry, schedule/timezone unchanged", () => {
     const rows = [
-      taskRow({ id: "task_a", schedule: "every 30 minutes", timezone: "America/New_York" }),
       taskRow({ id: "task_b", schedule: "every week on monday at 08:00", timezone: "Europe/London" }),
     ];
     const tasks = buildScheduledTasks(rows, ["sentry"], {
@@ -131,13 +130,34 @@ describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)
       submit: async () => {},
     });
 
-    expect(Object.keys(tasks).sort()).toEqual(["task_a", "task_b"]);
-    expect(tasks.task_a).toMatchObject({ schedule: "every 30 minutes", timezone: "America/New_York" });
+    expect(Object.keys(tasks)).toEqual(["task_b"]);
     expect(tasks.task_b).toMatchObject({
       schedule: "every week on monday at 08:00",
       timezone: "Europe/London",
     });
-    expect(tasks.task_a.retry).toEqual({ maxAttempts: 3 });
+    expect(tasks.task_b.retry).toEqual({ maxAttempts: 3 });
+  });
+
+  // Bug found via live verification against a real wrangler-dev Durable
+  // Object (this repo has no @cloudflare/vitest-pool-workers, so no unit
+  // test alone could have caught this): Think's real parser throws
+  // "Interval schedules cannot specify a timezone" the moment it tries to
+  // reconcile an interval-form schedule that carries one - which every row
+  // did, since `agent_tasks.timezone` is a NOT NULL column. This test
+  // existed before the fix and asserted the *old, broken* behavior
+  // ("timezone passed through unchanged" for "every 30 minutes") - it never
+  // caught the bug because it only ever checked the returned object's
+  // shape, never exercised Think's actual parser.
+  it("omits timezone for an interval schedule, even though the stored row always has one (Think would otherwise reject it)", () => {
+    const rows = [taskRow({ id: "task_a", schedule: "every 30 minutes", timezone: "America/New_York" })];
+    const tasks = buildScheduledTasks(rows, ["sentry"], {
+      checkCredentials: async () => true,
+      submit: async () => {},
+    });
+
+    expect(Object.keys(tasks)).toEqual(["task_a"]);
+    expect(tasks.task_a.schedule).toBe("every 30 minutes");
+    expect(tasks.task_a.timezone).toBeUndefined();
   });
 
   it("excludes disabled rows from the returned schedule", () => {

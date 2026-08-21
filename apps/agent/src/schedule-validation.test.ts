@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateSchedule } from "./schedule-validation";
+import { scheduleAcceptsTimezone, validateSchedule } from "./schedule-validation";
 
 describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)", () => {
   it.each([
@@ -60,5 +60,34 @@ describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)"
     const result = validateSchedule("every blue moon");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toContain("every blue moon");
+  });
+});
+
+// Found via live verification against a real wrangler-dev Durable Object:
+// Think's actual parser throws "Interval schedules cannot specify a
+// timezone" if an interval schedule ("every N minute(s)/hour(s)") is
+// declared with a timezone at all - the wall-clock forms are the only ones
+// that accept/require one. buildScheduledTasks (agent-profile.ts) uses this
+// function as the single source of truth for which schedules that applies
+// to, since agent_tasks.timezone is a NOT NULL column always present in
+// storage regardless of schedule kind.
+describe("scheduleAcceptsTimezone (Think rejects a timezone on interval schedules)", () => {
+  it.each(["every 1 minute", "every 5 minutes", "every 1 hour", "every 3 hours"])(
+    "is false for interval schedule %j",
+    (schedule) => {
+      expect(scheduleAcceptsTimezone(schedule)).toBe(false);
+    },
+  );
+
+  it.each([
+    "every day at 09:00",
+    "every weekday at 09:00",
+    "every week on monday at 08:00",
+  ])("is true for wall-clock schedule %j", (schedule) => {
+    expect(scheduleAcceptsTimezone(schedule)).toBe(true);
+  });
+
+  it("is case/whitespace tolerant, matching validateSchedule's own normalization", () => {
+    expect(scheduleAcceptsTimezone("  Every   5   Minutes  ")).toBe(false);
   });
 });

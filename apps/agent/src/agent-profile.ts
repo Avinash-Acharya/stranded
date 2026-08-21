@@ -1,5 +1,6 @@
 import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think";
 import { PRIMARY_AGENT_NAME } from "./agent-destroy";
+import { scheduleAcceptsTimezone } from "./schedule-validation";
 import type { BucketATool } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
 
@@ -209,7 +210,14 @@ export function buildScheduledTasks(
       // Constraint 3) - cast at this one boundary rather than widening the
       // type everywhere else.
       schedule: row.schedule,
-      timezone: row.timezone,
+      // Bug found via live verification (see scheduleAcceptsTimezone's
+      // comment, schedule-validation.ts): Think's real parser throws for an
+      // interval schedule ("every N minutes/hours") if a timezone is
+      // attached at all, even the column's default 'UTC' - only the
+      // wall-clock forms accept one. `row.timezone` is a NOT NULL column, so
+      // it can't simply be omitted at the DB layer; it's dropped here, at
+      // the one place a `ThinkScheduledTask` is actually constructed.
+      timezone: scheduleAcceptsTimezone(row.schedule) ? row.timezone : undefined,
       retry: { maxAttempts: 3 },
       handler: async () => {
         const required = requiredCredentialProviders(row, profileToolIds);

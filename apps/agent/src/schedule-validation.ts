@@ -27,6 +27,31 @@
 
 export type ScheduleValidationResult = { ok: true } | { ok: false; error: string };
 
+// Bug found via live verification against a real `wrangler dev` Durable
+// Object (this repo has no @cloudflare/vitest-pool-workers, so no unit test
+// could have caught this): Think's real parser
+// (`parseDeclaredTaskScheduleUnchecked`, think.js:592-613) takes the
+// declared `timezone` as a THIRD, separate argument from the schedule
+// string, and for an interval schedule specifically — `every N
+// minute(s)`/`hour(s)` — it throws "Interval schedules cannot specify a
+// timezone" if that argument is truthy at all, even "UTC". Only the
+// wall-clock forms (`every day at HH:mm`, `every weekday at HH:mm`, `every
+// week on <days> at HH:mm`) accept/require one. `agent_tasks.timezone` is a
+// NOT NULL column (defaults to 'UTC'), so `buildScheduledTasks`
+// (agent-profile.ts) was unconditionally attaching it to every
+// `ThinkScheduledTask` regardless of schedule kind — meaning any interval
+// schedule, the moment it reached real reconciliation, crashed the request
+// that triggered it (a 500 on the PATCH route, or a failed alarm
+// reconciliation on DO startup) even though `validateSchedule` above had
+// already accepted the string as valid. This function is the single place
+// that decides whether a schedule accepts a timezone at all, so
+// `buildScheduledTasks` can omit it for interval schedules without
+// duplicating `INTERVAL_RE`.
+export function scheduleAcceptsTimezone(schedule: string): boolean {
+  const normalized = schedule.trim().replace(/\s+/g, " ").toLowerCase();
+  return !INTERVAL_RE.test(normalized);
+}
+
 // Digit-exact time: 00-23, then 00-59 - matches Think's own
 // `/^([01]\d|2[0-3]):([0-5]\d)$/`. A single-digit hour ("9:00") is rejected,
 // matching Think exactly - the row must store "09:00".
