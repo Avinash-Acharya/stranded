@@ -108,7 +108,16 @@ export default function AgentEditPage() {
         setDisplayName(summary?.displayName ?? name);
         setIsPrimary(Boolean(summary?.isPrimary));
         setInstructions(config.instructions);
-        setSelectedTools(new Set(config.tools));
+        // A stored tools id outside the real catalog (e.g. a hallucinated
+        // "bash" from a since-rejected propose_config proposal, back when
+        // the write path didn't check catalog membership yet) has no
+        // checkbox to uncheck below - silently drop it here so this form
+        // can still save. Without this, re-submitting the untouched Set
+        // just resends the same invalid id forever and the save keeps
+        // failing with no way out of the form itself.
+        setSelectedTools(
+          new Set(config.tools.filter((id) => config.toolCatalog.some((t) => t.id === id))),
+        );
         setToolCatalog(config.toolCatalog);
         setTasks(
           config.tasks.map((t) => ({
