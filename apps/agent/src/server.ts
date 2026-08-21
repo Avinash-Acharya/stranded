@@ -50,6 +50,7 @@ import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
 import { vendorMcpServers } from "./tools/mcp-servers";
+import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
 export { TeamDO } from "./team";
@@ -93,6 +94,25 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 
 const NO_LLM_KEY_MESSAGE =
   "This team hasn't connected an LLM key yet — add one at /onboarding to activate the agent.";
+
+// Task 7 of the onboarding redesign: shown instead of this agent's own
+// instructions when `agent_profile` has no row yet at all (a genuinely
+// brand-new, unconfigured agent - not to be confused with a configured
+// agent whose `instructions` happens to be an empty string after a
+// deliberate PATCH, which does have a row). Biases the model toward a
+// builder conversation - ask what job the agent should do, how often, which
+// tools - ending in a `propose_config` call, rather than acting as if it
+// already has a job. Brief item 4: "do not build two different chat modes"
+// - this only changes the system-prompt framing text; the tool set and the
+// route the confirm-card calls are identical either way.
+const BUILDER_MODE_INSTRUCTIONS =
+  "This agent has no configuration yet. Have a short conversation with the user to figure " +
+  "out what job it should do: what should it watch or check, how often, and which tools " +
+  "(from what's connected) it needs. If this is a brand-new, not-yet-named agent, also ask " +
+  "what to call it. Once you and the user agree, call propose_config with the full proposed " +
+  "instructions, tools, and task schedule - do not call it speculatively before discussing " +
+  "it with the user. propose_config never saves anything by itself; the user reviews and " +
+  "confirms the proposal in the UI before anything is written.";
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must
@@ -404,6 +424,18 @@ export class StrandedAgent extends Think<Env> {
     return this.getAgentProfileRow()?.instructions ?? "";
   }
 
+  // Task 7 of the onboarding redesign: distinguishes "no agent_profile row
+  // exists yet" (a brand-new agent - builder-mode framing, see
+  // BUILDER_MODE_INSTRUCTIONS above) from "a row exists with empty
+  // instructions" (a deliberately blank but configured agent). Kept
+  // separate from getAgentInstructions() above, which must keep returning
+  // "" either way - getAgentEditConfig()'s GET response (below) needs a
+  // genuinely empty instructions field on the edit page, not this framing
+  // text.
+  private isAgentUnconfigured(): boolean {
+    return this.getAgentProfileRow() === null;
+  }
+
   private getProfileToolIds(): string[] {
     return profileToolIdsFromRow(this.getAgentProfileRow());
   }
@@ -710,7 +742,14 @@ export class StrandedAgent extends Think<Env> {
       // per turn, never mutated mid-stream.
       .withContext("instructions", {
         description: "This agent's own operating instructions",
-        provider: { get: async () => this.getAgentInstructions() },
+        // Task 7: builder-mode framing takes over in place of (nonexistent)
+        // real instructions until this agent has an agent_profile row -
+        // read fresh every call, same Global Constraint 4 reasoning as
+        // getAgentInstructions() itself already documents.
+        provider: {
+          get: async () =>
+            this.isAgentUnconfigured() ? BUILDER_MODE_INSTRUCTIONS : this.getAgentInstructions(),
+        },
       })
       .withContext("memory", {
         description: "Learned facts and short-term notes",
@@ -777,10 +816,24 @@ export class StrandedAgent extends Think<Env> {
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     // Task 1 of the onboarding redesign: reads agent_profile.tools (a JSON
     // array of tool ids) instead of the old hardcoded `[sentryTool]`
-    // literal. Task 7's seam: `propose_config` gets conditionally appended
-    // to this same base array once it exists - not implemented here.
+    // literal.
     const toolIds = this.getProfileToolIds();
-    return buildToolSet(team, resolveTools(toolIds));
+    const toolSet = buildToolSet(team, resolveTools(toolIds));
+    // Task 7's security gate (KB §16, see the "Global Constraint" list
+    // intro - prompt injection via fetched content is a real, observed
+    // threat): `propose_config` must never be reachable on a
+    // scheduled/background run - a scheduled task's own prompt is fixed,
+    // but any tool call it makes along the way fetches attacker-adjacent
+    // external text into context, and that text must never be able to talk
+    // the model into proposing new config for a human to later
+    // rubber-stamp. `currentRunKind` is read synchronously here, within the
+    // same turn getScheduledTasks()'s `submit` handler set it (above),
+    // before `submitMessages()` was ever called for that run - see that
+    // field's own doc comment for why this is safe as a plain instance
+    // field. The actual include/exclude decision lives in
+    // tools/propose-config.ts's `withProposeConfigIfLive`, so it's
+    // unit-testable without a DO runtime.
+    return withProposeConfigIfLive(toolSet, this.currentRunKind);
   }
 
   // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for

@@ -1,0 +1,202 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+import { applyConfigPatch, getAgentProfileRow, getAgentTaskRows } from "../agent-config";
+import type { SqlTaggedTemplate } from "../team-agents";
+import {
+  proposeConfigInputSchema,
+  proposeConfigTool,
+  type ProposeConfigInput,
+  withProposeConfigIfLive,
+} from "./propose-config";
+
+// Same node:sqlite-backed stand-in for `this.sql` as agent-config.test.ts -
+// this repo's vitest setup has no @cloudflare/vitest-pool-workers.
+function fakeSql(db: DatabaseSync): SqlTaggedTemplate {
+  return <T = Record<string, unknown>>(
+    strings: TemplateStringsArray,
+    ...values: (string | number | boolean | null)[]
+  ): T[] => {
+    let text = strings[0];
+    for (let i = 0; i < values.length; i++) {
+      text += "?" + strings[i + 1];
+    }
+    const bound = values.map((v) => (typeof v === "boolean" ? (v ? 1 : 0) : v));
+    const stmt = db.prepare(text);
+    if (/^\s*select/i.test(text)) {
+      return stmt.all(...bound) as T[];
+    }
+    stmt.run(...bound);
+    return [] as T[];
+  };
+}
+
+// Same DDL as server.ts's ensureAgentProfileReady() - kept literally in sync
+// there rather than shared as a string constant, same reasoning
+// agent-config.test.ts's makeDb() documents.
+function makeDb(): DatabaseSync {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE agent_profile (
+      id             INTEGER PRIMARY KEY CHECK (id = 1),
+      name           TEXT NOT NULL,
+      instructions   TEXT NOT NULL DEFAULT '',
+      tools          TEXT NOT NULL DEFAULT '[]',
+      model_override TEXT,
+      updated_at     TEXT NOT NULL
+    )
+  `);
+  db.exec(`
+    CREATE TABLE agent_tasks (
+      id              TEXT PRIMARY KEY,
+      name            TEXT NOT NULL,
+      schedule        TEXT NOT NULL,
+      timezone        TEXT NOT NULL DEFAULT 'UTC',
+      prompt          TEXT NOT NULL,
+      tools           TEXT,
+      enabled         INTEGER NOT NULL DEFAULT 1,
+      last_run_at     TEXT,
+      last_run_status TEXT,
+      created_at      TEXT NOT NULL,
+      updated_at      TEXT NOT NULL
+    )
+  `);
+  return db;
+}
+
+function validProposal(overrides: Partial<ProposeConfigInput> = {}): ProposeConfigInput {
+  return {
+    instructions: "Watch for production outages and summarize them daily.",
+    tools: ["sentry"],
+    tasks: [
+      {
+        name: "Nightly sweep",
+        schedule: "every day at 09:00",
+        timezone: "UTC",
+        prompt: "Check for unresolved Sentry issues and summarize the top ones.",
+        enabled: true,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe("proposeConfigInputSchema", () => {
+  it("accepts a well-formed proposal for an existing agent (no name)", () => {
+    const parsed = proposeConfigInputSchema.safeParse(validProposal());
+    expect(parsed.success).toBe(true);
+  });
+
+  it("accepts an optional name for a brand-new agent proposal", () => {
+    const parsed = proposeConfigInputSchema.safeParse(
+      validProposal({ name: "Sentry Watcher" }),
+    );
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects a task missing required fields", () => {
+    const parsed = proposeConfigInputSchema.safeParse({
+      instructions: "x",
+      tools: [],
+      tasks: [{ name: "incomplete" }],
+    });
+    expect(parsed.success).toBe(false);
+  });
+});
+
+// The one hard security requirement this task exists to enforce (KB §16):
+// this directly exercises the exact function server.ts's getTools() defers
+// to, so it proves the real gating decision, not just that a config flag
+// exists somewhere.
+describe("withProposeConfigIfLive - the currentRunKind security gate", () => {
+  it("excludes propose_config when currentRunKind is 'scheduled'", () => {
+    const tools = withProposeConfigIfLive({ someOtherTool: {} as never }, "scheduled");
+    expect(tools).not.toHaveProperty("propose_config");
+    expect(tools).toHaveProperty("someOtherTool"); // other tools are untouched
+  });
+
+  it("includes propose_config when currentRunKind is unset (a live chat turn)", () => {
+    const tools = withProposeConfigIfLive({}, undefined);
+    expect(tools).toHaveProperty("propose_config");
+    expect(tools.propose_config).toBe(proposeConfigTool);
+  });
+});
+
+// Proves the tool's execute is a pure echo - never writes, never derives a
+// different shape than what was proposed. The actual write only happens
+// when the confirm-card PATCHes Task 6's route, tested below.
+describe("proposeConfigTool.execute", () => {
+  it("returns the proposed input unchanged - no write, no transformation", async () => {
+    const input = validProposal({ name: "Sentry Watcher" });
+    const output = await proposeConfigTool.execute?.(
+      input,
+      { toolCallId: "call_1", messages: [] } as never,
+    );
+    expect(output).toEqual(input);
+  });
+});
+
+// Brief's verification bullet: "a propose_config call with a schedule that
+// fails Task 6's validator, confirmed via the chat surface, produces the
+// plain rejection message and no write". propose_config's tasks shape is
+// 1:1 with ConfigPatchBody's `tasks` (agent-config.ts) - the confirm-card
+// sends the tool's proposed `instructions`/`tools`/`tasks` straight through
+// to the PATCH route unchanged, so exercising applyConfigPatch with a
+// propose_config-shaped payload here is exactly what that round trip does,
+// without needing a DO runtime or an HTTP layer.
+describe("a propose_config proposal with an invalid schedule, applied via Task 6's write path", () => {
+  it("is rejected with a plain error naming the task, and writes nothing at all", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+    const proposal = validProposal({
+      tasks: [
+        {
+          name: "Nightly sweep",
+          schedule: "sometime later, probably",
+          timezone: "UTC",
+          prompt: "Check for unresolved Sentry issues.",
+          enabled: true,
+        },
+      ],
+    });
+
+    const result = await applyConfigPatch(
+      { sql, reconcile, now: () => "2026-02-01T00:00:00.000Z", genId: () => "new-id" },
+      "agent_default",
+      {
+        profile: { instructions: proposal.instructions, tools: proposal.tools },
+        tasks: proposal.tasks,
+      },
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining('task "Nightly sweep"'),
+    });
+    expect(reconcile).not.toHaveBeenCalled();
+    // Not a silent no-op and not a crash: nothing was written at all,
+    // including the profile half of the same patch (validate-then-write-all,
+    // per agent-config.ts's applyConfigPatch doc comment).
+    expect(getAgentProfileRow(sql)).toBeNull();
+    expect(getAgentTaskRows(sql)).toHaveLength(0);
+  });
+
+  it("a well-formed proposal writes cleanly and reconciles once", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+    const proposal = validProposal();
+
+    const result = await applyConfigPatch(
+      { sql, reconcile, now: () => "now", genId: () => "id" },
+      "agent_default",
+      {
+        profile: { instructions: proposal.instructions, tools: proposal.tools },
+        tasks: proposal.tasks,
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(getAgentProfileRow(sql)?.instructions).toBe(proposal.instructions);
+    expect(getAgentTaskRows(sql)).toHaveLength(1);
+  });
+});

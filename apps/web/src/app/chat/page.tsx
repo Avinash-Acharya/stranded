@@ -4,12 +4,30 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-type ChatMessage = { id: string; role: string; parts: { type: string; text?: string }[] };
+// Task 7 of the onboarding redesign: a message part can now be plain text
+// or a `propose_config` tool call/result (the AI SDK's UIMessage part shape
+// - a static tool registered as `propose_config` streams as
+// `type: "tool-propose_config"`, with `state` moving through
+// input-streaming -> input-available -> output-available as the call
+// completes). Only `output-available` is rendered as a confirm-card; the
+// intermediate streaming states are silently skipped rather than flashing a
+// half-built card.
+type ChatMessagePart =
+  | { type: "text"; text?: string }
+  | {
+      type: string;
+      toolCallId?: string;
+      state?: string;
+      input?: unknown;
+      output?: unknown;
+    };
+type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
 
 const STATUS_TONE = {
   connecting: "wait",
@@ -17,6 +35,16 @@ const STATUS_TONE = {
   closed: "neutral",
   error: "err",
 } as const;
+
+// This throwaway chat UI (KB §14b.2 block 5) always talks to the one
+// hardcoded `agent_default` DO - apps/agent's server.ts routes every
+// WebSocket upgrade there regardless of URL (see its default export's
+// comment: "the DO instance id is `${team}:agent_default`, never derived
+// from a raw request"). Per-agent chat routing doesn't exist yet, so the
+// confirm-card's "editing the current agent" branch always targets this
+// name; only the "brand-new agent" branch (a proposal carrying `name`)
+// creates a differently-named agent.
+const CURRENT_AGENT_NAME = "agent_default";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -117,10 +145,19 @@ export default function ChatPage() {
               </p>
               <p className="font-mono text-sm leading-relaxed">
                 {m.parts
-                  .filter((p) => p.type === "text")
+                  .filter((p): p is { type: "text"; text?: string } => p.type === "text")
                   .map((p) => p.text)
                   .join("")}
               </p>
+              {m.parts.map((p, i) =>
+                p.type === "tool-propose_config" && p.state === "output-available" ? (
+                  <ProposeConfigCard
+                    key={p.toolCallId ?? i}
+                    input={(p.output ?? p.input) as ProposedConfig}
+                    currentAgentName={CURRENT_AGENT_NAME}
+                  />
+                ) : null,
+              )}
             </div>
           ))}
         </div>

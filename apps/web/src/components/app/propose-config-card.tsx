@@ -1,0 +1,188 @@
+"use client";
+
+import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+
+// Task 7 of the onboarding redesign: renders a `propose_config` tool
+// call's proposed row as a confirm-card in the chat transcript (chat/page.tsx).
+// The tool itself (apps/agent's tools/propose-config.ts) never writes
+// anything - clicking Confirm here is the only place that actually calls
+// Task 6's PATCH route (and, for a brand-new agent, Task 3's POST route
+// first). Mirrors the exact payload shape `/agents/:name`'s edit form
+// already sends (apps/web/src/app/agents/[name]/page.tsx) - same
+// profile/tasks split, same field names - so both surfaces write through
+// the identical PATCH contract.
+
+export type ProposedTask = {
+  id?: string;
+  name: string;
+  schedule: string;
+  timezone: string;
+  prompt: string;
+  tools?: string[] | null;
+  enabled: boolean;
+};
+
+export type ProposedConfig = {
+  /** Only present when the model is proposing a brand-new, not-yet-created
+   *  agent - see propose-config.ts's own schema comment. */
+  name?: string;
+  instructions: string;
+  tools: string[];
+  tasks: ProposedTask[];
+};
+
+function truncate(text: string, max: number): string {
+  const trimmed = text.trim();
+  return trimmed.length > max ? `${trimmed.slice(0, max).trimEnd()}…` : trimmed;
+}
+
+function summarize(input: ProposedConfig): string[] {
+  const lines: string[] = [];
+  lines.push(
+    input.instructions.trim()
+      ? `Instructions: ${truncate(input.instructions, 160)}`
+      : "No operating instructions.",
+  );
+  lines.push(`Tools: ${input.tools.length ? input.tools.join(", ") : "none"}`);
+  lines.push(
+    input.tasks.length === 0
+      ? "No scheduled tasks."
+      : `${input.tasks.length} scheduled ${input.tasks.length === 1 ? "task" : "tasks"}.`,
+  );
+  return lines;
+}
+
+type SaveState = "idle" | "saving" | "saved" | "error";
+
+export function ProposeConfigCard({
+  input,
+  currentAgentName,
+}: {
+  input: ProposedConfig;
+  /** The agent DO this chat is currently talking to - used as the PATCH
+   *  target when `input.name` is absent (an edit to the existing agent). */
+  currentAgentName: string;
+}) {
+  const [state, setState] = useState<SaveState>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [savedName, setSavedName] = useState<string | null>(null);
+
+  async function onConfirm() {
+    setState("saving");
+    setError(null);
+    try {
+      let targetName = currentAgentName;
+
+      // Brief item 3: a brand-new, not-yet-named agent is created first
+      // (Task 3's POST route), then its returned slug is what gets PATCHed
+      // below - never the proposed display name itself, which POST may have
+      // suffixed for uniqueness.
+      if (input.name) {
+        const createRes = await fetch("/api/team/agent", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ displayName: input.name }),
+        });
+        const createData = (await createRes.json()) as { name?: string; error?: string };
+        if (!createRes.ok || createData.error || !createData.name) {
+          setState("error");
+          setError(createData.error ?? "Could not create the agent — try again.");
+          return;
+        }
+        targetName = createData.name;
+      }
+
+      const patchRes = await fetch(`/api/team/agent/${encodeURIComponent(targetName)}/config`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          profile: { instructions: input.instructions, tools: input.tools },
+          tasks: input.tasks,
+        }),
+      });
+      const patchData = (await patchRes.json()) as { error?: string };
+      // Task 6's validator (schedule-validation.ts) can reject this at PATCH
+      // time even though the tool call itself succeeded - surfaced plainly
+      // here, not silently swallowed and not a crash. The user re-prompts
+      // the chat to fix it rather than this card retrying on its own.
+      if (!patchRes.ok || patchData.error) {
+        setState("error");
+        setError(patchData.error ?? "Could not save this configuration — try again.");
+        return;
+      }
+
+      setSavedName(targetName);
+      setState("saved");
+    } catch {
+      setState("error");
+      setError("Something went wrong — try again.");
+    }
+  }
+
+  return (
+    <Card className="my-2 border-2 p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+          Proposed configuration
+        </span>
+        {state === "saved" && <Badge tone="ok">Saved</Badge>}
+        {state === "error" && <Badge tone="err">Failed</Badge>}
+      </div>
+
+      {input.name && (
+        <p className="mb-2 font-mono text-xs">
+          <span className="font-bold uppercase tracking-widest">New agent:</span> {input.name}
+        </p>
+      )}
+
+      <ul className="mb-3 space-y-1 font-mono text-xs leading-relaxed text-gray-700">
+        {summarize(input).map((line, i) => (
+          <li key={i}>{line}</li>
+        ))}
+      </ul>
+
+      {input.tasks.length > 0 && (
+        <ul className="mb-3 space-y-1 border-l-2 border-black/10 pl-3 font-mono text-[11px] text-gray-600">
+          {input.tasks.map((t, i) => (
+            <li key={t.id ?? i}>
+              {t.name} — {t.schedule} ({t.timezone}){t.enabled ? "" : " — disabled"}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <details className="mb-3">
+        <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-gray-500">
+          Raw proposal
+        </summary>
+        <pre className="mt-2 max-h-64 overflow-auto border border-black/10 bg-black/[0.03] p-2 font-mono text-[11px] leading-relaxed">
+          {JSON.stringify(input, null, 2)}
+        </pre>
+      </details>
+
+      {state === "error" && error && (
+        <p role="alert" className="mb-3 font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      {state === "saved" && (
+        <p className="mb-3 font-mono text-xs text-green-700">
+          Saved{savedName ? ` to ${savedName}` : ""}. Reload{" "}
+          <a href={`/agents/${encodeURIComponent(savedName ?? currentAgentName)}`} className="underline">
+            the agent page
+          </a>{" "}
+          to see it.
+        </p>
+      )}
+
+      {state !== "saved" && (
+        <Button type="button" size="sm" disabled={state === "saving"} onClick={onConfirm}>
+          {state === "saving" ? "Saving…" : state === "error" ? "Retry" : "Confirm"}
+        </Button>
+      )}
+    </Card>
+  );
+}
