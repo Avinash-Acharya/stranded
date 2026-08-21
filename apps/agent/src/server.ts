@@ -1307,6 +1307,21 @@ export default {
       }
       const targetAgentName =
         typeof agentName === "string" && agentName.trim() ? agentName : PRIMARY_AGENT_NAME;
+      // Task 5 fix: validate targetAgentName against the same fan-out set the
+      // GET route above uses before ever addressing the DO. getAgentByName
+      // lazily creates the DO if it doesn't exist yet, and addressing a row
+      // that's mid-'destroying' resurrects it (see the offboard/archive
+      // comment above) - a stale client value or a bad `agentName` must not
+      // be able to spin up a live, scheduled, billing DO as a side effect of
+      // a decision call.
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(targetAgentName)) {
+        return Response.json(
+          { error: `unknown or unavailable agent '${targetAgentName}'` },
+          { status: 404 },
+        );
+      }
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetAgentName}`);
       const result = await agent.decideRunAgentApproval(workflowId, decision, identity.userId, reason);
       return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
