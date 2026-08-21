@@ -1759,6 +1759,41 @@ export default {
       return Response.json({ destroyed: true, name, archiveKey: result.archiveKey });
     }
 
+    // DELETE /api/team/agent/:name/messages - "Clear chat history" (chat
+    // page toolbar). Owner/admin only, same gate as the teardown routes just
+    // above: this wipes the one shared transcript every team member sees in
+    // that agent's chat, not a private per-user view, so it's the same
+    // "shared, hard to undo" class of action as archiving an agent. Same
+    // prefix-check-+-split dynamic-segment idiom, and the same registry
+    // membership check the config route uses (a stale or forged `:name`
+    // must not resurrect/address a DO the registry doesn't currently
+    // recognize as live). `clearMessages()` is Think's own base-class method
+    // (node_modules/@cloudflare/think's index.d.ts - "Clear all messages
+    // from storage") - nothing custom to build on the storage side.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/messages") &&
+      request.method === "DELETE"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "messages") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      await agent.clearMessages();
+      return Response.json({ ok: true });
+    }
+
     if (url.pathname === "/api/team/memory" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       return Response.json({ entries: await team.listKnowledgeEntries() });

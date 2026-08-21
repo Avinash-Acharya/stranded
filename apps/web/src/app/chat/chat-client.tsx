@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -134,6 +135,7 @@ export default function ChatClient() {
   // "my message vanished" and invites resending the same thing.
   const [pending, setPending] = useState<ChatMessage | null>(null);
   const [awaitingReply, setAwaitingReply] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
@@ -212,6 +214,25 @@ export default function ChatClient() {
     setInput("");
   }
 
+  // Wipes the one shared transcript every team member sees in this agent's
+  // chat (not a private per-user view) - same "shared, hard to undo" class
+  // of action as archiving an agent, so it's gated the same way (owner/admin
+  // only, both here and - the real enforcement point - on the agent-side
+  // route). Clears local state directly rather than waiting on a WS
+  // broadcast: the DO has nothing left to broadcast until the next message.
+  async function clearChat() {
+    if (!confirm("Clear all chat history for this agent? This can't be undone.")) return;
+    setClearing(true);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/messages`, {
+      method: "DELETE",
+    });
+    setClearing(false);
+    if (res.ok) {
+      setMessages([]);
+      setPending(null);
+    }
+  }
+
   // The real transcript wins once the DO reports it; `pending` only fills
   // the gap until the first update after send() lands (see the WS message
   // handler above, which clears it).
@@ -228,12 +249,28 @@ export default function ChatClient() {
     return null;
   }
 
+  // Same owner/admin check /org's danger zone uses (session.user.id against
+  // this org's member list) - purely to hide a button a member would just
+  // get a 403 from; the agent-side route is the real gate.
+  const canClearChat = org.members?.some(
+    (m) => m.userId === session.user.id && (m.role === "owner" || m.role === "admin"),
+  );
+
   return (
     <AppShell>
       <PageHeader
         eyebrow="Live"
         title={agentDisplayName ?? "Chat"}
-        action={<Badge tone={STATUS_TONE[status]}>{status}</Badge>}
+        action={
+          <div className="flex items-center gap-3">
+            {canClearChat && displayMessages.length > 0 && (
+              <Button variant="outline" size="sm" disabled={clearing} onClick={clearChat}>
+                {clearing ? "Clearing…" : "Clear chat"}
+              </Button>
+            )}
+            <Badge tone={STATUS_TONE[status]}>{status}</Badge>
+          </div>
+        }
       />
       {agentName !== DEFAULT_AGENT_NAME && (
         <p className="mb-4 font-mono text-[11px] uppercase tracking-widest text-gray-500">
