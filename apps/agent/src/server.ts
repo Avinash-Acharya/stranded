@@ -1981,6 +1981,20 @@ export default {
         }>;
       };
       const mcpState = await mcpRpc.getMcpServers();
+      // The "update LLM key and model" surface (Connections screen) needs to
+      // show what's currently configured without ever round-tripping the
+      // key itself back to the browser - same non-secret-metadata-only
+      // shape bucketA's `connected` boolean already follows below.
+      const llmCredential = await team.getCredential("llm");
+      const llm = llmCredential
+        ? (() => {
+            const { provider, model } = JSON.parse(llmCredential) as {
+              provider: string;
+              model: string;
+            };
+            return { provider, model };
+          })()
+        : null;
       const bucketA = await Promise.all(
         bucketACredentialProviders.map(async (p) => ({
           id: p.id,
@@ -1999,7 +2013,7 @@ export default {
           authUrl: server?.auth_url ?? null,
         };
       });
-      return Response.json({ bucketA, bucketB });
+      return Response.json({ bucketA, bucketB, llm });
     }
 
     // KB §14 item 6: the inbound MCP endpoint. `identity` is already

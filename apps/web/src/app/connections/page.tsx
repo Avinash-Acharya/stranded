@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -27,7 +28,13 @@ type BucketBEntry = {
   state: string | null;
   authUrl: string | null;
 };
-type ConnectionsResponse = { bucketA?: BucketAEntry[]; bucketB?: BucketBEntry[]; error?: string };
+type LlmEntry = { provider: string; model: string };
+type ConnectionsResponse = {
+  bucketA?: BucketAEntry[];
+  bucketB?: BucketBEntry[];
+  llm?: LlmEntry | null;
+  error?: string;
+};
 
 export default function ConnectionsPage() {
   const router = useRouter();
@@ -36,7 +43,9 @@ export default function ConnectionsPage() {
 
   const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
   const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
+  const [llm, setLlm] = useState<LlmEntry | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [editingLlm, setEditingLlm] = useState(false);
 
   // Per-bucket-A-provider paste form state, keyed by provider id, so more
   // than one unconnected provider can have its own form open without
@@ -58,6 +67,7 @@ export default function ConnectionsPage() {
         }
         setBucketA(data.bucketA ?? []);
         setBucketB(data.bucketB ?? []);
+        setLlm(data.llm ?? null);
       })
       .catch(() => setError("Something went wrong — try again."));
   }
@@ -151,7 +161,7 @@ export default function ConnectionsPage() {
   const availableA = bucketA?.filter((p) => !p.connected) ?? [];
   const connectedB = bucketB?.filter((v) => v.connected) ?? [];
   const availableB = bucketB?.filter((v) => !v.connected) ?? [];
-  const loaded = bucketA !== null && bucketB !== null;
+  const loaded = bucketA !== null && bucketB !== null && llm !== undefined;
 
   return (
     <AppShell>
@@ -174,6 +184,40 @@ export default function ConnectionsPage() {
 
       {loaded && (
         <div className="max-w-2xl space-y-8">
+          <section>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              LLM
+            </h2>
+            <Card className="p-5">
+              {!editingLlm ? (
+                <div className="flex items-center justify-between">
+                  <div>
+                    {llm ? (
+                      <>
+                        <p className="font-sans text-base font-bold">{llm.provider}</p>
+                        <p className="mt-1 font-mono text-xs text-gray-500">{llm.model}</p>
+                      </>
+                    ) : (
+                      <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
+                    )}
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => setEditingLlm(true)}>
+                    {llm ? "Change key or model" : "Add key"}
+                  </Button>
+                </div>
+              ) : (
+                <LlmKeyForm
+                  initialProvider={(llm?.provider as "anthropic" | "openai" | "openrouter") ?? "anthropic"}
+                  submitLabel={llm ? "Save changes" : "Save key"}
+                  onSaved={() => {
+                    setEditingLlm(false);
+                    load();
+                  }}
+                />
+              )}
+            </Card>
+          </section>
+
           <section>
             <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
               Connected
