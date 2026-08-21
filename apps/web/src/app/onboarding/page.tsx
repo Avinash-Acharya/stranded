@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
@@ -9,9 +9,21 @@ import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-type Step = "llm" | "tool" | "run";
+// Task 8 of the onboarding redesign: `llm` and `tool` used to be their own
+// Stepper entries; they're now two sub-forms of one "Calibration" phase
+// (brief item 1) - same forms, same live-validation behavior, just one
+// fewer step visually. `meet` replaces the old `run` step's canned WS
+// message (brief item 3). Internal state still tracks `llm`/`tool`
+// separately (unchanged submit/skip logic per sub-form) - only the
+// Stepper's *display* collapses them into one box, via stepperKey() below.
+type Step = "llm" | "tool" | "meet";
+type StepperKey = "calibration" | "meet";
 type LlmProvider = "anthropic" | "openai" | "openrouter";
-type ChatMessage = { id: string; role: string; parts: { type: string; text?: string }[] };
+
+// The seeded default task row this step displays and can trigger - only the
+// fields the "Meet your agent" card needs (apps/agent's AgentTaskRow has
+// more; see apps/web/src/app/agents/[name]/page.tsx for the full shape).
+type SeededTask = { id: string; name: string; schedule: string; timezone: string };
 
 // Mirrors apps/agent/src/server.ts's LLM_PROVIDERS defaults - only used here
 // to pre-fill the model field before "Load models" is ever clicked.
@@ -21,11 +33,21 @@ const DEFAULT_MODELS: Record<LlmProvider, string> = {
   openrouter: "openai/gpt-oss-20b:free",
 };
 
-const STEPS: { key: Step; label: string }[] = [
-  { key: "llm", label: "LLM key" },
-  { key: "tool", label: "Connect tool" },
-  { key: "run", label: "Run it" },
+// Mirrors apps/agent/src/agent-destroy.ts's PRIMARY_AGENT_NAME (also
+// hardcoded independently in apps/web/src/app/chat/page.tsx's
+// CURRENT_AGENT_NAME, same reasoning as that file's comment: per-agent
+// routing doesn't exist yet, so every team's one zero-config agent is
+// always this name).
+const PRIMARY_AGENT_NAME = "agent_default";
+
+const STEPS: { key: StepperKey; label: string }[] = [
+  { key: "calibration", label: "Calibration" },
+  { key: "meet", label: "Meet your agent" },
 ];
+
+function stepperKey(step: Step): StepperKey {
+  return step === "meet" ? "meet" : "calibration";
+}
 
 function fireFunnelEvent(kind: string) {
   void fetch("/api/team/funnel", {
@@ -35,7 +57,7 @@ function fireFunnelEvent(kind: string) {
   });
 }
 
-function Stepper({ current }: { current: Step }) {
+function Stepper({ current }: { current: StepperKey }) {
   const currentIndex = STEPS.findIndex((s) => s.key === current);
   return (
     <div className="mb-10 flex items-center justify-center gap-2 sm:gap-4">
@@ -84,11 +106,16 @@ export default function OnboardingPage() {
   const [toolError, setToolError] = useState<string | null>(null);
   const [toolSubmitting, setToolSubmitting] = useState(false);
 
-  const [runStatus, setRunStatus] = useState<"idle" | "connecting" | "sent" | "done" | "error">(
-    "idle",
-  );
+  // "Meet your agent" step state: setting up (creating agent_default +
+  // loading its seeded task) is distinct from running that task on demand.
+  const [meetLoading, setMeetLoading] = useState(false);
+  const [meetError, setMeetError] = useState<string | null>(null);
+  const [task, setTask] = useState<SeededTask | null>(null);
+
+  const [runState, setRunState] = useState<
+    "idle" | "running" | "done" | "no_credentials" | "error"
+  >("idle");
   const [runReply, setRunReply] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
 
   async function submitCredential(payload: Record<string, unknown>) {
     const res = await fetch("/api/team/credential", {
@@ -165,57 +192,67 @@ export default function OnboardingPage() {
       return;
     }
     fireFunnelEvent("tool_key_pasted");
-    setStep("run");
+    void enterMeetStep();
   }
 
-  async function onRunIt() {
-    setRunStatus("connecting");
-    const res = await fetch("/api/agent-token");
-    if (!res.ok) {
-      setRunStatus("error");
+  // Task 8 brief item 2: on successful calibration (whether Sentry was
+  // connected or skipped - both submit and skip call this), create the
+  // team's primary agent. POST /api/team/agent/primary is idempotent on the
+  // agent side (needsPrimaryBackfill), so a slow-network retry or
+  // back-navigation into this step again is safe. Once created, its DO has
+  // already seeded the default Sentry-digest task (Task 1's seed-on-empty
+  // path, triggered by registerAndTouchAgent's DO touch) - loaded here via
+  // the same GET /api/team/agent/:name/config route the agent edit page
+  // uses (Task 6), since the plain team-agents list
+  // (GET /api/team/agents) only carries a schedule *summary* string, not
+  // the task row's id the Run now button needs to address it.
+  async function enterMeetStep() {
+    setStep("meet");
+    setMeetLoading(true);
+    setMeetError(null);
+    try {
+      const createRes = await fetch("/api/team/agent/primary", { method: "POST" });
+      if (!createRes.ok) {
+        const created = (await createRes.json().catch(() => ({}))) as { error?: string };
+        setMeetError(created.error ?? "Could not set up your agent — try again.");
+        return;
+      }
+      const configRes = await fetch(
+        `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
+      );
+      const config = (await configRes.json()) as { tasks?: SeededTask[]; error?: string };
+      if (!configRes.ok || config.error) {
+        setMeetError(config.error ?? "Could not load your agent's tasks — try again.");
+        return;
+      }
+      setTask(config.tasks?.[0] ?? null);
+    } catch {
+      setMeetError("Something went wrong — try again.");
+    } finally {
+      setMeetLoading(false);
+    }
+  }
+
+  // Brief item 3: the "Run now" button - manually triggers the seeded task
+  // through the same credential-guard rule the real 09:00 UTC run would hit
+  // (apps/agent's runTaskNow). Its `ok`/`error` response shape is what lets
+  // this distinguish a real digest reply from "Sentry was skipped" cleanly,
+  // rather than both looking like a generic failure.
+  async function onRunNow() {
+    if (!task) return;
+    setRunState("running");
+    const res = await fetch(
+      `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/tasks/${encodeURIComponent(task.id)}/run`,
+      { method: "POST" },
+    );
+    const data = (await res.json()) as { ok?: boolean; reply?: string | null; error?: string };
+    if (!res.ok || !data.ok) {
+      setRunState(data.error === "missing_credentials" ? "no_credentials" : "error");
       return;
     }
-    const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
-    const ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
-    wsRef.current = ws;
-    ws.addEventListener("open", () => {
-      setRunStatus("sent");
-      ws.send(
-        JSON.stringify({
-          type: "cf_agent_use_chat_request",
-          id: crypto.randomUUID(),
-          init: {
-            method: "POST",
-            body: JSON.stringify({
-              messages: [
-                {
-                  id: crypto.randomUUID(),
-                  role: "user",
-                  parts: [{ type: "text", text: "Say hello and confirm you're working." }],
-                },
-              ],
-            }),
-          },
-        }),
-      );
-    });
-    ws.addEventListener("error", () => setRunStatus("error"));
-    ws.addEventListener("message", (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.type !== "cf_agent_chat_messages") return;
-      const messages = msg.messages as ChatMessage[];
-      const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-      if (!lastAssistant) return;
-      const text = lastAssistant.parts
-        .filter((p) => p.type === "text")
-        .map((p) => p.text)
-        .join("");
-      if (!text) return;
-      setRunReply(text);
-      setRunStatus("done");
-      fireFunnelEvent("first_successful_run");
-      ws.close();
-    });
+    setRunReply(data.reply ?? null);
+    setRunState("done");
+    fireFunnelEvent("first_successful_run");
   }
 
   if (isPending) return null;
@@ -232,7 +269,7 @@ export default function OnboardingPage() {
   return (
     <AppShell>
       <PageHeader eyebrow="First run" title="Get started" />
-      <Stepper current={step} />
+      <Stepper current={stepperKey(step)} />
 
       <div className="mx-auto max-w-xl">
         {step === "llm" && (
@@ -378,7 +415,7 @@ export default function OnboardingPage() {
               </Button>
             </form>
             <button
-              onClick={() => setStep("run")}
+              onClick={() => void enterMeetStep()}
               className="mt-4 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
             >
               Skip for now
@@ -386,36 +423,77 @@ export default function OnboardingPage() {
           </Card>
         )}
 
-        {step === "run" && (
+        {step === "meet" && (
           <Card className="p-6 text-center sm:p-8">
-            <h2 className="mb-6 font-sans text-2xl font-thin uppercase tracking-tight">
-              See it work
+            <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
+              Meet your agent
             </h2>
-            {runStatus === "idle" && <Button onClick={onRunIt}>Send a test message</Button>}
-            {(runStatus === "connecting" || runStatus === "sent") && (
-              <p className="font-mono text-xs uppercase tracking-widest text-gray-500">Working…</p>
-            )}
-            {runStatus === "error" && (
-              <p role="alert" className="font-mono text-xs text-red-700">
-                Something went wrong — try again.
+            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+              Every team starts with one agent, already scheduled to do something useful.
+            </p>
+
+            {meetLoading && (
+              <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+                Setting up…
               </p>
             )}
-            {runStatus === "done" && (
-              <>
-                <p className="mb-4 font-mono text-xs uppercase tracking-widest text-gray-500">
-                  It works. The agent replied:
-                </p>
-                <blockquote className="mb-6 border-l-2 border-black bg-black/[0.03] px-4 py-3 text-left font-serif text-lg italic leading-snug">
-                  &ldquo;{runReply}&rdquo;
-                </blockquote>
-                <div className="flex justify-center gap-3">
-                  <LinkButton href="/chat">Go to chat</LinkButton>
-                  <LinkButton href="/org" variant="outline">
-                    Go to your team
-                  </LinkButton>
-                </div>
-              </>
+            {meetError && (
+              <p role="alert" className="font-mono text-xs text-red-700">
+                {meetError}
+              </p>
             )}
+
+            {!meetLoading && !meetError && task && (
+              <div className="mb-6 border border-black/10 bg-black/[0.03] p-4 text-left">
+                <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  Scheduled
+                </p>
+                <p className="mb-4 font-sans text-lg">
+                  {task.name}, {task.schedule} {task.timezone}
+                </p>
+                <Button onClick={onRunNow} disabled={runState === "running"}>
+                  {runState === "running" ? "Running…" : "Run now"}
+                </Button>
+
+                {runState === "no_credentials" && (
+                  <p className="mt-4 font-mono text-xs text-gray-500">
+                    No Sentry connected yet — connect it from this agent&apos;s settings, or try
+                    the chat below instead.
+                  </p>
+                )}
+                {runState === "error" && (
+                  <p role="alert" className="mt-4 font-mono text-xs text-red-700">
+                    Something went wrong — try again.
+                  </p>
+                )}
+                {runState === "done" && (
+                  <>
+                    <p className="mb-2 mt-4 font-mono text-xs uppercase tracking-widest text-gray-500">
+                      It works. The agent replied:
+                    </p>
+                    <blockquote className="border-l-2 border-black bg-white px-4 py-3 font-serif text-lg italic leading-snug">
+                      &ldquo;{runReply}&rdquo;
+                    </blockquote>
+                  </>
+                )}
+              </div>
+            )}
+
+            {!meetLoading && !meetError && !task && (
+              <p className="mb-6 font-mono text-xs text-gray-500">No scheduled tasks yet.</p>
+            )}
+
+            <div className="border-t border-black/10 pt-6">
+              <p className="mb-3 font-mono text-xs uppercase tracking-widest text-gray-500">
+                Want to change what it does, or add another job?
+              </p>
+              <div className="flex flex-wrap justify-center gap-3">
+                <LinkButton href="/chat" variant="outline">
+                  Open chat
+                </LinkButton>
+                <LinkButton href="/org">Go to your team</LinkButton>
+              </div>
+            </div>
           </Card>
         )}
       </div>

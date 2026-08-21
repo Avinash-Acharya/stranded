@@ -22,6 +22,7 @@ import {
   type AgentTaskRow,
   buildScheduledTasks,
   profileToolIdsFromRow,
+  requiredCredentialProviders,
   resolveTools,
   seedDefaultTaskIfEmpty,
   TOOL_CATALOG_ENTRIES,
@@ -663,6 +664,52 @@ export class StrandedAgent extends Think<Env> {
       if (inspected) status = inspected.status;
     }
     return this.debugLastAssistantText();
+  }
+
+  // Task 8 of the onboarding redesign: the manual "Run now" trigger for one
+  // of this agent's own `agent_tasks` rows (the onboarding "Meet your
+  // agent" card, and the seeded default digest specifically) - checked for
+  // an existing manual-trigger mechanism first: /debug/message (below)
+  // submits arbitrary free text and skips the credential guard entirely, so
+  // it can't reproduce "what would actually happen at 09:00 UTC" the way
+  // this needs to (brief: "shows a real digest response, or a clear 'no
+  // Sentry connected yet' message"). This instead runs the row's own
+  // `prompt` through the exact same credential-guard rule
+  // getScheduledTasks() applies automatically (requiredCredentialProviders,
+  // agent-profile.ts) so a skipped Sentry step surfaces here the same way
+  // it would on the real scheduled run - not a silent success. Reuses
+  // runApprovedTurn's submit -> poll -> read-back shape immediately above,
+  // and the same currentRunKind/currentTaskName attribution
+  // getScheduledTasks()'s own `submit` sets, so a manually-triggered run
+  // logs to Activity exactly like a real scheduled one.
+  async runTaskNow(
+    taskId: string,
+  ): Promise<{ ok: true; reply: string | null } | { ok: false; error: string }> {
+    this.ensureDefaultTaskSeeded();
+    const rows = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks WHERE id = ${taskId}`;
+    const row = rows[0];
+    if (!row) return { ok: false, error: "task not found" };
+
+    const required = requiredCredentialProviders(row, this.getProfileToolIds());
+    const teamId = this.name.split(":")[0];
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+    const creds = await Promise.all(required.map((p) => team.getCredential(p)));
+    if (!creds.every(Boolean)) {
+      return { ok: false, error: "missing_credentials" };
+    }
+
+    this.currentRunKind = "scheduled";
+    this.currentTaskName = row.name;
+    const submission = await this.submitMessages([
+      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: row.prompt }] },
+    ]);
+    let status: string = submission.status;
+    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const inspected = await this.inspectSubmission(submission.submissionId);
+      if (inspected) status = inspected.status;
+    }
+    return { ok: true, reply: await this.debugLastAssistantText() };
   }
 
   // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." No destroy
@@ -1345,6 +1392,68 @@ export default {
         await team.setAgentDisplayName(name, body.displayName.trim());
       }
       return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
+    }
+
+    // Task 8 of the onboarding redesign: creates the primary agent
+    // (`agent_default`) as the last step of the calibration flow, once the
+    // team's LLM key has been saved. Distinct from POST /api/team/agent
+    // just below (Task 3, additional *non-primary* agents, capped by
+    // maxAgents): this is the automatic, zero-config creation every team
+    // gets once, so it calls registerAndTouchAgent() directly with
+    // isPrimary=true rather than going through that route's
+    // planAgentCreation/maxAgents gate - per this task's brief, exempt from
+    // that cap by construction. Idempotent by the same guard
+    // ensurePrimaryAgentRegistered (above) already uses for the offboarding
+    // backfill path: if calibration is ever submitted twice (a slow network
+    // retry, a back-navigation), this is a no-op rather than a duplicate-key
+    // SQL error against team_agents' `name TEXT PRIMARY KEY` column.
+    if (url.pathname === "/api/team/agent/primary" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const existingAgents = await team.listAgents();
+      if (!needsPrimaryBackfill(existingAgents)) {
+        return Response.json({ name: PRIMARY_AGENT_NAME, displayName: "Default Agent", created: false });
+      }
+      await registerAndTouchAgent(
+        env,
+        team,
+        identity.teamId,
+        PRIMARY_AGENT_NAME,
+        "Default Agent",
+        /* isPrimary */ true,
+        identity.userId,
+      );
+      return Response.json({ name: PRIMARY_AGENT_NAME, displayName: "Default Agent", created: true });
+    }
+
+    // Task 8: manual "Run now" trigger for one of an agent's own
+    // `agent_tasks` rows (the onboarding "Meet your agent" card's seeded
+    // digest, and reusable later from the agent edit page). No role gate -
+    // matches the config GET route just above (any team member can trigger
+    // a run the same way any member can view the config); the agent-side
+    // `runTaskNow` RPC itself is what decides ok vs. missing_credentials.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/run") &&
+      request.method === "POST"
+    ) {
+      // /api/team/agent/:name/tasks/:taskId/run -> [name, "tasks", taskId, "run"]
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      const taskId = decodeURIComponent(segments[2] ?? "");
+      if (!name || segments.length !== 4 || segments[1] !== "tasks" || !taskId) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      const result = await agent.runTaskNow(taskId);
+      return Response.json(result);
     }
 
     // Task 3 of the onboarding redesign: lets a team create a new,
