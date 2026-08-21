@@ -172,6 +172,16 @@ export function LlmKeyForm({
         </p>
       )}
 
+      {provider === "groq" && (
+        <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+          Free Groq keys are capped per-model on tokens-per-minute, not just requests/day — a
+          turn that pulls back a lot of tool data (e.g. a long Sentry issue list) can trip a
+          smaller model&apos;s limit outright (&quot;Request too large&quot;). Limits vary by
+          model — check <code className="bg-black/5 px-1">console.groq.com/settings/limits</code>{" "}
+          for your key, or try a different model from the list if you hit this.
+        </p>
+      )}
+
       <div>
         <Button
           type="button"
