@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/org", label: "Team" },
   { href: "/agents", label: "Agents" },
+  { href: "/connections", label: "Connections" },
   { href: "/chat", label: "Chat" },
   { href: "/memory", label: "Memory" },
   { href: "/activity", label: "Activity" },

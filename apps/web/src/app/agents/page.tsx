@@ -7,6 +7,7 @@ import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
+import { Field, Input } from "@/components/ui/input";
 
 // Task 6 of the onboarding redesign: the real per-agent registry shape from
 // the now-real GET /api/team/agents (apps/agent's server.ts, step 2 of the
@@ -30,6 +31,14 @@ export default function AgentsPage() {
   // Task 6 step 6: tracks which "Retry cleanup" button is mid-flight, so a
   // double-click can't fire the retry-destroy RPC twice for the same row.
   const [retrying, setRetrying] = useState<string | null>(null);
+
+  // Task 9 of the onboarding redesign: the "+ New agent" card's own state -
+  // separate from the load/error state above so a failed creation doesn't
+  // clobber the card list's own error banner.
+  const [showNewAgent, setShowNewAgent] = useState(false);
+  const [newAgentName, setNewAgentName] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   function load() {
     fetch("/api/team/agents")
@@ -58,6 +67,30 @@ export default function AgentsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [org]);
 
+  // Task 9 brief item 1: "+ New agent" card -> POST /api/team/agent (Task 3)
+  // -> straight into /agents/:name for the freshly-registered, empty agent.
+  // A rejection at the team's plan agent-cap surfaces the exact blocked
+  // message Task 3's route already returns, rather than a generic failure -
+  // no separate pre-check is needed since that message is already the right
+  // one to show.
+  async function createAgent(e: React.FormEvent) {
+    e.preventDefault();
+    setCreating(true);
+    setCreateError(null);
+    const res = await fetch("/api/team/agent", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: newAgentName }),
+    });
+    const data = (await res.json()) as { name?: string; error?: string };
+    setCreating(false);
+    if (!res.ok || data.error || !data.name) {
+      setCreateError(data.error ?? "Something went wrong — try again.");
+      return;
+    }
+    router.push(`/agents/${encodeURIComponent(data.name)}`);
+  }
+
   if (sessionPending || orgPending) return null;
   if (!session) {
     router.push("/login");
@@ -80,11 +113,48 @@ export default function AgentsPage() {
         eyebrow="Fleet"
         title="Agents"
         action={
-          <Button variant="outline" size="sm" onClick={load}>
-            Refresh
-          </Button>
+          <div className="flex gap-3">
+            <Button variant="outline" size="sm" onClick={load}>
+              Refresh
+            </Button>
+            <Button size="sm" onClick={() => setShowNewAgent((v) => !v)}>
+              {showNewAgent ? "Cancel" : "+ New agent"}
+            </Button>
+          </div>
         }
       />
+
+      {showNewAgent && (
+        <Card className="mb-6 max-w-md p-5">
+          <form onSubmit={createAgent} className="space-y-4">
+            <Field label="Name">
+              <Input
+                value={newAgentName}
+                onChange={(e) => setNewAgentName(e.target.value)}
+                placeholder="e.g. Invoice Watcher"
+                required
+              />
+            </Field>
+            {createError && (
+              <p role="alert" className="font-mono text-xs text-red-700">
+                {createError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" size="sm" disabled={creating}>
+                {creating ? "Creating…" : "Create"}
+              </Button>
+              <button
+                type="button"
+                onClick={() => router.push("/chat")}
+                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+              >
+                Or let chat name it
+              </button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {error && (
         <p role="alert" className="mb-4 font-mono text-xs text-red-700">

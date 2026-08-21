@@ -1,4 +1,5 @@
 import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think";
+import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 import type { BucketATool } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
 
@@ -113,6 +114,24 @@ export function seedDefaultTaskIfEmpty(
 ): AgentTaskRow[] {
   if (existingRows.length > 0) return existingRows;
   return [buildDefaultTaskRow(id, now)];
+}
+
+// Task 9 fix (onboarding redesign): the "which agent" half of the
+// seed-on-empty decision, split out from seedDefaultTaskIfEmpty's "how many
+// rows exist" half so both are independently unit-testable. Written under
+// Task 1, before a team could have more than one agent, seedDefaultTaskIfEmpty
+// alone answered "should this brand-new agent get the default digest" - true
+// at the time, since "zero rows" and "this is the team's one and only agent"
+// were the same fact. Task 3 added the ability to create additional agents
+// without updating the seeding call site, so a brand-new *secondary* agent
+// (this task's own "+ New agent" flow) silently inherited the daily Sentry
+// digest the moment its DO was first touched - contradicting this task's own
+// verification requirement ("confirm it starts empty - no default Sentry
+// task, that's only for the primary agent"). server.ts's
+// ensureDefaultTaskSeeded calls this before ever calling
+// seedDefaultTaskIfEmpty.
+export function shouldSeedDefaultTask(agentName: string): boolean {
+  return agentName === PRIMARY_AGENT_NAME;
 }
 
 // Safe JSON-array-of-strings parse, used for both agent_profile.tools and a

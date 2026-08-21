@@ -168,7 +168,16 @@ export default function ChatPage() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           autoComplete="off"
-          placeholder="Send a message…"
+          // Task 9 brief item 1: "empty-state chat copy offers a couple of
+          // example jobs as placeholder text only - never a second
+          // selectable canned template." Shown only while the transcript is
+          // empty; once a conversation exists the generic placeholder is
+          // enough context.
+          placeholder={
+            messages.length === 0
+              ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
+              : "Send a message…"
+          }
           className="flex-1"
         />
         <button

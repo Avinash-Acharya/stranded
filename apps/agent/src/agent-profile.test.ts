@@ -10,6 +10,7 @@ import {
   requiredCredentialProviders,
   resolveTools,
   seedDefaultTaskIfEmpty,
+  shouldSeedDefaultTask,
 } from "./agent-profile";
 import { buildToolSet } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
@@ -65,6 +66,23 @@ describe("seedDefaultTaskIfEmpty (brief item 2: seed-on-empty)", () => {
     expect(seeded).toBe(existing);
     expect(seeded).toHaveLength(1);
     expect(seeded[0].id).toBe("existing");
+  });
+});
+
+describe("shouldSeedDefaultTask (Task 9 fix: seed-on-empty must be primary-only)", () => {
+  it("is true for the primary agent's own name", () => {
+    expect(shouldSeedDefaultTask("agent_default")).toBe(true);
+  });
+
+  it("is false for a freshly created secondary agent's name - the bug this task fixes", () => {
+    // Before this fix, ensureDefaultTaskSeeded (server.ts) had no
+    // agent-name check at all, so a brand-new secondary agent created via
+    // this task's own "+ New agent" flow silently got the same daily
+    // Sentry digest the primary agent gets - contradicting the brief's own
+    // verification requirement ("confirm it starts empty - no default
+    // Sentry task, that's only for the primary agent").
+    expect(shouldSeedDefaultTask("invoice-watcher")).toBe(false);
+    expect(shouldSeedDefaultTask("second-agent")).toBe(false);
   });
 });
 

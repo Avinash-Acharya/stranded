@@ -220,9 +220,18 @@ export default function AgentEditPage() {
               />
             </Field>
             <div>
-              <span className="mb-2 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                Tools
-              </span>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="block font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  Tools
+                </span>
+                {/* Task 9 brief item 4: reachable from an agent's own tools
+                    section, not just onboarding - doesn't need to know per-tool
+                    connection state itself, just get the user to where they can
+                    connect one. */}
+                <LinkButton href="/connections" variant="ghost" size="sm">
+                  Manage connections
+                </LinkButton>
+              </div>
               <div className="space-y-2">
                 {toolCatalog.map((t) => (
                   <label key={t.id} className="flex items-start gap-2 font-mono text-xs">

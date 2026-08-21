@@ -414,12 +414,19 @@ export default function OnboardingPage() {
                 {toolSubmitting ? "Checking…" : "Save key"}
               </Button>
             </form>
-            <button
-              onClick={() => void enterMeetStep()}
-              className="mt-4 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
-            >
-              Skip for now
-            </button>
+            <div className="mt-4 flex items-center justify-between">
+              <button
+                onClick={() => void enterMeetStep()}
+                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+              >
+                Skip for now
+              </button>
+              {/* Task 9 brief item 4: onboarding's Sentry step is one of the
+                  two places the Connections screen must be reachable from. */}
+              <LinkButton href="/connections" variant="ghost" size="sm">
+                More tools →
+              </LinkButton>
+            </div>
           </Card>
         )}
 

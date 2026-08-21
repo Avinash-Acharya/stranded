@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -69,6 +70,33 @@ export function ProposeConfigCard({
   const [state, setState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [savedName, setSavedName] = useState<string | null>(null);
+
+  // Task 9 brief item 4: "a proposed task needing an unconnected tool shows
+  // this inline" - checked against the same GET /api/team/connections the
+  // Connections screen itself reads, restricted to bucket-A tool ids (the
+  // only kind that can appear in a `tools` array at all - bucket-B vendor
+  // MCP tools are agent-wide once connected, never listed by id here).
+  const [unconnected, setUnconnected] = useState<{ id: string; label: string }[]>([]);
+  useEffect(() => {
+    if (input.tools.length === 0) return;
+    let cancelled = false;
+    fetch("/api/team/connections")
+      .then((res) => res.json() as Promise<{ bucketA?: { id: string; label: string; connected: boolean }[] }>)
+      .then((data) => {
+        if (cancelled) return;
+        const missing = (data.bucketA ?? []).filter(
+          (p) => input.tools.includes(p.id) && !p.connected,
+        );
+        setUnconnected(missing);
+      })
+      .catch(() => {
+        /* best-effort - a failed check just skips the inline notice */
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input.tools.join(",")]);
 
   async function onConfirm() {
     setState("saving");
@@ -143,6 +171,16 @@ export function ProposeConfigCard({
           <li key={i}>{line}</li>
         ))}
       </ul>
+
+      {unconnected.length > 0 && (
+        <p className="mb-3 border border-amber-600 bg-amber-50 px-3 py-2 font-mono text-[11px] leading-relaxed text-amber-800">
+          Needs {unconnected.map((p) => p.label).join(", ")} connected before this will work —{" "}
+          <Link href="/connections" className="underline">
+            connect it
+          </Link>
+          .
+        </p>
+      )}
 
       {input.tasks.length > 0 && (
         <ul className="mb-3 space-y-1 border-l-2 border-black/10 pl-3 font-mono text-[11px] text-gray-600">

@@ -25,6 +25,7 @@ import {
   requiredCredentialProviders,
   resolveTools,
   seedDefaultTaskIfEmpty,
+  shouldSeedDefaultTask,
   TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
 import {
@@ -50,6 +51,11 @@ import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { TeamDO } from "./team";
+import {
+  bucketACredentialProviders,
+  findBucketACredentialProvider,
+  resolveBucketACredential,
+} from "./tools/bucket-a-credentials";
 import { vendorMcpServers } from "./tools/mcp-servers";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
@@ -320,6 +326,50 @@ async function registerAndTouchAgent(
   await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
 }
 
+// Task 9 of the onboarding redesign: the shared "actually connect a vendor
+// MCP server" sequence, factored out of what was /debug/mcp/connect's own
+// body so the real, role-gated POST /api/team/mcp/connect route (below) and
+// the still-present debug escape hatch (same spirit as /debug/credential's
+// own comment - low risk, occasionally useful, left in place) share one
+// implementation instead of drifting apart. Always addresses `agent_default`
+// - vendor MCP connections are per-agent-DO storage today (see
+// ensureVendorMcpServersConnected's comment), and per-agent connection
+// routing is explicitly out of this task's scope, same as chat routing.
+async function connectVendorMcpServer(
+  env: Env,
+  teamId: string,
+  vendorId: string,
+  callbackOrigin: string,
+): Promise<{ status: number; body: unknown }> {
+  const entry = vendorMcpServers.find((s) => s.id === vendorId);
+  if (!entry) {
+    return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
+  }
+  const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
+  // Cast: same DO-stub RPC typing issue documented at the debug route below -
+  // addMcpServer's overloaded signature collapses to `never` under the RPC
+  // type transform even though it's a real public method.
+  const rpc = agent as unknown as {
+    addMcpServer(
+      serverName: string,
+      url: string,
+      options: { id: string; callbackHost: string; callbackPath: string },
+    ): Promise<{ id: string; state: string; authUrl?: string }>;
+  };
+  const result = await rpc.addMcpServer(entry.id, entry.url, {
+    id: entry.id,
+    callbackHost: callbackOrigin,
+    callbackPath: "/mcp/callback",
+  });
+  // Lets the fixed, unauthenticated /mcp/callback route (default export,
+  // below) find its way back to this team's DO - see that route's comment.
+  const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
+  if (state) {
+    await env.OAUTH_CALLBACK_TEAMS.put(state, teamId, { expirationTtl: 1800 });
+  }
+  return { status: 200, body: result };
+}
+
 export class StrandedAgent extends Think<Env> {
   // Defensive against a cold DO wake: without this, a turn could race ahead
   // of `restoreConnectionsFromStorage` and run inference before a
@@ -445,8 +495,26 @@ export class StrandedAgent extends Think<Env> {
   // rows, so this reproduces the one pre-Task-1 hardcoded default exactly
   // once, the first time getScheduledTasks() runs. Never re-seeds once any
   // row exists, including a team that deliberately deleted every task.
+  //
+  // Task 9 fix: this method was written under Task 1, before a team could
+  // have more than one agent - "zero rows exist" and "this is the team's
+  // one and only agent" were the same fact back then, so it didn't check
+  // which agent it was seeding. Task 3 added the ability to create
+  // additional agents without updating this method, so a brand-new
+  // *secondary* agent (created via POST /api/team/agent, this task's own
+  // "+ New agent" flow) silently inherited the daily Sentry digest the
+  // moment its DO was first touched by registerAndTouchAgent - directly
+  // contradicting this task's own verification requirement ("confirm it
+  // starts empty (no default Sentry task - that's only for the primary
+  // agent)"). Restricting the seed to the primary agent's own name is what
+  // actually makes a new agent start empty; DEFAULT_PROFILE_TOOL_IDS
+  // (agent-profile.ts) is untouched by this fix - a brand-new agent still
+  // sees "sentry" as an available tool the moment a human configures it via
+  // chat or the edit form, same as before.
   private ensureDefaultTaskSeeded(): void {
     this.ensureAgentProfileReady();
+    const agentName = this.name.split(":")[1] ?? this.name;
+    if (!shouldSeedDefaultTask(agentName)) return;
     const existing = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
     const seeded = seedDefaultTaskIfEmpty(existing, crypto.randomUUID(), new Date().toISOString());
     if (seeded === existing) return;
@@ -1202,43 +1270,13 @@ export default {
     // automated from here.
     if (url.pathname === "/debug/mcp/connect" && request.method === "POST") {
       const { id } = await request.json<{ id: string }>();
-      const entry = vendorMcpServers.find((s) => s.id === id);
-      if (!entry) {
-        return Response.json({ error: `Unknown vendor MCP server: ${id}` }, { status: 404 });
-      }
-      const agent = await getAgentByName(
-        env.StrandedAgent,
-        `${identity.teamId}:agent_default`,
+      const result = await connectVendorMcpServer(
+        env,
+        identity.teamId,
+        id,
+        new URL(request.url).origin,
       );
-      // Cast: same DO-stub RPC typing issue as submitMessages() below -
-      // addMcpServer's overloaded signature collapses to `never` under the
-      // RPC type transform even though it's a real public method.
-      const rpc = agent as unknown as {
-        addMcpServer(
-          serverName: string,
-          url: string,
-          options: {
-            id: string;
-            callbackHost: string;
-            callbackPath: string;
-          },
-        ): Promise<{ id: string; state: string; authUrl?: string }>;
-      };
-      const result = await rpc.addMcpServer(entry.id, entry.url, {
-        id: entry.id,
-        callbackHost: new URL(request.url).origin,
-        callbackPath: "/mcp/callback",
-      });
-      // Lets the fixed, unauthenticated /mcp/callback route (top of this
-      // handler) find its way back to this team's DO - see that route's
-      // comment. 30 min covers a slow human at a consent screen; the SDK's
-      // own state/PKCE check is still what actually authenticates the
-      // callback, this is routing only.
-      const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
-      if (state) {
-        await env.OAUTH_CALLBACK_TEAMS.put(state, identity.teamId, { expirationTtl: 1800 });
-      }
-      return Response.json(result);
+      return Response.json(result.body, { status: result.status });
     }
 
     // TEMPORARY — debugging aid only. Forces a real refresh_token exchange
@@ -1777,32 +1815,122 @@ export default {
         return Response.json({ ok: true });
       }
 
-      if (provider === "sentry") {
-        const { token, org, project } = rest as {
-          token?: unknown;
-          org?: unknown;
-          project?: unknown;
-        };
-        if (
-          typeof token !== "string" ||
-          typeof org !== "string" ||
-          typeof project !== "string"
-        ) {
-          return Response.json({ error: "token, org, project are required" }, { status: 400 });
-        }
-        const check = await fetch(
-          `https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`,
-          { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) },
-        );
-        if (!check.ok) {
-          return Response.json({ error: "that key didn't work" }, { status: 400 });
-        }
-        const team = await getAgentByName(env.TeamDO, identity.teamId);
-        await team.setCredential("sentry", JSON.stringify({ token, org, project }));
-        return Response.json({ ok: true });
+      // Task 9 of the onboarding redesign: generalizes what used to be a
+      // Sentry-only `if (provider === "sentry")` branch into a lookup
+      // against bucket-a-credentials.ts's config-driven list - adding the
+      // next bucket-A credential is one more entry there, not a new branch
+      // here. `resolveBucketACredential` owns the exact same three steps the
+      // old inline branch did (field-shape check -> live validate call ->
+      // build what to store) and is unit-tested directly (see
+      // tools/bucket-a-credentials.test.ts's regression suite) for byte-
+      // for-byte parity with the pre-generalization Sentry behavior -
+      // request/response shape and live-validation behavior are unchanged,
+      // per this task's brief (Task 8's onboarding calibration step depends
+      // on both staying exactly as they were).
+      const bucketA = await resolveBucketACredential(provider, rest, fetch);
+      if (!bucketA.ok) {
+        return Response.json({ error: bucketA.error }, { status: bucketA.status });
       }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.setCredential(bucketA.providerId, JSON.stringify(bucketA.credential));
+      return Response.json({ ok: true });
+    }
 
-      return Response.json({ error: `Unknown provider: ${provider}` }, { status: 400 });
+    // Task 9: the Connections screen's disconnect action for a bucket-A
+    // credential. Owner/admin gated, same as every other write route in this
+    // file. Scoped to known bucket-A ids only (not an arbitrary
+    // delete-any-provider-row primitive) - deleting the "llm" slot has its
+    // own dedicated onboarding flow and isn't part of this screen.
+    if (url.pathname.startsWith("/api/team/credential/") && request.method === "DELETE") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const providerId = decodeURIComponent(
+        url.pathname.slice("/api/team/credential/".length),
+      );
+      if (!providerId || providerId.includes("/") || !findBucketACredentialProvider(providerId)) {
+        return Response.json({ error: `unknown provider '${providerId}'` }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.deleteCredential(providerId);
+      return Response.json({ ok: true });
+    }
+
+    // Task 9: promotes /debug/mcp/connect's logic (still present above, same
+    // "low risk, occasionally useful" escape-hatch spirit as /debug/
+    // credential) to a real, role-gated product route - the Connections
+    // screen's one-click bucket-B "Connect" button.
+    if (url.pathname === "/api/team/mcp/connect" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { id } = await request.json<{ id: string }>();
+      const result = await connectVendorMcpServer(
+        env,
+        identity.teamId,
+        id,
+        new URL(request.url).origin,
+      );
+      return Response.json(result.body, { status: result.status });
+    }
+
+    // Task 9: the Connections screen's disconnect action for a bucket-B
+    // vendor - same underlying call /debug/mcp/disconnect already made
+    // (below), now role-gated and under the product route namespace.
+    if (url.pathname === "/api/team/mcp/disconnect" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { id } = await request.json<{ id: string }>();
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:agent_default`,
+      );
+      await agent.removeMcpServer(id);
+      return Response.json({ ok: true });
+    }
+
+    // Task 9: the Connections screen's single read - what's connected
+    // (bucket-A credentials this team has stored, bucket-B vendor MCP
+    // servers this team's primary agent has an active/pending connection
+    // for) and the bucket-A catalog needed to render a paste-a-key form for
+    // whatever isn't connected yet. Always reads the primary agent's MCP
+    // state - same per-agent-DO scoping note as connectVendorMcpServer
+    // above.
+    if (url.pathname === "/api/team/connections" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:agent_default`,
+      );
+      // Cast: same DO-stub RPC typing issue as addMcpServer/submitMessages
+      // elsewhere in this file - getMcpServers()'s return type collapses
+      // under the RPC type transform even though it's a real public method.
+      const mcpRpc = agent as unknown as {
+        getMcpServers(): Promise<{
+          servers: Record<string, { state: string; auth_url: string | null }>;
+        }>;
+      };
+      const mcpState = await mcpRpc.getMcpServers();
+      const bucketA = await Promise.all(
+        bucketACredentialProviders.map(async (p) => ({
+          id: p.id,
+          label: p.label,
+          fields: p.fields,
+          connected: Boolean(await team.getCredential(p.id)),
+        })),
+      );
+      const bucketB = vendorMcpServers.map((v) => {
+        const server = mcpState.servers[v.id];
+        return {
+          id: v.id,
+          label: v.label,
+          connected: Boolean(server),
+          state: server?.state ?? null,
+          authUrl: server?.auth_url ?? null,
+        };
+      });
+      return Response.json({ bucketA, bucketB });
     }
 
     // KB §14 item 6: the inbound MCP endpoint. `identity` is already

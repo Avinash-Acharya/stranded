@@ -1,0 +1,295 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth-client";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Input } from "@/components/ui/input";
+
+// Task 9 of the onboarding redesign: the Connections screen (brief item 4) -
+// what's connected (either bucket, with disconnect), what bucket-A tools are
+// still available (a paste-a-key form built from step 2's generalized
+// catalog, not a hardcoded Sentry form), and what bucket-B vendors are still
+// available (one-click connect, GitHub only - per the plan, no new vendors
+// added speculatively). Reachable from onboarding's Sentry step and from
+// /agents/[name]'s tools section (both link here) and from the chat
+// confirm-card when a proposed task needs a tool that isn't connected yet
+// (propose-config-card.tsx).
+
+type BucketAEntry = { id: string; label: string; fields: string[]; connected: boolean };
+type BucketBEntry = {
+  id: string;
+  label: string;
+  connected: boolean;
+  state: string | null;
+  authUrl: string | null;
+};
+type ConnectionsResponse = { bucketA?: BucketAEntry[]; bucketB?: BucketBEntry[]; error?: string };
+
+export default function ConnectionsPage() {
+  const router = useRouter();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+
+  const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
+  const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Per-bucket-A-provider paste form state, keyed by provider id, so more
+  // than one unconnected provider can have its own form open without
+  // colliding.
+  const [formValues, setFormValues] = useState<Record<string, Record<string, string>>>({});
+  const [submitting, setSubmitting] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<Record<string, string>>({});
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  const [connectingVendor, setConnectingVendor] = useState<string | null>(null);
+  const [vendorError, setVendorError] = useState<Record<string, string>>({});
+
+  function load() {
+    fetch("/api/team/connections")
+      .then((res) => res.json() as Promise<ConnectionsResponse>)
+      .then((data) => {
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        setBucketA(data.bucketA ?? []);
+        setBucketB(data.bucketB ?? []);
+      })
+      .catch(() => setError("Something went wrong — try again."));
+  }
+
+  useEffect(() => {
+    if (org) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org]);
+
+  function setField(providerId: string, field: string, value: string) {
+    setFormValues((prev) => ({
+      ...prev,
+      [providerId]: { ...prev[providerId], [field]: value },
+    }));
+  }
+
+  async function connectBucketA(provider: BucketAEntry, e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(provider.id);
+    setSubmitError((prev) => ({ ...prev, [provider.id]: "" }));
+    const values = formValues[provider.id] ?? {};
+    const res = await fetch("/api/team/credential", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: provider.id, ...values }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    setSubmitting(null);
+    if (!res.ok || !data.ok) {
+      setSubmitError((prev) => ({ ...prev, [provider.id]: data.error ?? "request failed" }));
+      return;
+    }
+    setFormValues((prev) => ({ ...prev, [provider.id]: {} }));
+    load();
+  }
+
+  async function disconnectBucketA(providerId: string) {
+    if (!confirm(`Disconnect ${providerId}?`)) return;
+    setDisconnecting(providerId);
+    await fetch(`/api/team/credential/${encodeURIComponent(providerId)}`, { method: "DELETE" });
+    setDisconnecting(null);
+    load();
+  }
+
+  async function connectBucketB(vendorId: string) {
+    setConnectingVendor(vendorId);
+    setVendorError((prev) => ({ ...prev, [vendorId]: "" }));
+    const res = await fetch("/api/team/mcp/connect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setConnectingVendor(null);
+    if (!res.ok || data.error) {
+      setVendorError((prev) => ({ ...prev, [vendorId]: data.error ?? "request failed" }));
+      return;
+    }
+    // OAuth vendors return a consent URL a real human has to open - a
+    // header-auth vendor (none wired today) would just return connected.
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function disconnectBucketB(vendorId: string) {
+    if (!confirm(`Disconnect ${vendorId}?`)) return;
+    setDisconnecting(vendorId);
+    await fetch("/api/team/mcp/disconnect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId }),
+    });
+    setDisconnecting(null);
+    load();
+  }
+
+  if (sessionPending || orgPending) return null;
+  if (!session) {
+    router.push("/login");
+    return null;
+  }
+  if (!org) {
+    router.push("/org");
+    return null;
+  }
+
+  const connectedA = bucketA?.filter((p) => p.connected) ?? [];
+  const availableA = bucketA?.filter((p) => !p.connected) ?? [];
+  const connectedB = bucketB?.filter((v) => v.connected) ?? [];
+  const availableB = bucketB?.filter((v) => !v.connected) ?? [];
+  const loaded = bucketA !== null && bucketB !== null;
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow="Tools"
+        title="Connections"
+        action={
+          <Button variant="outline" size="sm" onClick={load}>
+            Refresh
+          </Button>
+        }
+      />
+
+      {error && (
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      {!loaded && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+
+      {loaded && (
+        <div className="max-w-2xl space-y-8">
+          <section>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Connected
+            </h2>
+            {connectedA.length === 0 && connectedB.length === 0 && (
+              <p className="font-mono text-xs text-gray-500">Nothing connected yet.</p>
+            )}
+            <div className="space-y-3">
+              {connectedA.map((p) => (
+                <Card key={p.id} className="flex items-center justify-between p-4">
+                  <div>
+                    <p className="font-sans text-base font-bold">{p.label}</p>
+                    <Badge tone="ok" className="mt-1">
+                      Connected
+                    </Badge>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={disconnecting === p.id}
+                    onClick={() => disconnectBucketA(p.id)}
+                  >
+                    {disconnecting === p.id ? "Disconnecting…" : "Disconnect"}
+                  </Button>
+                </Card>
+              ))}
+              {connectedB.map((v) => (
+                <Card key={v.id} className="flex items-center justify-between p-4">
+                  <div>
+                    <p className="font-sans text-base font-bold">{v.label}</p>
+                    <Badge tone={v.state === "connected" ? "ok" : "wait"} className="mt-1">
+                      {v.state ?? "connected"}
+                    </Badge>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={disconnecting === v.id}
+                    onClick={() => disconnectBucketB(v.id)}
+                  >
+                    {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Available tools
+            </h2>
+            {availableA.length === 0 && (
+              <p className="mb-4 font-mono text-xs text-gray-500">
+                No more bucket-A tools available.
+              </p>
+            )}
+            <div className="space-y-4">
+              {availableA.map((p) => (
+                <Card key={p.id} className="p-5">
+                  <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
+                  <form onSubmit={(e) => connectBucketA(p, e)} className="space-y-3">
+                    {p.fields.map((field) => (
+                      <Field key={field} label={field}>
+                        <Input
+                          type={field.toLowerCase().includes("token") ? "password" : "text"}
+                          value={formValues[p.id]?.[field] ?? ""}
+                          onChange={(e) => setField(p.id, field, e.target.value)}
+                          required
+                        />
+                      </Field>
+                    ))}
+                    {submitError[p.id] && (
+                      <p role="alert" className="font-mono text-xs text-red-700">
+                        {submitError[p.id]}
+                      </p>
+                    )}
+                    <Button type="submit" size="sm" disabled={submitting === p.id}>
+                      {submitting === p.id ? "Checking…" : "Connect"}
+                    </Button>
+                  </form>
+                </Card>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Available vendors
+            </h2>
+            {availableB.length === 0 && (
+              <p className="font-mono text-xs text-gray-500">No more vendors available.</p>
+            )}
+            <div className="space-y-3">
+              {availableB.map((v) => (
+                <Card key={v.id} className="flex items-center justify-between p-4">
+                  <p className="font-sans text-base font-bold">{v.label}</p>
+                  <div className="text-right">
+                    <Button
+                      size="sm"
+                      disabled={connectingVendor === v.id}
+                      onClick={() => connectBucketB(v.id)}
+                    >
+                      {connectingVendor === v.id ? "Connecting…" : "Connect"}
+                    </Button>
+                    {vendorError[v.id] && (
+                      <p role="alert" className="mt-2 font-mono text-xs text-red-700">
+                        {vendorError[v.id]}
+                      </p>
+                    )}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+    </AppShell>
+  );
+}

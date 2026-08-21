@@ -412,6 +412,17 @@ export class TeamDO extends Agent<Env> {
     `;
   }
 
+  // Task 9 of the onboarding redesign: the Connections screen's disconnect
+  // action for a bucket-A credential (server.ts's DELETE
+  // /api/team/credential/:provider). Deliberately just the row delete, not a
+  // "revoke at the vendor" call - we only ever hold what the user pasted,
+  // there is no token to revoke on our side the way an OAuth grant would
+  // have.
+  async deleteCredential(provider: string): Promise<void> {
+    this.ensureReady();
+    this.sql`DELETE FROM credentials WHERE provider = ${provider}`;
+  }
+
   async getCredential(provider: string): Promise<string | null> {
     this.ensureReady();
     const rows = this.sql<{ ciphertext: string; iv: string }>`
