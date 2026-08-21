@@ -47,6 +47,21 @@ const TOOL_CATALOG: Record<string, BucketATool<any>> = {
 
 export const DEFAULT_PROFILE_TOOL_IDS: string[] = ["sentry"];
 
+export interface ToolCatalogEntry {
+  id: string;
+  label: string;
+  description: string;
+}
+
+// Task 6's edit-page checkbox list needs id + human label pairs, not just
+// the bare id list TOOL_CATALOG above already has - kept as a thin export
+// alongside it rather than a second, separately-maintained catalog, so
+// adding a new bucket-A tool is still exactly one place (TOOL_CATALOG) plus
+// one more line here for its display label.
+export const TOOL_CATALOG_ENTRIES: ToolCatalogEntry[] = [
+  { id: "sentry", label: "Sentry", description: sentryTool.description },
+];
+
 export const DEFAULT_TASK_NAME = "Sentry triage digest";
 // Think's scheduling DSL (Global Constraint 3): `every day at HH:mm`.
 export const DEFAULT_TASK_SCHEDULE = "every day at 09:00";

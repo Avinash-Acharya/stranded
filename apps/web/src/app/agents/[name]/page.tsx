@@ -1,0 +1,362 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useParams, useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth-client";
+import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Button, LinkButton } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Input, Textarea } from "@/components/ui/input";
+
+// Task 6 of the onboarding redesign: the plain-form edit page for one
+// agent's row - name (read-only), display name, instructions, tools
+// (checkbox list against the known catalog), and its full task list
+// (schedule/timezone/prompt/enable toggle). Submitting calls the PATCH
+// route added to apps/agent's server.ts in this same task. No chat here yet
+// - Task 7 adds that on top of this same row.
+
+type ToolCatalogEntry = { id: string; label: string; description: string };
+type AgentTaskRow = {
+  id: string;
+  name: string;
+  schedule: string;
+  timezone: string;
+  prompt: string;
+  enabled: number; // SQLite boolean: 0 or 1, matches apps/agent's AgentTaskRow
+};
+type ConfigResponse = {
+  instructions: string;
+  tools: string[];
+  tasks: AgentTaskRow[];
+  toolCatalog: ToolCatalogEntry[];
+  error?: string;
+};
+type AgentSummary = { name: string; displayName: string; isPrimary: boolean };
+
+// The form's own task shape: `enabled` as a real boolean (the UI's natural
+// type, vs. the DB's 0/1), plus a `_key` for React list identity that
+// survives a brand-new (not-yet-saved, id-less) row.
+type EditableTask = {
+  _key: string;
+  id?: string;
+  name: string;
+  schedule: string;
+  timezone: string;
+  prompt: string;
+  enabled: boolean;
+};
+
+function newTask(): EditableTask {
+  return {
+    _key: crypto.randomUUID(),
+    name: "New task",
+    schedule: "every day at 09:00",
+    timezone: "UTC",
+    prompt: "",
+    enabled: true,
+  };
+}
+
+export default function AgentEditPage() {
+  const router = useRouter();
+  const params = useParams<{ name: string }>();
+  const name = params.name;
+
+  const { data: session, isPending: sessionPending } = authClient.useSession();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isPrimary, setIsPrimary] = useState(false);
+
+  const [displayName, setDisplayName] = useState("");
+  const [instructions, setInstructions] = useState("");
+  const [toolCatalog, setToolCatalog] = useState<ToolCatalogEntry[]>([]);
+  const [selectedTools, setSelectedTools] = useState<Set<string>>(new Set());
+  const [tasks, setTasks] = useState<EditableTask[]>([]);
+
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  const [archiving, setArchiving] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!org || !name) return;
+    setLoading(true);
+    setLoadError(null);
+    Promise.all([
+      fetch(`/api/team/agent/${encodeURIComponent(name)}/config`).then(
+        (res) => res.json() as Promise<ConfigResponse>,
+      ),
+      fetch("/api/team/agents").then((res) => res.json() as Promise<{ agents?: AgentSummary[] }>),
+    ])
+      .then(([config, list]) => {
+        if (config.error) {
+          setLoadError(config.error);
+          return;
+        }
+        const summary = list.agents?.find((a) => a.name === name);
+        setDisplayName(summary?.displayName ?? name);
+        setIsPrimary(Boolean(summary?.isPrimary));
+        setInstructions(config.instructions);
+        setSelectedTools(new Set(config.tools));
+        setToolCatalog(config.toolCatalog);
+        setTasks(
+          config.tasks.map((t) => ({
+            _key: t.id,
+            id: t.id,
+            name: t.name,
+            schedule: t.schedule,
+            timezone: t.timezone,
+            prompt: t.prompt,
+            enabled: Boolean(t.enabled),
+          })),
+        );
+      })
+      .catch(() => setLoadError("Something went wrong — try again."))
+      .finally(() => setLoading(false));
+  }, [org, name]);
+
+  function toggleTool(id: string) {
+    setSelectedTools((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function updateTask(key: string, patch: Partial<EditableTask>) {
+    setTasks((prev) => prev.map((t) => (t._key === key ? { ...t, ...patch } : t)));
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setSaveError(null);
+    setSaved(false);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        displayName,
+        profile: { instructions, tools: [...selectedTools] },
+        tasks: tasks.map((t) => ({
+          id: t.id,
+          name: t.name,
+          schedule: t.schedule,
+          timezone: t.timezone,
+          prompt: t.prompt,
+          enabled: t.enabled,
+        })),
+      }),
+    });
+    const data = (await res.json()) as { error?: string };
+    setSaving(false);
+    if (!res.ok || data.error) {
+      setSaveError(data.error ?? "Something went wrong — try again.");
+      return;
+    }
+    setSaved(true);
+  }
+
+  async function onArchive() {
+    if (!confirm(`Archive "${displayName}"? This can't be undone.`)) return;
+    setArchiving(true);
+    setArchiveError(null);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}`, { method: "DELETE" });
+    const data = (await res.json()) as { error?: string };
+    setArchiving(false);
+    if (!res.ok || data.error) {
+      setArchiveError(data.error ?? "Something went wrong — try again.");
+      return;
+    }
+    router.push("/agents");
+  }
+
+  if (sessionPending || orgPending) return null;
+  if (!session) {
+    router.push("/login");
+    return null;
+  }
+  if (!org) {
+    router.push("/org");
+    return null;
+  }
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow="Fleet"
+        title={displayName || name}
+        action={isPrimary ? <Badge tone="neutral">Primary</Badge> : undefined}
+      />
+
+      {loading && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {loadError && (
+        <p role="alert" className="font-mono text-xs text-red-700">
+          {loadError}
+        </p>
+      )}
+
+      {!loading && !loadError && (
+        <form onSubmit={onSubmit} className="max-w-2xl space-y-6">
+          <Card className="space-y-5 p-6">
+            <Field label="Name (permanent)">
+              <Input value={name} disabled />
+            </Field>
+            <Field label="Display name">
+              <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+            </Field>
+            <Field label="Instructions">
+              <Textarea
+                rows={6}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                placeholder="This agent's own operating instructions, alongside the team-wide soul."
+              />
+            </Field>
+            <div>
+              <span className="mb-2 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                Tools
+              </span>
+              <div className="space-y-2">
+                {toolCatalog.map((t) => (
+                  <label key={t.id} className="flex items-start gap-2 font-mono text-xs">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-black"
+                      checked={selectedTools.has(t.id)}
+                      onChange={() => toggleTool(t.id)}
+                    />
+                    <span>
+                      <span className="font-bold uppercase tracking-widest">{t.label}</span>
+                      <span className="block text-gray-500">{t.description}</span>
+                    </span>
+                  </label>
+                ))}
+                {toolCatalog.length === 0 && (
+                  <p className="font-mono text-xs text-gray-500">No tools available yet.</p>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <span className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                Scheduled tasks
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => setTasks((p) => [...p, newTask()])}>
+                Add task
+              </Button>
+            </div>
+            <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
+              Schedule accepts one of: &ldquo;every N minutes&rdquo;, &ldquo;every N hours&rdquo;,
+              &ldquo;every day at HH:mm&rdquo;, &ldquo;every weekday at HH:mm&rdquo;, or &ldquo;every week
+              on &lt;day[,day...]&gt; at HH:mm&rdquo;.
+            </p>
+            {tasks.length === 0 && <p className="font-mono text-xs text-gray-500">No tasks configured.</p>}
+            <div className="space-y-4">
+              {tasks.map((t) => (
+                <div key={t._key} className="border border-black/10 p-4">
+                  <div className="mb-3 grid gap-3 sm:grid-cols-2">
+                    <Field label="Task name">
+                      <Input
+                        value={t.name}
+                        onChange={(e) => updateTask(t._key, { name: e.target.value })}
+                        required
+                      />
+                    </Field>
+                    <Field label="Timezone">
+                      <Input
+                        value={t.timezone}
+                        onChange={(e) => updateTask(t._key, { timezone: e.target.value })}
+                        required
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Schedule" className="mb-3">
+                    <Input
+                      value={t.schedule}
+                      onChange={(e) => updateTask(t._key, { schedule: e.target.value })}
+                      required
+                    />
+                  </Field>
+                  <Field label="Prompt" className="mb-3">
+                    <Textarea
+                      rows={3}
+                      value={t.prompt}
+                      onChange={(e) => updateTask(t._key, { prompt: e.target.value })}
+                      required
+                    />
+                  </Field>
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-black"
+                        checked={t.enabled}
+                        onChange={(e) => updateTask(t._key, { enabled: e.target.checked })}
+                      />
+                      Enabled
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setTasks((p) => p.filter((x) => x._key !== t._key))}
+                      className="font-mono text-xs uppercase tracking-widest text-red-700 underline-offset-4 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+
+          {saveError && (
+            <p role="alert" className="font-mono text-xs text-red-700">
+              {saveError}
+            </p>
+          )}
+          {saved && <p className="font-mono text-xs text-green-700">Saved.</p>}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={saving}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+            <LinkButton href="/agents" variant="outline">
+              Back
+            </LinkButton>
+          </div>
+
+          {!isPrimary && (
+            <Card className="border-red-700 p-6">
+              <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
+              <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
+                Permanently tears this agent down: its data is archived to storage, then its
+                Durable Object is destroyed. This can&apos;t be undone.
+              </p>
+              {archiveError && (
+                <p role="alert" className="mb-3 font-mono text-xs text-red-700">
+                  {archiveError}
+                </p>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                className="border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+                disabled={archiving}
+                onClick={onArchive}
+              >
+                {archiving ? "Archiving…" : "Archive agent"}
+              </Button>
+            </Card>
+          )}
+        </form>
+      )}
+    </AppShell>
+  );
+}

@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { validateSchedule } from "./schedule-validation";
+
+describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)", () => {
+  it.each([
+    "every 5 minutes",
+    "every 1 minute",
+    "every 30 minutes",
+    "every 2 hours",
+    "every 1 hour",
+    "every day at 09:00",
+    "every day at 00:00",
+    "every day at 23:59",
+    "every weekday at 17:30",
+    "every week on monday at 08:00",
+    "every week on mon,wed,fri at 08:00",
+    "every week on sunday,saturday at 23:00",
+  ])("accepts the valid form %s", (schedule) => {
+    expect(validateSchedule(schedule)).toEqual({ ok: true });
+  });
+
+  it("is tolerant of surrounding whitespace and case", () => {
+    expect(validateSchedule("  Every Day At 09:00  ")).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["", ""],
+    ["tomorrow-ish", "unsupported"],
+    ["every day at 9:00", "unsupported"], // missing leading zero
+    ["every day at 24:00", "unsupported"], // out of range
+    ["every day at 09:60", "unsupported"], // out of range minute
+    ["every week on foo at 08:00", "invalid schedule day"],
+    ["every week on monday,monday at 08:00", "duplicate schedule day"],
+    ["every week on monday,mon at 08:00", "duplicate schedule day"], // same day, two spellings
+    ["every 0 minutes", "unsupported"], // \d* with [1-9] leading excludes 0
+  ])("rejects the malformed form %s", (schedule, expectedSubstring) => {
+    const result = validateSchedule(schedule);
+    expect(result.ok).toBe(false);
+    if (!result.ok && expectedSubstring) {
+      expect(result.error).toContain(expectedSubstring);
+    }
+  });
+
+  it("rejects plural unit used with a count of 1", () => {
+    const result = validateSchedule("every 1 minutes");
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("singular") });
+  });
+
+  it("rejects singular unit used with a count other than 1", () => {
+    const result = validateSchedule("every 2 minute");
+    expect(result).toEqual({ ok: false, error: expect.stringContaining("plural") });
+  });
+
+  it("rejects the inline ' in <timezone>' suffix form - agent_tasks carries timezone as its own column", () => {
+    const result = validateSchedule("every day at 09:00 in America/New_York");
+    expect(result.ok).toBe(false);
+  });
+
+  it("names the exact malformed string back in the error", () => {
+    const result = validateSchedule("every blue moon");
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("every blue moon");
+  });
+});

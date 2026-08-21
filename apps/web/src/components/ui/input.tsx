@@ -1,9 +1,33 @@
-import type { InputHTMLAttributes, LabelHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import type {
+  InputHTMLAttributes,
+  LabelHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+  TextareaHTMLAttributes,
+} from "react";
 import { cn } from "@/lib/utils";
 
 export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
+      className={cn(
+        "w-full border-2 border-black bg-white px-3 py-2 font-mono text-sm outline-none",
+        "focus-visible:ring-2 focus-visible:ring-black/60 focus-visible:ring-offset-2",
+        "disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Task 6 of the onboarding redesign: the agent edit page's first multi-line
+// field (instructions/prompt) - same border/font/focus treatment as Input
+// above, just a `<textarea>` element. Not a new visual pattern, the same one
+// applied to a taller field.
+export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return (
+    <textarea
       className={cn(
         "w-full border-2 border-black bg-white px-3 py-2 font-mono text-sm outline-none",
         "focus-visible:ring-2 focus-visible:ring-black/60 focus-visible:ring-offset-2",

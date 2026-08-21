@@ -24,7 +24,13 @@ import {
   profileToolIdsFromRow,
   resolveTools,
   seedDefaultTaskIfEmpty,
+  TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
+import {
+  applyConfigPatch as applyAgentConfigPatch,
+  type ApplyConfigPatchResult,
+  type ConfigPatchBody,
+} from "./agent-config";
 import { agentNamesForFanout } from "./agent-fanout";
 import { planAgentCreation } from "./agent-naming";
 import {
@@ -819,6 +825,64 @@ export class StrandedAgent extends Think<Env> {
     });
   }
 
+  // Task 6 of the onboarding redesign: the read path behind the edit UI
+  // (`/agents/:name`) - this agent's own `agent_profile` + `agent_tasks`
+  // rows. Named `getAgentEditConfig`, not `getConfig` - Think's own base
+  // class already declares a same-named `getConfig<T>(): T | null` (its
+  // generic per-agent config slot, unrelated to this), and overriding it
+  // with an incompatible (async, differently-shaped) signature doesn't
+  // typecheck. `ensureDefaultTaskSeeded()` is called here too, not just
+  // from `getScheduledTasks()`, so a brand-new agent's edit page isn't
+  // confusingly empty the first time someone opens it - same seed-on-empty
+  // guarantee, read-your-writes consistent with what a wake would have
+  // seeded anyway.
+  async getAgentEditConfig(): Promise<{
+    instructions: string;
+    tools: string[];
+    tasks: AgentTaskRow[];
+  }> {
+    this.ensureDefaultTaskSeeded();
+    return {
+      instructions: this.getAgentInstructions(),
+      tools: this.getProfileToolIds(),
+      tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
+    };
+  }
+
+  // Task 6: the write path - validates every task's schedule against
+  // Think's DSL grammar (schedule-validation.ts) before writing anything,
+  // writes `agent_profile`/`agent_tasks` via `this.sql`, then reconciles.
+  // The actual validate -> write -> reconcile -> summarize sequence lives in
+  // agent-config.ts (DO-independent, unit tested against a real embedded
+  // SQLite - this repo's vitest setup has no @cloudflare/vitest-pool-workers)
+  // - this method is just the thin binding of that sequence to this
+  // instance's real `this.sql` and `this.internal_reconcileScheduledTasks`.
+  //
+  // That last one is Global Constraint 6 and it is THE load-bearing call in
+  // this whole task: getScheduledTasks()'s declared return value is only
+  // reconciled against this DO's actual armed alarm automatically on DO
+  // startup (Think's onStart, confirmed by reading
+  // node_modules/@cloudflare/think's startThink() - same citation
+  // registerAndTouchAgent's comment above already relies on). A write to
+  // `agent_tasks` against a DO that's already live - the common case for an
+  // HTTP PATCH hitting a team's already-running agent - has zero effect on
+  // its already-scheduled alarm without this call. See agent-config.ts's
+  // `applyConfigPatch` doc comment for the full reasoning; it is invoked
+  // from there, not duplicated here.
+  async applyConfigPatch(patch: ConfigPatchBody): Promise<ApplyConfigPatchResult> {
+    this.ensureAgentProfileReady();
+    return applyAgentConfigPatch(
+      {
+        sql: this.sql.bind(this),
+        reconcile: () => this.internal_reconcileScheduledTasks(),
+        now: () => new Date().toISOString(),
+        genId: () => crypto.randomUUID(),
+      },
+      this.name.split(":")[1] ?? this.name,
+      patch,
+    );
+  }
+
   // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
   // for every turn-completion path (WebSocket chat, /debug/message's
   // submitMessages, the scheduled digest, sub-agent calls) - never a
@@ -1134,23 +1198,90 @@ export default {
 
     // Block 8: real product routes, separate namespace from /debug/* on
     // purpose so debug scaffolding and product routes are never confused.
+    //
+    // Task 6 of the onboarding redesign: replaces the old hardcoded
+    // single-entry literal (§9b.1's "the line to change if/when multi-
+    // agent-per-team ships" - that's now) with a real query against the
+    // registry Task 2 built. Also fixes the pre-existing bug the old
+    // literal carried: it echoed a fixed `model: "@cf/moonshotai/kimi-
+    // k2.6"` string regardless of what the team had actually configured
+    // (or overridden per-agent) - the registry has no such field to echo,
+    // so that stale claim isn't carried forward here.
     if (url.pathname === "/api/team/agents" && request.method === "GET") {
-      // One agent exists today (agent_default) - a hardcoded single-entry
-      // array reflecting actual current state, not a query against a
-      // per-team agent-instances table that doesn't exist. This is the
-      // line to change if/when multi-agent-per-team ships (§9b.1).
-      return Response.json({
-        agents: [
-          {
-            id: "agent_default",
-            name: "StrandedAgent",
-            model: "@cf/moonshotai/kimi-k2.6",
-            scheduledTasks: [
-              { id: "sentryTriageDigest", schedule: "every day at 09:00", timezone: "UTC" },
-            ],
-          },
-        ],
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const agents = (await team.listAgents()).map((row) => ({
+        name: row.name,
+        displayName: row.display_name,
+        isPrimary: row.is_primary === 1,
+        status: row.status,
+        taskCount: row.task_count,
+        scheduleSummary: row.schedule_summary,
+      }));
+      return Response.json({ agents });
+    }
+
+    // Task 6: GET reads one agent's editable row (agent_profile/agent_tasks)
+    // for the `/agents/:name` edit page; PATCH writes it. Same dynamic-
+    // segment idiom as the DELETE/retry-destroy block below (prefix check +
+    // split), matched on a distinct method/suffix pair so neither block can
+    // swallow the other's requests.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/config") &&
+      (request.method === "GET" || request.method === "PATCH")
+    ) {
+      // PATCH is owner/admin only, same gate as create/delete above -
+      // checked first, ahead of any registry/DO resolution, matching the
+      // DELETE/retry-destroy block's own ordering (and this route's GET
+      // side has no role gate at all, so this only fires for PATCH).
+      if (request.method === "PATCH" && identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "config") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      // Task 5's rule, applied here too: never address a name the registry
+      // doesn't currently recognize as live - getAgentByName lazily creates
+      // the DO, so a stale or forged `:name` must not be able to resurrect
+      // (or newly conjure) a live, scheduled, billing agent as a side
+      // effect of a plain GET, let alone a PATCH.
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+
+      if (request.method === "GET") {
+        const config = await agent.getAgentEditConfig();
+        return Response.json({ name, ...config, toolCatalog: TOOL_CATALOG_ENTRIES });
+      }
+
+      const body = await request.json<ConfigPatchBody & { displayName?: string }>();
+      const result = await agent.applyConfigPatch(body);
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: 400 });
+      }
+      // Keeps the registry's display hints (Task 2) current - a stale
+      // taskCount/scheduleSummary on /agents' card list would otherwise
+      // silently drift from what this agent's own DO actually has.
+      await team.updateAgentSummary(name, {
+        taskCount: result.taskCount,
+        scheduleSummary: result.scheduleSummary,
       });
+      // Brief item 4's "your call, keep it simple": folded into this same
+      // PATCH rather than a separate route. Applied only after the
+      // config write above has already succeeded, so a rejected schedule
+      // never leaves the display name changed while the rest of the
+      // request failed.
+      if (typeof body.displayName === "string" && body.displayName.trim()) {
+        await team.setAgentDisplayName(name, body.displayName.trim());
+      }
+      return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
     }
 
     // Task 3 of the onboarding redesign: lets a team create a new,
