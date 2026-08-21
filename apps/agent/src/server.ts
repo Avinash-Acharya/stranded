@@ -2171,12 +2171,27 @@ export default {
           })()
         : null;
       const bucketA = await Promise.all(
-        bucketACredentialProviders.map(async (p) => ({
-          id: p.id,
-          label: p.label,
-          fields: p.fields,
-          connected: Boolean(await team.getCredential(p.id)),
-        })),
+        bucketACredentialProviders.map(async (p) => {
+          const raw = await team.getCredential(p.id);
+          // Non-secret fields only (e.g. Sentry's org/project, never its
+          // token) - see BucketACredentialProvider.nonSecretFields' own
+          // comment for why this exists: a wrong-but-valid org/project still
+          // passes paste-time validation, and was otherwise invisible after
+          // the fact.
+          const details = raw
+            ? (() => {
+                const parsed = JSON.parse(raw) as Record<string, string>;
+                return Object.fromEntries(p.nonSecretFields.map((f) => [f, parsed[f]]));
+              })()
+            : null;
+          return {
+            id: p.id,
+            label: p.label,
+            fields: p.fields,
+            connected: Boolean(raw),
+            details,
+          };
+        }),
       );
       const bucketB = vendorMcpServers.map((v) => {
         const server = mcpState.servers[v.id];

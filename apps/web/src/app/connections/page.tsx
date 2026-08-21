@@ -20,7 +20,15 @@ import { Field, Input } from "@/components/ui/input";
 // confirm-card when a proposed task needs a tool that isn't connected yet
 // (propose-config-card.tsx).
 
-type BucketAEntry = { id: string; label: string; fields: string[]; connected: boolean };
+type BucketAEntry = {
+  id: string;
+  label: string;
+  fields: string[];
+  connected: boolean;
+  /** Non-secret fields only (e.g. Sentry's org/project), never the token -
+   *  null while unconnected. */
+  details: Record<string, string> | null;
+};
 type BucketBEntry = {
   id: string;
   label: string;
@@ -237,6 +245,18 @@ export default function ConnectionsPage() {
                     <Badge tone="ok" className="mt-1">
                       Connected
                     </Badge>
+                    {/* Never the token - just what was pasted alongside it
+                        (e.g. Sentry's org/project), so a wrong-but-valid
+                        pairing (still connects fine, just points at the
+                        wrong project) is visible here instead of only
+                        showing "Connected" either way. */}
+                    {p.details && (
+                      <p className="mt-1 font-mono text-xs text-gray-500">
+                        {Object.entries(p.details)
+                          .map(([key, value]) => `${key}: ${value}`)
+                          .join(" · ")}
+                      </p>
+                    )}
                   </div>
                   <Button
                     variant="outline"

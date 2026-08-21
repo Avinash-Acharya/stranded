@@ -24,6 +24,15 @@ export interface BucketACredentialProvider {
    *  exact order they should appear in a "field, field, ... are required"
    *  validation message and in the stored credential JSON. */
   fields: string[];
+  /** Subset of `fields` that identify *what's connected* rather than *how to
+   *  authenticate* (e.g. Sentry's org/project slugs, never its token) - safe
+   *  to echo back to the browser on GET /api/team/connections so a team can
+   *  see what they actually pasted without re-entering it. A wrong-but-
+   *  valid org/project (still 200s at paste time, since an empty result set
+   *  is a perfectly valid Sentry response) was otherwise invisible after the
+   *  fact - the Connections page could only ever say "Connected", with no
+   *  way to notice it's connected to the wrong project. */
+  nonSecretFields: string[];
   /** Builds the one live-validation request Block 9's "paste -> validate ->
    *  store" flow makes before ever storing anything - given this provider's
    *  already-type-checked field values. */
@@ -39,6 +48,7 @@ export const bucketACredentialProviders: BucketACredentialProvider[] = [
     id: "sentry",
     label: "Sentry",
     fields: ["token", "org", "project"],
+    nonSecretFields: ["org", "project"],
     buildValidateRequest: ({ token, org, project }) => ({
       url: `https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`,
       headers: { Authorization: `Bearer ${token}` },
