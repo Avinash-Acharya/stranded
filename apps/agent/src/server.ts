@@ -831,17 +831,27 @@ export class StrandedAgent extends Think<Env> {
   // class already declares a same-named `getConfig<T>(): T | null` (its
   // generic per-agent config slot, unrelated to this), and overriding it
   // with an incompatible (async, differently-shaped) signature doesn't
-  // typecheck. `ensureDefaultTaskSeeded()` is called here too, not just
-  // from `getScheduledTasks()`, so a brand-new agent's edit page isn't
-  // confusingly empty the first time someone opens it - same seed-on-empty
-  // guarantee, read-your-writes consistent with what a wake would have
-  // seeded anyway.
+  // typecheck.
+  //
+  // Deliberately does NOT call `ensureDefaultTaskSeeded()` (code review
+  // finding on this task): that helper's "zero rows" check can't tell a
+  // brand-new agent apart from a team that deliberately PATCHed `tasks: []`
+  // down to zero via applyConfigPatch below - both look identical as
+  // `existingRows.length === 0`. A GET route resurrecting a deliberately
+  // emptied task list (with no reconcile call and no registry summary
+  // update, since GET isn't in the business of writing) would desync the
+  // registry's `taskCount` from the DO's real storage, and GET has no role
+  // gate, so any member viewing the page could trigger it. No seed call is
+  // needed here anyway: `registerAndTouchAgent()` above already touches a
+  // brand-new agent's DO via `getAgentByName()` at creation time, which
+  // awaits `onStart()`, which runs `_reconcileDeclaredScheduledTasks() ->
+  // getScheduledTasks()` - the actual seed-on-empty path (Task 1) - before
+  // anyone could ever reach this edit route for that agent.
   async getAgentEditConfig(): Promise<{
     instructions: string;
     tools: string[];
     tasks: AgentTaskRow[];
   }> {
-    this.ensureDefaultTaskSeeded();
     return {
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
