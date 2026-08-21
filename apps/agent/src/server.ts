@@ -666,6 +666,22 @@ export class StrandedAgent extends Think<Env> {
     return rows[0]?.value === "approved";
   }
 
+  // Same "scheduled or approved" unattended-run check getTools() applies to
+  // the tool set (via withProposeConfigIfLive), for configureSession()'s
+  // "instructions" provider below to apply to BUILDER_MODE_INSTRUCTIONS too.
+  // Before this existed, only getTools() checked run-kind - the instructions
+  // provider unconditionally used BUILDER_MODE_INSTRUCTIONS (which tells the
+  // model to call propose_config) for any unconfigured agent, including one
+  // whose seeded default task fires on a schedule before a human ever opens
+  // chat. The model would call propose_config as instructed, the AI SDK
+  // would reject the call outright ("attempted to call tool 'propose_config'
+  // which was not in request.tools" - propose_config is correctly absent
+  // from an unattended run's tool set), and the whole scheduled run would
+  // fail with an error instead of just running the task prompt normally.
+  private isUnattendedRun(): boolean {
+    return this.currentRunKind === "scheduled" || this.hasApprovedRunKind();
+  }
+
   // Block 12: one mutable row per run_agent approval request - doubles as
   // the "pending approvals" list (no distinct "waiting" status exists on a
   // parked Workflow; confirmed empirically via a throwaway spike, see KB
@@ -980,7 +996,9 @@ export class StrandedAgent extends Think<Env> {
         // getAgentInstructions() itself already documents.
         provider: {
           get: async () =>
-            this.isAgentUnconfigured() ? BUILDER_MODE_INSTRUCTIONS : this.getAgentInstructions(),
+            this.isAgentUnconfigured() && !this.isUnattendedRun()
+              ? BUILDER_MODE_INSTRUCTIONS
+              : this.getAgentInstructions(),
         },
       })
       .withContext("memory", {
