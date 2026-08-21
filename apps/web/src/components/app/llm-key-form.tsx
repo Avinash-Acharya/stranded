@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-export type LlmProvider = "anthropic" | "openai" | "openrouter";
+export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq";
 
 // Mirrors apps/agent/src/server.ts's LLM_PROVIDERS defaults - only used here
 // to pre-fill the model field before "Load models" is ever clicked.
@@ -13,6 +13,7 @@ const DEFAULT_MODELS: Record<LlmProvider, string> = {
   anthropic: "claude-sonnet-5",
   openai: "gpt-5.6-terra",
   openrouter: "openai/gpt-oss-20b:free",
+  groq: "openai/gpt-oss-20b",
 };
 
 // Extracted from the onboarding "Add your LLM key" step so the same
@@ -104,8 +105,8 @@ export function LlmKeyForm({
         <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
           Provider
         </span>
-        <div className="grid grid-cols-3 gap-2">
-          {(["anthropic", "openai", "openrouter"] as LlmProvider[]).map((p) => (
+        <div className="grid grid-cols-4 gap-2">
+          {(["anthropic", "openai", "openrouter", "groq"] as LlmProvider[]).map((p) => (
             <button
               key={p}
               type="button"

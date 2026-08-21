@@ -168,7 +168,7 @@ function noLlmKeyModel(): MockLanguageModelV4 {
 // SDK, and everything else via createOpenAI's baseURL override, since
 // OpenRouter's API is OpenAI-compatible. Adding a fourth provider later is a
 // new row in this map, not new code or a new dependency.
-type LlmProvider = "anthropic" | "openai" | "openrouter";
+type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq";
 
 const LLM_PROVIDERS: Record<
   LlmProvider,
@@ -202,10 +202,19 @@ const LLM_PROVIDERS: Record<
     validateUrl: "https://openrouter.ai/api/v1/key",
     validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
   },
+  groq: {
+    defaultModel: "openai/gpt-oss-20b",
+    baseURL: "https://api.groq.com/openai/v1",
+    modelsUrl: "https://api.groq.com/openai/v1/models",
+    validateUrl: "https://api.groq.com/openai/v1/models",
+    validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  },
 };
 
 function isLlmProvider(value: unknown): value is LlmProvider {
-  return value === "anthropic" || value === "openai" || value === "openrouter";
+  return (
+    value === "anthropic" || value === "openai" || value === "openrouter" || value === "groq"
+  );
 }
 
 // KB §12 ("ship with billing, not after") / open decision #5: the two
@@ -855,27 +864,28 @@ export class StrandedAgent extends Think<Env> {
       return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     }
     const resolvedModel = model ?? LLM_PROVIDERS[provider].defaultModel;
-    // createOpenAI(...)(modelId) - the bare callable used below for the
-    // "openai" branch - defaults to OpenAI's Responses API (@ai-sdk/openai's
-    // own dist/index.js literally throws
+    // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
+    // Responses API (@ai-sdk/openai's own dist/index.js literally throws
     // createOpenAIResponsesChatCompletionsMismatchError with "use
     // openai.chat('model-id') ... if your custom baseURL targets a Chat
     // Completions-compatible endpoint" when it gets a Chat Completions
-    // stream back). OpenRouter's API is Chat Completions-compatible, not
-    // Responses - production logs (2026-08-21) showed intermittent
+    // stream back). Only real OpenAI (baseURL unchanged, provider ===
+    // "openai") actually implements the Responses API - every other
+    // OpenAI-compatible provider in this table (OpenRouter, Groq, and
+    // whatever's added next) is Chat Completions-only, so they all go
+    // through `.chat(resolvedModel)`. OpenRouter's default free model hit
+    // this directly: production logs (2026-08-21) showed intermittent
     // mid-stream `type: "response.failed"` / `server_error` failures
-    // ("Upstream error from Darkbloom: inference generation failed") on the
-    // default OpenRouter free model, which is exactly the Responses-API
-    // event shape leaking through OpenRouter's (apparently unreliable)
-    // Responses-API compatibility shim rather than a real free-tier-model
-    // problem. `.chat(resolvedModel)` targets OpenRouter's actual, fully
-    // documented /chat/completions endpoint instead.
+    // ("Upstream error from Darkbloom: inference generation failed"), which
+    // was the Responses-API event shape leaking through OpenRouter's
+    // (apparently unreliable) Responses-API compatibility shim, not a real
+    // free-tier-model problem.
     const resolvedLlm =
       provider === "anthropic"
         ? createAnthropic({ apiKey })(resolvedModel)
-        : provider === "openrouter"
-          ? createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL }).chat(resolvedModel)
-          : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel);
+        : provider === "openai"
+          ? createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL })(resolvedModel)
+          : createOpenAI({ apiKey, baseURL: LLM_PROVIDERS[provider].baseURL }).chat(resolvedModel);
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 

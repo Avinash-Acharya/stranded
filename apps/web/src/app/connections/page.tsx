@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
-import { LlmKeyForm } from "@/components/app/llm-key-form";
+import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -207,7 +207,7 @@ export default function ConnectionsPage() {
                 </div>
               ) : (
                 <LlmKeyForm
-                  initialProvider={(llm?.provider as "anthropic" | "openai" | "openrouter") ?? "anthropic"}
+                  initialProvider={(llm?.provider as LlmProvider) ?? "anthropic"}
                   submitLabel={llm ? "Save changes" : "Save key"}
                   onSaved={() => {
                     setEditingLlm(false);
