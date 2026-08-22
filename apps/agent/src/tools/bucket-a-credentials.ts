@@ -17,6 +17,18 @@
 // idiom agent-naming.ts, agent-config.ts, and schedule-validation.ts already
 // use in this codebase.
 
+import { verifyImapLogin, type ImapConnect } from "./imap-client";
+
+// The one live-validation call Block 9's "paste -> validate -> store" flow
+// makes before ever storing anything. Sentry validates over HTTP; IMAP needs
+// a TCP+TLS socket instead - `io` carries both injected primitives (same DI
+// idiom as the old bare `fetchImpl`) so this module stays testable without a
+// Durable Object or a real socket.
+export interface BucketAValidateIO {
+  fetch: typeof fetch;
+  connect: ImapConnect;
+}
+
 export interface BucketACredentialProvider {
   id: string;
   label: string;
@@ -33,26 +45,51 @@ export interface BucketACredentialProvider {
    *  fact - the Connections page could only ever say "Connected", with no
    *  way to notice it's connected to the wrong project. */
   nonSecretFields: string[];
-  /** Builds the one live-validation request Block 9's "paste -> validate ->
-   *  store" flow makes before ever storing anything - given this provider's
-   *  already-type-checked field values. */
-  buildValidateRequest(fields: Record<string, string>): { url: string; headers: HeadersInit };
+  /** One-line disclosure shown under this provider's unconnected paste form
+   *  on the Connections screen - e.g. IMAP's app password grants far more
+   *  access than the one tool that uses it. undefined for providers that
+   *  don't need one (Sentry). */
+  warning?: string;
+  /** Performs the one live-validation call for this provider's already-
+   *  type-checked field values. Returns whether the credential works. */
+  validate(fields: Record<string, string>, io: BucketAValidateIO): Promise<boolean>;
 }
 
-// Verbatim from the pre-generalization Sentry-only branch: same URL shape
-// (`/issues/?limit=1`), same header, same field names/order. Adding the next
-// bucket-A credential (Linear, Stripe, ...) is one more entry here, not a
-// new `if (provider === ...)` branch in server.ts.
+// Adding the next bucket-A credential (Linear, Stripe, ...) is one more
+// entry here, not a new `if (provider === ...)` branch in server.ts.
 export const bucketACredentialProviders: BucketACredentialProvider[] = [
   {
     id: "sentry",
     label: "Sentry",
     fields: ["token", "org", "project"],
     nonSecretFields: ["org", "project"],
-    buildValidateRequest: ({ token, org, project }) => ({
-      url: `https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`,
-      headers: { Authorization: `Bearer ${token}` },
-    }),
+    async validate({ token, org, project }, io) {
+      const response = await io.fetch(`https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      return response.ok;
+    },
+  },
+  {
+    id: "imap",
+    label: "Email (IMAP)",
+    fields: ["email", "appPassword", "host", "port"],
+    nonSecretFields: ["email", "host", "port"],
+    warning:
+      "An app password grants full read and send access to this mailbox, not just what this tool uses. " +
+      "Works with most IMAP providers — Gmail/Google Workspace (turn on 2-factor authentication, then " +
+      "generate an app password under Security in your Google Account), Zoho, Fastmail, self-hosted, and " +
+      "others. Leave port as 993 unless your provider says otherwise. Not Outlook or Microsoft 365 — " +
+      "Microsoft has disabled basic auth for IMAP there.",
+    async validate({ email, appPassword, host, port }, io) {
+      return verifyImapLogin(io.connect, {
+        host,
+        port: Number(port) || 993,
+        email,
+        appPassword,
+      });
+    },
   },
 ];
 
@@ -71,13 +108,13 @@ export type BucketACredentialResult =
 // The full "is this paste valid, and what should be stored" decision for
 // POST /api/team/credential's bucket-A branch (server.ts calls this after
 // its own `isLlmProvider(provider)` check has already failed - the LLM/BYOK
-// branch is a separate concern, untouched by this task). `fetchImpl` is
-// injected (never a bare global `fetch` call) purely so this is testable
-// with a mock - at runtime server.ts always passes the real `fetch`.
+// branch is a separate concern, untouched by this task). `io` is injected
+// (never a bare global `fetch`/`connect` call) purely so this is testable
+// with mocks - at runtime server.ts always passes the real primitives.
 export async function resolveBucketACredential(
   provider: unknown,
   rest: Record<string, unknown>,
-  fetchImpl: typeof fetch,
+  io: BucketAValidateIO,
 ): Promise<BucketACredentialResult> {
   const config = findBucketACredentialProvider(provider);
   if (!config) {
@@ -93,9 +130,8 @@ export async function resolveBucketACredential(
     fields[key] = value;
   }
 
-  const { url, headers } = config.buildValidateRequest(fields);
-  const check = await fetchImpl(url, { headers, signal: AbortSignal.timeout(10000) });
-  if (!check.ok) {
+  const ok = await config.validate(fields, io);
+  if (!ok) {
     return { ok: false, status: 400, error: "that key didn't work" };
   }
 

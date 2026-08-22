@@ -28,6 +28,10 @@ type BucketAEntry = {
   /** Non-secret fields only (e.g. Sentry's org/project), never the token -
    *  null while unconnected. */
   details: Record<string, string> | null;
+  /** One-line disclosure shown under this provider's unconnected paste form
+   *  (e.g. IMAP's app password grants far more access than the one tool
+   *  that uses it) - null for providers that don't need one. */
+  warning: string | null;
 };
 type BucketBEntry = {
   id: string;
@@ -302,11 +306,17 @@ export default function ConnectionsPage() {
               {availableA.map((p) => (
                 <Card key={p.id} className="p-5">
                   <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
+                  {p.warning && (
+                    <p className="mb-3 border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+                      {p.warning}
+                    </p>
+                  )}
                   <form onSubmit={(e) => connectBucketA(p, e)} className="space-y-3">
                     {p.fields.map((field) => (
                       <Field key={field} label={field}>
                         <Input
-                          type={field.toLowerCase().includes("token") ? "password" : "text"}
+                          type={/token|password|secret/i.test(field) ? "password" : "text"}
+                          placeholder={p.id === "imap" && field === "port" ? "993" : undefined}
                           value={formValues[p.id]?.[field] ?? ""}
                           onChange={(e) => setField(p.id, field, e.target.value)}
                           required

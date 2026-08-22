@@ -3,6 +3,7 @@ import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 import { scheduleAcceptsTimezone } from "./schedule-validation";
 import type { BucketATool } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
+import { imapTool } from "./tools/imap";
 
 // Task 1 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
 // turns the single hardcoded agent (fixed tools, fixed daily Sentry digest,
@@ -45,6 +46,7 @@ export interface AgentTaskRow {
 // is a new entry here, not new wiring in server.ts.
 const TOOL_CATALOG: Record<string, BucketATool<any>> = {
   sentry: sentryTool,
+  imap: imapTool,
 };
 
 export const DEFAULT_PROFILE_TOOL_IDS: string[] = ["sentry"];
@@ -62,6 +64,7 @@ export interface ToolCatalogEntry {
 // one more line here for its display label.
 export const TOOL_CATALOG_ENTRIES: ToolCatalogEntry[] = [
   { id: "sentry", label: "Sentry", description: sentryTool.description },
+  { id: "imap", label: "Email (IMAP)", description: imapTool.description },
 ];
 
 export const DEFAULT_TASK_NAME = "Sentry triage digest";

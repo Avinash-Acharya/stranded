@@ -3,7 +3,9 @@ import {
   bucketACredentialProviders,
   findBucketACredentialProvider,
   resolveBucketACredential,
+  type BucketAValidateIO,
 } from "./bucket-a-credentials";
+import type { ImapConnect, ImapSocket } from "./imap-client";
 
 // Task 9 of the onboarding redesign: this is the brief's required regression
 // test - "Add a regression test asserting the Sentry credential flow (paste
@@ -33,9 +35,18 @@ import {
 // `result.providerId` - see server.ts's generalized branch). A change to any
 // of these breaks a test here, not just a "does it still return 200" smoke
 // check.
+//
+// `resolveBucketACredential`'s third parameter later generalized from a bare
+// `fetchImpl` to an `io: { fetch, connect }` object (so IMAP can validate
+// over a TCP socket instead of HTTP) - every Sentry call site below was
+// updated to the new shape, with no change to any asserted value.
 
 function mockFetch(response: Partial<Response>): typeof fetch {
   return vi.fn().mockResolvedValue(response as Response);
+}
+
+function ioWith(fetchImpl: typeof fetch, connectImpl?: ImapConnect): BucketAValidateIO {
+  return { fetch: fetchImpl, connect: connectImpl ?? (vi.fn() as unknown as ImapConnect) };
 }
 
 describe("bucketACredentialProviders (sentry catalog entry)", () => {
@@ -45,8 +56,8 @@ describe("bucketACredentialProviders (sentry catalog entry)", () => {
     expect(sentry!.fields).toEqual(["token", "org", "project"]);
   });
 
-  it("is the only bucket-A entry (this task adds no new tool implementations)", () => {
-    expect(bucketACredentialProviders.map((p) => p.id)).toEqual(["sentry"]);
+  it("has exactly the sentry and imap bucket-A entries", () => {
+    expect(bucketACredentialProviders.map((p) => p.id)).toEqual(["sentry", "imap"]);
   });
 });
 
@@ -56,7 +67,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     const result = await resolveBucketACredential(
       "sentry",
       { token: "tok", org: "acme" /* project missing */ },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(result).toEqual({
       ok: false,
@@ -72,7 +83,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     const result = await resolveBucketACredential(
       "sentry",
       { token: "tok", org: 12345, project: "proj" },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(result).toEqual({
       ok: false,
@@ -86,7 +97,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     await resolveBucketACredential(
       "sentry",
       { token: "tok-123", org: "my-org", project: "my-proj" },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [calledUrl, calledInit] = (fetchImpl as ReturnType<typeof vi.fn>).mock.calls[0];
@@ -100,7 +111,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     const result = await resolveBucketACredential(
       "sentry",
       { token: "bad-token", org: "acme", project: "web" },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(result).toEqual({ ok: false, status: 400, error: "that key didn't work" });
   });
@@ -110,7 +121,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     const result = await resolveBucketACredential(
       "sentry",
       { token: "tok-123", org: "my-org", project: "my-proj" },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(result).toEqual({
       ok: true,
@@ -130,7 +141,7 @@ describe("resolveBucketACredential - sentry regression", () => {
     const result = await resolveBucketACredential(
       "sentry",
       { token: "tok", org: "acme", project: "web", extraneous: "ignored" },
-      fetchImpl,
+      ioWith(fetchImpl),
     );
     expect(result).toEqual({
       ok: true,
@@ -143,7 +154,7 @@ describe("resolveBucketACredential - sentry regression", () => {
 describe("resolveBucketACredential - unknown provider", () => {
   it("rejects with the exact original fallthrough message and status", async () => {
     const fetchImpl = mockFetch({ ok: true } as Response);
-    const result = await resolveBucketACredential("not-a-real-provider", {}, fetchImpl);
+    const result = await resolveBucketACredential("not-a-real-provider", {}, ioWith(fetchImpl));
     expect(result).toEqual({
       ok: false,
       status: 400,
@@ -154,8 +165,114 @@ describe("resolveBucketACredential - unknown provider", () => {
 
   it("never reaches a live call for a missing/undefined provider", async () => {
     const fetchImpl = mockFetch({ ok: true } as Response);
-    const result = await resolveBucketACredential(undefined, {}, fetchImpl);
+    const result = await resolveBucketACredential(undefined, {}, ioWith(fetchImpl));
     expect(result.ok).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+// A minimal scripted fake IMAP server: the whole conversation
+// (connect -> greeting -> LOGIN -> LOGOUT) is strictly request-response, so
+// the entire server-side byte stream can be pushed up front.
+function createFakeImapConnect(loginOk: boolean): ImapConnect {
+  return () => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const readable = new ReadableStream<Uint8Array>({
+      start(c) {
+        controller = c;
+      },
+    });
+    const writable = new WritableStream<Uint8Array>({ write() {} });
+    const encoder = new TextEncoder();
+    controller.enqueue(encoder.encode("* OK fake IMAP ready\r\n"));
+    controller.enqueue(
+      encoder.encode(loginOk ? "a1 OK LOGIN completed\r\n" : "a1 NO invalid credentials\r\n"),
+    );
+    if (loginOk) {
+      controller.enqueue(encoder.encode("* BYE logging out\r\na2 OK LOGOUT completed\r\n"));
+    }
+    let resolveClosed!: () => void;
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const socket: ImapSocket = {
+      readable,
+      writable,
+      closed,
+      async close() {
+        resolveClosed();
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+      },
+    };
+    return socket;
+  };
+}
+
+describe("resolveBucketACredential - imap", () => {
+  it("has the expected field list, in order", () => {
+    const imap = findBucketACredentialProvider("imap");
+    expect(imap).toBeDefined();
+    expect(imap!.fields).toEqual(["email", "appPassword", "host", "port"]);
+  });
+
+  it("carries a disclosure warning for the mailbox-access credential", () => {
+    const imap = findBucketACredentialProvider("imap");
+    expect(imap!.warning).toMatch(/reads and sends everything|full read and send access/i);
+  });
+
+  it("rejects with a field-shape error when a required field is missing", async () => {
+    const result = await resolveBucketACredential(
+      "imap",
+      { email: "user@example.com", appPassword: "pw" /* host, port missing */ },
+      ioWith(mockFetch({ ok: true } as Response)),
+    );
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "email, appPassword, host, port are required",
+    });
+  });
+
+  it("returns ok:true on a successful LOGIN, storing exactly what was pasted", async () => {
+    const connectImpl = createFakeImapConnect(true);
+    const result = await resolveBucketACredential(
+      "imap",
+      { email: "user@example.com", appPassword: "app-pw", host: "imap.example.com", port: "993" },
+      ioWith(mockFetch({ ok: true } as Response), connectImpl),
+    );
+    expect(result).toEqual({
+      ok: true,
+      providerId: "imap",
+      credential: {
+        email: "user@example.com",
+        appPassword: "app-pw",
+        host: "imap.example.com",
+        port: "993",
+      },
+    });
+  });
+
+  it("returns the same 'that key didn't work' error as sentry on a failed LOGIN", async () => {
+    const connectImpl = createFakeImapConnect(false);
+    const result = await resolveBucketACredential(
+      "imap",
+      { email: "user@example.com", appPassword: "bad-pw", host: "imap.example.com", port: "993" },
+      ioWith(mockFetch({ ok: true } as Response), connectImpl),
+    );
+    expect(result).toEqual({ ok: false, status: 400, error: "that key didn't work" });
+  });
+
+  it("works against a non-Gmail host/port, proving it isn't Gmail-specific", async () => {
+    const connectImpl = createFakeImapConnect(true);
+    const result = await resolveBucketACredential(
+      "imap",
+      { email: "user@fastmail.com", appPassword: "app-pw", host: "imap.fastmail.com", port: "993" },
+      ioWith(mockFetch({ ok: true } as Response), connectImpl),
+    );
+    expect(result.ok).toBe(true);
   });
 });

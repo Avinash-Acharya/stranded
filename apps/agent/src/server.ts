@@ -1,3 +1,4 @@
+import { connect } from "cloudflare:sockets";
 import { Think } from "@cloudflare/think";
 import type {
   ChatResponseResult,
@@ -297,13 +298,18 @@ const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
 // "does this survive a DO wake" question to answer, because nothing is ever
 // stored on `this`.
 //
-// Known limitation, not silently glossed over: stopWhen is only evaluated
-// *between* AI SDK steps. A single tool call that hangs for twenty minutes
-// sails straight past the wall-clock cap here, and wrangler.jsonc's
-// limits.cpu_ms doesn't catch it either since network wait isn't CPU time.
-// At today's ~$0.0056/hour DO wall-clock rate that's a rounding error, not a
-// bill-shock risk - but worth having written down before it stops being one
-// (KB §12/open decision #5).
+// Known limitation, partially addressed: stopWhen is only evaluated
+// *between* AI SDK steps, so a single tool call that hangs sails straight
+// past the wall-clock cap here (wrangler.jsonc's limits.cpu_ms doesn't catch
+// it either, since network wait isn't CPU time) - the step containing it
+// never completes, so these predicates never get a chance to run. Fixed at
+// the harness level for the "step never completes" half of the problem:
+// tools/registry.ts's `buildToolSet` now wraps every tool call in its own
+// hard timeout (TOOL_CALL_TIMEOUT_MS), so a hang throws a recoverable
+// tool-result error instead of blocking the step forever, letting the
+// wall-clock check below actually run on the next step. Still not full
+// cancellation of the underlying operation (e.g. a leaked socket) - see that
+// file's comment for why that's not yet justified (KB §12/open decision #5).
 function loopPolicyStopWhen(): Array<
   (options: { steps: Array<{ usage?: { totalTokens?: number } }> }) => boolean
 > {
@@ -2075,7 +2081,7 @@ export default {
       // request/response shape and live-validation behavior are unchanged,
       // per this task's brief (Task 8's onboarding calibration step depends
       // on both staying exactly as they were).
-      const bucketA = await resolveBucketACredential(provider, rest, fetch);
+      const bucketA = await resolveBucketACredential(provider, rest, { fetch, connect });
       if (!bucketA.ok) {
         return Response.json({ error: bucketA.error }, { status: bucketA.status });
       }
@@ -2190,6 +2196,7 @@ export default {
             fields: p.fields,
             connected: Boolean(raw),
             details,
+            warning: p.warning ?? null,
           };
         }),
       );
