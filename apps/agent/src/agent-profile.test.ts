@@ -5,6 +5,7 @@ import {
   DEFAULT_TASK_PROMPT,
   DEFAULT_TASK_SCHEDULE,
   DEFAULT_TASK_TIMEZONE,
+  enabledVendorIdsFromRow,
   parseToolIds,
   profileToolIdsFromRow,
   requiredCredentialProviders,
@@ -97,6 +98,7 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
       name: "agent_default",
       instructions: "",
       tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
     };
@@ -112,6 +114,38 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
 
   it("falls back to the default id list on malformed JSON rather than throwing", () => {
     expect(parseToolIds("not json", ["sentry"])).toEqual(["sentry"]);
+  });
+});
+
+describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug 2026)", () => {
+  it("defaults to an empty list when no agent_profile row exists yet", () => {
+    expect(enabledVendorIdsFromRow(null)).toEqual([]);
+  });
+
+  it("defaults to an empty list for a row whose column is empty, not the bucket-A tools default", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+    };
+    expect(enabledVendorIdsFromRow(row)).toEqual([]);
+  });
+
+  it("reads a stored list back", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify(["github"]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+    };
+    expect(enabledVendorIdsFromRow(row)).toEqual(["github"]);
     expect(parseToolIds("{}", ["sentry"])).toEqual(["sentry"]);
   });
 

@@ -37,12 +37,13 @@ function makeDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec(`
     CREATE TABLE agent_profile (
-      id             INTEGER PRIMARY KEY CHECK (id = 1),
-      name           TEXT NOT NULL,
-      instructions   TEXT NOT NULL DEFAULT '',
-      tools          TEXT NOT NULL DEFAULT '[]',
-      model_override TEXT,
-      updated_at     TEXT NOT NULL
+      id              INTEGER PRIMARY KEY CHECK (id = 1),
+      name            TEXT NOT NULL,
+      instructions    TEXT NOT NULL DEFAULT '',
+      tools           TEXT NOT NULL DEFAULT '[]',
+      enabled_vendors TEXT NOT NULL DEFAULT '[]',
+      model_override  TEXT,
+      updated_at      TEXT NOT NULL
     )
   `);
   db.exec(`

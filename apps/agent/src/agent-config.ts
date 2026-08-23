@@ -1,6 +1,7 @@
 import {
   type AgentProfileRow,
   type AgentTaskRow,
+  DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_PROFILE_TOOL_IDS,
   TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
@@ -148,12 +149,13 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
 
 export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
   sql`
-    INSERT INTO agent_profile (id, name, instructions, tools, model_override, updated_at)
-    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.model_override}, ${row.updated_at})
+    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at)
+    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at})
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       instructions = excluded.instructions,
       tools = excluded.tools,
+      enabled_vendors = excluded.enabled_vendors,
       model_override = excluded.model_override,
       updated_at = excluded.updated_at
   `;
@@ -161,7 +163,11 @@ export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow):
 
 // Only `instructions`/`tools` are ever patched (brief item 1's exact list) -
 // `model_override` and `name` are carried through unchanged from whatever
-// row already existed, never touched by this path.
+// row already existed, never touched by this path. `enabled_vendors` is the
+// same: carried through unchanged, never accepted as part of a patch body at
+// all (not even in `AgentProfilePatch`'s type) - see that field's own
+// comment on `AgentProfileRow` for why (KB §16's security line: nothing the
+// model reads may widen what an agent may do).
 export function mergeProfilePatch(
   current: AgentProfileRow | null,
   patch: AgentProfilePatch,
@@ -176,6 +182,7 @@ export function mergeProfilePatch(
       patch.tools !== undefined
         ? JSON.stringify(patch.tools)
         : (current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS)),
+    enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
     model_override: current?.model_override ?? null,
     updated_at: now,
   };

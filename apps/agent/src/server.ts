@@ -22,6 +22,8 @@ import {
   type AgentProfileRow,
   type AgentTaskRow,
   buildScheduledTasks,
+  DEFAULT_PROFILE_TOOL_IDS,
+  enabledVendorIdsFromRow,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -33,6 +35,7 @@ import {
   applyConfigPatch as applyAgentConfigPatch,
   type ApplyConfigPatchResult,
   type ConfigPatchBody,
+  writeAgentProfile,
 } from "./agent-config";
 import { agentNamesForFanout, agentsWithPrimaryFallback } from "./agent-fanout";
 import { planAgentCreation } from "./agent-naming";
@@ -51,17 +54,19 @@ import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
-import { TeamDO } from "./team";
+import { getPlatformDO, getPlatformSecret, PlatformDO } from "./platform";
+import { TeamDO, type CustomMcpServerRow } from "./team";
 import {
   bucketACredentialProviders,
   findBucketACredentialProvider,
   resolveBucketACredential,
 } from "./tools/bucket-a-credentials";
-import { vendorMcpServers } from "./tools/mcp-servers";
+import { findVendorMcpServer, vendorMcpServers, type VendorMcpServer } from "./tools/mcp-servers";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
 export { TeamDO } from "./team";
+export { PlatformDO } from "./platform";
 export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
 
 /**
@@ -401,48 +406,199 @@ async function registerAndTouchAgent(
   await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
 }
 
-// Task 9 of the onboarding redesign: the shared "actually connect a vendor
-// MCP server" sequence, factored out of what was /debug/mcp/connect's own
-// body so the real, role-gated POST /api/team/mcp/connect route (below) and
-// the still-present debug escape hatch (same spirit as /debug/credential's
-// own comment - low risk, occasionally useful, left in place) share one
-// implementation instead of drifting apart. Always addresses `agent_default`
-// - vendor MCP connections are per-agent-DO storage today (see
-// ensureVendorMcpServersConnected's comment), and per-agent connection
-// routing is explicitly out of this task's scope, same as chat routing.
-async function connectVendorMcpServer(
+// Cast used at every call site below that invokes an RPC method whose
+// overloaded/generic signature collapses to `never` under the Agents SDK's
+// RPC type transform even though it's a real public method - same issue
+// documented at the pre-existing /debug/mcp/connect route this replaces.
+type VendorRpc = {
+  addMcpServer(
+    serverName: string,
+    url: string,
+    options: {
+      id: string;
+      callbackHost?: string;
+      callbackPath?: string;
+      transport?: { headers: Record<string, string> };
+    },
+  ): Promise<{ id: string; state: string; authUrl?: string }>;
+  connectOAuthRegisteredVendor(
+    vendorId: string,
+    url: string,
+    clientId: string,
+    clientSecret: string,
+    callbackHost: string,
+    callbackPath: string,
+  ): Promise<{ id: string; state: string; authUrl?: string }>;
+  setVendorEnabled(vendorId: string, enabled: boolean): Promise<void>;
+  removeMcpServer(id: string): Promise<void>;
+};
+
+// Final verdict on tool connectivity (Aug 2026), Part 2: "One code path.
+// Four credential sources feeding it." This is that one function - every
+// vendor, catalog or custom-pasted, connects through here, branching only on
+// `auth.type`. Replaces the old connectVendorMcpServer, which only ever
+// handled the oauth case (header-auth self-healed separately in
+// ensureVendorMcpServersConnected, below).
+//
+// Always addresses `agent_default` - vendor MCP connections are per-agent-DO
+// storage, and per-agent connection routing is explicitly out of this task's
+// scope, same as chat routing (unchanged from the function this replaces).
+async function connectVendor(
   env: Env,
   teamId: string,
-  vendorId: string,
+  server: VendorMcpServer,
   callbackOrigin: string,
 ): Promise<{ status: number; body: unknown }> {
-  const entry = vendorMcpServers.find((s) => s.id === vendorId);
-  if (!entry) {
-    return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
-  }
   const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
-  // Cast: same DO-stub RPC typing issue documented at the debug route below -
-  // addMcpServer's overloaded signature collapses to `never` under the RPC
-  // type transform even though it's a real public method.
-  const rpc = agent as unknown as {
-    addMcpServer(
-      serverName: string,
-      url: string,
-      options: { id: string; callbackHost: string; callbackPath: string },
-    ): Promise<{ id: string; state: string; authUrl?: string }>;
-  };
-  const result = await rpc.addMcpServer(entry.id, entry.url, {
-    id: entry.id,
-    callbackHost: callbackOrigin,
-    callbackPath: "/mcp/callback",
-  });
+  const rpc = agent as unknown as VendorRpc;
+
+  let result: { id: string; state: string; authUrl?: string };
+  switch (server.auth.type) {
+    case "none": {
+      result = await rpc.addMcpServer(server.id, server.url, { id: server.id });
+      break;
+    }
+    case "token": {
+      const team = await getAgentByName(env.TeamDO, teamId);
+      const token = await team.getCredential(server.auth.credentialProvider);
+      if (!token) {
+        return {
+          status: 400,
+          body: { error: `No credential stored for "${server.auth.credentialProvider}" yet - add it on the Connections page first.` },
+        };
+      }
+      result = await rpc.addMcpServer(server.id, server.url, {
+        id: server.id,
+        transport: { headers: { Authorization: `Bearer ${token}` } },
+      });
+      break;
+    }
+    case "dcr": {
+      result = await rpc.addMcpServer(server.id, server.url, {
+        id: server.id,
+        callbackHost: callbackOrigin,
+        callbackPath: "/mcp/callback",
+      });
+      break;
+    }
+    case "oauth-registered": {
+      // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
+      const clientId = (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+      if (!clientId) {
+        return { status: 500, body: { error: `${server.auth.clientIdEnvVar} is not configured` } };
+      }
+      // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
+      // not D1 - see platform.ts's own comment for why. Must be fetched
+      // *before* connectOAuthRegisteredVendor, not inside it: the SDK calls
+      // StrandedAgent.createMcpOAuthProvider() synchronously from inside
+      // addMcpServer (no `await` available there), so there is no point
+      // past this one where an async PlatformDO read could still happen.
+      const clientSecret = await getPlatformSecret(env, server.id);
+      if (!clientSecret) {
+        return { status: 400, body: { error: `No platform secret registered for "${server.id}" yet - seed it via /debug/platform-secret first.` } };
+      }
+      result = await rpc.connectOAuthRegisteredVendor(
+        server.id,
+        server.url,
+        clientId,
+        clientSecret,
+        callbackOrigin,
+        "/mcp/callback",
+      );
+      break;
+    }
+  }
+
   // Lets the fixed, unauthenticated /mcp/callback route (default export,
   // below) find its way back to this team's DO - see that route's comment.
   const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
   if (state) {
     await env.OAUTH_CALLBACK_TEAMS.put(state, teamId, { expirationTtl: 1800 });
   }
+  // A human clicking Connect *is* the enable action (KB §8.7's permission
+  // model: "The enabled-vendor list is set by a human in the UI"). Recorded
+  // even while an OAuth vendor is still mid-consent (a `state` exists, not
+  // yet a live connection) so a later disconnect has a symmetric action to
+  // undo; this call itself is never reachable from anything the model reads,
+  // since it's inside a route only a real HTTP request from the web app can
+  // hit, gated on owner/admin role at the caller (below).
+  await rpc.setVendorEnabled(server.id, true);
   return { status: 200, body: result };
+}
+
+// Very small allowlist-by-exclusion check on a user-pasted custom MCP server
+// URL (Final verdict Part 2, "Custom servers"). This is our own defense in
+// depth, not a claim that the Agents SDK also blocks these - unlike the rest
+// of this file's "confirmed by reading the SDK's source" comments, that
+// specific claim in the source doc was not verified against this repo's
+// installed `agents` package (no private-IP/link-local/metadata-endpoint
+// handling was found there), so treat it as unconfirmed and keep this check
+// rather than relying on it. Hostname-based, so it doesn't catch DNS
+// rebinding after this check runs and before the SDK's own fetch - a real
+// gap, left as a gap rather than a false sense of completeness.
+function rejectUnsafeVendorUrl(rawUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return "not a valid URL";
+  }
+  if (parsed.protocol !== "https:") return "must be an https:// URL";
+  const host = parsed.hostname.toLowerCase();
+  const isBlocked =
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "metadata.google.internal" ||
+    /^127\./.test(host) ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+  return isBlocked ? "points at a private, loopback, or link-local address" : null;
+}
+
+// Slug used both as the custom server's storage key and its MCP tool-name
+// prefix (Final verdict Part 2: "still slug the name yourself - it becomes a
+// storage key and a tool-name prefix"). Collapses anything that isn't
+// [a-z0-9-] rather than rejecting it outright, so "My Internal API!" still
+// produces something usable.
+function slugifyVendorName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+function customServerToVendor(row: CustomMcpServerRow): VendorMcpServer {
+  return {
+    id: row.id,
+    label: row.label,
+    url: row.url,
+    auth: row.auth_type === "token" ? { type: "token", credentialProvider: row.id } : { type: "none" },
+  };
+}
+
+// Resolves a vendor id against the static catalog first, then this team's
+// own custom (paste-a-URL) servers - "Same connect function. Zero extra
+// code" (Final verdict Part 2). Used by every route below that takes a bare
+// vendor id: /api/team/mcp/connect, /debug/mcp/connect.
+async function connectVendorMcpServer(
+  env: Env,
+  teamId: string,
+  vendorId: string,
+  callbackOrigin: string,
+): Promise<{ status: number; body: unknown }> {
+  const catalogEntry = findVendorMcpServer(vendorId);
+  if (catalogEntry) return connectVendor(env, teamId, catalogEntry, callbackOrigin);
+  const team = await getAgentByName(env.TeamDO, teamId);
+  const custom = await team.getCustomMcpServer(vendorId);
+  if (!custom) {
+    return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
+  }
+  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin);
 }
 
 export class StrandedAgent extends Think<Env> {
@@ -510,14 +666,26 @@ export class StrandedAgent extends Think<Env> {
     if (this.agentProfileReady) return;
     this.sql`
       CREATE TABLE IF NOT EXISTS agent_profile (
-        id             INTEGER PRIMARY KEY CHECK (id = 1),
-        name           TEXT NOT NULL,
-        instructions   TEXT NOT NULL DEFAULT '',
-        tools          TEXT NOT NULL DEFAULT '[]',
-        model_override TEXT,
-        updated_at     TEXT NOT NULL
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        name            TEXT NOT NULL,
+        instructions    TEXT NOT NULL DEFAULT '',
+        tools           TEXT NOT NULL DEFAULT '[]',
+        enabled_vendors TEXT NOT NULL DEFAULT '[]',
+        model_override  TEXT,
+        updated_at      TEXT NOT NULL
       )
     `;
+    // Pre-launch dev data only (same call made for the Secrets Store root-key
+    // cutover, KB §8.8) - an already-created local agent_profile row from
+    // before this column existed needs it added, since CREATE TABLE IF NOT
+    // EXISTS is a no-op against an existing table. Swallowed rather than
+    // guarded on a schema-version check: SQLite's own "duplicate column
+    // name" error is the simplest possible signal that this already ran.
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN enabled_vendors TEXT NOT NULL DEFAULT '[]'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     this.sql`
       CREATE TABLE IF NOT EXISTS agent_tasks (
         id              TEXT PRIMARY KEY,
@@ -1015,18 +1183,48 @@ export class StrandedAgent extends Think<Env> {
       .withCachedPrompt();
   }
 
+  // Final verdict on tool connectivity (Aug 2026), Part 2: preloaded just
+  // before connectOAuthRegisteredVendor calls addMcpServer, read back
+  // synchronously inside createMcpOAuthProvider (below) - the SDK calls that
+  // method synchronously from inside addMcpServer, with no `await`
+  // available, so there is no later point where an async PlatformDO read
+  // could happen instead. Keyed by vendor id so two different
+  // oauth-registered vendors connecting close together (unusual, but not
+  // impossible) can't clobber each other's pending client.
+  private pendingOAuthClients = new Map<string, { clientId: string; clientSecret: string }>();
+
   // Self-healing outbound MCP connect (KB §6/§8.4): connections persist in
   // this DO's own storage and survive hibernation, so this only does real
   // work once per agent instance per vendor - a credential seeded later via
   // /debug/credential gets picked up on the next turn, no separate "connect"
-  // step needed. Only header-auth servers self-heal this way; OAuth servers
-  // need a human at a real consent screen, so those are connected explicitly
-  // via /debug/mcp/connect instead.
+  // step needed. Only `none`/`token`-auth servers self-heal this way; OAuth
+  // servers need a human at a real consent screen, so those are connected
+  // explicitly via the Connections page (connectVendor, above) instead - the
+  // SDK's own DO storage keeps that connection alive across hibernation on
+  // its own, no self-heal needed for it here.
+  //
+  // Final verdict Part 2's permission model: only reconnects a vendor this
+  // agent's own agent_profile.enabled_vendors already lists - a vendor a
+  // human never explicitly enabled for this agent is never auto-connected,
+  // catalog or custom. Also covers this team's custom (paste-a-URL) servers,
+  // not just the static catalog - same shape, same gate.
   private async ensureVendorMcpServersConnected(team: DurableObjectStub<TeamDO>) {
+    const enabledIds = new Set(this.getEnabledVendorIds());
+    if (enabledIds.size === 0) return;
     const connected = this.getMcpServers().servers;
-    for (const server of vendorMcpServers) {
-      if (server.auth.type !== "header") continue;
+    const customRows = await team.listCustomMcpServers();
+    const candidates: VendorMcpServer[] = [
+      ...vendorMcpServers,
+      ...customRows.map(customServerToVendor),
+    ];
+    for (const server of candidates) {
+      if (server.auth.type !== "none" && server.auth.type !== "token") continue;
+      if (!enabledIds.has(server.id)) continue;
       if (connected[server.id]) continue;
+      if (server.auth.type === "none") {
+        await this.addMcpServer(server.id, server.url, { id: server.id });
+        continue;
+      }
       const token = await team.getCredential(server.auth.credentialProvider);
       if (!token) continue;
       await this.addMcpServer(server.id, server.url, {
@@ -1034,6 +1232,54 @@ export class StrandedAgent extends Think<Env> {
         transport: { headers: { Authorization: `Bearer ${token}` } },
       });
     }
+  }
+
+  private getEnabledVendorIds(): string[] {
+    return enabledVendorIdsFromRow(this.getAgentProfileRow());
+  }
+
+  // Final verdict Part 2's permission model, the write half: called once by
+  // connectVendor (above) right after a real connect attempt, and once by
+  // the disconnect route (below) - the only two places agent_profile.
+  // enabled_vendors is ever written. Never reachable from a tool or a
+  // propose_config patch (KB §16's security line - see enabled_vendors'
+  // own doc comment on AgentProfileRow).
+  async setVendorEnabled(vendorId: string, enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    const ids = new Set(enabledVendorIdsFromRow(current));
+    if (enabled) ids.add(vendorId);
+    else ids.delete(vendorId);
+    writeAgentProfile(this.sql.bind(this), {
+      id: 1,
+      name: current?.name ?? this.name.split(":")[1],
+      instructions: current?.instructions ?? "",
+      tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+      enabled_vendors: JSON.stringify([...ids]),
+      model_override: current?.model_override ?? null,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  // Corrected topology (Aug 2026): the oauth-registered connect path can no
+  // longer read a static clientId/clientSecret pair directly off `this.env`
+  // - the secret now lives in PlatformDO (platform.ts), fetched by the
+  // *caller* (connectVendor, above) before this runs, since createMcpOAuthProvider
+  // (below) is invoked synchronously from inside addMcpServer with no
+  // `await` available. This method's whole job is the "stash, then call"
+  // sequence that makes that timing work: both statements run inside one DO
+  // method invocation, so there's no hibernation gap between them for the
+  // stashed value to go stale across.
+  async connectOAuthRegisteredVendor(
+    vendorId: string,
+    url: string,
+    clientId: string,
+    clientSecret: string,
+    callbackHost: string,
+    callbackPath: string,
+  ): Promise<{ id: string; state: string; authUrl?: string }> {
+    this.pendingOAuthClients.set(vendorId, { clientId, clientSecret });
+    return this.addMcpServer(vendorId, url, { id: vendorId, callbackHost, callbackPath });
   }
 
   // KB §7: registering our own OAuth App for a vendor that doesn't support
@@ -1050,15 +1296,21 @@ export class StrandedAgent extends Think<Env> {
   // together that's what makes every agent on a team share one OAuth grant
   // per vendor instead of each agent running its own consent flow (§9b.3
   // rule 1: credentials are per-team, never per-agent).
+  //
+  // The static-client map now comes from `pendingOAuthClients`
+  // (connectOAuthRegisteredVendor, above), not a single hardcoded `github`
+  // entry read off `this.env` - generalizes past one vendor for free, since
+  // whichever vendor's addMcpServer call is in flight is the only one whose
+  // entry this needs.
   createMcpOAuthProvider(callbackUrl: string) {
     const teamId = this.name.split(":")[0];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
-    return new VendorMcpOAuthProvider(createTeamMcpOAuthStorage(team), teamId, callbackUrl, {
-      github: {
-        clientId: this.env.GITHUB_OAUTH_CLIENT_ID,
-        clientSecret: this.env.GITHUB_OAUTH_CLIENT_SECRET,
-      },
-    });
+    return new VendorMcpOAuthProvider(
+      createTeamMcpOAuthStorage(team),
+      teamId,
+      callbackUrl,
+      Object.fromEntries(this.pendingOAuthClients),
+    );
   }
 
   getTools() {
@@ -1312,12 +1564,26 @@ declare global {
   interface Env {
     StrandedAgent: DurableObjectNamespace<StrandedAgent>;
     TeamDO: DurableObjectNamespace<TeamDO>;
+    // Final verdict on tool connectivity (Aug 2026): the singleton platform-
+    // secrets vault (platform.ts) - one instance for the whole deployment,
+    // never per-team.
+    PlatformDO: DurableObjectNamespace<PlatformDO>;
     // Open decision #9 (KB §8.8): Secrets Store binding, not a plain Worker
     // secret - reading it is `await env.CREDENTIAL_KEY.get()`, not a direct
     // string (confirmed against @cloudflare/workers-types' own declaration).
     CREDENTIAL_KEY: SecretsStoreSecret;
+    // Public config (not secret) - see tools/mcp-servers.ts's `clientIdEnvVar`
+    // field. GITHUB_OAUTH_CLIENT_SECRET is deliberately gone from this
+    // interface: it now lives in PlatformDO, seeded via /debug/platform-secret,
+    // never a Worker env var again (KB §8.8's "platform secrets" note).
     GITHUB_OAUTH_CLIENT_ID: string;
-    GITHUB_OAUTH_CLIENT_SECRET: string;
+    // Gate for /debug/platform-secret only (below) - independent of team
+    // identity entirely, since PlatformDO is a single, cross-tenant store: a
+    // per-team capability token must never be sufficient to read or
+    // overwrite every team's shared vendor client secret. Set via
+    // `wrangler secret put PLATFORM_ADMIN_SECRET` in production, `.dev.vars`
+    // locally.
+    PLATFORM_ADMIN_SECRET: string;
     AGENT_TOKEN_SECRET: string;
     // This Worker's own public origin - see wrangler.jsonc's comment on this
     // var. Vendor OAuth callback URLs must use this, never request.url's
@@ -1376,6 +1642,30 @@ export default {
         const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
         return agent.fetch(request);
       }
+    }
+
+    // TEMPORARY — admin seed route for a platform secret (PlatformDO,
+    // platform.ts). Deliberately NOT gated by resolveIdentity()/a team
+    // capability token: PlatformDO is a single cross-tenant store shared by
+    // every team connected to a given vendor, so team-scoped auth is the
+    // wrong gate entirely here - any team's token would otherwise be able to
+    // read or overwrite every other team's shared vendor client secret.
+    // Gated instead on a dedicated, non-team Worker secret
+    // (PLATFORM_ADMIN_SECRET) that only whoever runs this deployment holds.
+    // Same "TEMPORARY, occasionally useful, deliberately left in place"
+    // spirit as /debug/credential - a real admin UI for this is future work,
+    // not required to prove the connect path end to end.
+    if (url.pathname === "/debug/platform-secret" && request.method === "POST") {
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      const { vendorId, secret } = await request.json<{ vendorId: string; secret: string }>();
+      if (!vendorId || !secret) {
+        return Response.json({ error: "vendorId and secret are both required" }, { status: 400 });
+      }
+      await getPlatformDO(env).setPlatformSecret(vendorId, secret);
+      return Response.json({ ok: true });
     }
 
     const identity = await resolveIdentity(request, env);
@@ -2123,9 +2413,55 @@ export default {
       return Response.json(result.body, { status: result.status });
     }
 
-    // Task 9: the Connections screen's disconnect action for a bucket-B
-    // vendor - same underlying call /debug/mcp/disconnect already made
-    // (below), now role-gated and under the product route namespace.
+    // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom
+    // servers": the paste-a-URL box. Writes a connection record with no
+    // catalog entry (`{ id: slug(name), url, auth: "none" | "token" }`),
+    // stores the token via the existing per-team credential vault if given,
+    // then connects through the exact same connectVendor every catalog
+    // vendor uses.
+    if (url.pathname === "/api/team/mcp/custom" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { name, url: rawUrl, token } = await request.json<{
+        name: string;
+        url: string;
+        token?: string;
+      }>();
+      if (!name?.trim() || !rawUrl?.trim()) {
+        return Response.json({ error: "name and url are both required" }, { status: 400 });
+      }
+      const id = slugifyVendorName(name);
+      if (!id) {
+        return Response.json({ error: "name must contain at least one letter or digit" }, { status: 400 });
+      }
+      if (findVendorMcpServer(id)) {
+        return Response.json({ error: `"${id}" collides with a built-in vendor id` }, { status: 400 });
+      }
+      const urlError = rejectUnsafeVendorUrl(rawUrl);
+      if (urlError) {
+        return Response.json({ error: `Invalid server URL: ${urlError}` }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const existing = await team.getCustomMcpServer(id);
+      if (existing) {
+        return Response.json({ error: `A custom server named "${id}" already exists` }, { status: 400 });
+      }
+      const authType = token?.trim() ? "token" : "none";
+      await team.addCustomMcpServer(id, name.trim(), rawUrl.trim(), authType);
+      if (authType === "token") {
+        await team.setCredential(id, token!.trim());
+      }
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
+    }
+
+    // Task 9: the Connections screen's disconnect action for a vendor -
+    // same underlying call /debug/mcp/disconnect already made (below), now
+    // role-gated and under the product route namespace. Handles both a
+    // catalog vendor and a custom (paste-a-URL) one: a custom server also
+    // gets its connection record and any stored token removed, not just its
+    // live MCP connection, since nothing else would ever clean those up.
     if (url.pathname === "/api/team/mcp/disconnect" && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
@@ -2135,7 +2471,14 @@ export default {
         env.StrandedAgent,
         `${identity.teamId}:agent_default`,
       );
-      await agent.removeMcpServer(id);
+      const rpc = agent as unknown as VendorRpc;
+      await rpc.removeMcpServer(id);
+      await rpc.setVendorEnabled(id, false);
+      if (!findVendorMcpServer(id)) {
+        const team = await getAgentByName(env.TeamDO, identity.teamId);
+        await team.removeCustomMcpServer(id);
+        await team.deleteCredential(id);
+      }
       return Response.json({ ok: true });
     }
 
@@ -2200,11 +2543,21 @@ export default {
           };
         }),
       );
-      const bucketB = vendorMcpServers.map((v) => {
-        const server = mcpState.servers[v.id];
+      // Final verdict Part 2: custom (paste-a-URL) servers connect through
+      // the same path as catalog vendors, so they're listed the same way -
+      // merged into one array, distinguished only by `isCustom` for the UI's
+      // benefit (e.g. showing its own disconnect copy), not by any
+      // difference in how connection state is read.
+      const customRows = await team.listCustomMcpServers();
+      const bucketB = [
+        ...vendorMcpServers.map((v) => ({ id: v.id, label: v.label, isCustom: false })),
+        ...customRows.map((c) => ({ id: c.id, label: c.label, isCustom: true })),
+      ].map(({ id, label, isCustom }) => {
+        const server = mcpState.servers[id];
         return {
-          id: v.id,
-          label: v.label,
+          id,
+          label,
+          isCustom,
           connected: Boolean(server),
           state: server?.state ?? null,
           authUrl: server?.auth_url ?? null,

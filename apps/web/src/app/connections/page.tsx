@@ -39,6 +39,11 @@ type BucketBEntry = {
   connected: boolean;
   state: string | null;
   authUrl: string | null;
+  // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
+  // true for a paste-a-URL entry (no catalog row), false for a built-in
+  // vendor - both connect through the same path, this only changes what the
+  // UI shows.
+  isCustom?: boolean;
 };
 type LlmEntry = { provider: string; model: string; baseURL?: string };
 type ConnectionsResponse = {
@@ -68,6 +73,15 @@ export default function ConnectionsPage() {
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [connectingVendor, setConnectingVendor] = useState<string | null>(null);
   const [vendorError, setVendorError] = useState<Record<string, string>>({});
+
+  // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
+  // the paste-a-URL form's own state, separate from the bucket-A/bucket-B
+  // state above since it doesn't map to an existing catalog entry.
+  const [customName, setCustomName] = useState("");
+  const [customUrl, setCustomUrl] = useState("");
+  const [customToken, setCustomToken] = useState("");
+  const [customSubmitting, setCustomSubmitting] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   function load() {
     fetch("/api/team/connections")
@@ -140,6 +154,35 @@ export default function ConnectionsPage() {
     }
     // OAuth vendors return a consent URL a real human has to open - a
     // header-auth vendor (none wired today) would just return connected.
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function connectCustomServer(e: React.FormEvent) {
+    e.preventDefault();
+    setCustomSubmitting(true);
+    setCustomError(null);
+    const res = await fetch("/api/team/mcp/custom", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: customName, url: customUrl, token: customToken || undefined }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setCustomSubmitting(false);
+    if (!res.ok || data.error) {
+      setCustomError(data.error ?? "request failed");
+      return;
+    }
+    setCustomName("");
+    setCustomUrl("");
+    setCustomToken("");
+    // An oauth-registered custom server isn't offered by this form (only
+    // none/token, per the Final verdict doc's own "Custom servers" section),
+    // so data.authUrl is never expected here - still handled the same way
+    // connectBucketB does, for symmetry, in case that ever changes.
     if (data.authUrl) {
       window.location.href = data.authUrl;
       return;
@@ -276,9 +319,12 @@ export default function ConnectionsPage() {
                 <Card key={v.id} className="flex items-center justify-between p-4">
                   <div>
                     <p className="font-sans text-base font-bold">{v.label}</p>
-                    <Badge tone={v.state === "connected" ? "ok" : "wait"} className="mt-1">
-                      {v.state ?? "connected"}
-                    </Badge>
+                    <div className="mt-1 flex items-center gap-2">
+                      <Badge tone={v.state === "connected" ? "ok" : "wait"}>
+                        {v.state ?? "connected"}
+                      </Badge>
+                      {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
+                    </div>
                   </div>
                   <Button
                     variant="outline"
@@ -365,6 +411,46 @@ export default function ConnectionsPage() {
                 </Card>
               ))}
             </div>
+          </section>
+
+          <section>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Custom MCP server
+            </h2>
+            <Card className="p-5">
+              <p className="mb-3 font-mono text-xs text-gray-500">
+                Works with any MCP server — paste its URL. Add a token only if it requires one.
+              </p>
+              <form onSubmit={connectCustomServer} className="space-y-3">
+                <Field label="name">
+                  <Input value={customName} onChange={(e) => setCustomName(e.target.value)} required />
+                </Field>
+                <Field label="url">
+                  <Input
+                    type="text"
+                    placeholder="https://example.com/mcp"
+                    value={customUrl}
+                    onChange={(e) => setCustomUrl(e.target.value)}
+                    required
+                  />
+                </Field>
+                <Field label="token (optional)">
+                  <Input
+                    type="password"
+                    value={customToken}
+                    onChange={(e) => setCustomToken(e.target.value)}
+                  />
+                </Field>
+                {customError && (
+                  <p role="alert" className="font-mono text-xs text-red-700">
+                    {customError}
+                  </p>
+                )}
+                <Button type="submit" size="sm" disabled={customSubmitting}>
+                  {customSubmitting ? "Connecting…" : "Connect"}
+                </Button>
+              </form>
+            </Card>
           </section>
         </div>
       )}

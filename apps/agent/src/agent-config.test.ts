@@ -46,12 +46,13 @@ function makeDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec(`
     CREATE TABLE agent_profile (
-      id             INTEGER PRIMARY KEY CHECK (id = 1),
-      name           TEXT NOT NULL,
-      instructions   TEXT NOT NULL DEFAULT '',
-      tools          TEXT NOT NULL DEFAULT '[]',
-      model_override TEXT,
-      updated_at     TEXT NOT NULL
+      id              INTEGER PRIMARY KEY CHECK (id = 1),
+      name            TEXT NOT NULL,
+      instructions    TEXT NOT NULL DEFAULT '',
+      tools           TEXT NOT NULL DEFAULT '[]',
+      enabled_vendors TEXT NOT NULL DEFAULT '[]',
+      model_override  TEXT,
+      updated_at      TEXT NOT NULL
     )
   `);
   db.exec(`
@@ -193,12 +194,14 @@ describe("mergeProfilePatch", () => {
       name: "agent_default",
       instructions: "old instructions",
       tools: JSON.stringify(["sentry", "extra"]),
+      enabled_vendors: JSON.stringify(["github"]),
       model_override: "claude-sonnet-5",
       updated_at: "2026-01-01T00:00:00.000Z",
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
     expect(merged.instructions).toBe("new instructions");
     expect(merged.tools).toBe(current.tools);
+    expect(merged.enabled_vendors).toBe(current.enabled_vendors); // never touched by this patch shape
     expect(merged.model_override).toBe("claude-sonnet-5"); // never touched by this patch shape
   });
 });
@@ -292,6 +295,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       name: "agent_default",
       instructions: "v1",
       tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "t1",
     });
@@ -301,6 +305,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       name: "agent_default",
       instructions: "v2",
       tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "t2",
     });

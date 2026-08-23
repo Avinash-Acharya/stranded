@@ -392,12 +392,31 @@ Claude Code does the second every day. MCP specifies this flow.
 
 ---
 
-## 8. Tool connectivity — two buckets, nothing rented
+## 8. Tool connectivity — four credential sources, nothing rented
 
 **No tool-aggregation vendor, at any tier, in any form. Not a dependency, not a BYO option,
 not a grandfathered account for internal use. Removed in v7.8 — not economically useful at
 our scale (§4.2).** This section used to evaluate one; it no longer does, and there is
 nothing to revisit unless a paying customer's need genuinely changes the math.
+
+**Retired (Aug 2026): the A/B/C bucket model as the primary frame.** It was a paperwork-cost
+model, and the paperwork question is answered — see §8.2c, where bucket C's cost profile
+stopped being the open question the moment GitHub proved the mechanism works. The remaining
+useful question is *where the credential comes from*, not what tier of review it cost:
+four sources feed one connect path (§8.2, §8.7). Old bucket A survives as one row in that
+table (pasted token); old bucket C survives as another (pre-registered client — the shipped
+path). **Bucket B is retired as the general model**, kept only as a named escape hatch for
+the vendors that require it regardless of how self-service the rest of the catalog is:
+Google sensitive scopes, Slack's App Directory, the Atlassian Marketplace, HubSpot's App
+Marketplace (the same directory-listed set §8.2c already priced out). Every other reference
+to "bucket A/B/C" elsewhere in this KB should be read against this table, not against the
+original two-bucket framing.
+
+**Tools are MCP-only.** No hand-written tool schemas for any vendor that ships an MCP
+server (§8.4) — §8.1's Job 1 (turn an API into a callable tool) is the vendor's problem now,
+not ours, for every vendor on that list. **Email is the one exception**, because IMAP is a
+protocol, not a vendor with an MCP server to point at (§8.2b). Public line: *"Works with any
+MCP server."*
 
 ### 8.1 What "tool connectivity" actually requires
 
@@ -417,29 +436,36 @@ Cloudflare ships the Workers OAuth Provider library and the Agents SDK has first
 remote MCP support with durable state. Being allowed to read someone's Gmail is the hard
 part, and it is a paperwork problem, not a technical one.
 
-### 8.2 The two buckets — the map
+### 8.2 The four credential sources — the map
 
-| | What | Who registers the app | Cost to us | Our work |
+| Source | Who sets up | User does | Cost to us | Status |
 |---|---|---|---|---|
-| **A — API key** | Stripe, Linear, Sentry, Resend, OpenAI, GitHub PAT, Notion internal token, internal APIs | Nobody | **$0** | One schema + one HTTPS call |
-| **B — Customer's own OAuth app** | Google Workspace, Slack, Notion, GitHub for a company | **The customer's admin, inside their own workspace** | **$0** | Run the flow as a client; store tokens |
+| None — open server | Nobody | Paste URL | $0 | Free |
+| Pasted token → `transport.headers` (old bucket A) | User, ~90 sec | Paste URL + token | $0 | Free |
+| DCR — SDK self-registers | Nobody | Click Connect | $0 | Free where the vendor supports OAuth Dynamic Client Registration |
+| Pre-registered client — our override (old bucket C) | Us, ~10 min/vendor | Click Connect | $0 for self-service vendors; weeks + CASA for the escape-hatch list | **Shipped** — GitHub is the live example (§8.4a) |
 
-**Bucket B is the unlock.** The customer's admin creates an OAuth *application* in Google
-Cloud (client ID + secret) — not a new Gmail account, a permission mechanism that lets
-software reach the accounts they already have. Google does not review an app that only
-touches the org that made it.
+One code path — `addMcpServer()` — takes all four (§8.7). Everything else is data: which row
+a given vendor uses is a field in the catalog, not a branch anyone has to remember.
 
-**Correction to the record (Aug 2026): "there is no bucket C" was wrong outside Google.**
-Bucket C — us as the registered app, a one-click "connect your account" with no customer
-admin in the loop — is not a uniform wall. For most vendors (Linear, Notion, Figma,
-Airtable, Discord, and similar), registering a public OAuth app is a self-service, roughly
-ten-minute console flow: no external review, no paid audit, cost close to bucket A's. **The
-expensive exceptions are Google's sensitive/restricted scopes (CASA: weeks of review plus a
-paid third-party security assessment) and a short list of vendors with enterprise
-directory-listing programs — Slack's App Directory, the Atlassian Marketplace, HubSpot's App
-Marketplace — not the rule.**
+**The old bucket B — a customer's admin registering their own OAuth app inside their own
+workspace — is retired as the default model but not deleted.** It remains the correct shape,
+kept as a named escape hatch, for the vendors where self-service registration on our side
+either doesn't exist or costs real review: Google sensitive scopes, Slack's App Directory,
+the Atlassian Marketplace, HubSpot's App Marketplace. For everyone else — Linear, Notion,
+Figma, Airtable, Discord-class vendors — the pre-registered-client row above reaches the same
+place at the same cost with no admin step for the customer at all, which is why it's now the
+default rather than the exception.
 
-The real cost of bucket C was never the paperwork; it's concentration. One registered app
+**Where bucket B still applies, it's still the unlock.** The customer's admin creates an
+OAuth *application* in Google Cloud (client ID + secret) — not a new Gmail account, a
+permission mechanism that lets software reach the accounts they already have. Google does
+not review an app that only touches the org that made it.
+
+**Correction to the record, first made Aug 2026: "there is no bucket C" was wrong outside
+Google.** (Superseded above — bucket C is now a shipped row in the four-source table, not a
+correction still being argued.) What the correction actually settled, and what still
+matters: the real cost of bucket C was never the paperwork; it's concentration. One registered app
 means one client secret, and a leaked bucket-C secret exposes **every** customer's connection
 to that vendor at once — unlike bucket B, where each customer's admin holds their own app and
 their own blast radius. That is why bucket C waits on the credential vault being real, not on
@@ -498,7 +524,7 @@ tool ships first) is now partly answered — IMAP is a second reachable bucket-A
 would do on day one that a Gmail filter can't is unanswered, and per §13/§14c that question
 waits for the MVP-validation phase, not this one.
 
-### 8.2c Bucket C — the request form, deferred with a trigger
+### 8.2c Bucket C — shipped; the request form is prioritization, not a gate
 
 | | Bucket B (customer's OAuth app) | Bucket C (our OAuth app) |
 |---|---|---|
@@ -507,13 +533,26 @@ waits for the MVP-validation phase, not this one.
 | Cost — most vendors (Linear, Notion, Figma, Airtable, Discord-class) | $0, no review | $0, self-service registration, no review |
 | Cost — Google-class / directory-listed vendors (Google sensitive scopes; Slack App Directory, Atlassian Marketplace, HubSpot App Marketplace) | N/A — customer's own app, no review of us | Weeks of review + paid CASA assessment, or a directory-listing review |
 
-**Not Phase 1. Trigger to revisit: before building the first one-click bucket-C connection,
-run a request form** — let users and prospects name the specific tool they want a
-no-admin-required "just connect it" experience for. This is a demand instrument, not a
-stopgap: it tells us which vendor to register against instead of guessing, and separates the
-cheap self-service vendors from the ones that need a CASA-class review before we commit to
-one. Same shape as §8.9's Code Mode entry — deferred, with a named trigger, not an open
-question.
+**Shipped (Aug 2026).** GitHub proved the pre-registered-client path end-to-end — connect
+flow and proactive refresh both verified against a real account (§8.4a). Bucket C is no
+longer a deferred path waiting on a gate; it's a working row in §8.2's table with one vendor
+live and a fixed list of ~10 more planned.
+
+**The request form's role was narrower than the gate it was originally cast as.** The
+original plan was to run the form first and let it pick which vendor to register, rather
+than guess. That prioritization role stands unchanged — the form still ships, still tells us
+which vendor to register against instead of guessing. What's retired is treating it as a
+*blocker*: the user's call was to build against a fixed list of ~10 must-have,
+most-commonly-used vendors directly, to see the bucket-C path work end-to-end instead of
+waiting on a signal that might take a while to accumulate. Vendor list TBD beyond GitHub;
+when picking the rest, keep the cost split above in view — self-service vendors
+(Linear/Notion/Figma/Airtable/Discord-class, $0, no review) are reachable immediately, while
+Google-sensitive-scope and directory-listed vendors (Slack App Directory, Atlassian
+Marketplace, HubSpot App Marketplace) carry weeks of review and, for Google, a paid CASA
+assessment — sequence accordingly rather than starting all 10 at once. Same shared-secret
+blast-radius tradeoff as before still applies: one leaked bucket-C secret exposes every
+customer connected to that vendor, not just one — which is exactly what platform-secret
+custody (§8.8) exists to contain, kept apart from per-team credentials for that reason.
 
 ### 8.3 Why two buckets is enough for our buyer
 
@@ -540,7 +579,9 @@ Not previously covered anywhere in this KB — §14a.4's `resolveIdentity()` gat
 route matching in `apps/agent/src/server.ts`, but a vendor's OAuth redirect (GitHub is the
 only one wired so far) is an unauthenticated browser GET carrying only `?code/state/iss`. It
 can never carry our own Bearer/`?token=` capability token, so it can't pass that gate like
-every other route. Consequence, found the hard way: every bucket-B connect attempt since the
+every other route. **Correction to how this was labeled at the time: GitHub is bucket C, not
+B** — we hold the registered OAuth app (§8.2, §8.2c), the customer's admin never enters the
+loop. Consequence, found the hard way: every bucket-C connect attempt since the
 feature was built had been failing silently at the callback — local storage across every prior
 attempt (including one from before real auth existed, under the `team_dev` stub identity) only
 ever had pending `state`/`code_verifier` keys, never a saved token. The connect flow had
@@ -587,12 +628,19 @@ against a dedicated test account) is needed before this local-dev connection is 
 
 ### 8.5 Decision
 
-**Ship A, B and vendor MCP servers. That is the entire tool layer. There is no fourth
-path.**
+**MCP-only, email excepted. That is the entire tool layer. There is no fourth path.**
+(Supersedes the earlier framing of this decision as "ship A, B and vendor MCP servers" — the
+substance is unchanged, the shape is now stated in terms of §8.2's four credential sources
+rather than the retired bucket labels.)
 
+- Every tool is reached through an MCP server — the vendor's own, or a custom URL a user
+  pastes in (§8.7) — never a hand-written schema against a vendor's REST API
+- **Email is the sole exception**, because IMAP is a protocol, not a vendor with an MCP
+  server to point at (§8.2b)
 - No aggregator behind our interface, optional or otherwise
-- No BYO-anything for tools — if a user's tool isn't reachable via A, B or a vendor's own
-  MCP server, it isn't supported yet, and that is an honest answer, not a workaround
+- No BYO-anything beyond "paste any MCP server's URL" — if a tool isn't reachable through one
+  of §8.2's four sources, it isn't supported yet, and that is an honest answer, not a
+  workaround
 - Nothing to buy, nothing to grandfather, nothing to re-check before a pricing deadline
 
 This keeps the §11 BYOK logic clean instead of extending it: **BYOK for inference. Nothing
@@ -609,6 +657,117 @@ Tools are an **input**, not the product. **Never describe ourselves by integrati
 Removing the aggregator option makes this easier to hold, not harder — there is no shortcut
 sitting behind our own interface tempting us to lean on someone else's catalog as a selling
 point.
+
+### 8.7 The tool layer's shape — one code path, four sources (shipped, Aug 2026)
+
+```
+vendor catalog (tools/mcp-servers.ts, in git)  +  TeamDO's custom_mcp_servers (paste-a-URL)
+        ↓
+connectVendor() ← one function, every auth type, every source
+        ↓
+addMcpServer() ← the SDK's own connect primitive, unchanged
+```
+
+Built as designed, with two corrections found only once real code had to satisfy real
+constraints — recorded here rather than silently matching the original sketch.
+
+**The catalog — `VendorMcpServer`/`VendorAuth` in `apps/agent/src/tools/mcp-servers.ts`**,
+not `TOOL_CATALOG_ENTRIES` (that stays the unrelated bucket-A hand-written-tool list:
+`sentry`, `imap`, in `agent-profile.ts`). `auth` is a discriminated union matching §8.2's
+four rows — `{type:"none"}` / `{type:"token", credentialProvider}` / `{type:"dcr"}` /
+`{type:"oauth-registered", clientIdEnvVar, scopes?}` — one real entry today (`github`).
+
+**Correction 1: `clientId` is an env-var name, not a literal string.** The original sketch
+(`clientId: "lin_abc123", // public, safe in git`) assumed one client id per vendor. GitHub's
+own dev and production OAuth Apps are two separate registrations with two different client
+ids (redirect URIs must match exactly — §8.4a), so the catalog stores which Worker var to
+read (`clientIdEnvVar: "GITHUB_OAUTH_CLIENT_ID"`), not the value — same idiom
+`AGENT_PUBLIC_URL` already uses for the same reason. `clientSecret` never appears in the
+catalog at all, exactly as designed — looked up by vendor `id` from PlatformDO (below) at
+connect time.
+
+**Correction 2: platform secrets live in a singleton `PlatformDO`, not a D1 table.** The
+original plan was D1 (`platform_secrets` table). Once it came out mid-build that
+`CREDENTIAL_KEY` (the Secrets Store root key, §8.8) binds only to this `agent` Worker and D1
+only binds to `web`, that plan would have required either binding the root key onto `web`
+too (widening its blast radius onto the Worker with the largest, least-controlled dependency
+surface) or adding a decrypt-on-request endpoint crossing the service binding. Built instead
+as `PlatformDO` (`apps/agent/src/platform.ts`) — one singleton Durable Object
+(`idFromName("platform")`), one table (`vendor_id`, `ciphertext`, `iv`), encrypted directly
+under `CREDENTIAL_KEY` with no per-vendor DEK (platform secrets have no tenants to isolate
+from each other, unlike team credentials' envelope encryption, §8.8). Seeded via an
+owner-only admin route, `POST /debug/platform-secret`, gated on a dedicated
+`PLATFORM_ADMIN_SECRET` Worker secret checked *before* `resolveIdentity()` runs — deliberately
+not reachable by any team's own capability token, since this store is shared across every
+team connected to a vendor, unlike everything else `resolveIdentity()` gates.
+
+**The synchronous-callback gotcha, hit and fixed exactly as anticipated.** The SDK calls
+`StrandedAgent.createMcpOAuthProvider()` synchronously from inside `addMcpServer` — no
+`await` available there, so an async PlatformDO read can't happen inside it.
+`connectOAuthRegisteredVendor(vendorId, url, clientId, clientSecret, callbackHost,
+callbackPath)` is the fix: it stashes `{clientId, clientSecret}` on a
+`pendingOAuthClients` instance map *before* calling `this.addMcpServer(...)`, and
+`createMcpOAuthProvider()` reads that map synchronously. Verified live against a real
+`wrangler dev` Durable Object (not just reasoned through): the first attempt, before this
+ordering was understood, produced exactly the failure mode predicted —
+`createMcpOAuthProvider` observed an empty map and the MCP SDK fell through to its own
+Dynamic Client Registration attempt, which GitHub's server correctly rejects
+("Incompatible auth server: does not support dynamic client registration"). Stashing before
+the call, not after, fixed it; a second run produced a real, correctly-formed
+`accounts.github.com` consent URL with the right `client_id` and `redirect_uri`.
+
+**The connect function — `connectVendor()` in `server.ts`.** One function, branching only on
+`auth.type`, exactly as designed: `none` → bare `addMcpServer`; `token` → same plus a
+`transport.headers` Bearer token pulled from the team's existing credential vault; `dcr` →
+same as `none`, SDK returns `authUrl`; `oauth-registered` → the stash-then-call sequence
+above. A thin wrapper, `connectVendorMcpServer()`, resolves a bare vendor id against the
+static catalog first, then a team's own custom servers, before calling `connectVendor` —
+"same connect function, zero extra code" holds for both sources.
+
+**Custom servers — shipped.** `POST /api/team/mcp/custom` (`name`, `url`, optional `token`)
+slugs the name (collision-checked against the catalog), rejects non-`https://` URLs and a
+static private/loopback/link-local/metadata-hostname blocklist, writes a connection record to
+TeamDO's new `custom_mcp_servers` table (`id`, `label`, `url`, `auth_type`), stores the token
+via the *existing* per-team credential vault (`setCredential`, keyed by the same id) if one
+was given, then calls the same `connectVendor`. **One correction to the source doc's own
+claim, made honest rather than repeated**: "the SDK blocks private IPs, link-local, and cloud
+metadata endpoints before connecting" was not found anywhere in this repo's installed `agents`
+package when checked — that specific claim was unconfirmed, not verified. Built the blocklist
+above as our own defense in depth instead of relying on it. It's hostname-based, so it does
+not catch DNS rebinding after the check runs and before the SDK's own fetch — a real,
+acknowledged gap, not a false sense of completeness.
+
+**Where connections live — matches the design.** Credentials and the custom-server registry
+live in **TeamDO** (§9b.3 rule 1); the **Agent DO** holds the live `this.mcp` connections,
+re-established from the registry on wake (`ensureVendorMcpServersConnected`, generalized past
+its old header-auth-only, `agent_default`-only self-heal). Each agent's `agent_profile` now
+carries `enabled_vendors` (a JSON id array, new column, defaults to `[]` for a brand-new
+agent — "short, not all of them" is the *default*, not just guidance) — set the moment a
+human clicks Connect or Disconnect (`setVendorEnabled`, the only two call sites), never
+reachable from `propose_config` or any tool. **This is the permission model, and it's real
+for `none`/`token`-auth vendors today**: `ensureVendorMcpServersConnected` only ever
+reconnects a vendor this agent's own `enabled_vendors` already lists. For `oauth-registered`
+vendors (GitHub today) the SDK's own DO storage keeps an established connection alive across
+hibernation without any self-heal step, so `enabled_vendors` is bookkeeping there for now
+(written on connect/disconnect, not yet the thing that gates a reconnect) — an honest scope
+limit, not an oversight: generalizing per-agent *routing* for vendor connections (today still
+hardcoded to `agent_default`, same constraint the original bucket-B connect flow already had)
+is real further work, deliberately out of this pass.
+
+**Two things that will bite — unchanged from the design, still ahead of us:**
+
+- **Wake cost.** Ten vendors means ten connections on every wake, and DO wall-clock is the
+  largest variable cost line (§9c.3, §11a.12). `enabled_vendors` defaulting to empty is the
+  guardrail; nothing yet enforces a ceiling if a team enables many anyway.
+- **Prompt bloat.** Ten MCP servers can mean 100+ tool definitions in every prompt, on the
+  customer's BYOK bill. §8.9's Code Mode trigger (4+ vendors on one agent) is still just a
+  documented trigger, not a build.
+
+**The security line — enforced, not just stated.** The enabled-vendor list is set only by a
+human via the Connections page's connect/disconnect actions; `AgentProfileRow.enabled_vendors`
+is excluded from `AgentProfilePatch`'s type entirely, so there is no code path by which a
+`propose_config` proposal — or anything else the model can trigger — could touch it, mid-run
+or otherwise.
 
 ### 8.8 Credential custody — back to us
 
@@ -659,6 +818,32 @@ encrypted under the old flat-key scheme — this is pre-launch dev data; a stale
 degrades to "no credential," per the note above, and gets overwritten next time someone
 re-pastes it through onboarding.
 
+**Two kinds of secret, kept apart (shipped, Aug 2026).** Everything above is **team
+credentials**: a user's own API key or OAuth token, one per team, in the per-team DEK scheme
+this section describes. Bucket C's pre-registered clients (§8.2, §8.2c) introduce a second,
+structurally different kind: **platform secrets** — our own OAuth client secrets, one per
+vendor, shared across every team connected to that vendor. These do not live in the same
+place:
+
+- **Team credentials** → per-team DEK → `TeamDO`, via `setCredential()`/`getCredential()`
+  exactly as above.
+- **Platform secrets** → a singleton **`PlatformDO`** (`apps/agent/src/platform.ts`), not
+  D1 — see §8.7's "Correction 2" for why the original D1 plan changed once it came out that
+  the Secrets Store root key binds only to this `agent` Worker, never to `web`. Encrypted
+  directly under `CREDENTIAL_KEY`, no per-team DEK layer (platform secrets have no tenants).
+  Client IDs are public config, sourced via an env-var name the catalog names
+  (`clientIdEnvVar`), not stored as ciphertext at all.
+
+**Platform secrets never flow through `setCredential()`/`TeamDO`.** That call path is scoped
+to one team's DEK; a platform secret shared across every team connected to a vendor has no
+single team to belong to, and routing it through the team path would either duplicate it
+per-team (defeating the point of a shared client) or silently scope a shared secret to
+whichever team's DEK happened to touch it first. `PlatformDO` is a genuinely separate class,
+separate storage, separate RPC surface — `getPlatformSecret()`/`setPlatformSecret()`, never
+`getCredential()`/`setCredential()`. The root key stays the one thing Secrets Store holds —
+both paths decrypt under it, but through two different Durable Object classes with two
+different access patterns, not one.
+
 ### 8.9 Code Mode — a deferred lever, with a trigger
 
 | | Direct tool calls | Code Mode |
@@ -668,7 +853,10 @@ re-pastes it through onboarding.
 | Best for | Small known tool sets | Composition, dependent calls, large catalogs |
 
 **Not Phase 1. Trigger to revisit: when a customer's agent routinely exceeds ~15 tool calls
-per run, or when the tool catalog outgrows one prompt.**
+per run, or when the tool catalog outgrows one prompt.** Given a concrete number (Aug 2026):
+**the moment one agent has 4+ vendors enabled** (§8.7) — ten MCP servers can mean 100+ tool
+definitions in every prompt, on the customer's own BYOK bill, well before 15 tool calls in a
+single run would ever fire the older trigger.
 
 ---
 
@@ -1419,7 +1607,7 @@ warning above still holds. One candidate, built well, is the plan.
 8. **Credential vault** — encryption at rest, agent never sees the secret. **Shipped (Aug
    2026) as per-team envelope encryption, §8.8** — still gated on open decision #9 (root key
    is one Worker secret, not yet a real KMS)
-9. **Token refresh for bucket B** — proactive, locked, rotation-safe. **Shipped (Aug 2026,
+9. **Token refresh for OAuth connections (bucket B/C)** — proactive, locked, rotation-safe. **Shipped (Aug 2026,
    §14c row 9), then corrected same day on review** — see below for what changed and why.
    `VendorMcpOAuthProvider.saveTokens()` stamps `obtained_at` (the SDK's own stored-token
    shape has no absolute expiry, only a relative `expires_in` from issuance — confirmed by
@@ -2003,9 +2191,9 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 4b | Plan-as-state (§9c.4) | **0** | Not implemented. Today's scheduled run (one Sentry API call) is short enough not to need it yet — nothing prevents context loss on a longer one |
 | 5 | Web chat (WebSocket Hibernation) | **2** | — |
 | 6 | Inbound MCP | **1** | 4 of 5 planned tools now (`get_task` shipped with §12; `create_task` deliberately still not built, §14 item 6/12's logs). better-auth's `mcp` plugin auto-consents, no user-facing consent screen — worth a second look before a real third-party client connects |
-| 7 | Tool layer (bucket A + B) | **1** | Bucket B's connect flow had never actually completed for any vendor — an unrelated identity-gate bug 401'd every vendor's OAuth callback silently (§8.4a). Fixed and verified end-to-end for GitHub (connect + proactive refresh, both against a real account); still only one vendor wired, still no monitoring beyond the activity log. **Found live in production, Aug 2026, fixed same day.** `propose_config`'s `tools` field was never validated against the real catalog (`TOOL_CATALOG_ENTRIES` — currently just `sentry`) — the confirm-time write path (`validateConfigPatch`, `agent-config.ts`) only checked "is this an array of strings," never membership. A model proposed a nonexistent tool id (`"bash"`) for a "watch for errors" request with no real bucket-A tool wired to match; the user confirmed it in good faith, it wrote clean to `agent_profile.tools`, and only at read time did `resolveTools()` (`agent-profile.ts:158-159`) silently filter the unknown id out — by design, so one bad id doesn't break the rest of the array, but with no error surfaced anywhere. Net effect: the agent ended up with an empty real tool set and no signal anything was wrong, so on every subsequent turn (scheduled or live chat) the model — having no actual tool to reach for a "check for errors" ask — hallucinated a plausible-sounding but entirely fictional capability instead (in the observed case, a `bash` tool grepping a "workspace" that doesn't exist; Stranded has no shell/filesystem access by design, §15). **Fixed**: `validateConfigPatch` now rejects any `profile.tools` or task-level `tools` override containing an id outside `TOOL_CATALOG_ENTRIES`, naming the bad id(s) and the real catalog in the same plain-error surface a bad schedule string already used (the confirm-card already renders `patchData.error` verbatim, no UI change needed). Deliberately did **not** touch `propose_config`'s own Zod schema or `execute()` — that tool is documented and tested as a pure echo (no validation, no write; see the module's own header comment and `propose-config.test.ts`), and constraining its input schema risked reproducing the exact "Tool call validation failed" hard-crash class fixed earlier the same day (a model-generated argument failing schema validation aborts the whole turn, before `execute` ever runs — different and much riskier than a normal in-`execute` thrown error, which the AI SDK turns into a recoverable tool-result the model can see and correct from). The one enforcement point is the same PATCH gate an invalid schedule already goes through — proven end-to-end (not just unit-level) via a `propose_config`-shaped payload run through `applyConfigPatch` in `tools/propose-config.test.ts`. **Second bug, found immediately after shipping the above, same day: the fix alone locked the affected team out of fixing its own agent.** `/agents/[name]`'s edit form (`apps/web`) seeded its tools checkboxes' state directly from the stored (already-poisoned) `tools` array, including the orphaned `"bash"` id — but the checkbox list only ever renders the real catalog, so there was no checkbox to uncheck it with. Every save re-submitted the untouched `"bash"` alongside real changes and now correctly bounced off the new server-side check, with no way out of the form itself. Fixed by filtering the loaded `tools` array down to ids present in the loaded `toolCatalog` before seeding checkbox state — an orphaned id silently drops off on load instead of round-tripping forever. **Lesson: a stricter server-side validator can turn a previously-silent bad row into a hard lockout wherever a client seeds its editable state from that same field without re-validating against the current catalog — check every writer of a newly-validated field, not just the validator itself.** |
+| 7 | Tool layer (bucket A + C) | **1** | **GitHub is bucket C, not B — corrected Aug 2026 (§8.2, §8.4a); we hold the registered OAuth app, no customer admin involved.** Bucket C's connect flow had never actually completed for any vendor — an unrelated identity-gate bug 401'd every vendor's OAuth callback silently (§8.4a). Fixed and verified end-to-end for GitHub (connect + proactive refresh, both against a real account); still only one vendor wired, still no monitoring beyond the activity log. **Found live in production, Aug 2026, fixed same day.** `propose_config`'s `tools` field was never validated against the real catalog (`TOOL_CATALOG_ENTRIES` — currently just `sentry`) — the confirm-time write path (`validateConfigPatch`, `agent-config.ts`) only checked "is this an array of strings," never membership. A model proposed a nonexistent tool id (`"bash"`) for a "watch for errors" request with no real bucket-A tool wired to match; the user confirmed it in good faith, it wrote clean to `agent_profile.tools`, and only at read time did `resolveTools()` (`agent-profile.ts:158-159`) silently filter the unknown id out — by design, so one bad id doesn't break the rest of the array, but with no error surfaced anywhere. Net effect: the agent ended up with an empty real tool set and no signal anything was wrong, so on every subsequent turn (scheduled or live chat) the model — having no actual tool to reach for a "check for errors" ask — hallucinated a plausible-sounding but entirely fictional capability instead (in the observed case, a `bash` tool grepping a "workspace" that doesn't exist; Stranded has no shell/filesystem access by design, §15). **Fixed**: `validateConfigPatch` now rejects any `profile.tools` or task-level `tools` override containing an id outside `TOOL_CATALOG_ENTRIES`, naming the bad id(s) and the real catalog in the same plain-error surface a bad schedule string already used (the confirm-card already renders `patchData.error` verbatim, no UI change needed). Deliberately did **not** touch `propose_config`'s own Zod schema or `execute()` — that tool is documented and tested as a pure echo (no validation, no write; see the module's own header comment and `propose-config.test.ts`), and constraining its input schema risked reproducing the exact "Tool call validation failed" hard-crash class fixed earlier the same day (a model-generated argument failing schema validation aborts the whole turn, before `execute` ever runs — different and much riskier than a normal in-`execute` thrown error, which the AI SDK turns into a recoverable tool-result the model can see and correct from). The one enforcement point is the same PATCH gate an invalid schedule already goes through — proven end-to-end (not just unit-level) via a `propose_config`-shaped payload run through `applyConfigPatch` in `tools/propose-config.test.ts`. **Second bug, found immediately after shipping the above, same day: the fix alone locked the affected team out of fixing its own agent.** `/agents/[name]`'s edit form (`apps/web`) seeded its tools checkboxes' state directly from the stored (already-poisoned) `tools` array, including the orphaned `"bash"` id — but the checkbox list only ever renders the real catalog, so there was no checkbox to uncheck it with. Every save re-submitted the untouched `"bash"` alongside real changes and now correctly bounced off the new server-side check, with no way out of the form itself. Fixed by filtering the loaded `tools` array down to ids present in the loaded `toolCatalog` before seeding checkbox state — an orphaned id silently drops off on load instead of round-tripping forever. **Lesson: a stricter server-side validator can turn a previously-silent bad row into a hard lockout wherever a client seeds its editable state from that same field without re-validating against the current catalog — check every writer of a newly-validated field, not just the validator itself.** **Final verdict on tool connectivity build (Aug 2026), same day as the KB corrections it also required (§8.7, §8.8): `PlatformDO` (platform secrets, admin-gated seed route), the reshaped `VendorAuth` catalog (`none`/`token`/`dcr`/`oauth-registered`), the unified `connectVendor()` function, custom (paste-a-URL) servers via a new `TeamDO.custom_mcp_servers` table, and per-agent `agent_profile.enabled_vendors` all shipped — `tsc --noEmit` and the full vitest suite (203 tests) clean on both `apps/agent` and `apps/web`. Live-verified against a real `wrangler dev` Durable Object, not just unit tests: the admin secret gate (401/401/200 across no-header/wrong-secret/correct-secret), the full GitHub oauth-registered connect producing a real, correctly-formed `accounts.github.com` URL, disconnect actually clearing both the live MCP connection and `enabled_vendors`, and all three custom-server validation rejections (catalog-id collision, private/link-local URL, non-`https://` URL). Still tier 1, not 2: production still has `GITHUB_OAUTH_CLIENT_SECRET` as a plain Worker secret (not yet cut over to `PlatformDO` the way §8.8's root-key migration was, and not yet deleted after cutover), still one vendor registered, still no per-agent *routing* for vendor connections (every connect/self-heal path is still hardcoded to `agent_default`, unchanged from before this pass) — see §8.7 for the honest scope limits. |
 | 8 | Credential vault | **2** | Root key is a Secrets Store binding in both local dev and production (§8.8, open decision #9 now closed) — production cutover done 2026-08-20 |
-| 9 | Token refresh for bucket B | **2** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Now verified against a real live GitHub OAuth connection after fixing the callback-routing bug that had silently blocked every connect attempt (§8.4a) — a forced refresh produced a real new token from GitHub's servers |
+| 9 | Token refresh for OAuth connections (bucket B/C) | **2** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Now verified against a real live GitHub OAuth connection after fixing the callback-routing bug that had silently blocked every connect attempt (§8.4a) — a forced refresh produced a real new token from GitHub's servers |
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Multi-agent fan-out on the Approvals list shipped (Aug 2026, onboarding redesign) — `agentNamesForFanout()` replaces the old `agent_default` hardcoding on both `/api/team/approvals` and `/api/team/activity`; see item 19 below. Remaining gap: no notification on a new pending approval (additive later, single choke point already exists) |
@@ -2141,7 +2329,8 @@ convention. None of them need a bespoke visual identity; a dashboard page earns 
 | Visual canvas as our identity | Walks into Zapier and n8n's fight |
 | Chat agents someone has to watch | Background persistence is the point |
 | Postpaid billing | A retry loop becomes an unpaid invoice |
-| **Our own public OAuth apps in Phase 1** | **Bucket B avoids it entirely. §8.2** |
+| ~~Our own public OAuth apps in Phase 1~~ | **Reversed, Aug 2026 — we now register these deliberately (bucket C, self-service vendors), starting with GitHub. §8.2, §8.2c, §8.4a. What this row still correctly rules out: registering against Google's sensitive scopes or the directory-listed vendors (Slack App Directory, Atlassian, HubSpot) without a paying customer in front of us — those stay bucket B, §8.2** |
+| **Hand-written tool schemas for any vendor with an official MCP server** | **MCP-only is the decision, email excepted. §8.1, §8.5** |
 | Embedding n8n's community edition | Its licence bars reselling a competing service |
 | "Edge/data locality" as a selling point | Unsupportable. §3.2 |
 | Describing ourselves by integration count | A tool-aggregator's fight, and we would lose it |
@@ -2173,7 +2362,7 @@ reaches a vault we own.
 |---|---|---|
 | 1 | ~~The first job / prebuilt agent (§13)~~ | **Candidate settled for the current build phase (Aug 2026) — Sentry issue-triage digest (`sentryTriageDigest`). User-validation of the choice is deliberately deferred to the MVP-validation phase, not tracked as an open/blocking decision right now. §13, §14c** |
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
-| 3 | Which one API-key tool ships first | **Effectively answered — Sentry, already wired as the daily-digest candidate for #1 (§13). IMAP/email (§8.2b) remains a reachable bucket-A path but isn't attached to a job. Bucket C (§8.2c) is now unblocked — the vault work it was gated on (decision #9) closed 2026-08-20 — but remains unbuilt, gated on the request form rather than on review cost** |
+| 3 | ~~Which one API-key tool ships first~~ | **CLOSED (Aug 2026).** Sentry, already wired as the daily-digest candidate for #1 (§13), live-verified with a real key. IMAP/email (§8.2b) is a second reachable bucket-A path, unit-tested end-to-end; still needs one manual live check against a real mailbox before calling it Tier 2, and still isn't attached to a job. **Closed rather than left open because the underlying question — which bucket-A tool to pick — has been overtaken by bucket C shipping (§8.2c): GitHub is live end-to-end (§8.4a), the vault work it was gated on (decision #9) closed 2026-08-20, and the path is no longer gated on the request form either — the user's call was to build against ~10 fixed, most-commonly-used vendors directly (self-service ones first, per §8.2c's cost split) rather than wait on that signal. Vendor list beyond GitHub not yet chosen — a prioritization question for the catalog (§8.7), not a blocking open decision.** |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |

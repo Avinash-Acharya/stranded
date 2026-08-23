@@ -23,6 +23,15 @@ export interface AgentProfileRow {
   name: string;
   instructions: string;
   tools: string; // JSON array of tool ids, e.g. ["sentry"]
+  // JSON array of vendor MCP server ids (tools/mcp-servers.ts + TeamDO's
+  // custom servers) this agent is allowed to connect to on wake. Final
+  // verdict on tool connectivity (Aug 2026), Part 2: "This is your
+  // permission model, and it's free. An agent physically cannot call a tool
+  // it isn't connected to." Deliberately never patchable via
+  // applyConfigPatch/propose_config - only the Connections page's
+  // connect/disconnect actions write this, so nothing the model reads can
+  // widen it mid-run (KB §16, §8.7's security line).
+  enabled_vendors: string;
   model_override: string | null;
   updated_at: string;
 }
@@ -165,6 +174,18 @@ export function resolveTools(ids: string[]): BucketATool<any>[] {
 export function profileToolIdsFromRow(row: AgentProfileRow | null): string[] {
   if (!row) return DEFAULT_PROFILE_TOOL_IDS;
   return parseToolIds(row.tools, DEFAULT_PROFILE_TOOL_IDS);
+}
+
+// New agents default to zero enabled vendors, not "all of them" - the Final
+// verdict doc's own guidance ("keep the per-agent enabled list short ... as
+// the default in the UI, not a thing users discover"). A vendor becomes
+// enabled the moment a human connects it via the Connections page
+// (connectVendor in server.ts writes this same field), never any other way.
+export const DEFAULT_ENABLED_VENDOR_IDS: string[] = [];
+
+export function enabledVendorIdsFromRow(row: AgentProfileRow | null): string[] {
+  if (!row) return DEFAULT_ENABLED_VENDOR_IDS;
+  return parseToolIds(row.enabled_vendors, DEFAULT_ENABLED_VENDOR_IDS);
 }
 
 // A scheduled task's tool set: its own `tools` override if set, otherwise

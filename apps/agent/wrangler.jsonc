@@ -10,7 +10,13 @@
   "durable_objects": {
     "bindings": [
       { "class_name": "StrandedAgent", "name": "StrandedAgent" },
-      { "class_name": "TeamDO", "name": "TeamDO" }
+      { "class_name": "TeamDO", "name": "TeamDO" },
+      // Final verdict on tool connectivity (Aug 2026): platform secrets
+      // (our own OAuth client secrets, shared across every team connected to
+      // a vendor - not a team credential) live in one singleton instance of
+      // this class, never in D1. See platform.ts's own comment for why D1
+      // was the literal instruction but not what got built.
+      { "class_name": "PlatformDO", "name": "PlatformDO" }
     ]
   },
   // KB §9c.5 / build-order item 14b: the offboarding path archives a team's
@@ -42,7 +48,8 @@
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] },
-    { "tag": "v2", "new_sqlite_classes": ["TeamDO"] }
+    { "tag": "v2", "new_sqlite_classes": ["TeamDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["PlatformDO"] }
   ],
   "observability": {
     "enabled": true,

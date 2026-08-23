@@ -14,12 +14,25 @@ import {
   wrapDek,
 } from "./crypto";
 import { UNUSED_CALLBACK_URL, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import { getPlatformSecret } from "./platform";
 import * as teamAgents from "./team-agents";
 import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers } from "./tools/mcp-servers";
 
 const DEFAULT_SOUL =
   "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
+
+// Final verdict on tool connectivity (Aug 2026), Part 2: the row shape for
+// custom_mcp_servers (this file's ensureReady, below), and the public
+// contract server.ts's customServerToVendor()/connectVendorMcpServer() build
+// on.
+export interface CustomMcpServerRow {
+  id: string;
+  label: string;
+  url: string;
+  auth_type: "none" | "token";
+  created_at: string;
+}
 
 interface KnowledgeMeta {
   writtenBy: string;
@@ -116,6 +129,24 @@ export class TeamDO extends Agent<Env> {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         wrapped_dek TEXT NOT NULL,
         dek_iv TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom
+    // servers": the connection *registry* half of a paste-a-URL server -
+    // "Team DO - the connection registry: which vendors, which tokens, which
+    // state" (§8.7). Deliberately a thin pointer, same shape as
+    // team_agents above: the actual token (when auth_type = 'token') lives in
+    // the `credentials` table above, keyed by this row's own `id`, reusing
+    // the existing per-team encrypted vault rather than a second credential
+    // path. `id` is the slugified name (server.ts's slugifyVendorName) - a
+    // storage key here and an MCP tool-name prefix on the agent DO.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS custom_mcp_servers (
+        id         TEXT PRIMARY KEY,
+        label      TEXT NOT NULL,
+        url        TEXT NOT NULL,
+        auth_type  TEXT NOT NULL CHECK (auth_type IN ('none', 'token')),
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
@@ -423,6 +454,44 @@ export class TeamDO extends Agent<Env> {
     this.sql`DELETE FROM credentials WHERE provider = ${provider}`;
   }
 
+  // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
+  // CRUD for the paste-a-URL connection registry (custom_mcp_servers,
+  // above). The actual token, when this server's auth_type is 'token', lives
+  // in `credentials` (setCredential/getCredential above), keyed by the same
+  // `id` - deliberately two separate calls at the write site (server.ts's
+  // /api/team/mcp/custom route), not folded into one method here, so the
+  // token path stays exactly the existing vault with no special case.
+  async addCustomMcpServer(
+    id: string,
+    label: string,
+    url: string,
+    authType: "none" | "token",
+  ): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO custom_mcp_servers (id, label, url, auth_type)
+      VALUES (${id}, ${label}, ${url}, ${authType})
+    `;
+  }
+
+  async removeCustomMcpServer(id: string): Promise<void> {
+    this.ensureReady();
+    this.sql`DELETE FROM custom_mcp_servers WHERE id = ${id}`;
+  }
+
+  async getCustomMcpServer(id: string): Promise<CustomMcpServerRow | null> {
+    this.ensureReady();
+    const rows = this.sql<CustomMcpServerRow>`
+      SELECT * FROM custom_mcp_servers WHERE id = ${id}
+    `;
+    return rows[0] ?? null;
+  }
+
+  async listCustomMcpServers(): Promise<CustomMcpServerRow[]> {
+    this.ensureReady();
+    return this.sql<CustomMcpServerRow>`SELECT * FROM custom_mcp_servers ORDER BY created_at ASC`;
+  }
+
   async getCredential(provider: string): Promise<string | null> {
     this.ensureReady();
     const rows = this.sql<{ ciphertext: string; iv: string }>`
@@ -480,7 +549,7 @@ export class TeamDO extends Agent<Env> {
   async refreshVendorOAuthConnections(): Promise<void> {
     await Promise.all(
       vendorMcpServers
-        .filter((server) => server.auth.type === "oauth")
+        .filter((server) => server.auth.type === "oauth-registered")
         .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url)),
     );
   }
@@ -492,7 +561,7 @@ export class TeamDO extends Agent<Env> {
   // fake near-expiry - proves the refresh mechanics work against a real
   // vendor connection without touching the token's stored bytes directly.
   async debugForceRefreshVendorOAuthConnection(serverId: string): Promise<void> {
-    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth");
+    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
     if (!server) return;
     await this.doRefreshVendorOAuthConnection(server.id, server.url, 0);
   }
@@ -512,16 +581,21 @@ export class TeamDO extends Agent<Env> {
     serverUrl: string,
     elapsedFraction = 0.75,
   ) {
-    // Only static OAuth client wired today - same one createMcpOAuthProvider
-    // (server.ts, the interactive first-consent path) knows about. Small,
-    // deliberate duplication rather than a shared-catalog refactor before a
-    // second OAuth vendor exists to justify it.
-    if (serverId !== "github") return;
+    // Generalized past the old hardcoded `if (serverId !== "github") return`
+    // (Aug 2026) now that the catalog carries `clientIdEnvVar` per vendor and
+    // the secret comes from PlatformDO (platform.ts) instead of a second
+    // hardcoded env-var pair - any future oauth-registered vendor works here
+    // for free, no new branch needed. Unlike server.ts's connect path, there
+    // is no synchronous-callback constraint here (this calls the provider's
+    // methods directly, never through the SDK's addMcpServer), so both reads
+    // can simply be awaited in place.
+    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
+    if (!server || server.auth.type !== "oauth-registered") return;
+    const clientId = (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+    const clientSecret = await getPlatformSecret(this.env, serverId);
+    if (!clientId || !clientSecret) return;
     const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
-      github: {
-        clientId: this.env.GITHUB_OAUTH_CLIENT_ID,
-        clientSecret: this.env.GITHUB_OAUTH_CLIENT_SECRET,
-      },
+      [serverId]: { clientId, clientSecret },
     });
     provider.serverId = serverId;
     if (!(await provider.needsProactiveRefresh(elapsedFraction))) return;
