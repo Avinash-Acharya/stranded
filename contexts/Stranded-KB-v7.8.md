@@ -455,7 +455,9 @@ either doesn't exist or costs real review: Google sensitive scopes, Slack's App 
 the Atlassian Marketplace, HubSpot's App Marketplace. For everyone else — Linear, Notion,
 Figma, Airtable, Discord-class vendors — the pre-registered-client row above reaches the same
 place at the same cost with no admin step for the customer at all, which is why it's now the
-default rather than the exception.
+default rather than the exception. **Wired, not just planned, as of Aug 2026** — see §8.7's
+"Bucket B" paragraph: it's the existing `oauth-registered` path with `secretSource: "team"`,
+not a separate mechanism, so no catalog row has had to pay for it until the trigger fires.
 
 **Where bucket B still applies, it's still the unlock.** The customer's admin creates an
 OAuth *application* in Google Cloud (client ID + secret) — not a new Gmail account, a
@@ -675,7 +677,11 @@ constraints — recorded here rather than silently matching the original sketch.
 not `TOOL_CATALOG_ENTRIES` (that stays the unrelated bucket-A hand-written-tool list:
 `sentry`, `imap`, in `agent-profile.ts`). `auth` is a discriminated union matching §8.2's
 four rows — `{type:"none"}` / `{type:"token", credentialProvider}` / `{type:"dcr"}` /
-`{type:"oauth-registered", clientIdEnvVar, scopes?}` — one real entry today (`github`).
+`{type:"oauth-registered", secretSource, ...}` — one real entry today (`github`).
+`oauth-registered` itself splits on `secretSource` (added Aug 2026, see "Bucket B" below):
+`{secretSource:"platform", clientIdEnvVar, scopes?}` is bucket C (our app — github's shape);
+`{secretSource:"team", scopes?}` is bucket B (the customer's own app) — no catalog row uses
+the `"team"` half yet.
 
 **Correction 1: `clientId` is an env-var name, not a literal string.** The original sketch
 (`clientId: "lin_abc123", // public, safe in git`) assumed one client id per vendor. GitHub's
@@ -736,6 +742,24 @@ package when checked — that specific claim was unconfirmed, not verified. Buil
 above as our own defense in depth instead of relying on it. It's hostname-based, so it does
 not catch DNS rebinding after the check runs and before the SDK's own fetch — a real,
 acknowledged gap, not a false sense of completeness.
+
+**Bucket B — wired, not yet used (Aug 2026).** §8.2's escape hatch (Google sensitive scopes,
+Slack App Directory, Atlassian Marketplace, HubSpot App Marketplace) turned out to be the
+same `oauth-registered` path with the secret sourced differently, not a new auth type —
+confirmed once the code existed to check it against. `secretSource: "team"` on a catalog
+entry means no `clientIdEnvVar`: instead `TeamDO.setOAuthAppCredential(vendorId, clientId,
+clientSecret)` stores the pair the customer's own admin pastes, JSON-encoded under an
+`oauth-app:`-prefixed key in the *same* `credentials` table/vault `setCredential` already
+writes to — no new table, no second encryption scheme. `connectVendor()`'s
+`oauth-registered` case branches on `secretSource` before the same stash-then-call sequence
+above; `TeamDO.doRefreshVendorOAuthConnection` branches the same way for proactive refresh.
+`POST /api/team/mcp/oauth-app` (owner/admin-gated, same shape as `/api/team/mcp/custom`)
+is the paste route; the Connections page renders a client-id/secret form in place of the
+plain Connect button whenever a catalog entry needs one and doesn't have one yet
+(`needsOAuthApp && !hasOAuthApp`, from `/api/team/connections`). **No catalog row sets
+`secretSource: "team"` today** — this is the mechanism the trigger fires into, not a shipped
+vendor. Trigger, unchanged from §8.2: the first customer who asks for one of the named four.
+Adding that vendor then is one catalog row plus a real MCP URL; zero new code.
 
 **Where connections live — matches the design.** Credentials and the custom-server registry
 live in **TeamDO** (§9b.3 rule 1); the **Agent DO** holds the live `this.mcp` connections,

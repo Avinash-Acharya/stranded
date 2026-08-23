@@ -17,12 +17,33 @@
 // value is still just a Worker var, same as AGENT_PUBLIC_URL already is.
 // `clientSecret` never appears here at all - it's looked up by vendor `id`
 // from PlatformDO at connect time (platform.ts, KB §8.8).
+//
+// `secretSource` (Aug 2026, bucket-B-is-deferred-not-dropped correction):
+// splits `oauth-registered` into the two places its client id/secret pair
+// can come from, matching KB §8.2's two right-hand columns.
+//   - "platform" (bucket C, our own registered app) - `clientIdEnvVar` names
+//     a Worker var, the secret comes from PlatformDO. This is the only kind
+//     in the catalog today (github).
+//   - "team" (bucket B, the customer's own registered app) - no
+//     `clientIdEnvVar`, because there's no single client id to name: each
+//     team pastes its own app's client id *and* secret, stored in that
+//     team's own vault (team.ts's setOAuthAppCredential/getOAuthAppCredential,
+//     reusing the same `credentials` table setCredential already writes to).
+// Deliberately no catalog rows use "team" yet - it's a real, wired path
+// (connectVendor below branches on it, the Connections page renders a paste
+// form for it), just with nothing routed through it until the named trigger
+// fires: the first customer who asks for a vendor that doesn't support DCR
+// and that we haven't registered our own app for (Google Workspace's
+// sensitive scopes, Slack App Directory, Atlassian, HubSpot are the
+// currently-known four - see KB §8.2). Adding one of those then is a
+// catalog row plus a real MCP URL, not new code.
 
 export type VendorAuth =
   | { type: "none" }
   | { type: "token"; credentialProvider: string }
   | { type: "dcr" }
-  | { type: "oauth-registered"; clientIdEnvVar: string; scopes?: string[] };
+  | { type: "oauth-registered"; secretSource: "platform"; clientIdEnvVar: string; scopes?: string[] }
+  | { type: "oauth-registered"; secretSource: "team"; scopes?: string[] };
 
 export interface VendorMcpServer {
   id: string;
@@ -42,7 +63,7 @@ export const vendorMcpServers: VendorMcpServer[] = [
     url: "https://api.githubcopilot.com/mcp/",
     // Requires real OAuth - GitHub's MCP server doesn't support Dynamic
     // Client Registration. See mcp-oauth-provider.ts and platform.ts.
-    auth: { type: "oauth-registered", clientIdEnvVar: "GITHUB_OAUTH_CLIENT_ID" },
+    auth: { type: "oauth-registered", secretSource: "platform", clientIdEnvVar: "GITHUB_OAUTH_CLIENT_ID" },
   },
 ];
 

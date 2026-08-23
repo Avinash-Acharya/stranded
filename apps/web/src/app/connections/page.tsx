@@ -44,6 +44,13 @@ type BucketBEntry = {
   // vendor - both connect through the same path, this only changes what the
   // UI shows.
   isCustom?: boolean;
+  // Bucket B (KB §8.2): true for a catalog vendor whose client id/secret has
+  // to come from this team's own vault rather than ours - shows a
+  // paste-your-app form instead of a plain Connect button until
+  // `hasOAuthApp` is true. No catalog vendor uses this yet (see
+  // mcp-servers.ts), so both are always false/undefined today.
+  needsOAuthApp?: boolean;
+  hasOAuthApp?: boolean;
 };
 type LlmEntry = { provider: string; model: string; baseURL?: string };
 type ConnectionsResponse = {
@@ -73,6 +80,13 @@ export default function ConnectionsPage() {
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [connectingVendor, setConnectingVendor] = useState<string | null>(null);
   const [vendorError, setVendorError] = useState<Record<string, string>>({});
+
+  // Bucket B (KB §8.2): the paste-your-own-OAuth-app form's state, keyed by
+  // vendor id like formValues above - separate fields since it's always
+  // exactly clientId + clientSecret, never a per-provider field list.
+  const [oauthAppValues, setOauthAppValues] = useState<Record<string, { clientId: string; clientSecret: string }>>({});
+  const [oauthAppSubmitting, setOauthAppSubmitting] = useState<string | null>(null);
+  const [oauthAppError, setOauthAppError] = useState<Record<string, string>>({});
 
   // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
   // the paste-a-URL form's own state, separate from the bucket-A/bucket-B
@@ -154,6 +168,30 @@ export default function ConnectionsPage() {
     }
     // OAuth vendors return a consent URL a real human has to open - a
     // header-auth vendor (none wired today) would just return connected.
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function connectOAuthApp(vendorId: string, e: React.FormEvent) {
+    e.preventDefault();
+    setOauthAppSubmitting(vendorId);
+    setOauthAppError((prev) => ({ ...prev, [vendorId]: "" }));
+    const values = oauthAppValues[vendorId] ?? { clientId: "", clientSecret: "" };
+    const res = await fetch("/api/team/mcp/oauth-app", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId, clientId: values.clientId, clientSecret: values.clientSecret }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setOauthAppSubmitting(null);
+    if (!res.ok || data.error) {
+      setOauthAppError((prev) => ({ ...prev, [vendorId]: data.error ?? "request failed" }));
+      return;
+    }
+    setOauthAppValues((prev) => ({ ...prev, [vendorId]: { clientId: "", clientSecret: "" } }));
     if (data.authUrl) {
       window.location.href = data.authUrl;
       return;
@@ -391,25 +429,74 @@ export default function ConnectionsPage() {
               <p className="font-mono text-xs text-gray-500">No more vendors available.</p>
             )}
             <div className="space-y-3">
-              {availableB.map((v) => (
-                <Card key={v.id} className="flex items-center justify-between p-4">
-                  <p className="font-sans text-base font-bold">{v.label}</p>
-                  <div className="text-right">
-                    <Button
-                      size="sm"
-                      disabled={connectingVendor === v.id}
-                      onClick={() => connectBucketB(v.id)}
-                    >
-                      {connectingVendor === v.id ? "Connecting…" : "Connect"}
-                    </Button>
-                    {vendorError[v.id] && (
-                      <p role="alert" className="mt-2 font-mono text-xs text-red-700">
-                        {vendorError[v.id]}
-                      </p>
-                    )}
-                  </div>
-                </Card>
-              ))}
+              {availableB.map((v) =>
+                // Bucket B (KB §8.2): this vendor's client id/secret has to
+                // come from the team's own OAuth app, not ours - show that
+                // paste form instead of a plain Connect button until one's
+                // on file, then fall through to the normal Connect button
+                // below (which will now succeed).
+                v.needsOAuthApp && !v.hasOAuthApp ? (
+                  <Card key={v.id} className="p-5">
+                    <p className="mb-1 font-sans text-base font-bold">{v.label}</p>
+                    <p className="mb-3 font-mono text-xs text-gray-500">
+                      Requires your own OAuth app for {v.label} - paste its client ID and secret.
+                    </p>
+                    <form onSubmit={(e) => connectOAuthApp(v.id, e)} className="space-y-3">
+                      <Field label="client id">
+                        <Input
+                          value={oauthAppValues[v.id]?.clientId ?? ""}
+                          onChange={(e) =>
+                            setOauthAppValues((prev) => ({
+                              ...prev,
+                              [v.id]: { clientId: e.target.value, clientSecret: prev[v.id]?.clientSecret ?? "" },
+                            }))
+                          }
+                          required
+                        />
+                      </Field>
+                      <Field label="client secret">
+                        <Input
+                          type="password"
+                          value={oauthAppValues[v.id]?.clientSecret ?? ""}
+                          onChange={(e) =>
+                            setOauthAppValues((prev) => ({
+                              ...prev,
+                              [v.id]: { clientId: prev[v.id]?.clientId ?? "", clientSecret: e.target.value },
+                            }))
+                          }
+                          required
+                        />
+                      </Field>
+                      {oauthAppError[v.id] && (
+                        <p role="alert" className="font-mono text-xs text-red-700">
+                          {oauthAppError[v.id]}
+                        </p>
+                      )}
+                      <Button type="submit" size="sm" disabled={oauthAppSubmitting === v.id}>
+                        {oauthAppSubmitting === v.id ? "Connecting…" : "Save and connect"}
+                      </Button>
+                    </form>
+                  </Card>
+                ) : (
+                  <Card key={v.id} className="flex items-center justify-between p-4">
+                    <p className="font-sans text-base font-bold">{v.label}</p>
+                    <div className="text-right">
+                      <Button
+                        size="sm"
+                        disabled={connectingVendor === v.id}
+                        onClick={() => connectBucketB(v.id)}
+                      >
+                        {connectingVendor === v.id ? "Connecting…" : "Connect"}
+                      </Button>
+                      {vendorError[v.id] && (
+                        <p role="alert" className="mt-2 font-mono text-xs text-red-700">
+                          {vendorError[v.id]}
+                        </p>
+                      )}
+                    </div>
+                  </Card>
+                ),
+              )}
             </div>
           </section>
 

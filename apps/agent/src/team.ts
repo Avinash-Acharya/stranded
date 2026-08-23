@@ -454,6 +454,30 @@ export class TeamDO extends Agent<Env> {
     this.sql`DELETE FROM credentials WHERE provider = ${provider}`;
   }
 
+  // Bucket B (KB §8.2, mcp-servers.ts's `secretSource: "team"`): a customer's
+  // own OAuth App client id + secret, for a vendor we haven't registered our
+  // own app for. Reuses the existing `credentials` table/vault - same
+  // envelope encryption, same getDek() - just a JSON-encoded pair under a
+  // `oauth-app:` prefixed key so it can't collide with a bucket-A/token
+  // credential stored under the bare vendor id.
+  async setOAuthAppCredential(vendorId: string, clientId: string, clientSecret: string): Promise<void> {
+    await this.setCredential(`oauth-app:${vendorId}`, JSON.stringify({ clientId, clientSecret }));
+  }
+
+  async getOAuthAppCredential(vendorId: string): Promise<{ clientId: string; clientSecret: string } | null> {
+    const raw = await this.getCredential(`oauth-app:${vendorId}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as { clientId: string; clientSecret: string };
+    } catch {
+      return null;
+    }
+  }
+
+  async deleteOAuthAppCredential(vendorId: string): Promise<void> {
+    await this.deleteCredential(`oauth-app:${vendorId}`);
+  }
+
   // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
   // CRUD for the paste-a-URL connection registry (custom_mcp_servers,
   // above). The actual token, when this server's auth_type is 'token', lives
@@ -589,10 +613,23 @@ export class TeamDO extends Agent<Env> {
     // is no synchronous-callback constraint here (this calls the provider's
     // methods directly, never through the SDK's addMcpServer), so both reads
     // can simply be awaited in place.
+    //
+    // `secretSource` branch (Aug 2026, bucket B): "platform" reads the same
+    // env var + PlatformDO pair as before; "team" reads this team's own
+    // pasted app credential straight off `this`, no RPC needed since this
+    // method already runs on the TeamDO instance that owns it.
     const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
     if (!server || server.auth.type !== "oauth-registered") return;
-    const clientId = (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
-    const clientSecret = await getPlatformSecret(this.env, serverId);
+    let clientId: string | undefined;
+    let clientSecret: string | null | undefined;
+    if (server.auth.secretSource === "platform") {
+      clientId = (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+      clientSecret = await getPlatformSecret(this.env, serverId);
+    } else {
+      const app = await this.getOAuthAppCredential(serverId);
+      clientId = app?.clientId;
+      clientSecret = app?.clientSecret;
+    }
     if (!clientId || !clientSecret) return;
     const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
       [serverId]: { clientId, clientSecret },

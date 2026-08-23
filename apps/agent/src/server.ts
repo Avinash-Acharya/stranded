@@ -61,7 +61,7 @@ import {
   findBucketACredentialProvider,
   resolveBucketACredential,
 } from "./tools/bucket-a-credentials";
-import { findVendorMcpServer, vendorMcpServers, type VendorMcpServer } from "./tools/mcp-servers";
+import { findVendorMcpServer, vendorMcpServers, type VendorAuth, type VendorMcpServer } from "./tools/mcp-servers";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
@@ -482,20 +482,40 @@ async function connectVendor(
       break;
     }
     case "oauth-registered": {
-      // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
-      const clientId = (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
-      if (!clientId) {
-        return { status: 500, body: { error: `${server.auth.clientIdEnvVar} is not configured` } };
-      }
-      // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
-      // not D1 - see platform.ts's own comment for why. Must be fetched
-      // *before* connectOAuthRegisteredVendor, not inside it: the SDK calls
+      // Bucket-C/bucket-B split (Aug 2026): both branches end at the same
+      // connectOAuthRegisteredVendor RPC, just sourcing clientId/clientSecret
+      // from a different place - see mcp-servers.ts's `secretSource` doc
+      // comment. Either way this fetch must happen *before*
+      // connectOAuthRegisteredVendor, not inside it: the SDK calls
       // StrandedAgent.createMcpOAuthProvider() synchronously from inside
-      // addMcpServer (no `await` available there), so there is no point
-      // past this one where an async PlatformDO read could still happen.
-      const clientSecret = await getPlatformSecret(env, server.id);
-      if (!clientSecret) {
-        return { status: 400, body: { error: `No platform secret registered for "${server.id}" yet - seed it via /debug/platform-secret first.` } };
+      // addMcpServer (no `await` available there), so there is no point past
+      // this one where an async read could still happen.
+      let clientId: string | undefined;
+      let clientSecret: string | undefined;
+      if (server.auth.secretSource === "platform") {
+        // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
+        clientId = (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+        if (!clientId) {
+          return { status: 500, body: { error: `${server.auth.clientIdEnvVar} is not configured` } };
+        }
+        // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
+        // not D1 - see platform.ts's own comment for why.
+        const platformSecret = await getPlatformSecret(env, server.id);
+        if (!platformSecret) {
+          return { status: 400, body: { error: `No platform secret registered for "${server.id}" yet - seed it via /debug/platform-secret first.` } };
+        }
+        clientSecret = platformSecret;
+      } else {
+        // Bucket B: the team's own registered app, pasted via
+        // /api/team/mcp/oauth-app and stored in this team's own vault
+        // (team.ts's setOAuthAppCredential).
+        const team = await getAgentByName(env.TeamDO, teamId);
+        const app = await team.getOAuthAppCredential(server.id);
+        if (!app) {
+          return { status: 400, body: { error: `No OAuth app registered for "${server.id}" yet - add your client ID and secret on the Connections page first.` } };
+        }
+        clientId = app.clientId;
+        clientSecret = app.clientSecret;
       }
       result = await rpc.connectOAuthRegisteredVendor(
         server.id,
@@ -2456,6 +2476,37 @@ export default {
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
     }
 
+    // Bucket B (KB §8.2, mcp-servers.ts's `secretSource: "team"`): the
+    // Connections screen's paste-your-own-OAuth-app form, for a catalog
+    // vendor we haven't registered our own app for. Stores the pair in this
+    // team's vault, then connects through the exact same connectVendor every
+    // other vendor uses - no vendor uses this path yet (see the catalog's own
+    // comment), but the route is real and wired for the day one does.
+    if (url.pathname === "/api/team/mcp/oauth-app" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { id, clientId, clientSecret } = await request.json<{
+        id: string;
+        clientId: string;
+        clientSecret: string;
+      }>();
+      const server = findVendorMcpServer(id);
+      if (!server || server.auth.type !== "oauth-registered" || server.auth.secretSource !== "team") {
+        return Response.json(
+          { error: `"${id}" is not a vendor that takes a customer-registered OAuth app` },
+          { status: 400 },
+        );
+      }
+      if (!clientId?.trim() || !clientSecret?.trim()) {
+        return Response.json({ error: "clientId and clientSecret are both required" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.setOAuthAppCredential(id, clientId.trim(), clientSecret.trim());
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      return Response.json(result.body, { status: result.status });
+    }
+
     // Task 9: the Connections screen's disconnect action for a vendor -
     // same underlying call /debug/mcp/disconnect already made (below), now
     // role-gated and under the product route namespace. Handles both a
@@ -2549,20 +2600,32 @@ export default {
       // benefit (e.g. showing its own disconnect copy), not by any
       // difference in how connection state is read.
       const customRows = await team.listCustomMcpServers();
-      const bucketB = [
-        ...vendorMcpServers.map((v) => ({ id: v.id, label: v.label, isCustom: false })),
-        ...customRows.map((c) => ({ id: c.id, label: c.label, isCustom: true })),
-      ].map(({ id, label, isCustom }) => {
-        const server = mcpState.servers[id];
-        return {
-          id,
-          label,
-          isCustom,
-          connected: Boolean(server),
-          state: server?.state ?? null,
-          authUrl: server?.auth_url ?? null,
-        };
-      });
+      const bucketB = await Promise.all(
+        [
+          ...vendorMcpServers.map((v) => ({ id: v.id, label: v.label, isCustom: false, auth: v.auth })),
+          ...customRows.map((c) => ({ id: c.id, label: c.label, isCustom: true, auth: null as VendorAuth | null })),
+        ].map(async ({ id, label, isCustom, auth }) => {
+          const server = mcpState.servers[id];
+          // Bucket B (KB §8.2): a catalog vendor whose client id/secret has
+          // to come from this team's own vault, not our env/PlatformDO - the
+          // Connections page needs to know to show the paste-your-app form
+          // instead of a plain "Connect" button, and whether that pair is
+          // already stored. Always false/undefined today since no catalog
+          // row uses `secretSource: "team"` yet - see mcp-servers.ts.
+          const needsOAuthApp = auth?.type === "oauth-registered" && auth.secretSource === "team";
+          const hasOAuthApp = needsOAuthApp ? Boolean(await team.getOAuthAppCredential(id)) : undefined;
+          return {
+            id,
+            label,
+            isCustom,
+            connected: Boolean(server),
+            state: server?.state ?? null,
+            authUrl: server?.auth_url ?? null,
+            needsOAuthApp,
+            hasOAuthApp,
+          };
+        }),
+      );
       return Response.json({ bucketA, bucketB, llm });
     }
 
