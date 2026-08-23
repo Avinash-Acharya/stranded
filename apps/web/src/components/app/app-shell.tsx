@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
@@ -18,24 +18,54 @@ const NAV_ITEMS = [
   { href: "/approvals", label: "Approvals" },
 ];
 
-function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+// KB §14c item 12: nothing previously signalled an owner/admin that a new
+// approval was waiting - they had to remember to open /approvals. This is
+// the smallest fix that closes the "nobody notices" gap: an unread count
+// next to the nav item, everywhere in the app shell, polled at a low
+// frequency (not on every render/navigation, and paused when the tab isn't
+// visible) rather than a push channel - a full notification system (email,
+// WebSocket push) is more than a still-early, single-approval-type product
+// needs today.
+const APPROVAL_POLL_MS = 60_000;
+
+function NavLinks({
+  pathname,
+  onNavigate,
+  pendingApprovals,
+}: {
+  pathname: string;
+  onNavigate?: () => void;
+  pendingApprovals: number;
+}) {
   return (
     <>
       {NAV_ITEMS.map((item) => {
         const active = pathname === item.href;
+        const badge = item.href === "/approvals" && pendingApprovals > 0 ? pendingApprovals : null;
         return (
           <Link
             key={item.href}
             href={item.href}
             onClick={onNavigate}
             className={cn(
-              "block border-l-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors",
+              "flex items-center justify-between border-l-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors",
               active
                 ? "border-black bg-black text-white"
                 : "border-transparent text-black hover:bg-black/5",
             )}
           >
-            {item.label}
+            <span>{item.label}</span>
+            {badge !== null && (
+              <span
+                className={cn(
+                  "ml-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold normal-case tracking-normal",
+                  active ? "bg-white text-black" : "bg-black text-white",
+                )}
+                aria-label={`${badge} pending approval${badge === 1 ? "" : "s"}`}
+              >
+                {badge > 9 ? "9+" : badge}
+              </span>
+            )}
           </Link>
         );
       })}
@@ -49,6 +79,38 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { data: session } = authClient.useSession();
   const { data: org } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+
+  // Only owner/admin can ever decide an approval (server-gated too, this is
+  // just to skip the fetch for a role that would never see anything
+  // actionable) - same role check /org already uses for its Danger Zone.
+  const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
+  const canDecideApprovals = role === "owner" || role === "admin";
+
+  useEffect(() => {
+    if (!org || !canDecideApprovals) {
+      setPendingApprovals(0);
+      return;
+    }
+    let cancelled = false;
+    function poll() {
+      if (document.visibilityState !== "visible") return;
+      fetch("/api/team/approvals")
+        .then((res) => res.json() as Promise<{ approvals?: unknown[] }>)
+        .then((data) => {
+          if (!cancelled) setPendingApprovals(data.approvals?.length ?? 0);
+        })
+        .catch(() => {
+          // Best-effort - a failed poll just leaves the last known count.
+        });
+    }
+    poll();
+    const interval = setInterval(poll, APPROVAL_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [org, canDecideApprovals]);
 
   async function onSignOut() {
     await authClient.signOut();
@@ -70,7 +132,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
 
         <nav className="flex-1 py-4">
-          <NavLinks pathname={pathname} />
+          <NavLinks pathname={pathname} pendingApprovals={pendingApprovals} />
         </nav>
 
         <div className="border-t border-black/10 p-5">
@@ -94,16 +156,26 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Link>
         <button
           onClick={() => setMobileOpen((v) => !v)}
-          className="flex h-9 w-9 items-center justify-center"
+          className="relative flex h-9 w-9 items-center justify-center"
           aria-label="Toggle menu"
         >
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          {!mobileOpen && pendingApprovals > 0 && (
+            <span
+              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-black"
+              aria-label={`${pendingApprovals} pending approval${pendingApprovals === 1 ? "" : "s"}`}
+            />
+          )}
         </button>
       </div>
       {mobileOpen && (
         <div className="fixed inset-x-0 top-[49px] z-30 border-b border-black bg-white md:hidden">
           <nav className="py-2">
-            <NavLinks pathname={pathname} onNavigate={() => setMobileOpen(false)} />
+            <NavLinks
+              pathname={pathname}
+              onNavigate={() => setMobileOpen(false)}
+              pendingApprovals={pendingApprovals}
+            />
           </nav>
           <div className="border-t border-black/10 p-4">
             <button
