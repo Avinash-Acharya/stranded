@@ -743,6 +743,30 @@ above as our own defense in depth instead of relying on it. It's hostname-based,
 not catch DNS rebinding after the check runs and before the SDK's own fetch — a real,
 acknowledged gap, not a false sense of completeness.
 
+**A real regression, found and fixed (Aug 2026): a URL-only custom server (`auth_type =
+'none'`) that turned out to need OAuth was unconnectable, hard-failing instead of falling
+through to DCR.** `auth: {type: "none"}` reads as "definitely no auth" for a catalog entry we
+control, but a custom server's "no credential pasted" only ever meant "nothing to offer up
+front" — the paste-a-URL form has no way to know in advance whether the vendor demands OAuth.
+`connectVendor()`'s `"none"` case called `addMcpServer()` without `callbackHost`/
+`callbackPath`, so a connection landing in `AUTHENTICATING` had nowhere to send a consent
+redirect: the SDK throws (`"OAuth configuration incomplete: missing authUrl"`) instead of
+returning `state: "authenticating"` with a real `authUrl` — reproduced live, not assumed,
+against `https://observability.mcp.cloudflare.com/mcp` (a real Cloudflare-hosted, DCR-capable
+MCP server), which came back a 500 before the fix. `ensureVendorMcpServersConnected`'s
+self-heal loop had the identical bug in its own `"none"` branch — worse there, since a thrown
+error in that background wake-time loop is invisible (no route handler to surface it to, and
+no other candidates in the loop get processed after it either, since there's no per-candidate
+try/catch). Fixed at both call sites by passing `callbackHost`/`callbackPath` unconditionally
+for `"none"`, identical to what `"dcr"` already does — the fix is a fallthrough, not a new
+branch: `"none"` now means "let the SDK decide, which includes accepting an OAuth challenge,"
+in both places, at zero cost to a server that really is open (the options are simply unused).
+Re-verified against the same Cloudflare server after the fix: `state: "authenticating"` with a
+real `authUrl` carrying Cloudflare's own DCR-registered `client_id`, proving DCR itself
+completed, not just that the throw went away. Predates the bucket-B build below — this was
+already broken in "Custom servers — shipped" above; bucket B didn't introduce it, checking
+bucket B's own assumptions is what surfaced it.
+
 **Bucket B — wired, not yet used (Aug 2026).** §8.2's escape hatch (Google sensitive scopes,
 Slack App Directory, Atlassian Marketplace, HubSpot App Marketplace) turned out to be the
 same `oauth-registered` path with the secret sourced differently, not a new auth type —

@@ -457,7 +457,24 @@ async function connectVendor(
   let result: { id: string; state: string; authUrl?: string };
   switch (server.auth.type) {
     case "none": {
-      result = await rpc.addMcpServer(server.id, server.url, { id: server.id });
+      // DCR fallthrough fix (Aug 2026): "none" means "no credential to
+      // offer up front," not "definitely no auth" - for a catalog entry we
+      // control that's the same thing, but for a custom server it isn't:
+      // nothing here actually knows whether the vendor turns out to demand
+      // OAuth until the SDK tries to connect. Without callbackHost/
+      // callbackPath, the SDK's own addMcpServer throws ("OAuth
+      // configuration incomplete: missing authUrl" - reproduced live
+      // against a real DCR-capable server, not assumed) the moment a
+      // connection attempt lands in AUTHENTICATING with nowhere to send a
+      // consent redirect. Passing them unconditionally, same as "dcr"
+      // below, costs nothing when the server really is open (they're simply
+      // unused) and is the only way an OAuth-protected custom server can
+      // ever return a real authUrl instead of a 500.
+      result = await rpc.addMcpServer(server.id, server.url, {
+        id: server.id,
+        callbackHost: callbackOrigin,
+        callbackPath: "/mcp/callback",
+      });
       break;
     }
     case "token": {
@@ -1257,7 +1274,17 @@ export class StrandedAgent extends Think<Env> {
       if (!enabledIds.has(server.id)) continue;
       if (connected[server.id]) continue;
       if (server.auth.type === "none") {
-        await this.addMcpServer(server.id, server.url, { id: server.id });
+        // Same DCR fallthrough fix as connectVendor's "none" case: without
+        // callbackHost/callbackPath, an unexpectedly OAuth-protected custom
+        // server throws here instead of landing in "authenticating" -
+        // silently, since nothing in this background wake-time loop
+        // surfaces the error to a human. Passing them costs nothing for a
+        // genuinely open server.
+        await this.addMcpServer(server.id, server.url, {
+          id: server.id,
+          callbackHost: this.env.AGENT_PUBLIC_URL,
+          callbackPath: "/mcp/callback",
+        });
         continue;
       }
       const token = await team.getCredential(server.auth.credentialProvider);
