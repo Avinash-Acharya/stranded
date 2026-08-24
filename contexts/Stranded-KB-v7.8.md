@@ -795,19 +795,38 @@ credential shapes (re-adding the same slug afterward got a fresh `client_id` in 
 proving the old credential was really gone, not just orphaned); both-token-and-oauth and
 oauth-missing-a-field submissions were rejected with the intended 400s.
 
-**One real limitation found by that test, not by inspection: `scopes` is not always
-honored.** `@modelcontextprotocol/client`'s `auth()` resolves the requested scope in a fixed
-priority — a WWW-Authenticate header's scope, then the vendor's own protected-resource-metadata
-`scopes_supported`, then (last) `provider.clientMetadata.scope`, which is where this build's
-`VendorMcpOAuthProvider.clientMetadata` override puts the pasted scopes. GitHub's MCP server
-publishes `scopes_supported`, so it wins: the live test's `authUrl` carried GitHub's full
-default scope list, not the `repo, read:org` that was submitted. The override is not dead code
-— it's the correct, and only, mechanism for a vendor that *doesn't* publish
-`scopes_supported` — but for one that does, the customer's scopes field is currently
-decorative. Flagging honestly rather than either silently shipping it as if it always works or
-ripping the field out: no fix attempted here, since correcting it means overriding
-`resourceMetadata` ahead of the SDK's own discovery step, a real change to make deliberately,
-not while verifying this one.
+**Superseded below: `scopes` was found to not always be honored, then fixed by not asking when
+it wouldn't be.** Originally: `@modelcontextprotocol/client`'s `auth()` resolves the requested
+scope in a fixed priority — a WWW-Authenticate header's scope, then the vendor's own
+protected-resource-metadata `scopes_supported`, then (last) `provider.clientMetadata.scope`,
+which is where `VendorMcpOAuthProvider.clientMetadata`'s override puts the pasted scopes.
+GitHub's MCP server publishes `scopes_supported`, so it won: the first live test's `authUrl`
+carried GitHub's full default scope list, not the `repo, read:org` that was submitted. Ripping
+the field out would have been wrong (it's the correct, and only, mechanism for a vendor that
+*doesn't* publish `scopes_supported`) and silently shipping it as if it always worked would
+have been worse. The actual fix — probe before rendering, not after — below.
+
+**The progressive-form fix (Aug 2026).** The ordering problem with fixing this at connect time:
+scopes are already baked into the authorize URL by then, so any correction is either "redirect,
+then find out the field did nothing" or a mid-flow interruption the customer didn't sign up
+for — worse than the field just always being there. Instead, `POST
+/api/team/mcp/probe-scopes` (owner/admin-gated, reuses `rejectUnsafeVendorUrl` — no second SSRF
+check for a second server-side fetch of a user-supplied URL) calls
+`discoverOAuthProtectedResourceMetadata(url)` — the same RFC 9728 lookup
+`discoverOAuthServerInfo` already does internally, called directly here since only
+`scopes_supported` is needed, not the authorization-server metadata that comes with it. The
+Connections page debounces this against the pasted URL as soon as it looks like a real
+`https://` URL — keyed on the URL alone, not the auth-mode toggle, so switching into "oauth"
+mode after typing shows the right thing immediately instead of waiting on a fresh round trip.
+`scopes_supported` present (a non-empty array) → the scopes field is never rendered; the
+discovered list is shown read-only instead, and nothing is submitted for `scopes` at connect
+time either, since it would be shadowed regardless. Absent → the free-text field renders,
+unchanged from before. Duplicating one field of a discovery step the SDK also does is an
+accepted, named tradeoff — small drift risk if the SDK changes where it looks, benign failure
+mode (probe fails or times out → field renders, same as today, never worse). Live-verified
+against three cases: GitHub's real MCP server (returned its actual scope list), a
+`127.0.0.1` URL (rejected by the reused SSRF check, not a separate one), and a URL with no RFC
+9728 metadata at all (`scopesSupported: null`, form falls back to the field).
 
 **Where connections live — matches the design.** Credentials and the custom-server registry
 live in **TeamDO** (§9b.3 rule 1); the **Agent DO** holds the live `this.mcp` connections,

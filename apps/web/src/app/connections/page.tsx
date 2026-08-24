@@ -117,6 +117,51 @@ export default function ConnectionsPage() {
   const [customError, setCustomError] = useState<string | null>(null);
   const [callbackCopied, setCallbackCopied] = useState(false);
 
+  // Progressive form (Aug 2026): probe the pasted URL's RFC 9728
+  // protected-resource metadata as soon as it looks like a real URL, rather
+  // than waiting until connect time to find out whether a scopes field was
+  // ever going to matter. undefined = not probed (or probe still running);
+  // an array (possibly empty) = the vendor publishes scopes_supported, so
+  // the free-text field is skipped in favor of showing what was discovered;
+  // null = probed, nothing published, so the field is the only source and
+  // stays.
+  const [probedScopes, setProbedScopes] = useState<string[] | null | undefined>(undefined);
+  const [probingScopes, setProbingScopes] = useState(false);
+
+  // Debounced probe, keyed on the URL alone (not the auth-mode toggle) so
+  // switching into "oauth" mode after typing a URL shows the right thing
+  // immediately instead of waiting on a fresh round trip. Resets to
+  // "not probed" on every keystroke so a stale result from a previous URL
+  // can never be shown against a different one.
+  useEffect(() => {
+    setProbedScopes(undefined);
+    const trimmed = customUrl.trim();
+    let valid = false;
+    try {
+      valid = new URL(trimmed).protocol === "https:";
+    } catch {
+      valid = false;
+    }
+    if (!valid) return;
+    setProbingScopes(true);
+    const handle = setTimeout(() => {
+      fetch("/api/team/mcp/probe-scopes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+      })
+        .then((res) => res.json() as Promise<{ scopesSupported?: string[] | null }>)
+        .then((data) => setProbedScopes(data.scopesSupported ?? null))
+        .catch(() => setProbedScopes(null))
+        .finally(() => setProbingScopes(false));
+    }, 500);
+    return () => {
+      clearTimeout(handle);
+      setProbingScopes(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customUrl]);
+
   function load() {
     fetch("/api/team/connections")
       .then((res) => res.json() as Promise<ConnectionsResponse>)
@@ -224,6 +269,13 @@ export default function ConnectionsPage() {
     e.preventDefault();
     setCustomSubmitting(true);
     setCustomError(null);
+    // The vendor's own published scopes win at connect time regardless
+    // (KB §8.7 - the SDK prioritizes resourceMetadata.scopes_supported over
+    // our clientMetadata.scope override), so there's nothing to gain from
+    // submitting the free-text field when the probe already found a
+    // published list - it would be decorative there too, just server-side
+    // instead of client-side.
+    const scopesFieldApplies = customAuthMode === "oauth" && !(probedScopes && probedScopes.length > 0);
     const res = await fetch("/api/team/mcp/custom", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -233,7 +285,7 @@ export default function ConnectionsPage() {
         token: customAuthMode === "token" ? customToken || undefined : undefined,
         clientId: customAuthMode === "oauth" ? customClientId || undefined : undefined,
         clientSecret: customAuthMode === "oauth" ? customClientSecret || undefined : undefined,
-        scopes: customAuthMode === "oauth" ? customScopes || undefined : undefined,
+        scopes: scopesFieldApplies ? customScopes || undefined : undefined,
       }),
     });
     const data = (await res.json()) as { authUrl?: string; error?: string };
@@ -249,6 +301,7 @@ export default function ConnectionsPage() {
     setCustomClientSecret("");
     setCustomScopes("");
     setCustomAuthMode("none");
+    setProbedScopes(undefined);
     // An OAuth custom server returns a consent URL, same as a catalog
     // vendor - a human has to open it to finish the connection.
     if (data.authUrl) {
@@ -647,13 +700,34 @@ export default function ConnectionsPage() {
                         required
                       />
                     </Field>
-                    <Field label="scopes (optional, comma-separated)">
-                      <Input
-                        placeholder="repo, read:org"
-                        value={customScopes}
-                        onChange={(e) => setCustomScopes(e.target.value)}
-                      />
-                    </Field>
+                    {/* Progressive form (Aug 2026): the URL was probed as
+                        soon as it was typed (the effect above), so by the
+                        time this section is visible the answer is usually
+                        already in. A server that publishes its own scopes
+                        makes the free-text field pointless - it would be
+                        overridden at connect time regardless (KB §8.7) - so
+                        show what was discovered, read-only, instead of
+                        asking for input that can't take effect. */}
+                    {probingScopes ? (
+                      <p className="font-mono text-xs text-gray-500">Checking supported scopes…</p>
+                    ) : probedScopes && probedScopes.length > 0 ? (
+                      <div>
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                          scopes (set by this server)
+                        </p>
+                        <p className="border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                          {probedScopes.join(", ")}
+                        </p>
+                      </div>
+                    ) : (
+                      <Field label="scopes (optional, comma-separated)">
+                        <Input
+                          placeholder="repo, read:org"
+                          value={customScopes}
+                          onChange={(e) => setCustomScopes(e.target.value)}
+                        />
+                      </Field>
+                    )}
                   </div>
                 )}
 

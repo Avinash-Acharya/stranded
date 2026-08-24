@@ -1,4 +1,5 @@
 import { connect } from "cloudflare:sockets";
+import { discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/client";
 import { Think } from "@cloudflare/think";
 import type {
   ChatResponseResult,
@@ -2525,6 +2526,44 @@ export default {
       }
       const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
+    }
+
+    // Bucket B for custom servers, the progressive-form correction (Aug
+    // 2026): scopes go into the authorize URL, so asking for them can't wait
+    // until connect time - by then it's too late to *not* ask, and asking
+    // mid-flow is a worse interruption than the field just always being
+    // there. Instead, probe the pasted URL's RFC 9728 protected-resource
+    // metadata as soon as it's known, before the form even reaches the
+    // scopes field: `scopes_supported` present means the vendor already
+    // publishes what it grants, so there's nothing useful the customer's
+    // free-text field could add (mcp-oauth-provider.ts's clientMetadata
+    // override is shadowed by exactly this metadata anyway - see KB §8.7);
+    // absent means the field is the only place scopes can come from. Same
+    // SSRF check as the real connect path, not a second one - a probe is
+    // still an agent-initiated fetch to a user-supplied URL.
+    if (url.pathname === "/api/team/mcp/probe-scopes" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { url: rawUrl } = await request.json<{ url: string }>();
+      if (!rawUrl?.trim()) {
+        return Response.json({ error: "url is required" }, { status: 400 });
+      }
+      const urlError = rejectUnsafeVendorUrl(rawUrl);
+      if (urlError) {
+        return Response.json({ error: `Invalid server URL: ${urlError}` }, { status: 400 });
+      }
+      try {
+        const resourceMetadata = await discoverOAuthProtectedResourceMetadata(rawUrl.trim());
+        return Response.json({ scopesSupported: resourceMetadata?.scopes_supported ?? null });
+      } catch {
+        // RFC 9728 not published, a network error, or a server that isn't
+        // doing OAuth at all - every case collapses to "no scopes info,"
+        // which just means the form falls back to asking. Benign failure
+        // mode, same duplicated-discovery tradeoff already accepted for
+        // this one field.
+        return Response.json({ scopesSupported: null });
+      }
     }
 
     // Bucket B (KB §8.2, mcp-servers.ts's `secretSource: "team"`): the
