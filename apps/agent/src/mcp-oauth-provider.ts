@@ -13,6 +13,12 @@ import type { TeamDO } from "./team";
 interface StaticOAuthClient {
   clientId: string;
   clientSecret: string;
+  // Bucket B custom servers (KB §8.2, Aug 2026): the team's own OAuth app
+  // may need non-default scopes - blank means "let the vendor pick its
+  // default" (§8.2's spec: "blank = server default"), so this stays
+  // optional/omittable rather than defaulting to an empty array that would
+  // print as an empty `scope=` param.
+  scopes?: string[];
 }
 
 // Never dereferenced for a refresh-only provider instance (see team.ts's
@@ -50,6 +56,23 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     super.serverId = id;
     const client = this.staticClients[id];
     if (client) this.clientId = client.clientId;
+  }
+
+  // A static client's scopes (bucket B, Aug 2026) have to reach the
+  // authorization request somehow, and there's no field for that on
+  // clientInformation() - confirmed against @modelcontextprotocol/sdk's
+  // client/auth.js: `resolvedScope` falls back to
+  // `provider.clientMetadata.scope` (a space-separated string, the RFC 6749
+  // convention) whenever the vendor's own WWW-Authenticate header and
+  // protected-resource metadata don't already name one, and that fallback is
+  // read even when clientInformation is pre-registered (not just for DCR).
+  // The base class's own getter never sets `scope` at all - undefined is a
+  // real, correct answer for github's platform-secretSource client, which
+  // has no per-team scopes to offer.
+  get clientMetadata() {
+    const base = super.clientMetadata;
+    const client = this.serverId ? this.staticClients[this.serverId] : undefined;
+    return client?.scopes?.length ? { ...base, scope: client.scopes.join(" ") } : base;
   }
 
   async clientInformation() {

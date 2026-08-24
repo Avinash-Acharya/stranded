@@ -428,6 +428,7 @@ type VendorRpc = {
     clientSecret: string,
     callbackHost: string,
     callbackPath: string,
+    scopes?: string[],
   ): Promise<{ id: string; state: string; authUrl?: string }>;
   setVendorEnabled(vendorId: string, enabled: boolean): Promise<void>;
   removeMcpServer(id: string): Promise<void>;
@@ -492,6 +493,7 @@ async function connectVendor(
       // this one where an async read could still happen.
       let clientId: string | undefined;
       let clientSecret: string | undefined;
+      let scopes: string[] | undefined;
       if (server.auth.secretSource === "platform") {
         // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
         clientId = (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
@@ -516,6 +518,7 @@ async function connectVendor(
         }
         clientId = app.clientId;
         clientSecret = app.clientSecret;
+        scopes = app.scopes;
       }
       result = await rpc.connectOAuthRegisteredVendor(
         server.id,
@@ -524,6 +527,7 @@ async function connectVendor(
         clientSecret,
         callbackOrigin,
         "/mcp/callback",
+        scopes,
       );
       break;
     }
@@ -593,12 +597,19 @@ function slugifyVendorName(name: string): string {
 }
 
 function customServerToVendor(row: CustomMcpServerRow): VendorMcpServer {
-  return {
-    id: row.id,
-    label: row.label,
-    url: row.url,
-    auth: row.auth_type === "token" ? { type: "token", credentialProvider: row.id } : { type: "none" },
-  };
+  let auth: VendorAuth;
+  if (row.auth_type === "oauth") {
+    // Bucket B for custom servers (Aug 2026): the same secretSource:
+    // "team" shape a catalog row would use - connectVendor()'s
+    // oauth-registered/"team" branch needs no new code, since it already
+    // keys the team vault by `server.id`, and this row's id is that key.
+    auth = { type: "oauth-registered", secretSource: "team" };
+  } else if (row.auth_type === "token") {
+    auth = { type: "token", credentialProvider: row.id };
+  } else {
+    auth = { type: "none" };
+  }
+  return { id: row.id, label: row.label, url: row.url, auth };
 }
 
 // Resolves a vendor id against the static catalog first, then this team's
@@ -1211,7 +1222,10 @@ export class StrandedAgent extends Think<Env> {
   // could happen instead. Keyed by vendor id so two different
   // oauth-registered vendors connecting close together (unusual, but not
   // impossible) can't clobber each other's pending client.
-  private pendingOAuthClients = new Map<string, { clientId: string; clientSecret: string }>();
+  private pendingOAuthClients = new Map<
+    string,
+    { clientId: string; clientSecret: string; scopes?: string[] }
+  >();
 
   // Self-healing outbound MCP connect (KB §6/§8.4): connections persist in
   // this DO's own storage and survive hibernation, so this only does real
@@ -1297,8 +1311,9 @@ export class StrandedAgent extends Think<Env> {
     clientSecret: string,
     callbackHost: string,
     callbackPath: string,
+    scopes?: string[],
   ): Promise<{ id: string; state: string; authUrl?: string }> {
-    this.pendingOAuthClients.set(vendorId, { clientId, clientSecret });
+    this.pendingOAuthClients.set(vendorId, { clientId, clientSecret, scopes });
     return this.addMcpServer(vendorId, url, { id: vendorId, callbackHost, callbackPath });
   }
 
@@ -2435,21 +2450,45 @@ export default {
 
     // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom
     // servers": the paste-a-URL box. Writes a connection record with no
-    // catalog entry (`{ id: slug(name), url, auth: "none" | "token" }`),
-    // stores the token via the existing per-team credential vault if given,
+    // catalog entry (`{ id: slug(name), url, auth: "none" | "token" |
+    // "oauth" }`), stores the credential via the existing per-team vault,
     // then connects through the exact same connectVendor every catalog
     // vendor uses.
+    //
+    // One form, not two (Aug 2026, bucket B for custom servers): `clientId`
+    // + `clientSecret` are this custom server's own OAuth app - the same
+    // secretSource: "team" mechanism built for a hypothetical catalog row,
+    // reached from this form instead. No authorizeUrl/tokenUrl fields on
+    // purpose - RFC 8414/9728 discovery resolves those against the server's
+    // own `url`; asking the customer for them would be re-adding the
+    // catalog-row version of this feature by another name. `scopes` is a
+    // comma-separated string here (form input), split/trimmed below into
+    // the array shape setOAuthAppCredential stores - blank means "let the
+    // vendor pick its default."
     if (url.pathname === "/api/team/mcp/custom" && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { name, url: rawUrl, token } = await request.json<{
+      const { name, url: rawUrl, token, clientId, clientSecret, scopes } = await request.json<{
         name: string;
         url: string;
         token?: string;
+        clientId?: string;
+        clientSecret?: string;
+        scopes?: string;
       }>();
       if (!name?.trim() || !rawUrl?.trim()) {
         return Response.json({ error: "name and url are both required" }, { status: 400 });
+      }
+      const wantsOAuth = Boolean(clientId?.trim() || clientSecret?.trim());
+      if (wantsOAuth && token?.trim()) {
+        return Response.json(
+          { error: "choose either a bearer token or an OAuth app, not both" },
+          { status: 400 },
+        );
+      }
+      if (wantsOAuth && (!clientId?.trim() || !clientSecret?.trim())) {
+        return Response.json({ error: "client ID and client secret are both required for an OAuth app" }, { status: 400 });
       }
       const id = slugifyVendorName(name);
       if (!id) {
@@ -2467,10 +2506,22 @@ export default {
       if (existing) {
         return Response.json({ error: `A custom server named "${id}" already exists` }, { status: 400 });
       }
-      const authType = token?.trim() ? "token" : "none";
+      const authType = wantsOAuth ? "oauth" : token?.trim() ? "token" : "none";
       await team.addCustomMcpServer(id, name.trim(), rawUrl.trim(), authType);
       if (authType === "token") {
         await team.setCredential(id, token!.trim());
+      } else if (authType === "oauth") {
+        const scopeList = scopes
+          ?.split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        // Bucket-B preload ordering (KB §8.7's already-hit bug): this write
+        // must land *before* connectVendorMcpServer below calls
+        // addMcpServer, since createMcpOAuthProvider reads the stashed
+        // client synchronously from inside that call - same ordering
+        // constraint, same fix, now exercised by a fresh row instead of a
+        // catalog one.
+        await team.setOAuthAppCredential(id, clientId!.trim(), clientSecret!.trim(), scopeList);
       }
       const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
@@ -2528,7 +2579,13 @@ export default {
       if (!findVendorMcpServer(id)) {
         const team = await getAgentByName(env.TeamDO, identity.teamId);
         await team.removeCustomMcpServer(id);
+        // Both calls, unconditionally: whichever credential shape this row
+        // actually used (token → `credentials[id]`, oauth →
+        // `credentials[oauth-app:id]`), the other delete is just a no-op on
+        // a row that was never written. Cheaper than reading auth_type back
+        // first to pick one.
         await team.deleteCredential(id);
+        await team.deleteOAuthAppCredential(id);
       }
       return Response.json({ ok: true });
     }
@@ -2551,7 +2608,7 @@ export default {
       // under the RPC type transform even though it's a real public method.
       const mcpRpc = agent as unknown as {
         getMcpServers(): Promise<{
-          servers: Record<string, { state: string; auth_url: string | null }>;
+          servers: Record<string, { state: string; auth_url: string | null; error: string | null }>;
         }>;
       };
       const mcpState = await mcpRpc.getMcpServers();
@@ -2621,12 +2678,25 @@ export default {
             connected: Boolean(server),
             state: server?.state ?? null,
             authUrl: server?.auth_url ?? null,
+            // sanitizeErrorString (agents SDK) already strips control
+            // characters before this reaches us; rendering it as React text
+            // content (never dangerouslySetInnerHTML) is what actually makes
+            // it safe against XSS, not this field itself - render it
+            // verbatim rather than replacing it with a generic message, per
+            // the bucket-B build note.
+            error: server?.error ?? null,
             needsOAuthApp,
             hasOAuthApp,
           };
         }),
       );
-      return Response.json({ bucketA, bucketB, llm });
+      // Bucket B (KB §8.2/§8.7): the one fixed redirect URI every
+      // oauth-registered vendor's app - catalog or custom - must be
+      // registered with. Not per-vendor: `/mcp/callback` is a single route
+      // keyed by the OAuth `state` param back to a team (connectVendor's own
+      // OAUTH_CALLBACK_TEAMS write), so every vendor shares it.
+      const callbackUrl = `${env.AGENT_PUBLIC_URL.replace(/\/$/, "")}/mcp/callback`;
+      return Response.json({ bucketA, bucketB, llm, callbackUrl });
     }
 
     // KB §14 item 6: the inbound MCP endpoint. `identity` is already

@@ -39,6 +39,12 @@ type BucketBEntry = {
   connected: boolean;
   state: string | null;
   authUrl: string | null;
+  // Bucket B (KB §8.7): the SDK's own sanitized connection-failure message,
+  // when the live state is "failed" (or carries a stale one from a prior
+  // attempt) - rendered verbatim rather than a generic "Connection failed",
+  // since redirect-URI/scope/issuer-metadata mismatches are only debuggable
+  // from the real error text.
+  error?: string | null;
   // Final verdict on tool connectivity (Aug 2026), Part 2 "Custom servers":
   // true for a paste-a-URL entry (no catalog row), false for a built-in
   // vendor - both connect through the same path, this only changes what the
@@ -57,6 +63,11 @@ type ConnectionsResponse = {
   bucketA?: BucketAEntry[];
   bucketB?: BucketBEntry[];
   llm?: LlmEntry | null;
+  // Bucket B (KB §8.7): the one fixed redirect URI every OAuth-app vendor -
+  // catalog or custom - must be registered with. Shown on the custom-server
+  // OAuth form so a customer can paste it into their own app's settings
+  // before the first connect attempt, not after it fails.
+  callbackUrl?: string;
   error?: string;
 };
 
@@ -68,6 +79,7 @@ export default function ConnectionsPage() {
   const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
   const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
   const [llm, setLlm] = useState<LlmEntry | null | undefined>(undefined);
+  const [callbackUrl, setCallbackUrl] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [editingLlm, setEditingLlm] = useState(false);
 
@@ -94,8 +106,16 @@ export default function ConnectionsPage() {
   const [customName, setCustomName] = useState("");
   const [customUrl, setCustomUrl] = useState("");
   const [customToken, setCustomToken] = useState("");
+  // Bucket B for custom servers (Aug 2026): one form, one auth-mode toggle -
+  // "oauth" reveals clientId/clientSecret/scopes below instead of a second,
+  // separate form.
+  const [customAuthMode, setCustomAuthMode] = useState<"none" | "token" | "oauth">("none");
+  const [customClientId, setCustomClientId] = useState("");
+  const [customClientSecret, setCustomClientSecret] = useState("");
+  const [customScopes, setCustomScopes] = useState("");
   const [customSubmitting, setCustomSubmitting] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
+  const [callbackCopied, setCallbackCopied] = useState(false);
 
   function load() {
     fetch("/api/team/connections")
@@ -108,6 +128,7 @@ export default function ConnectionsPage() {
         setBucketA(data.bucketA ?? []);
         setBucketB(data.bucketB ?? []);
         setLlm(data.llm ?? null);
+        setCallbackUrl(data.callbackUrl ?? "");
       })
       .catch(() => setError("Something went wrong — try again."));
   }
@@ -206,7 +227,14 @@ export default function ConnectionsPage() {
     const res = await fetch("/api/team/mcp/custom", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: customName, url: customUrl, token: customToken || undefined }),
+      body: JSON.stringify({
+        name: customName,
+        url: customUrl,
+        token: customAuthMode === "token" ? customToken || undefined : undefined,
+        clientId: customAuthMode === "oauth" ? customClientId || undefined : undefined,
+        clientSecret: customAuthMode === "oauth" ? customClientSecret || undefined : undefined,
+        scopes: customAuthMode === "oauth" ? customScopes || undefined : undefined,
+      }),
     });
     const data = (await res.json()) as { authUrl?: string; error?: string };
     setCustomSubmitting(false);
@@ -217,10 +245,12 @@ export default function ConnectionsPage() {
     setCustomName("");
     setCustomUrl("");
     setCustomToken("");
-    // An oauth-registered custom server isn't offered by this form (only
-    // none/token, per the Final verdict doc's own "Custom servers" section),
-    // so data.authUrl is never expected here - still handled the same way
-    // connectBucketB does, for symmetry, in case that ever changes.
+    setCustomClientId("");
+    setCustomClientSecret("");
+    setCustomScopes("");
+    setCustomAuthMode("none");
+    // An OAuth custom server returns a consent URL, same as a catalog
+    // vendor - a human has to open it to finish the connection.
     if (data.authUrl) {
       window.location.href = data.authUrl;
       return;
@@ -358,11 +388,20 @@ export default function ConnectionsPage() {
                   <div>
                     <p className="font-sans text-base font-bold">{v.label}</p>
                     <div className="mt-1 flex items-center gap-2">
-                      <Badge tone={v.state === "connected" ? "ok" : "wait"}>
+                      <Badge tone={v.state === "connected" || v.state === "ready" ? "ok" : v.state === "failed" ? "err" : "wait"}>
                         {v.state ?? "connected"}
                       </Badge>
                       {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
                     </div>
+                    {/* Rendered verbatim, not replaced with a generic
+                        "Connection failed" - a redirect-URI mismatch, a
+                        rejected scope, and an issuer-metadata mismatch are
+                        indistinguishable without the real text. React's
+                        default text-content escaping (this isn't
+                        dangerouslySetInnerHTML) is what makes this safe. */}
+                    {v.error && (
+                      <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                    )}
                   </div>
                   <Button
                     variant="outline"
@@ -506,7 +545,7 @@ export default function ConnectionsPage() {
             </h2>
             <Card className="p-5">
               <p className="mb-3 font-mono text-xs text-gray-500">
-                Works with any MCP server — paste its URL. Add a token only if it requires one.
+                Works with any MCP server — paste its URL.
               </p>
               <form onSubmit={connectCustomServer} className="space-y-3">
                 <Field label="name">
@@ -521,13 +560,103 @@ export default function ConnectionsPage() {
                     required
                   />
                 </Field>
-                <Field label="token (optional)">
-                  <Input
-                    type="password"
-                    value={customToken}
-                    onChange={(e) => setCustomToken(e.target.value)}
-                  />
-                </Field>
+
+                {/* Bucket B for custom servers (Aug 2026): one form, one
+                    auth-mode toggle - the OAuth fields below only exist in
+                    the DOM (and only get submitted) once "OAuth app" is
+                    picked, same "shown only when the user picks OAuth"
+                    instruction the token field already followed
+                    implicitly. */}
+                <div>
+                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                    auth
+                  </p>
+                  <div className="flex gap-2">
+                    {(["none", "token", "oauth"] as const).map((mode) => (
+                      <Button
+                        key={mode}
+                        type="button"
+                        size="sm"
+                        variant={customAuthMode === mode ? "default" : "outline"}
+                        onClick={() => setCustomAuthMode(mode)}
+                      >
+                        {mode === "none" ? "None" : mode === "token" ? "Bearer token" : "OAuth app"}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                {customAuthMode === "token" && (
+                  <Field label="token">
+                    <Input
+                      type="password"
+                      value={customToken}
+                      onChange={(e) => setCustomToken(e.target.value)}
+                      required
+                    />
+                  </Field>
+                )}
+
+                {customAuthMode === "oauth" && (
+                  <div className="space-y-3 border border-black/10 bg-black/[0.02] p-3">
+                    {callbackUrl && (
+                      <div>
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                          redirect uri
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <code className="flex-1 break-all border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                            {callbackUrl}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(callbackUrl);
+                                setCallbackCopied(true);
+                                setTimeout(() => setCallbackCopied(false), 2000);
+                              } catch {
+                                // Clipboard access can be denied by the
+                                // browser - the URL is still selectable text
+                                // right above this button either way.
+                              }
+                            }}
+                          >
+                            {callbackCopied ? "Copied" : "Copy"}
+                          </Button>
+                        </div>
+                        <p className="mt-1 font-mono text-[11px] leading-relaxed text-gray-500">
+                          Paste this into your OAuth app&apos;s redirect URI field before connecting.
+                        </p>
+                      </div>
+                    )}
+                    <Field label="client id">
+                      <Input
+                        value={customClientId}
+                        onChange={(e) => setCustomClientId(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="client secret">
+                      <Input
+                        type="password"
+                        value={customClientSecret}
+                        onChange={(e) => setCustomClientSecret(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="scopes (optional, comma-separated)">
+                      <Input
+                        placeholder="repo, read:org"
+                        value={customScopes}
+                        onChange={(e) => setCustomScopes(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
+
                 {customError && (
                   <p role="alert" className="font-mono text-xs text-red-700">
                     {customError}

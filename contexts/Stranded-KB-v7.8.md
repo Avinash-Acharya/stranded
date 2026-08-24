@@ -761,6 +761,54 @@ plain Connect button whenever a catalog entry needs one and doesn't have one yet
 vendor. Trigger, unchanged from §8.2: the first customer who asks for one of the named four.
 Adding that vendor then is one catalog row plus a real MCP URL; zero new code.
 
+**Bucket B for custom servers — shipped and live-verified (Aug 2026).** The paste-a-URL
+form (`/api/team/mcp/custom`) got a third auth mode: `clientId` + `clientSecret` (+ optional
+comma-separated `scopes`) alongside name/url — no separate form, no `authorizeUrl`/`tokenUrl`
+fields (RFC 8414/9728 discovery resolves those against the server's own `url`; asking for them
+would be rebuilding the catalog-row version by another name). Wiring needed **zero new
+branches** in `connectVendor()`: `customServerToVendor()` maps a `custom_mcp_servers` row with
+`auth_type = 'oauth'` to `{type: "oauth-registered", secretSource: "team"}`, and the existing
+"team" branch already keys the vault by `server.id` — a custom server's slug works exactly
+like a catalog vendor's id there. `TeamDO.custom_mcp_servers`'s `auth_type` CHECK constraint
+had to widen from `('none','token')` to `('none','token','oauth')`; since `CREATE TABLE IF NOT
+EXISTS` is a no-op against an already-deployed table and SQLite can't `ALTER` a CHECK
+constraint in place, `ensureReady()` now reads the table's own compiled SQL back from
+`sqlite_master` and rebuilds it (rename → recreate → copy rows → drop) exactly once if `oauth`
+isn't in the constraint yet — verified both against a standalone in-memory SQLite (old
+constraint really does reject `'oauth'`; migration preserves existing rows; second run doesn't
+re-migrate) and implicitly by the live test below succeeding against this repo's own
+already-populated local dev state. Disconnect now deletes both possible credential shapes
+unconditionally (`deleteCredential` for `token`, `deleteOAuthAppCredential` for `oauth`) rather
+than reading `auth_type` back first — the other delete is just a no-op on a row that was never
+written. Proactive refresh (`refreshVendorOAuthConnections`) now also sweeps
+`custom_mcp_servers WHERE auth_type = 'oauth'`, not just the static catalog.
+
+**Live-tested end-to-end against GitHub's real MCP server**, exactly per this task's own
+verification note ("you can verify most of it against GitHub... proves the path end to end
+before a real customer does") — a throwaway team (`team_bucket_b_verify`), a fake client
+id/secret (no second GitHub OAuth App was actually registered), real network discovery against
+`api.githubcopilot.com/mcp/`. Confirmed: the returned `authUrl`'s `client_id` was the
+team-pasted value, never `GITHUB_OAUTH_CLIENT_ID` or anything from PlatformDO — proof the
+"team" branch, not "platform", was actually taken; `redirect_uri` matched the new
+`/api/team/connections` `callbackUrl` field exactly; disconnect removed the row and both
+credential shapes (re-adding the same slug afterward got a fresh `client_id` in its `authUrl`,
+proving the old credential was really gone, not just orphaned); both-token-and-oauth and
+oauth-missing-a-field submissions were rejected with the intended 400s.
+
+**One real limitation found by that test, not by inspection: `scopes` is not always
+honored.** `@modelcontextprotocol/client`'s `auth()` resolves the requested scope in a fixed
+priority — a WWW-Authenticate header's scope, then the vendor's own protected-resource-metadata
+`scopes_supported`, then (last) `provider.clientMetadata.scope`, which is where this build's
+`VendorMcpOAuthProvider.clientMetadata` override puts the pasted scopes. GitHub's MCP server
+publishes `scopes_supported`, so it wins: the live test's `authUrl` carried GitHub's full
+default scope list, not the `repo, read:org` that was submitted. The override is not dead code
+— it's the correct, and only, mechanism for a vendor that *doesn't* publish
+`scopes_supported` — but for one that does, the customer's scopes field is currently
+decorative. Flagging honestly rather than either silently shipping it as if it always works or
+ripping the field out: no fix attempted here, since correcting it means overriding
+`resourceMetadata` ahead of the SDK's own discovery step, a real change to make deliberately,
+not while verifying this one.
+
 **Where connections live — matches the design.** Credentials and the custom-server registry
 live in **TeamDO** (§9b.3 rule 1); the **Agent DO** holds the live `this.mcp` connections,
 re-established from the registry on wake (`ensureVendorMcpServersConnected`, generalized past

@@ -30,7 +30,12 @@ export interface CustomMcpServerRow {
   id: string;
   label: string;
   url: string;
-  auth_type: "none" | "token";
+  // 'oauth' (Aug 2026, bucket B for custom servers): a custom server whose
+  // client id/secret the customer pastes alongside its name/URL, stored via
+  // setOAuthAppCredential below - not a fifth credential source, the same
+  // secretSource: "team" shape mcp-servers.ts's catalog would use, just
+  // reached from the paste-a-URL form instead of a catalog row.
+  auth_type: "none" | "token" | "oauth";
   created_at: string;
 }
 
@@ -146,10 +151,39 @@ export class TeamDO extends Agent<Env> {
         id         TEXT PRIMARY KEY,
         label      TEXT NOT NULL,
         url        TEXT NOT NULL,
-        auth_type  TEXT NOT NULL CHECK (auth_type IN ('none', 'token')),
+        auth_type  TEXT NOT NULL CHECK (auth_type IN ('none', 'token', 'oauth')),
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
+    // Migration (Aug 2026, bucket B for custom servers): CREATE TABLE IF NOT
+    // EXISTS is a no-op against a table that already exists in production
+    // with the old ('none','token') CHECK constraint - SQLite can't ALTER a
+    // CHECK constraint in place, so widening the DDL above does nothing on
+    // its own for an already-deployed DO. Detect the stale constraint by
+    // reading the table's own compiled SQL back from sqlite_master (every
+    // Durable Object SQLite instance exposes it, same as any SQLite
+    // database) and rebuild the table if 'oauth' isn't in it yet - a
+    // one-time, self-healing migration rather than a deploy-ordered script.
+    const currentDdl = this.sql<{ sql: string }>`
+      SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'custom_mcp_servers'
+    `[0];
+    if (currentDdl && !currentDdl.sql.includes("'oauth'")) {
+      this.sql`ALTER TABLE custom_mcp_servers RENAME TO custom_mcp_servers_pre_oauth`;
+      this.sql`
+        CREATE TABLE custom_mcp_servers (
+          id         TEXT PRIMARY KEY,
+          label      TEXT NOT NULL,
+          url        TEXT NOT NULL,
+          auth_type  TEXT NOT NULL CHECK (auth_type IN ('none', 'token', 'oauth')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )
+      `;
+      this.sql`
+        INSERT INTO custom_mcp_servers (id, label, url, auth_type, created_at)
+        SELECT id, label, url, auth_type, created_at FROM custom_mcp_servers_pre_oauth
+      `;
+      this.sql`DROP TABLE custom_mcp_servers_pre_oauth`;
+    }
     // Block 8 (KB §9d.1): the customer-facing activity log Cloudflare's own
     // traces don't give us - that's our internal debugging surface, not
     // this. `kind` distinguishes a real chat turn from a scheduled-task
@@ -460,15 +494,25 @@ export class TeamDO extends Agent<Env> {
   // envelope encryption, same getDek() - just a JSON-encoded pair under a
   // `oauth-app:` prefixed key so it can't collide with a bucket-A/token
   // credential stored under the bare vendor id.
-  async setOAuthAppCredential(vendorId: string, clientId: string, clientSecret: string): Promise<void> {
-    await this.setCredential(`oauth-app:${vendorId}`, JSON.stringify({ clientId, clientSecret }));
+  async setOAuthAppCredential(
+    vendorId: string,
+    clientId: string,
+    clientSecret: string,
+    scopes?: string[],
+  ): Promise<void> {
+    await this.setCredential(
+      `oauth-app:${vendorId}`,
+      JSON.stringify({ clientId, clientSecret, ...(scopes?.length ? { scopes } : {}) }),
+    );
   }
 
-  async getOAuthAppCredential(vendorId: string): Promise<{ clientId: string; clientSecret: string } | null> {
+  async getOAuthAppCredential(
+    vendorId: string,
+  ): Promise<{ clientId: string; clientSecret: string; scopes?: string[] } | null> {
     const raw = await this.getCredential(`oauth-app:${vendorId}`);
     if (!raw) return null;
     try {
-      return JSON.parse(raw) as { clientId: string; clientSecret: string };
+      return JSON.parse(raw) as { clientId: string; clientSecret: string; scopes?: string[] };
     } catch {
       return null;
     }
@@ -489,7 +533,7 @@ export class TeamDO extends Agent<Env> {
     id: string,
     label: string,
     url: string,
-    authType: "none" | "token",
+    authType: "none" | "token" | "oauth",
   ): Promise<void> {
     this.ensureReady();
     this.sql`
@@ -571,11 +615,20 @@ export class TeamDO extends Agent<Env> {
   // connection object currently reflects it (e.g. right after a
   // hibernation wake, before that agent's own self-heal has run).
   async refreshVendorOAuthConnections(): Promise<void> {
-    await Promise.all(
-      vendorMcpServers
+    this.ensureReady();
+    // Bucket B for custom servers (Aug 2026): a custom row with
+    // auth_type = 'oauth' needs the same proactive refresh as a catalog
+    // oauth-registered vendor - it's the same underlying OAuth grant, just
+    // reached from a paste-a-URL row instead of tools/mcp-servers.ts.
+    const customOAuthRows = this.sql<CustomMcpServerRow>`
+      SELECT * FROM custom_mcp_servers WHERE auth_type = 'oauth'
+    `;
+    await Promise.all([
+      ...vendorMcpServers
         .filter((server) => server.auth.type === "oauth-registered")
         .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url)),
-    );
+      ...customOAuthRows.map((row) => this.refreshVendorOAuthConnectionOnce(row.id, row.url)),
+    ]);
   }
 
   // TEMPORARY — debugging aid only, same spirit as /debug/mcp/connect.
@@ -617,22 +670,25 @@ export class TeamDO extends Agent<Env> {
     // `secretSource` branch (Aug 2026, bucket B): "platform" reads the same
     // env var + PlatformDO pair as before; "team" reads this team's own
     // pasted app credential straight off `this`, no RPC needed since this
-    // method already runs on the TeamDO instance that owns it.
+    // method already runs on the TeamDO instance that owns it. A serverId
+    // with no catalog match (a custom server) is always "team" - there's no
+    // other place a custom server's client id/secret could come from.
     const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
-    if (!server || server.auth.type !== "oauth-registered") return;
     let clientId: string | undefined;
     let clientSecret: string | null | undefined;
-    if (server.auth.secretSource === "platform") {
+    let scopes: string[] | undefined;
+    if (server && server.auth.type === "oauth-registered" && server.auth.secretSource === "platform") {
       clientId = (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
       clientSecret = await getPlatformSecret(this.env, serverId);
     } else {
       const app = await this.getOAuthAppCredential(serverId);
       clientId = app?.clientId;
       clientSecret = app?.clientSecret;
+      scopes = app?.scopes;
     }
     if (!clientId || !clientSecret) return;
     const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
-      [serverId]: { clientId, clientSecret },
+      [serverId]: { clientId, clientSecret, scopes },
     });
     provider.serverId = serverId;
     if (!(await provider.needsProactiveRefresh(elapsedFraction))) return;
