@@ -1690,6 +1690,44 @@ team knowledge before writing the digest so a team's prior "this one's noise" ve
 repeated — the one thing no Sentry alert rule does, and §3.4's last differentiator made
 concrete.
 
+**Verification gate — not yet run, and this is the priority (Aug 2026).** Everything built so
+far this phase is infrastructure that can't fail in an interesting way — types check, tests
+pass, the build controls every variable. `sentryTriageDigest` is different: it's the first
+concrete use case and the thing that makes the memory layer visible, and **it has never been
+run end-to-end with a real Sentry token.** The product's core functional claim — that team
+memory actually changes what the digest says, not just that the plumbing exists — is
+unverified. This is why it keeps getting deferred (every other task this phase has a clean
+pass/fail the build itself can check) and exactly why it's next. Existing honest-gap notes
+elsewhere in this doc (§14 Block 9's "could not fully verify the search call itself fires,"
+§14b.2's "not confirmed with a real key") are the same gap seen from the credential-validation
+and job-selection angles; this is the one structured test that actually closes it.
+
+*What it needs to check:*
+1. Generate a Sentry Personal Token — scopes `org:read`, `project:read`, `event:read`.
+2. Paste it through onboarding, not directly into storage — the onboarding path is part of
+   what's being tested.
+3. Seed one known-noise fact into team memory — e.g. "issue X is a known false positive from
+   the health-check probe, do not escalate."
+4. Trigger the digest. Run 1. Capture the output.
+5. Trigger it again. Run 2. Capture the output.
+6. Compare. Run 2 must treat that issue differently than run 1 did, and the difference must be
+   traceable to the seeded fact.
+
+*Pass condition:* not "it completed," not "the summary looks reasonable." **Run 2 must
+visibly reflect the seeded fact, and the reason must be attributable to `search_context`
+returning it** — not to the model happening to reach the same conclusion twice.
+
+*Three ways this fails quietly, all worth watching for:*
+- `search_context` returns nothing — retrieval is broken.
+- It returns the fact and the model ignores it — the fact is retrieved but not weighted into
+  the prompt usefully.
+- The digest changes but you can't tell whether memory caused it — no attribution, so nothing
+  was actually proven.
+
+The last one is the most likely, and the one that matters most: **attribution is the
+differentiator, not retrieval alone.** If a prior decision can't be pointed at as the cause of
+a specific line in run 2, the demo doesn't land even when the plumbing works.
+
 **Talking to real teams about whether this lands is explicitly out of scope right now** — that
 validation exercise belongs at the MVP-validation phase, once there's a feature-complete
 product to show someone, not mid-build. The product is not at that stage yet. Until it is, the
@@ -2482,6 +2520,7 @@ reaches a vault we own.
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
 | 7 | ToS and liability position on agent actions | Open. Before first paid account |
+| 8 | `sentryTriageDigest` end-to-end with real memory attribution | **Open — the priority, not blocking other work.** Never run with a real Sentry token. Structured test plan (seed a fact, run twice, prove run 2's difference traces to `search_context`, not coincidence) is written out in §13. Deferred by choice, not forgotten — do this before claiming the memory layer works, not before the next infrastructure task |
 | 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
 | 9 | ~~Credential encryption scheme and accepted key types~~ | **CLOSED (2026-08-20).** Per-team envelope encryption (§8.8) closed the old "one flat key for every team" gap; the root key itself is now a Cloudflare Secrets Store binding in both local dev and production. Production had actually been running with **no valid `CREDENTIAL_KEY` binding at all** for four commits — `wrangler.jsonc` pointed it at `stranded-local`, a store id that only ever existed locally, so every deploy since it landed had been failing outright at `wrangler deploy` (`store ... not found`, code 10182), not silently degrading. Confirmed with the user that nothing had been saved through the vault in production yet, so no decrypt-preservation step was needed — cut over to the account's single auto-provisioned `default_secrets_store` (Cloudflare caps accounts at one store; 100 is the per-account *secret* quota, not a store count) with a freshly generated key, written via `wrangler secrets-store secret create ... --remote` piped from a scratch file so the value never appeared in any tool output or chat transcript. The old plain `CREDENTIAL_KEY` secret was gone from the account the moment the binding type changed — nothing left to separately delete. Unblocks the email agent (§8.2b) |
 | 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
