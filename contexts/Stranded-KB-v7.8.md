@@ -1499,6 +1499,34 @@ out across every agent DO to render one page. Trade-off: `TeamDO` becomes a writ
 object, pulling §9b.4's queueing-under-load concern forward sooner than assumed. Revisit if
 that becomes a real bottleneck, not before.
 
+**Filterable, paginated, and a fourth `kind` (Aug 2026):** the `/activity` page used to fetch
+a flat, unfilterable 50-row list every time. `TeamDO.listActivity` now takes a filter object
+(kind, status, agent, actor, free-text search across `user_text`/`assistant_text`/`task_name`/
+`agent_name`, and an inclusive day range) and returns real keyset pagination — a
+`{createdAt, id}` cursor, not `OFFSET` — so the page can load more on scroll without skipping
+or repeating a row as new activity is written between fetches. The filter/pagination SQL
+(one static template per query, every clause guarded `column IS NULL OR ...` rather than
+dynamically assembled WHERE text, since `this.sql`/`SqlTaggedTemplate` only accepts a real
+tagged-template call) lives in `activity-log.ts`, unit-tested against real embedded SQLite
+(`node:sqlite`) the same way `team-agents.ts` already was — this repo's vitest setup still has
+no `@cloudflare/vitest-pool-workers`. A new `TeamDO.getActivityFacets()` RPC returns the
+distinct agents/actors actually present in the retained window plus the team's current
+`retention_days`, so the UI's date-filter inputs can be bounded to what's actually still
+there instead of silently returning nothing past the retention window. The web page's
+infinite scroll is `@tanstack/react-query`'s `useInfiniteQuery` (newly added dependency) plus
+an `IntersectionObserver` sentinel.
+
+`kind` gained a fourth value, `"config"`: a PATCH to an agent's own
+instructions/tools/tasks/display name (`applyConfigPatch`, `agent-config.ts`) now writes one
+`activity_log` row per request, attributed to the real `identity.userId` — not the scheduler,
+which is what distinguishes it from `"system"`. The row is only written when something
+actually changed: `diffProfile`/`diffTasks` (also in `agent-config.ts`, also unit-tested)
+diff the row actually being written against what was there before, so re-submitting
+byte-identical values from the edit form produces no entry. Live-verified against a real
+`wrangler dev` Durable Object: an instructions+tools PATCH, a full task-list replacement, a
+byte-identical no-op PATCH (confirmed zero new rows), and a display-name-only rename all
+produced exactly the expected `activity_log` state.
+
 ### 9d.2 The naming rule — get this right on day one
 
 **Do not derive the agent name from a request, conversation or user identifier.**
@@ -2625,7 +2653,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Multi-agent fan-out on the Approvals list shipped (Aug 2026, onboarding redesign) — `agentNamesForFanout()` replaces the old `agent_default` hardcoding on both `/api/team/approvals` and `/api/team/activity`; see item 19 below. Remaining gap: no notification on a new pending approval (additive later, single choke point already exists) |
 | 12b | Memory write path (four rules) | **1** | Rules 1, 3, 4 shipped (rule 4: decay by use, `knowledge-decay.ts`, 2026-08-25); rule 2 (near-match dedupe) still deferred — waits on Cloudflare Agent Memory (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
-| 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today |
+| 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today. **Filterable + paginated (Aug 2026, §9d.1):** `listActivity` takes kind/status/agent/actor/search/date-range filters with real keyset pagination (`activity-log.ts`, unit-tested against real SQLite); `getActivityFacets()` feeds the UI's filter dropdowns and surfaces `retention_days` so a date filter past the window doesn't look broken. New `kind: "config"` logs agent instructions/tools/tasks/rename edits (`agent-config.ts`'s `diffProfile`/`diffTasks`), attributed to the real actor, only when something actually changed. |
 | 14b | Housekeeping + `destroy()` | **1** | Built and verified end-to-end (real signup → team → offboard) via the `/org` "Danger zone" (owner-only, type-team-name-to-confirm): `web` sequences archive-to-R2 → D1 org delete (cascades) → agent-side `destroy()`, in that order, so the irreversible step only runs after everything upstream succeeds. Gap to Tier 2: no durable audit record that team X was offboarded by user Y (the archive itself has no index/catalog — recovering one means knowing the R2 key), and the R2 skills prefix delete is a stub since skills don't exist yet |
 | 15 | Basic UI | **2** | Every route restyled (§14d) including Approvals and the offboarding "Danger zone" — no more unstyled/missing pages |
 | 16 | Billing | **0** | Not started |
