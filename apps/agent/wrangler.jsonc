@@ -21,8 +21,12 @@
   },
   // KB §9c.5 / build-order item 14b: the offboarding path archives a team's
   // (and its agents') data here before permanently destroying the DOs.
+  // KB §9a.4's `skills` block (row 20 of the memory build-out): runbooks and
+  // playbooks, one prefix per team (`teams/${teamId}/`) inside one shared
+  // bucket - see configureSession() in server.ts.
   "r2_buckets": [
-    { "binding": "ARCHIVE", "bucket_name": "stranded-archive" }
+    { "binding": "ARCHIVE", "bucket_name": "stranded-archive" },
+    { "binding": "SKILLS", "bucket_name": "stranded-skills" }
   ],
   // The fixed /mcp/callback route (server.ts) is unauthenticated by
   // necessity (a vendor's OAuth redirect can't carry our capability token) -

@@ -1136,7 +1136,10 @@ passes.
 deleting it), and attribution (who/when/which agent/which run, all four columns). **Not**
 shipped, and don't file as done: rule 2's near-match dedupe (what's live is exact-key
 upsert, not FTS5 semantic-similarity matching — a smaller, different thing) and rule 4's
-decay by use (no `last_retrieved` tracking yet — see the TODO on `knowledge_meta`).
+decay by use (no `last_retrieved` tracking yet — see the TODO on `knowledge_meta`). **Real
+cost of the rule-2 gap, confirmed 2026-08-25 (§13):** one fact ("NODE-1 is noise") ended up
+stored as 7 separate entries under different keys across a handful of test runs — this isn't
+hypothetical at even small usage volumes.
 
 ---
 
@@ -1690,19 +1693,47 @@ team knowledge before writing the digest so a team's prior "this one's noise" ve
 repeated — the one thing no Sentry alert rule does, and §3.4's last differentiator made
 concrete.
 
-**Verification gate — not yet run, and this is the priority (Aug 2026).** Everything built so
-far this phase is infrastructure that can't fail in an interesting way — types check, tests
-pass, the build controls every variable. `sentryTriageDigest` is different: it's the first
-concrete use case and the thing that makes the memory layer visible, and **it has never been
-run end-to-end with a real Sentry token.** The product's core functional claim — that team
-memory actually changes what the digest says, not just that the plumbing exists — is
-unverified. This is why it keeps getting deferred (every other task this phase has a clean
-pass/fail the build itself can check) and exactly why it's next. Existing honest-gap notes
-elsewhere in this doc (§14 Block 9's "could not fully verify the search call itself fires,"
-§14b.2's "not confirmed with a real key") are the same gap seen from the credential-validation
-and job-selection angles; this is the one structured test that actually closes it.
+**Verification gate — run 2026-08-25. Result: FAILED.** Everything built so far this phase
+is infrastructure that can't fail in an interesting way — types check, tests pass, the build
+controls every variable. `sentryTriageDigest` is different: it's the first concrete use case
+and the thing that makes the memory layer visible, and it has now been run end-to-end against
+the real production `stranded` worker with a real Sentry token and a real seeded fact
+(`NODE-1` marked as noise). **The product's core functional claim — that team memory actually
+changes what the digest says, not just that the plumbing exists — does not currently hold.**
 
-*What it needs to check:*
+*How it was checked, concretely (no debug bypass):* a `console.log("[TEAM_KNOWLEDGE] search
+fired", ...)` was added directly inside `TeamSearchProvider.search()` (`apps/agent/src/server.ts`
+— the method that backs the `search_context` tool), deployed to production, and watched live
+via `wrangler tail stranded`. The team's own "Run now" trigger
+(`POST /api/team/agent/:name/tasks/:taskId/run` → `StrandedAgent.runTaskNow()`) was used to
+fire the exact same `agent_tasks.prompt` row a real schedule would run — same credential guard,
+same prompt text, same tool set (confirmed `search_context` is never excluded for unattended
+runs the way `propose_config` is via `withProposeConfigIfLive`).
+
+*Result:* the run's tail output showed `TeamDO.getSoul`, `TeamDO.getKnowledgeSummary` (the
+passive, count-only `knowledge` context block), `TeamDO.getCredential`, `TeamDO.logActivity`,
+then three `TeamDO.setKnowledgeEntry` writes — **and no `TeamDO.searchKnowledge` call, no
+`[TEAM_KNOWLEDGE] search fired` log, at any point.** This is despite `agent-profile.ts:88-96`'s
+digest prompt explicitly saying *"you must call `search_context` yourself, it will not appear
+on its own."* Separately confirmed via `/debug/team?q=NODE-1` (proxied through
+`apps/web`'s `/api/agent-token?verify=1&q=`, now forwarding `q`) that `searchKnowledge()`
+itself works correctly and returns the seeded fact when called directly — so this is not a
+data or scoping bug. **The gap is specifically that the model does not reliably call
+`search_context` during this job, despite being explicitly instructed to.** Root cause (prompt
+wording, tool description, model/provider choice, or something else) is not yet diagnosed —
+that's the next step, not this one.
+
+*Concrete evidence of an already-documented gap, not a new bug:* §9a.6 already lists rule 2
+(near-match dedupe) as **not shipped** — writes are exact-key upsert only, not FTS5
+semantic-similarity matching. This session put a number on what that costs in practice: the
+single "NODE-1 is noise" fact is now stored as **7 separate entries**
+(`sentry_ignore_issue`, `sentry_status_node_1`, `ignored_error_id`, `ignored_node_1`, plus 3
+more written by the 2026-08-25 test run alone) — each end-of-run extraction picked a different
+key for the same fact instead of matching an existing one. Left unaddressed, this degrades
+retrieval quality and pads the `knowledge` block's token cost as a team's real usage
+accumulates — worth weighing against rule 4 (also deferred) for which gets picked up first.
+
+*Original test plan, still the right shape for re-verifying after a fix:*
 1. Generate a Sentry Personal Token — scopes `org:read`, `project:read`, `event:read`.
 2. Paste it through onboarding, not directly into storage — the onboarding path is part of
    what's being tested.
@@ -1715,7 +1746,8 @@ and job-selection angles; this is the one structured test that actually closes i
 
 *Pass condition:* not "it completed," not "the summary looks reasonable." **Run 2 must
 visibly reflect the seeded fact, and the reason must be attributable to `search_context`
-returning it** — not to the model happening to reach the same conclusion twice.
+returning it** — not to the model happening to reach the same conclusion twice. **As of
+2026-08-25, this condition is not met: `search_context` was not called at all.**
 
 *Three ways this fails quietly, all worth watching for:*
 - `search_context` returns nothing — retrieval is broken.
@@ -1727,6 +1759,23 @@ returning it** — not to the model happening to reach the same conclusion twice
 The last one is the most likely, and the one that matters most: **attribution is the
 differentiator, not retrieval alone.** If a prior decision can't be pointed at as the cause of
 a specific line in run 2, the demo doesn't land even when the plumbing works.
+
+**A second reason the chat-path evidence was never as strong as it felt (2026-08-25):**
+building row 21 of the memory build-out (`search_history`, §9a's read-side primitives)
+surfaced that Think gives each agent DO exactly one continuous `Session` — chat turns,
+scheduled digest runs, and approved runs all land in the *same* message history, confirmed by
+reading `node_modules/@cloudflare/think` (no `SessionManager`/`forSession` usage anywhere in
+the harness). That means an earlier informal chat test where the model correctly treated
+`NODE-1` as noise is not clean evidence that `search_context`/the `knowledge` block did the
+work — the seeded-fact conversation itself was sitting right there in the same Session's
+history, plainly readable without retrieving anything. Doesn't change the verdict above (the
+scheduled-digest run is the one that matters, and it's a fresh DO wake with no such
+conversational shortcut available, plus the tail log directly confirms `search_context` was
+never called) — but it does mean any *chat-path* "memory worked" observation from before this
+was understood should be treated as unproven, not confirmed. Deterministic pre-search (row 13
+of the memory build-out) sidesteps this ambiguity entirely by never depending on the model
+choosing to search in the first place — one more reason it's next after compaction, not a
+nice-to-have.
 
 **Talking to real teams about whether this lands is explicitly out of scope right now** — that
 validation exercise belongs at the MVP-validation phase, once there's a feature-complete
@@ -2520,7 +2569,7 @@ reaches a vault we own.
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
 | 7 | ToS and liability position on agent actions | Open. Before first paid account |
-| 8 | `sentryTriageDigest` end-to-end with real memory attribution | **Open — the priority, not blocking other work.** Never run with a real Sentry token. Structured test plan (seed a fact, run twice, prove run 2's difference traces to `search_context`, not coincidence) is written out in §13. Deferred by choice, not forgotten — do this before claiming the memory layer works, not before the next infrastructure task |
+| 8 | `sentryTriageDigest` end-to-end with real memory attribution | **Run 2026-08-25 — FAILED, now the priority.** Real Sentry token, real seeded fact, `wrangler tail` on a `console.log` inside `TeamSearchProvider.search()`, `runTaskNow()` firing the actual scheduled prompt: `search_context` was never called during the digest run, despite the prompt explicitly instructing it. Direct RPC search works fine, so this isn't a data/scoping bug — it's the model not following the instruction. Root cause not yet diagnosed. Full writeup in §13. Also surfaced concrete cost of §9a.6's already-known rule-2 dedupe gap: one fact now stored as 7 near-duplicate entries |
 | 8 | ~~Tool calls per run~~ | **CLOSED as a pricing input** |
 | 9 | ~~Credential encryption scheme and accepted key types~~ | **CLOSED (2026-08-20).** Per-team envelope encryption (§8.8) closed the old "one flat key for every team" gap; the root key itself is now a Cloudflare Secrets Store binding in both local dev and production. Production had actually been running with **no valid `CREDENTIAL_KEY` binding at all** for four commits — `wrangler.jsonc` pointed it at `stranded-local`, a store id that only ever existed locally, so every deploy since it landed had been failing outright at `wrangler deploy` (`store ... not found`, code 10182), not silently degrading. Confirmed with the user that nothing had been saved through the vault in production yet, so no decrypt-preservation step was needed — cut over to the account's single auto-provisioned `default_secrets_store` (Cloudflare caps accounts at one store; 100 is the per-account *secret* quota, not a store count) with a freshly generated key, written via `wrangler secrets-store secret create ... --remote` piped from a scratch file so the value never appeared in any tool output or chat transcript. The old plain `CREDENTIAL_KEY` secret was gone from the account the moment the binding type changed — nothing left to separately delete. Unblocks the email agent (§8.2b) |
 | 10 | **What $99 earns beyond "unlimited"** | **Open and newly weak** |
