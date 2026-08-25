@@ -188,6 +188,61 @@ export function mergeProfilePatch(
   };
 }
 
+// Human-readable summary of a profile write, for the Activity log (KB
+// §9d.1's customer-facing feed - "changes in property... new task added" is
+// otherwise invisible there, since a config PATCH never used to write a row
+// at all). Diffs the row actually being written against whatever was there
+// before, not the raw patch body - re-submitting an unchanged value (a
+// no-op save from the edit form) correctly produces no entry rather than a
+// misleading "instructions updated".
+export function diffProfile(before: AgentProfileRow | null, after: AgentProfileRow): string[] {
+  const parts: string[] = [];
+  if ((before?.instructions ?? "") !== after.instructions) {
+    parts.push("instructions updated");
+  }
+  const beforeTools = new Set<string>(before ? (JSON.parse(before.tools) as string[]) : []);
+  const afterTools = new Set<string>(JSON.parse(after.tools) as string[]);
+  const added = [...afterTools].filter((t) => !beforeTools.has(t));
+  const removed = [...beforeTools].filter((t) => !afterTools.has(t));
+  if (added.length > 0 || removed.length > 0) {
+    const bits: string[] = [];
+    if (added.length > 0) bits.push(`+${added.join(", +")}`);
+    if (removed.length > 0) bits.push(`-${removed.join(", -")}`);
+    parts.push(`tools ${bits.join(" ")}`);
+  }
+  return parts;
+}
+
+// Same reasoning as diffProfile, against the fully-resolved replacement
+// rows (post buildReplacementTaskRows) rather than the raw task inputs -
+// both sides are then real AgentTaskRows, so the comparison doesn't need to
+// re-derive resolved `tools`/`enabled` encoding a second time.
+export function diffTasks(existing: readonly AgentTaskRow[], next: readonly AgentTaskRow[]): string[] {
+  const existingById = new Map(existing.map((r) => [r.id, r]));
+  const nextIds = new Set(next.map((r) => r.id));
+  const added = next.filter((r) => !existingById.has(r.id));
+  const removed = existing.filter((r) => !nextIds.has(r.id));
+  const updated = next.filter((r) => {
+    const before = existingById.get(r.id);
+    if (!before) return false;
+    return (
+      before.name !== r.name ||
+      before.schedule !== r.schedule ||
+      before.timezone !== r.timezone ||
+      before.prompt !== r.prompt ||
+      before.tools !== r.tools ||
+      before.enabled !== r.enabled
+    );
+  });
+  const parts: string[] = [];
+  if (added.length > 0) parts.push(`${added.length} task added (${added.map((r) => r.name).join(", ")})`);
+  if (updated.length > 0)
+    parts.push(`${updated.length} task updated (${updated.map((r) => r.name).join(", ")})`);
+  if (removed.length > 0)
+    parts.push(`${removed.length} task removed (${removed.map((r) => r.name).join(", ")})`);
+  return parts;
+}
+
 export function getAgentTaskRows(sql: SqlTaggedTemplate): AgentTaskRow[] {
   return sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`;
 }
@@ -281,7 +336,7 @@ export interface ConfigWriteDeps {
 }
 
 export type ApplyConfigPatchResult =
-  | { ok: true; taskCount: number; scheduleSummary: string | null }
+  | { ok: true; taskCount: number; scheduleSummary: string | null; changeSummary: string | null }
   | { ok: false; error: string };
 
 /**
@@ -318,18 +373,27 @@ export async function applyConfigPatch(
   const validation = validateConfigPatch(patch);
   if (!validation.ok) return validation;
 
+  const changeParts: string[] = [];
+
   if (patch.profile) {
     const current = getAgentProfileRow(deps.sql);
-    writeAgentProfile(deps.sql, mergeProfilePatch(current, patch.profile, agentName, deps.now()));
+    const next = mergeProfilePatch(current, patch.profile, agentName, deps.now());
+    changeParts.push(...diffProfile(current, next));
+    writeAgentProfile(deps.sql, next);
   }
 
   if (patch.tasks) {
     const existing = getAgentTaskRows(deps.sql);
     const rows = buildReplacementTaskRows(existing, patch.tasks, deps.now(), deps.genId);
+    changeParts.push(...diffTasks(existing, rows));
     replaceAgentTasks(deps.sql, rows);
     // Global Constraint 6 - see this function's own doc comment above.
     await deps.reconcile();
   }
 
-  return { ok: true, ...summarizeTasks(getAgentTaskRows(deps.sql)) };
+  return {
+    ok: true,
+    ...summarizeTasks(getAgentTaskRows(deps.sql)),
+    changeSummary: changeParts.length > 0 ? changeParts.join("; ") : null,
+  };
 }

@@ -39,8 +39,8 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
       inputSchema: { limit: z.number().int().positive().max(50).optional() },
     },
     async ({ limit }) => {
-      const rows = await team.listActivity(limit ?? 20);
-      return { content: [{ type: "text", text: JSON.stringify(rows) }] };
+      const { entries } = await team.listActivity({ limit: limit ?? 20 });
+      return { content: [{ type: "text", text: JSON.stringify(entries) }] };
     },
   );
 

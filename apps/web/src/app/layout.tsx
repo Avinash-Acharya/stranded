@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Geist, Geist_Mono, Lato } from "next/font/google";
+import { QueryProvider } from "@/components/app/query-provider";
 import "./globals.css";
 
 const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
@@ -23,7 +24,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} ${lato.variable}`}
     >
-      <body className="antialiased bg-[#f4f4f4]">{children}</body>
+      <body className="antialiased bg-[#f4f4f4]">
+        <QueryProvider>{children}</QueryProvider>
+      </body>
     </html>
   );
 }

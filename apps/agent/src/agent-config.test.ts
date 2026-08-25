@@ -4,6 +4,8 @@ import {
   type AgentTaskInput,
   applyConfigPatch,
   buildReplacementTaskRows,
+  diffProfile,
+  diffTasks,
   getAgentProfileRow,
   getAgentTaskRows,
   mergeProfilePatch,
@@ -12,7 +14,7 @@ import {
   validateConfigPatch,
   writeAgentProfile,
 } from "./agent-config";
-import { buildScheduledTasks, seedDefaultTaskIfEmpty, type AgentTaskRow } from "./agent-profile";
+import { buildScheduledTasks, seedDefaultTaskIfEmpty, type AgentProfileRow, type AgentTaskRow } from "./agent-profile";
 import type { SqlTaggedTemplate } from "./team-agents";
 
 // Same node:sqlite-backed stand-in for `this.sql` as team-agents.test.ts -
@@ -100,6 +102,92 @@ function taskInput(overrides: Partial<AgentTaskInput> = {}): AgentTaskInput {
     ...overrides,
   };
 }
+
+function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
+  return {
+    id: 1,
+    name: "agent_default",
+    instructions: "be helpful",
+    tools: JSON.stringify(["sentry"]),
+    enabled_vendors: "[]",
+    model_override: null,
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("diffProfile - the Activity log's change summary for a profile write", () => {
+  it("reports no change when the written row is byte-identical to before", () => {
+    const before = profileRow();
+    expect(diffProfile(before, profileRow())).toEqual([]);
+  });
+
+  it("reports an instructions change", () => {
+    const before = profileRow({ instructions: "be helpful" });
+    const after = profileRow({ instructions: "be extra nice" });
+    expect(diffProfile(before, after)).toEqual(["instructions updated"]);
+  });
+
+  it("reports added and removed tool ids together", () => {
+    const before = profileRow({ tools: JSON.stringify(["sentry"]) });
+    const after = profileRow({ tools: JSON.stringify(["imap"]) });
+    expect(diffProfile(before, after)).toEqual(["tools +imap -sentry"]);
+  });
+
+  it("treats a null `before` (first-ever profile write) as an empty starting point", () => {
+    const after = profileRow({ instructions: "be helpful", tools: JSON.stringify(["sentry"]) });
+    expect(diffProfile(null, after)).toEqual(["instructions updated", "tools +sentry"]);
+  });
+
+  it("combines an instructions change and a tools change into two parts", () => {
+    const before = profileRow({ instructions: "old", tools: JSON.stringify(["sentry"]) });
+    const after = profileRow({ instructions: "new", tools: JSON.stringify(["imap"]) });
+    expect(diffProfile(before, after)).toEqual(["instructions updated", "tools +imap -sentry"]);
+  });
+});
+
+describe("diffTasks - the Activity log's change summary for a tasks write", () => {
+  it("reports no change when the replacement rows exactly match what existed", () => {
+    const rows = [taskRow({ id: "t1" })];
+    expect(diffTasks(rows, rows)).toEqual([]);
+  });
+
+  it("reports a newly added task by name", () => {
+    const existing = [taskRow({ id: "t1", name: "Daily digest" })];
+    const next = [...existing, taskRow({ id: "t2", name: "Weekly summary" })];
+    expect(diffTasks(existing, next)).toEqual(["1 task added (Weekly summary)"]);
+  });
+
+  it("reports a removed task by name", () => {
+    const existing = [taskRow({ id: "t1", name: "Daily digest" }), taskRow({ id: "t2", name: "Weekly summary" })];
+    const next = [taskRow({ id: "t1", name: "Daily digest" })];
+    expect(diffTasks(existing, next)).toEqual(["1 task removed (Weekly summary)"]);
+  });
+
+  it("reports an updated task (schedule change) by name, distinct from added/removed", () => {
+    const existing = [taskRow({ id: "t1", name: "Daily digest", schedule: "every day at 09:00" })];
+    const next = [taskRow({ id: "t1", name: "Daily digest", schedule: "every day at 17:30" })];
+    expect(diffTasks(existing, next)).toEqual(["1 task updated (Daily digest)"]);
+  });
+
+  it("combines added, updated, and removed in one summary", () => {
+    const existing = [
+      taskRow({ id: "t1", name: "Keep same" }),
+      taskRow({ id: "t2", name: "Will change", enabled: 1 }),
+      taskRow({ id: "t3", name: "Will be removed" }),
+    ];
+    const next = [
+      taskRow({ id: "t1", name: "Keep same" }),
+      taskRow({ id: "t2", name: "Will change", enabled: 0 }),
+      taskRow({ id: "t4", name: "Brand new" }),
+    ];
+    expect(diffTasks(existing, next)).toEqual([
+      "1 task added (Brand new)",
+      "1 task updated (Will change)",
+      "1 task removed (Will be removed)",
+    ]);
+  });
+});
 
 describe("validateConfigPatch", () => {
   it("accepts an empty patch", () => {
@@ -391,7 +479,12 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
         },
       );
 
-      expect(result).toEqual({ ok: true, taskCount: 1, scheduleSummary: "every day at 17:30" });
+      expect(result).toEqual({
+        ok: true,
+        taskCount: 1,
+        scheduleSummary: "every day at 17:30",
+        changeSummary: "1 task updated (Daily digest)",
+      });
       expect(reconcile).toHaveBeenCalledTimes(1);
 
       expect(snapshotAtReconcile).not.toBeNull();
@@ -443,7 +536,7 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
       "agent_default",
       {},
     );
-    expect(result).toEqual({ ok: true, taskCount: 0, scheduleSummary: null });
+    expect(result).toEqual({ ok: true, taskCount: 0, scheduleSummary: null, changeSummary: null });
     expect(reconcile).not.toHaveBeenCalled();
   });
 
@@ -456,7 +549,12 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
       "agent_default",
       { tasks: [] },
     );
-    expect(result).toEqual({ ok: true, taskCount: 0, scheduleSummary: null });
+    expect(result).toEqual({
+      ok: true,
+      taskCount: 0,
+      scheduleSummary: null,
+      changeSummary: "1 task removed (Daily digest)",
+    });
     expect(reconcile).toHaveBeenCalledTimes(1);
     expect(getAgentTaskRows(sql)).toHaveLength(0);
   });
@@ -491,7 +589,12 @@ describe("read path must not resurrect a deliberately emptied task list (code re
       "agent_default",
       { tasks: [] },
     );
-    expect(patchResult).toEqual({ ok: true, taskCount: 0, scheduleSummary: null });
+    expect(patchResult).toEqual({
+      ok: true,
+      taskCount: 0,
+      scheduleSummary: null,
+      changeSummary: "1 task removed (Daily digest)",
+    });
 
     // Simulate the fixed read path: getAgentEditConfig() now does nothing
     // but a plain SELECT (this same getAgentTaskRows helper) - no seed call.

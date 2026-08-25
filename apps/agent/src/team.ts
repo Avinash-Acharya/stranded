@@ -6,6 +6,13 @@ import {
   selectResourceURL,
 } from "@modelcontextprotocol/client";
 import {
+  getActivityFacets as getActivityFacetsRows,
+  listActivity as listActivityRows,
+  type ActivityFacets,
+  type ActivityPage,
+  type ActivityQueryInput,
+} from "./activity-log";
+import {
   decryptSecret,
   encryptSecret,
   generateDek,
@@ -100,7 +107,12 @@ interface ActivityEntry {
   // "system" is for housekeeping notices with no user turn behind them
   // (e.g. a vendor OAuth connection that needs reconnecting) - distinct
   // from "scheduled", which is always a real Think turn (getScheduledTasks).
-  kind: "chat" | "scheduled" | "system";
+  // "config" is a human-initiated edit to an agent's own
+  // instructions/tools/tasks/display name (server.ts's config PATCH route) -
+  // distinct from "system" because it has a real actor (identity.userId),
+  // not the scheduler, and the Activity page's Type filter should be able to
+  // isolate it from both chat turns and housekeeping noise.
+  kind: "chat" | "scheduled" | "system" | "config";
   taskName?: string;
   agentName: string;
   runId: string;
@@ -312,6 +324,13 @@ export class TeamDO extends Agent<Env> {
         status TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       )
+    `;
+    // Backs both the default feed ordering and the Activity page's keyset
+    // pagination cursor (activity-log.ts's listActivity), which filters and
+    // sorts on this exact (created_at, id) pair every time.
+    this.sql`
+      CREATE INDEX IF NOT EXISTS idx_activity_log_created_at
+      ON activity_log (created_at DESC, id DESC)
     `;
     // KB §9c.5 / §11a.9: how long activity_log is kept before pruneActivityLog
     // deletes it. Per-team, not a global constant - §11a.9 names audit/
@@ -713,12 +732,26 @@ export class TeamDO extends Agent<Env> {
     `;
   }
 
-  async listActivity(limit = 50) {
+  // Filtering/pagination logic lives in activity-log.ts (unit-tested there
+  // against real SQLite - see that file's header comment); this just binds
+  // it to the DO's own `this.sql`. Keyset-paginated (a `cursor` continues
+  // from the previous page's `nextCursor`), not OFFSET - the Activity page
+  // loads more on scroll, and OFFSET pagination would double-count or skip
+  // rows as new activity is inserted between page fetches.
+  async listActivity(input: ActivityQueryInput = {}): Promise<ActivityPage> {
     this.ensureReady();
-    return this.sql`
-      SELECT id, kind, task_name, agent_name, run_id, triggered_by, user_text, assistant_text, status, created_at
-      FROM activity_log ORDER BY created_at DESC LIMIT ${limit}
-    `;
+    return listActivityRows(this.sql.bind(this), input);
+  }
+
+  // Unfiltered distinct agent/actor values for the Activity page's filter
+  // dropdowns, plus the team's current retention window so the UI can
+  // explain why a date filter past that window comes back empty instead of
+  // looking broken.
+  async getActivityFacets(): Promise<ActivityFacets & { retentionDays: number }> {
+    this.ensureReady();
+    const facets = getActivityFacetsRows(this.sql.bind(this));
+    const retentionDays = await this.getRetentionDays();
+    return { ...facets, retentionDays };
   }
 
   // No LIMIT here would mean this grows without bound (§9b.5) - 500 is a

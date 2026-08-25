@@ -2330,8 +2330,28 @@ export default {
       // config write above has already succeeded, so a rejected schedule
       // never leaves the display name changed while the rest of the
       // request failed.
+      const changeParts: string[] = result.changeSummary ? [result.changeSummary] : [];
       if (typeof body.displayName === "string" && body.displayName.trim()) {
         await team.setAgentDisplayName(name, body.displayName.trim());
+        changeParts.push(`renamed to "${body.displayName.trim()}"`);
+      }
+      // Activity log entry (KB §9d.1's customer-facing feed): a config PATCH
+      // never used to write a row here at all - "who changed what on this
+      // agent's instructions/tools/schedule" was invisible on /activity.
+      // Only logged when something in `changeParts` actually differs from
+      // before (agent-config.ts's diffProfile/diffTasks), not on every
+      // PATCH - a no-op save (re-submitting unchanged values) shouldn't
+      // manufacture a misleading log entry.
+      if (changeParts.length > 0) {
+        await team.logActivity({
+          kind: "config",
+          agentName: name,
+          runId: crypto.randomUUID(),
+          triggeredBy: identity.userId,
+          userText: "",
+          assistantText: changeParts.join("; "),
+          status: "completed",
+        });
       }
       return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
     }
@@ -2550,9 +2570,38 @@ export default {
 
     if (url.pathname === "/api/team/activity" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const limitParam = Number(url.searchParams.get("limit"));
-      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 200) : 50;
-      return Response.json({ entries: await team.listActivity(limit) });
+      const params = url.searchParams;
+      const limitParam = Number(params.get("limit"));
+      const limit = Number.isFinite(limitParam) && limitParam > 0 ? Math.min(limitParam, 100) : undefined;
+      const kindParam = params.get("kind");
+      const kind =
+        kindParam === "chat" ||
+        kindParam === "scheduled" ||
+        kindParam === "system" ||
+        kindParam === "config"
+          ? kindParam
+          : null;
+      const statusParam = params.get("status");
+      const status = statusParam === "completed" || statusParam === "error" ? statusParam : null;
+      const cursorCreatedAt = params.get("cursorCreatedAt");
+      const cursorId = params.get("cursorId");
+      const page = await team.listActivity({
+        limit,
+        kind,
+        status,
+        agentName: params.get("agent"),
+        triggeredBy: params.get("actor"),
+        q: params.get("q"),
+        sinceDay: params.get("since"),
+        untilDay: params.get("until"),
+        cursor: cursorCreatedAt && cursorId ? { createdAt: cursorCreatedAt, id: cursorId } : null,
+      });
+      return Response.json(page);
+    }
+
+    if (url.pathname === "/api/team/activity/facets" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      return Response.json(await team.getActivityFacets());
     }
 
     // Block 12 (approval path, KB §14 item 12). Task 5 of the onboarding

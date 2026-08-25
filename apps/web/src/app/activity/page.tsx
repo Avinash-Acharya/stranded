@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
+import { actorDisplayName, ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Field, Input, Select } from "@/components/ui/input";
 
 type ActivityRow = {
   id: string;
@@ -22,6 +24,47 @@ type ActivityRow = {
   created_at: string;
 };
 
+type ActivityCursor = { createdAt: string; id: string };
+
+type ActivityPageResponse = {
+  entries: ActivityRow[];
+  nextCursor: ActivityCursor | null;
+  error?: string;
+};
+
+type ActivityFacets = {
+  agents: string[];
+  actors: string[];
+  retentionDays: number;
+  error?: string;
+};
+
+type Filters = {
+  kind: "" | "chat" | "scheduled" | "system" | "config";
+  status: "" | "completed" | "error";
+  agent: string;
+  actor: string;
+  q: string;
+  since: string;
+  until: string;
+};
+
+const EMPTY_FILTERS: Filters = {
+  kind: "",
+  status: "",
+  agent: "",
+  actor: "",
+  q: "",
+  since: "",
+  until: "",
+};
+
+const PAGE_SIZE = 30;
+// Keystrokes shouldn't each fire a request - this only affects the free-text
+// field; every other filter is a discrete select/date change and applies
+// immediately.
+const SEARCH_DEBOUNCE_MS = 350;
+
 function statusTone(status: string): "ok" | "wait" | "err" | "neutral" {
   const s = status.toLowerCase();
   if (s.includes("error") || s.includes("fail") || s.includes("reject")) return "err";
@@ -31,28 +74,126 @@ function statusTone(status: string): "ok" | "wait" | "err" | "neutral" {
   return "neutral";
 }
 
+function toDateInputValue(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+async function fetchActivityPage(
+  filters: Filters,
+  cursor: ActivityCursor | null,
+): Promise<ActivityPageResponse> {
+  const params = new URLSearchParams();
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.agent) params.set("agent", filters.agent);
+  if (filters.actor) params.set("actor", filters.actor);
+  if (filters.q) params.set("q", filters.q);
+  if (filters.since) params.set("since", filters.since);
+  if (filters.until) params.set("until", filters.until);
+  if (cursor) {
+    params.set("cursorCreatedAt", cursor.createdAt);
+    params.set("cursorId", cursor.id);
+  }
+  params.set("limit", String(PAGE_SIZE));
+
+  const res = await fetch(`/api/team/activity?${params.toString()}`);
+  const data = (await res.json()) as ActivityPageResponse;
+  if (!res.ok) throw new Error(data.error ?? "Something went wrong — try again.");
+  return data;
+}
+
+async function fetchActivityFacets(): Promise<ActivityFacets> {
+  const res = await fetch("/api/team/activity/facets");
+  const data = (await res.json()) as ActivityFacets;
+  if (!res.ok) throw new Error(data.error ?? "Something went wrong — try again.");
+  return data;
+}
+
 export default function ActivityPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
-  const [entries, setEntries] = useState<ActivityRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const members = useTeamMembers(!!org);
 
-  function load() {
-    fetch("/api/team/activity")
-      .then((res) => res.json() as Promise<{ error?: string; entries?: ActivityRow[] }>)
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else setEntries(data.entries ?? []);
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const [searchInput, setSearchInput] = useState("");
 
+  // Debounce only the free-text box into `filters.q` - every other field
+  // sets `filters` directly on change.
   useEffect(() => {
-    if (org) load();
+    const t = setTimeout(() => {
+      setFilters((f) => (f.q === searchInput ? f : { ...f, q: searchInput }));
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const facetsQuery = useQuery({
+    queryKey: ["activity-facets", org?.id],
+    queryFn: fetchActivityFacets,
+    enabled: !!org,
+    staleTime: 60_000,
+  });
+  const facets = facetsQuery.data;
+
+  const activityQuery = useInfiniteQuery({
+    queryKey: ["activity", org?.id, filters],
+    queryFn: ({ pageParam }) => fetchActivityPage(filters, pageParam as ActivityCursor | null),
+    initialPageParam: null as ActivityCursor | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    enabled: !!org,
+  });
+
+  const entries = useMemo(
+    () => activityQuery.data?.pages.flatMap((p) => p.entries) ?? [],
+    [activityQuery.data],
+  );
+
+  // "Load new content when scrolled" - a sentinel just above the bottom of
+  // the list triggers the next page as it enters the viewport, instead of a
+  // manual pager. rootMargin fires the fetch a bit before the sentinel is
+  // actually on-screen so the next page is usually ready before the user
+  // reaches the end of the current one.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (observerEntries) => {
+        if (
+          observerEntries[0]?.isIntersecting &&
+          activityQuery.hasNextPage &&
+          !activityQuery.isFetchingNextPage
+        ) {
+          activityQuery.fetchNextPage();
+        }
+      },
+      { rootMargin: "400px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org]);
+  }, [activityQuery.hasNextPage, activityQuery.isFetchingNextPage, activityQuery.fetchNextPage]);
+
+  const actorOptions = useMemo(() => {
+    return (facets?.actors ?? []).map((id) => ({
+      id,
+      label: id === "scheduler" ? "Scheduled runs" : (actorDisplayName(id, members) ?? id),
+    }));
+  }, [facets, members]);
+
+  const today = useMemo(() => new Date(), []);
+  const maxDate = toDateInputValue(today);
+  const minDate = facets
+    ? toDateInputValue(new Date(today.getTime() - facets.retentionDays * 86_400_000))
+    : undefined;
+
+  const hasActiveFilters =
+    filters.kind || filters.status || filters.agent || filters.actor || filters.q || filters.since || filters.until;
+
+  function clearFilters() {
+    setFilters(EMPTY_FILTERS);
+    setSearchInput("");
+  }
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -70,27 +211,131 @@ export default function ActivityPage() {
         eyebrow="Log"
         title="Activity"
         action={
-          <Button variant="outline" size="sm" onClick={load}>
+          <Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>
             Refresh
           </Button>
         }
       />
 
-      {error && (
-        <p role="alert" className="font-mono text-xs text-red-700">
-          {error}
+      <Card className="mb-6 p-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          <Field label="Search" className="col-span-2 lg:col-span-2">
+            <Input
+              type="search"
+              placeholder="Search activity…"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </Field>
+
+          <Field label="Type">
+            <Select
+              value={filters.kind}
+              onChange={(e) => setFilters((f) => ({ ...f, kind: e.target.value as Filters["kind"] }))}
+            >
+              <option value="">All types</option>
+              <option value="chat">Chat</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="config">Config change</option>
+              <option value="system">System</option>
+            </Select>
+          </Field>
+
+          <Field label="Result">
+            <Select
+              value={filters.status}
+              onChange={(e) => setFilters((f) => ({ ...f, status: e.target.value as Filters["status"] }))}
+            >
+              <option value="">All results</option>
+              <option value="completed">Success</option>
+              <option value="error">Error</option>
+            </Select>
+          </Field>
+
+          <Field label="Agent">
+            <Select
+              value={filters.agent}
+              onChange={(e) => setFilters((f) => ({ ...f, agent: e.target.value }))}
+            >
+              <option value="">All agents</option>
+              {(facets?.agents ?? []).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          <Field label="Initiated by">
+            <Select
+              value={filters.actor}
+              onChange={(e) => setFilters((f) => ({ ...f, actor: e.target.value }))}
+            >
+              <option value="">Everyone</option>
+              {actorOptions.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          <Field label="From">
+            <Input
+              type="date"
+              value={filters.since}
+              min={minDate}
+              max={filters.until || maxDate}
+              onChange={(e) => setFilters((f) => ({ ...f, since: e.target.value }))}
+            />
+          </Field>
+
+          <Field label="To">
+            <Input
+              type="date"
+              value={filters.until}
+              min={filters.since || minDate}
+              max={maxDate}
+              onChange={(e) => setFilters((f) => ({ ...f, until: e.target.value }))}
+            />
+          </Field>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-3">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            {facets ? `Kept for ${facets.retentionDays} days, then deleted automatically.` : ""}
+          </p>
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+      </Card>
+
+      {activityQuery.isError && (
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+          {(activityQuery.error as Error).message}
         </p>
       )}
-      {!entries && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
-      {entries?.length === 0 && (
+      {activityQuery.isPending && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {!activityQuery.isPending && entries.length === 0 && (
         <Card className="p-8 text-center">
-          <p className="mb-4 font-mono text-sm text-gray-500">No agent runs yet.</p>
-          <LinkButton href="/onboarding">Add your keys</LinkButton>
+          <p className="mb-4 font-mono text-sm text-gray-500">
+            {hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}
+          </p>
+          {hasActiveFilters ? (
+            <Button variant="outline" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          ) : (
+            <LinkButton href="/onboarding">Add your keys</LinkButton>
+          )}
         </Card>
       )}
 
       <div className="space-y-3">
-        {entries?.map((e) => (
+        {entries.map((e) => (
           <Card key={e.id} className="border-l-4 border-l-black p-4">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <Badge tone={statusTone(e.status)}>{e.status}</Badge>
@@ -113,6 +358,21 @@ export default function ActivityPage() {
           </Card>
         ))}
       </div>
+
+      {entries.length > 0 && (
+        <div ref={sentinelRef} className="flex justify-center py-6">
+          {activityQuery.isFetchingNextPage && (
+            <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+              Loading more…
+            </p>
+          )}
+          {!activityQuery.hasNextPage && !activityQuery.isFetchingNextPage && (
+            <p className="font-mono text-xs uppercase tracking-widest text-gray-400">
+              End of activity
+            </p>
+          )}
+        </div>
+      )}
     </AppShell>
   );
 }
