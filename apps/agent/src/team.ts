@@ -45,6 +45,41 @@ interface KnowledgeMeta {
   runId: string;
 }
 
+// KB §13's final verdict (2026-08-25): "attribution already distinguishes
+// scheduler from human (fixed this session)" - row 16 of the memory
+// build-out set `writtenBy` to exactly this literal on a scheduled run
+// (server.ts's onChatResponse). Exported so setKnowledgeEntry's precedence
+// check below and server.ts's attribution logic read the same constant
+// instead of two copies of the same magic string that could drift apart.
+export const SCHEDULER_ATTRIBUTION = "scheduler";
+
+// KB §13's memory-write-path directive, "plus a cap": a hard limit on
+// entries per team. Two reasons, not one: (1) rule-2 dedupe is still
+// key-slug-based (§9a.5), so every distinct key the model or a deterministic
+// derivation invents is a permanent row - without a ceiling, a team's
+// knowledge grows without bound the same way activity_log would without
+// §9c.5's prune; (2) listKnowledgeSubjects() below feeds the full subject
+// list into every extraction prompt (task 3) so the model can reuse an
+// existing subject instead of inventing a near-duplicate - an unbounded
+// list there directly inflates every single turn's token cost, not just the
+// occasional pre-search block MAX_PRESEARCH_TOKENS (server.ts) caps. 200 is
+// generous for what one team's real durable facts should ever need to be -
+// a team hitting it is very likely accumulating near-duplicates rule 2 was
+// supposed to prevent, which is exactly when the cap should start forcing
+// supersede-not-insert instead of silently growing further.
+const MAX_KNOWLEDGE_ENTRIES = 200;
+
+export type SetKnowledgeOutcome =
+  | { outcome: "written" }
+  // Task 4: an unattended (scheduler-attributed) write tried to change a
+  // subject a human previously wrote. Not applied - see raiseMemoryConflict
+  // below for where it landed instead.
+  | { outcome: "conflict"; conflictId: string }
+  // The team is at MAX_KNOWLEDGE_ENTRIES and this key doesn't exist yet, so
+  // it would grow the table rather than supersede an existing row. Not
+  // applied.
+  | { outcome: "capped" };
+
 interface ActivityEntry {
   // "system" is for housekeeping notices with no user turn behind them
   // (e.g. a vendor OAuth connection that needs reconnecting) - distinct
@@ -110,6 +145,31 @@ export class TeamDO extends Agent<Env> {
         agent_name TEXT NOT NULL,
         run_id TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    // Task 4 of KB §13's memory-write-path directive: "an unattended run may
+    // not silently overwrite a human-authored fact on the same subject -
+    // raise a conflict on the approvals surface instead." One row per
+    // blocked write. `existing_*`/`proposed_*` keep both sides of the
+    // disagreement (not just the winner) so a human reviewing it can see
+    // what the scheduler wanted to say, not just that it wanted to say
+    // something - the same "don't discard evidence" instinct as
+    // superseded_value on knowledge_meta below, applied one step earlier
+    // (before a write happens at all, not after).
+    this.sql`
+      CREATE TABLE IF NOT EXISTS memory_conflicts (
+        id                   TEXT PRIMARY KEY,
+        subject_key          TEXT NOT NULL,
+        existing_content     TEXT NOT NULL,
+        existing_written_by  TEXT NOT NULL,
+        proposed_content     TEXT NOT NULL,
+        proposed_written_by  TEXT NOT NULL,
+        proposed_agent_name  TEXT NOT NULL,
+        proposed_run_id      TEXT NOT NULL,
+        status               TEXT NOT NULL DEFAULT 'pending',
+        resolved_by          TEXT,
+        created_at           TEXT NOT NULL DEFAULT (datetime('now')),
+        resolved_at          TEXT
       )
     `;
     // KB §8.8 / §9b.3 rule 1: credentials are per-team, never per-agent.
@@ -332,12 +392,59 @@ export class TeamDO extends Agent<Env> {
     return this.knowledge.search(query);
   }
 
+  // KB §13's memory-write-path directive, tasks 1/4 and the entry cap. Task
+  // 1 (UNIQUE(team_id, subject)) is already true structurally: `key` is this
+  // table's PRIMARY KEY, and one TeamDO instance is already scoped to
+  // exactly one team, so an upsert-by-key here already makes two writes to
+  // the same subject collapse to one row - it always has. What was actually
+  // missing (measured live, §13: 10 contradictory NODE-1/NODE-2 rows) was
+  // never a missing constraint, it was the caller choosing a different `key`
+  // string for the same real-world subject every time - that's tasks 2/3,
+  // upstream of this method, in memory.ts. This method adds the two checks
+  // that *do* belong here, at the single write chokepoint: task 4's
+  // human-beats-scheduler precedence, and the entry cap.
   async setKnowledgeEntry(
     key: string,
     content: string,
     meta: KnowledgeMeta,
-  ): Promise<void> {
+  ): Promise<SetKnowledgeOutcome> {
     this.ensureReady();
+    const existing = this.sql<{ content: string; written_by: string }>`
+      SELECT content, written_by FROM knowledge_meta WHERE key = ${key}
+    `[0];
+
+    // Task 4: human-authored facts supersede anything. An unattended
+    // (scheduler) write may not silently overwrite a subject a human wrote -
+    // raise a conflict instead. A no-op restatement (identical content)
+    // isn't a real disagreement, so it's let through rather than raising
+    // noise on the approvals surface for nothing.
+    if (
+      meta.writtenBy === SCHEDULER_ATTRIBUTION &&
+      existing &&
+      existing.written_by !== SCHEDULER_ATTRIBUTION &&
+      existing.content !== content
+    ) {
+      const conflictId = crypto.randomUUID();
+      this.sql`
+        INSERT INTO memory_conflicts
+          (id, subject_key, existing_content, existing_written_by,
+           proposed_content, proposed_written_by, proposed_agent_name, proposed_run_id)
+        VALUES
+          (${conflictId}, ${key}, ${existing.content}, ${existing.written_by},
+           ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
+      `;
+      return { outcome: "conflict", conflictId };
+    }
+
+    // The cap only blocks a genuinely new subject - superseding an existing
+    // one never grows the table, so it's always allowed even at the cap.
+    if (!existing) {
+      const { count } = this.sql<{ count: number }>`
+        SELECT COUNT(*) as count FROM knowledge_meta
+      `[0];
+      if (count >= MAX_KNOWLEDGE_ENTRIES) return { outcome: "capped" };
+    }
+
     await this.knowledge.set(key, content);
     // Unqualified columns in the SET clause read the pre-update row;
     // `excluded.*` reads the incoming row - so the old content moves to
@@ -353,6 +460,82 @@ export class TeamDO extends Agent<Env> {
         run_id = excluded.run_id,
         created_at = datetime('now')
     `;
+    return { outcome: "written" };
+  }
+
+  // Task 3 of KB §13's memory-write-path directive: "show existing subjects
+  // at write time... the model wrote `ignore_node` because it never saw
+  // `ignored_node` existed." Keys only, not content - memory.ts folds this
+  // into the extraction prompt on every turn, so keeping it to short slugs
+  // (not full facts) matters for token cost the same way
+  // MAX_PRESEARCH_TOKENS (server.ts) does for the pre-search block. Bounded
+  // by the same MAX_KNOWLEDGE_ENTRIES the write path enforces, not a
+  // separate number - the two are the same list from two different angles.
+  async listKnowledgeSubjects(): Promise<string[]> {
+    this.ensureReady();
+    const rows = this.sql<{ key: string }>`
+      SELECT key FROM knowledge_meta ORDER BY key LIMIT ${MAX_KNOWLEDGE_ENTRIES}
+    `;
+    return rows.map((r) => r.key);
+  }
+
+  // "the approvals surface" (KB §13 task 4) - read side. Deliberately not
+  // the same table/mechanism as run_agent_approvals (server.ts): that one
+  // exists to park a Workflow mid-execution waiting on a human decision:
+  // a memory conflict has no execution to park - the scheduled run that
+  // produced it has already finished by the time this row exists, so there
+  // is nothing to block on, only a decision to make later, async, whenever
+  // a human next looks at the approvals page.
+  async listMemoryConflicts() {
+    this.ensureReady();
+    return this.sql`
+      SELECT * FROM memory_conflicts WHERE status = 'pending' ORDER BY created_at DESC
+    `;
+  }
+
+  // Idempotent against a double-click/race the same way
+  // decideRunAgentApproval (server.ts) is: a conflict no longer 'pending' is
+  // a no-op, not an error. 'overwrite' writes directly rather than
+  // re-entering setKnowledgeEntry's precedence check above - a human just
+  // made this decision on purpose, so re-running the same gate that
+  // produced the conflict in the first place would be nonsensical, not
+  // extra-safe.
+  async resolveMemoryConflict(
+    id: string,
+    decision: "keep" | "overwrite",
+    decidedBy: string,
+  ): Promise<{ status: "ok" | "error" }> {
+    this.ensureReady();
+    const row = this.sql<{
+      status: string;
+      subject_key: string;
+      proposed_content: string;
+      proposed_agent_name: string;
+      proposed_run_id: string;
+    }>`SELECT * FROM memory_conflicts WHERE id = ${id}`[0];
+    if (!row || row.status !== "pending") return { status: "error" };
+
+    if (decision === "overwrite") {
+      await this.knowledge.set(row.subject_key, row.proposed_content);
+      this.sql`
+        INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id)
+        VALUES (${row.subject_key}, ${row.proposed_content}, ${decidedBy}, ${row.proposed_agent_name}, ${row.proposed_run_id})
+        ON CONFLICT(key) DO UPDATE SET
+          superseded_value = knowledge_meta.content,
+          content = excluded.content,
+          written_by = excluded.written_by,
+          agent_name = excluded.agent_name,
+          run_id = excluded.run_id,
+          created_at = datetime('now')
+      `;
+    }
+    this.sql`
+      UPDATE memory_conflicts
+      SET status = ${decision === "overwrite" ? "resolved_overwrite" : "resolved_keep"},
+          resolved_by = ${decidedBy}, resolved_at = datetime('now')
+      WHERE id = ${id}
+    `;
+    return { status: "ok" };
   }
 
   // Row 14 of the memory build-out: a genuine delete, distinct from rule 3's

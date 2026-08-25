@@ -7,6 +7,7 @@ import {
   DEFAULT_TASK_SCHEDULE,
   DEFAULT_TASK_TIMEZONE,
   enabledVendorIdsFromRow,
+  estimateTokens,
   extractSearchKeywords,
   parseToolIds,
   profileToolIdsFromRow,
@@ -297,5 +298,33 @@ describe("buildTaskMessageWithKnowledge", () => {
     expect(result).toContain("[node_1]\nKnown noise.");
     expect(result.indexOf("Known noise")).toBeLessThan(result.indexOf("check sentry"));
     expect(result).toContain("do not restate it back as if it were new information");
+  });
+});
+
+describe("estimateTokens", () => {
+  it("returns 0 for empty input", () => {
+    expect(estimateTokens("")).toBe(0);
+  });
+
+  it("takes the max of the char-based and word-based estimates", () => {
+    // Dense, no-whitespace content: char/4 dominates (0 words -> word
+    // estimate is 0).
+    expect(estimateTokens("aaaaaaaaaaaaaaaaaaaa")).toBe(Math.ceil(20 / 4));
+    // Long natural-language prose: word*1.3 dominates over char/4.
+    const prose = "the quick brown fox jumps over the lazy dog ".repeat(5).trim();
+    const words = prose.split(/\s+/).length;
+    expect(estimateTokens(prose)).toBe(Math.ceil(words * 1.3));
+    expect(words * 1.3).toBeGreaterThan(prose.length / 4);
+  });
+
+  it("agrees with the SDK's own estimate on a representative knowledge block", () => {
+    // Same formula as node_modules/agents/dist/compaction-helpers-*.js's
+    // estimateStringTokens (not exported, replicated here on purpose - see
+    // estimateTokens's own comment) - this pins the two to actually agree
+    // on a real shape of input, not just isolated char/word cases.
+    const block = "[sentry_ignore_node1]\nNODE-1 is known noise, the team decided to ignore it.";
+    const charEstimate = block.length / 4;
+    const wordEstimate = block.split(/\s+/).filter(Boolean).length * 1.3;
+    expect(estimateTokens(block)).toBe(Math.ceil(Math.max(charEstimate, wordEstimate)));
   });
 });

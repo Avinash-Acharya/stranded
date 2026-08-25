@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TASK_PROMPT } from "./agent-profile";
-import { isDurableFactCandidate } from "./memory";
+import {
+  deriveSentryIssueSubject,
+  existingSubjectsPromptBlock,
+  isDurableFactCandidate,
+} from "./memory";
 
 // Row 12 of the memory build-out: the deterministic gate that runs on every
 // candidate fact before it reaches TeamDO.setKnowledgeEntry. See memory.ts's
@@ -121,5 +125,76 @@ describe("isDurableFactCandidate", () => {
     // this just confirms the gate's other rules don't accidentally trip on
     // a near-verbatim echo of what a human said.
     expect(isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.")).toBe(true);
+  });
+});
+
+// KB §13's memory-write-path directive, task 2 - "code derives the subject
+// where the domain is known." Regression fixtures are the exact 10 real
+// contents production actually wrote as 10 separate keys for the same two
+// facts (2026-08-25, purged from prod after this was measured) - all NODE-1
+// variants must collapse onto the same subject, all NODE-2 variants onto
+// theirs, whatever key each one arrived carrying.
+describe("deriveSentryIssueSubject", () => {
+  it("normalizes every real NODE-1 variant onto the same subject", () => {
+    const node1Contents = [
+      "NODE-1 is currently marked as ignore_issue:NODE-1 for monitoring purposes.",
+      "NODE‑1 is marked as ignored in Sentry.", // real content used U+2011 non-breaking hyphen
+      "NODE-1 is an error that we're set to ignore.",
+      "**NODE-1** will be treated as a false-positive and ignored in future checks.",
+    ];
+    for (const content of node1Contents) {
+      expect(deriveSentryIssueSubject(content)).toBe("sentry:NODE-1");
+    }
+  });
+
+  it("normalizes every real NODE-2 variant onto the same subject", () => {
+    const node2Contents = [
+      "NODE-2 should be ignored.",
+      "There is a fatal error in Sentry (NODE‑2).", // real content used U+2011 non-breaking hyphen
+      "NODE-2 is being ignored as a false positive.",
+      "The fatal issue NODE-2 is flagged to be ignored.",
+      "The only active error that needs attention right now is NODE-2.",
+      "The only active error we need to address is NODE-2, a fatal ReferenceError.",
+    ];
+    for (const content of node2Contents) {
+      expect(deriveSentryIssueSubject(content)).toBe("sentry:NODE-2");
+    }
+  });
+
+  it("is case-insensitive on the letters but always uppercases the subject", () => {
+    expect(deriveSentryIssueSubject("node-1 is noise, ignore it going forward.")).toBe(
+      "sentry:NODE-1",
+    );
+  });
+
+  it("does not fire without a nearby Sentry-issue-shaped context word", () => {
+    // Same PROJECTSLUG-NUMBER shape, but not describing a Sentry issue -
+    // the guard exists specifically so this doesn't get mis-filed under a
+    // fabricated "sentry:" subject.
+    expect(
+      deriveSentryIssueSubject("The team's API returns timestamps in ISO-8601 format."),
+    ).toBeNull();
+    expect(deriveSentryIssueSubject("GPT-4 is the model this agent uses for chat.")).toBeNull();
+  });
+
+  it("returns null for a fact with no shortId-shaped token at all", () => {
+    expect(deriveSentryIssueSubject("The team deploys to staging every Tuesday at 2pm.")).toBeNull();
+  });
+});
+
+// Task 3 - "show existing subjects at write time." Pure prompt-text builder,
+// same reasoning as buildTaskMessageWithKnowledge (agent-profile.ts) for why
+// this is exported and tested directly rather than only through the live
+// extraction call.
+describe("existingSubjectsPromptBlock", () => {
+  it("returns an empty string when there are no existing subjects yet", () => {
+    expect(existingSubjectsPromptBlock([])).toBe("");
+  });
+
+  it("lists existing subjects and instructs reuse over inventing a new key", () => {
+    const block = existingSubjectsPromptBlock(["staging_deploy_window", "sentry:NODE-1"]);
+    expect(block).toContain("staging_deploy_window");
+    expect(block).toContain("sentry:NODE-1");
+    expect(block.toLowerCase()).toContain("reuse");
   });
 });

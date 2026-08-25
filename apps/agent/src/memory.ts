@@ -127,6 +127,57 @@ export function isDurableFactCandidate(
   return true;
 }
 
+// KB §13's memory-write-path directive, task 2: "code derives the subject
+// where the domain is known... a fact about NODE-1 gets `sentry:NODE-1`, no
+// model discretion." Live-measured 2026-08-25: the same real "NODE-1 is
+// noise" fact landed under 10 different model-chosen keys
+// (sentry_ignore_issue, ignored_node, sentry_status_node_1, ...) because the
+// model, not code, was choosing the slug every time. Sentry's own short-ID
+// format (PROJECTSLUG-NUMBER, e.g. "NODE-1") is a case where the identity of
+// the thing the fact is about is already unambiguous in the fact's own
+// text - normalizing every fact that names one onto the same
+// `sentry:<SHORTID>` subject makes them collapse onto one row via
+// setKnowledgeEntry's existing key-upsert (task 1's "already true"
+// constraint), regardless of what key the model separately proposed.
+//
+// Scoped with a nearby-keyword guard, not the bare shortId pattern alone:
+// "PROJECTSLUG-NUMBER" as a shape is common outside Sentry too (ISO-8601,
+// UTC-5, a PR number written as "GH-404") and this only has prose to work
+// from, not the structured issue list the tool call actually returned (that
+// would need threading tool-call results into this function, a larger
+// change than this fix needs) - false-positives on those don't happen if
+// the fact must also read like it's describing an issue's status.
+// Hyphen variants observed in real content (KB §13's live 2026-08-25 run):
+// ASCII hyphen-minus (-), plus the Unicode hyphen/dash lookalikes a
+// model's own prose rendering sometimes substitutes - hyphen (‐),
+// non-breaking hyphen (‑, seen literally in that run's "NODE‑1"), figure
+// dash (‒), en dash (–), em dash (—), horizontal bar (―).
+const SENTRY_SHORT_ID_PATTERN =
+  /\b([A-Za-z][A-Za-z0-9]{1,19})[-‐‑‒–—―](\d{1,6})\b/;
+const SENTRY_ISSUE_CONTEXT_WORDS = /\b(sentry|issue|error|fatal|noise|ignor|resolv|escalat)/i;
+
+export function deriveSentryIssueSubject(content: string): string | null {
+  const match = content.match(SENTRY_SHORT_ID_PATTERN);
+  if (!match) return null;
+  if (!SENTRY_ISSUE_CONTEXT_WORDS.test(content)) return null;
+  return `sentry:${match[1].toUpperCase()}-${match[2]}`;
+}
+
+// KB §13's memory-write-path directive, task 3: "show existing subjects at
+// write time... the model wrote `ignore_node` because it never saw
+// `ignored_node` existed." A plain list, not full facts (team.ts's
+// listKnowledgeSubjects keeps content out for the same token-cost reason) -
+// the model only needs to recognize a subject it already used, not re-read
+// what it said.
+export function existingSubjectsPromptBlock(subjects: string[]): string {
+  if (subjects.length === 0) return "";
+  return (
+    `\n\nSubjects already in the team's knowledge (reuse one of these exact ` +
+    `keys if a fact below is about the same subject, rather than inventing a ` +
+    `new key for it): ${subjects.join(", ")}`
+  );
+}
+
 // Never let a malformed structured-output response or a transient model
 // error break the chat turn that already completed and was persisted -
 // memory writing is a nice-to-have on any given turn, the turn is not.
@@ -138,6 +189,10 @@ export async function extractAndWriteMemory(
 ): Promise<void> {
   if (!turn.assistantText.trim()) return;
   try {
+    // Task 3: fetched before the extraction call so the model can see it -
+    // see existingSubjectsPromptBlock's own comment for why this is keys
+    // only, not content.
+    const existingSubjects = await team.listKnowledgeSubjects();
     const { object } = await generateObject({
       model: createWorkersAI({ binding: ai })(EXTRACTION_MODEL),
       schema: extractionSchema,
@@ -154,7 +209,8 @@ export async function extractAndWriteMemory(
         `- "what's the weather like?" -> extract nothing\n` +
         `- "our staging DB is in us-east-1" -> extract {key: "staging_region", content: "Staging DB is in us-east-1."}\n\n` +
         `If in doubt, return an empty list - a wrong or trivial entry pollutes the ` +
-        `whole team's shared memory, and returning nothing is always safe.\n\n` +
+        `whole team's shared memory, and returning nothing is always safe.` +
+        `${existingSubjectsPromptBlock(existingSubjects)}\n\n` +
         `User: ${turn.userText}\nAssistant: ${turn.assistantText}`,
     });
     // See isDurableFactCandidate's own comment for why promptText is only
@@ -168,7 +224,19 @@ export async function extractAndWriteMemory(
         console.log("[memory] gate rejected candidate fact", { key: fact.key, content: fact.content });
         continue;
       }
-      await team.setKnowledgeEntry(fact.key, fact.content, attribution);
+      // Task 2: code overrides the model's key when the subject is
+      // deterministically derivable from the content itself - see
+      // deriveSentryIssueSubject's own comment.
+      const subject = deriveSentryIssueSubject(fact.content) ?? fact.key;
+      const result = await team.setKnowledgeEntry(subject, fact.content, attribution);
+      if (result.outcome === "conflict") {
+        console.log("[memory] write blocked: unattended run vs. human-authored subject", {
+          subject,
+          conflictId: result.conflictId,
+        });
+      } else if (result.outcome === "capped") {
+        console.log("[memory] write blocked: team knowledge is at its entry cap", { subject });
+      }
     }
   } catch (error) {
     console.error("[memory] extraction failed, turn already persisted:", error);

@@ -30,6 +30,7 @@ import {
   buildTaskMessageWithKnowledge,
   DEFAULT_PROFILE_TOOL_IDS,
   enabledVendorIdsFromRow,
+  estimateTokens,
   extractSearchKeywords,
   profileToolIdsFromRow,
   requiredCredentialProviders,
@@ -62,7 +63,7 @@ import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO } from "./platform";
-import { TeamDO, type CustomMcpServerRow } from "./team";
+import { SCHEDULER_ATTRIBUTION, TeamDO, type CustomMcpServerRow } from "./team";
 import {
   bucketACredentialProviders,
   findBucketACredentialProvider,
@@ -128,6 +129,20 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 // balloon the submitted message.
 const MAX_PRESEARCH_RESULTS = 10;
 
+// KB §13, re-verification 2026-08-25: this block's real token cost (not just
+// its result count) is what tripped a real BYOK provider's per-minute rate
+// limit mid-test (Groq, 8,000 TPM, at 124 real team-knowledge entries) - the
+// MAX_PRESEARCH_RESULTS cap above bounds how many blocks get merged in, but
+// says nothing about how large any one of them is, so a handful of long
+// entries can still blow the budget. This is the separate hard ceiling the
+// KB asked for: a token budget on top of the result-count cap, using the
+// same estimate the SDK's own maxTokens enforcement uses elsewhere
+// (estimateTokens, agent-profile.ts) so this cap agrees with the accounting
+// that actually measured the problem. Deliberately well below
+// COMPACTION_TOKEN_THRESHOLD/TOKEN_CEILING (below) - this is one input to a
+// turn's total token cost, not the whole budget.
+const MAX_PRESEARCH_TOKENS = 1500;
+
 async function fetchDeterministicKnowledgeContext(
   team: DurableObjectStub<TeamDO>,
   promptText: string,
@@ -139,7 +154,15 @@ async function fetchDeterministicKnowledgeContext(
     for (const block of hit.split("\n\n")) seen.set(block, block);
   }
   if (seen.size === 0) return null;
-  return Array.from(seen.values()).slice(0, MAX_PRESEARCH_RESULTS).join("\n\n");
+  const blocks: string[] = [];
+  let tokens = 0;
+  for (const block of Array.from(seen.values()).slice(0, MAX_PRESEARCH_RESULTS)) {
+    const blockTokens = estimateTokens(block);
+    if (blocks.length > 0 && tokens + blockTokens > MAX_PRESEARCH_TOKENS) break;
+    blocks.push(block);
+    tokens += blockTokens;
+  }
+  return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
 const NO_LLM_KEY_MESSAGE =
@@ -1810,7 +1833,7 @@ export class StrandedAgent extends Think<Env> {
             : undefined,
       agentName,
       runId: result.requestId,
-      triggeredBy: scheduledKind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
+      triggeredBy: scheduledKind === "scheduled" ? SCHEDULER_ATTRIBUTION : (currentUserId ?? "u_dev"),
       userText,
       assistantText,
       status: result.status === "error" ? "error" : "completed",
@@ -1839,7 +1862,7 @@ export class StrandedAgent extends Think<Env> {
       team,
       { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
       {
-        writtenBy: scheduledKind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
+        writtenBy: scheduledKind === "scheduled" ? SCHEDULER_ATTRIBUTION : (currentUserId ?? "u_dev"),
         agentName,
         runId: result.requestId,
       },
@@ -1995,12 +2018,12 @@ export default {
           key: string;
           content: string;
         }>();
-        await team.setKnowledgeEntry(key, content, {
+        const result = await team.setKnowledgeEntry(key, content, {
           writtenBy: identity.userId,
           agentName: "debug-seed",
           runId: crypto.randomUUID(),
         });
-        return Response.json({ ok: true });
+        return Response.json({ ok: true, result });
       }
       if (request.method === "DELETE") {
         const key = url.searchParams.get("key");
@@ -2543,7 +2566,33 @@ export default {
           }),
         )
       ).flat();
-      return Response.json({ approvals });
+      // KB §13 task 4: "raise a conflict on the approvals surface" - a
+      // pending memory conflict is team-scoped (TeamDO), not per-agent like
+      // run_agent_approvals above, so no fan-out needed here.
+      const memoryConflicts = await team.listMemoryConflicts();
+      return Response.json({ approvals, memoryConflicts });
+    }
+
+    // Task 4's resolve side. Deliberately its own namespace, not folded into
+    // /api/team/approvals/:id above - a memory conflict has no `agentName`
+    // to route to (it lives on TeamDO, not a per-agent DO) and no
+    // 'approved'/'rejected' Workflow decision to make, just 'keep' the
+    // existing human-authored value or 'overwrite' with what the unattended
+    // run proposed. Same owner/admin gate as the run-approval decision route
+    // - a member shouldn't be able to override another human's fact any
+    // more than they can approve their own run_agent request.
+    if (url.pathname.startsWith("/api/team/memory-conflicts/") && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const conflictId = url.pathname.slice("/api/team/memory-conflicts/".length).split("/")[0];
+      const { decision } = await request.json<{ decision?: string }>();
+      if (decision !== "keep" && decision !== "overwrite") {
+        return Response.json({ error: "decision must be 'keep' or 'overwrite'" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const result = await team.resolveMemoryConflict(conflictId, decision, identity.userId);
+      return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
     }
 
     // This route has a dynamic segment (:workflowId) - every other route in

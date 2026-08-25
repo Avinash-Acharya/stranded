@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
@@ -23,6 +24,7 @@ export default function MemoryPage() {
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [entries, setEntries] = useState<KnowledgeRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const members = useTeamMembers(!!org);
 
   useEffect(() => {
     if (!org) return;
@@ -74,8 +76,9 @@ export default function MemoryPage() {
                 <p className="font-mono text-sm">
                   <span className="font-bold">{e.key}</span>: {e.content}
                 </p>
-                <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                  written by {e.written_by} · {e.agent_name} · run {e.run_id} · {e.created_at}
+                <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  written by <ActorLabel actorId={e.written_by} members={members} /> ·{" "}
+                  {e.agent_name} · run {e.run_id} · {e.created_at}
                 </p>
                 {e.superseded_value && (
                   <p className="mt-1 font-mono text-xs text-gray-400 line-through">

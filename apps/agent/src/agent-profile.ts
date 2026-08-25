@@ -263,6 +263,24 @@ export function buildTaskMessageWithKnowledge(prompt: string, knowledge: string 
   );
 }
 
+// Same heuristic as the Cloudflare Agents SDK's own internal
+// estimateStringTokens (node_modules/agents/dist/compaction-helpers-*.js) -
+// not exported by the package, so replicated here rather than depended on.
+// Deliberately the same formula, not a different guess: the KB §13 finding
+// this backs (row 13's pre-search tripping an 8,000 TPM provider limit at
+// 124 real entries) was measured against the SDK's own accounting, so the
+// cap enforcing it needs to agree with that accounting, not a second
+// independent estimate that could disagree by a large margin.
+const TOKEN_ESTIMATE_WORD_MULTIPLIER = 1.3;
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  const charEstimate = text.length / 4;
+  const wordEstimate =
+    text.split(/\s+/).filter(Boolean).length * TOKEN_ESTIMATE_WORD_MULTIPLIER;
+  return Math.ceil(Math.max(charEstimate, wordEstimate));
+}
+
 export interface ScheduledTaskDeps {
   // Batch credential check for one row's required providers - true only if
   // every required credential is present. Kept as one call per row (not

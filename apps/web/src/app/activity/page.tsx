@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -36,6 +37,7 @@ export default function ActivityPage() {
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [entries, setEntries] = useState<ActivityRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const members = useTeamMembers(!!org);
 
   function load() {
     fetch("/api/team/activity")
@@ -92,10 +94,10 @@ export default function ActivityPage() {
           <Card key={e.id} className="border-l-4 border-l-black p-4">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <Badge tone={statusTone(e.status)}>{e.status}</Badge>
-              <span className="font-mono text-[11px] uppercase tracking-widest text-gray-500">
+              <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
                 [{e.kind}
                 {e.task_name ? `:${e.task_name}` : ""}] {e.agent_name} triggered by{" "}
-                {e.triggered_by} at {e.created_at}
+                <ActorLabel actorId={e.triggered_by} members={members} /> at {e.created_at}
               </span>
             </div>
             <p className="font-mono text-xs text-gray-700">
