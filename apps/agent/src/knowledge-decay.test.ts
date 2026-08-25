@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
-  archiveKnowledgeEntry,
   DECAY_GRACE_PERIOD_DAYS,
+  deleteKnowledgeEntry,
   findColdestEligibleEntry,
   sanitizeFtsQuery,
   searchKnowledgeRows,
@@ -50,8 +50,7 @@ function makeDb(): DatabaseSync {
       agent_name TEXT NOT NULL,
       run_id TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      last_retrieved TEXT,
-      archived_at TEXT
+      last_retrieved TEXT
     );
     CREATE TABLE cf_agents_search_entries (
       label TEXT NOT NULL,
@@ -80,19 +79,17 @@ function insertKnowledge(
     writtenBy: string;
     createdAt: string; // SQLite datetime string
     lastRetrieved?: string | null;
-    archivedAt?: string | null;
   },
 ): void {
   db.prepare(
-    `INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id, created_at, last_retrieved, archived_at)
-     VALUES (?, ?, ?, 'agent', 'run', ?, ?, ?)`,
+    `INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id, created_at, last_retrieved)
+     VALUES (?, ?, ?, 'agent', 'run', ?, ?)`,
   ).run(
     row.key,
     row.content ?? `${row.key} content`,
     row.writtenBy,
     row.createdAt,
     row.lastRetrieved ?? null,
-    row.archivedAt ?? null,
   );
 }
 
@@ -136,12 +133,9 @@ describe("findColdestEligibleEntry", () => {
     expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBeNull();
   });
 
-  it("excludes an already-archived entry even if it's otherwise the coldest", () => {
-    const db = makeDb();
-    insertKnowledge(db, { key: "archived", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(29), archivedAt: daysAgo(1) });
-    insertKnowledge(db, { key: "live", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(10) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBe("live");
-  });
+  // An already-deleted (evicted) entry simply isn't a row any more, so it
+  // can never be a candidate - no separate "excluded" state to test, unlike
+  // the old archived_at soft-delete this replaced.
 
   // Cold-start asymmetry, edge case 1: a fact written today and a fact from
   // months ago both have last_retrieved = never. Sorted naively (e.g. NULLs
@@ -172,19 +166,25 @@ describe("findColdestEligibleEntry", () => {
   });
 });
 
-describe("archiveKnowledgeEntry", () => {
-  it("removes the entry from both search tables but keeps the knowledge_meta row", () => {
+describe("deleteKnowledgeEntry", () => {
+  it("removes the entry from both search tables and knowledge_meta itself", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "k1", writtenBy: SCHEDULER, createdAt: daysAgo(30) });
     insertSearchEntry(db, "k1", "k1 content");
 
-    archiveKnowledgeEntry(fakeSql(db), "k1");
+    deleteKnowledgeEntry(fakeSql(db), "k1");
 
     expect(db.prepare("SELECT * FROM cf_agents_search_entries WHERE key = 'k1'").all()).toHaveLength(0);
     expect(db.prepare("SELECT * FROM cf_agents_search_fts WHERE key = 'k1'").all()).toHaveLength(0);
-    const meta = db.prepare("SELECT * FROM knowledge_meta WHERE key = 'k1'").all() as { archived_at: string | null }[];
-    expect(meta).toHaveLength(1);
-    expect(meta[0].archived_at).not.toBeNull();
+    // A real delete, not a soft archive - correction after review: nothing
+    // reads a kept-but-flagged row (no UI, listKnowledgeEntries/
+    // listKnowledgeSubjects both would have excluded it), so keeping it
+    // forever only cost unbounded row growth against §9b.5's 1 GB DO
+    // ceiling for no realized benefit. "Not a silently vanishing fact" is
+    // handled by the caller logging to activity_log instead (team.ts's
+    // setKnowledgeEntry) - bounded and already visible, unlike this row
+    // would have been.
+    expect(db.prepare("SELECT * FROM knowledge_meta WHERE key = 'k1'").all()).toHaveLength(0);
   });
 
   it("does not touch other entries in the same search index", () => {
@@ -194,10 +194,11 @@ describe("archiveKnowledgeEntry", () => {
     insertSearchEntry(db, "k1", "k1 content");
     insertSearchEntry(db, "k2", "k2 content");
 
-    archiveKnowledgeEntry(fakeSql(db), "k1");
+    deleteKnowledgeEntry(fakeSql(db), "k1");
 
     expect(db.prepare("SELECT * FROM cf_agents_search_entries WHERE key = 'k2'").all()).toHaveLength(1);
     expect(db.prepare("SELECT * FROM cf_agents_search_fts WHERE key = 'k2'").all()).toHaveLength(1);
+    expect(db.prepare("SELECT * FROM knowledge_meta WHERE key = 'k2'").all()).toHaveLength(1);
   });
 });
 

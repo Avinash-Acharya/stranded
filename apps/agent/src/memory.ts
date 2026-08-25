@@ -236,10 +236,10 @@ export async function extractAndWriteMemory(
         });
       } else if (result.outcome === "capped") {
         console.log("[memory] write blocked: team knowledge is at its entry cap", { subject });
-      } else if (result.archived) {
-        console.log("[memory] rule 4: archived coldest scheduler-authored entry to make room", {
+      } else if (result.evicted) {
+        console.log("[memory] rule 4: evicted coldest scheduler-authored entry to make room", {
           subject,
-          archived: result.archived,
+          evicted: result.evicted,
         });
       }
     }

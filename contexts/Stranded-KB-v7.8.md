@@ -1180,13 +1180,28 @@ now rather than waiting.
   eligible — see below), not the steady-state outcome. This is also why the cap's number
   stopped needing to be defended against a growing real team's usage the way a hard wall
   would — 200 is a trigger for eviction now, not a wall a team eventually slams into.
-- **Archive, not delete.** Removed from `cf_agents_search_entries`/`cf_agents_search_fts`
-  (same two tables, same idiom `purgeKnowledgeEntry` already used for a real delete) so an
-  archived entry stops surfacing in search or the pre-search block, but its `knowledge_meta`
-  row survives with `archived_at` set — full attribution stays queryable, consistent with
-  rule 3's supersede-not-delete. Reversible: writing to the same subject again clears
-  `archived_at` (and resets `last_retrieved`), since `AgentSearchProvider.set()` re-inserts
-  into the search tables unconditionally regardless of what archiving removed.
+- **A real delete, not archive (correction — reversed same day, on direct pushback: "why are
+  we stashing old facts instead of deleting it, it's irrelevant").** The first pass kept the
+  `knowledge_meta` row forever with `archived_at` set, reasoning it was "consistent with rule
+  3's supersede-not-delete... a silently vanishing fact is the same invisible failure as the
+  cap." That reasoning didn't survive the actual question of who reads an archived row:
+  nobody. `listKnowledgeSubjects`/`listKnowledgeEntries` both excluded archived rows by
+  design, no UI ever surfaced them, nothing else queried them — so the "kept for attribution"
+  benefit was never realized by any real consumer, while the row stuck around in the DO's
+  SQLite forever regardless. That directly undercuts reason #1 `MAX_KNOWLEDGE_ENTRIES` exists
+  for at all (§9b.5's 1 GB DO ceiling): the cap would bound the *active* count while the
+  underlying table kept growing without bound anyway — measurably worse than the pre-decay
+  behavior, where hitting the cap simply stopped growth outright. Fixed: eviction now calls
+  `deleteKnowledgeEntry` (renamed from `archiveKnowledgeEntry`) — a genuine delete of the
+  `knowledge_meta` row plus the two search tables, refactored to be the same function
+  `purgeKnowledgeEntry` now calls too, rather than two copies of the same delete for two
+  different reasons to invoke it. The "not a silently vanishing fact" concern from the
+  original brief is real and still handled, just by the right mechanism: `setKnowledgeEntry`
+  logs one `activity_log` row for the eviction (key, prior content, why) before deleting —
+  bounded by the team's existing retention prune (`pruneActivityLog`) and already visible on
+  the Activity page today, which the old `archived_at` row, with zero readers, never was. No
+  `archived_at` column exists in the schema at all now (removed before anything was deployed
+  with it).
 - **Human beats scheduler, applied to eviction, not just overwrite.** Only a
   scheduler-authored entry (`written_by = "scheduler"`) is ever eviction-eligible — the same
   precedence principle task 4's conflict check already applies to overwrites. Deliberately
@@ -1233,19 +1248,21 @@ now rather than waiting.
   needs this" from "this always loses on rank" — the honest fix is rule 2's semantic dedupe
   collapsing duplicates before they compete for rank at all, not a bigger `STAMP_LIMIT`).
 - **Verification boundary, same shape as task 4's own conflict-raising branch (§13, disclosed
-  there too):** the eviction *ordering*, both edge cases, and the stamp-narrowing split
+  there too):** the eviction *ordering*, the delete (`deleteKnowledgeEntry` removing the row
+  from all three tables, nothing left behind), and the stamp-narrowing split
   (`searchKnowledgeRows` retrieves without stamping anything; `stampRetrieved` stamps exactly
   the keys it's given; a 10-duplicate scenario composing both the way `searchKnowledge` does
-  confirms only `STAMP_LIMIT` get refreshed) are live-verified against real SQLite (17 passing
+  confirms only `STAMP_LIMIT` get refreshed) are live-verified against real SQLite (16 passing
   tests exercising the actual `ORDER BY`/`datetime()`/`COALESCE`/FTS5 logic, not mocked). The
   DO integration itself (migration idempotency, `searchKnowledge`/`searchKnowledgeSilently`
-  both returning correct output post-migration and post-split, supersede/purge continuing to
-  work with the new columns) was smoke-tested live against two separate real Durable Objects via
-  `wrangler dev`. What was **not** live-triggered: an actual 200-entry cap being crossed by real
-  traffic and archiving a real scheduler-authored row in anger — that needs either real time
-  (the 7-day grace period) or 200+ real extracted facts, neither practical within one
-  verification session. Same disclosed-boundary shape as before: code-reviewed and
-  logic-tested, not watched happen live at full scale.
+  both returning correct output post-migration and post-split, supersede/search/purge
+  continuing to work post-delete-correction) was smoke-tested live against three separate real
+  Durable Objects via `wrangler dev`, one per correction round. What was **not** live-
+  triggered: an actual 200-entry cap being crossed by real traffic and evicting a real
+  scheduler-authored row in anger — that needs either real time (the 7-day grace period) or
+  200+ real extracted facts, neither practical within one verification session. Same
+  disclosed-boundary shape as before: code-reviewed and logic-tested, not watched happen live
+  at full scale.
 
 **2026-08-25 additions, all live-verified against real infrastructure, not mocked:**
 

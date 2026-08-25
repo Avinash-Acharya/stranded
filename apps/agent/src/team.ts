@@ -14,7 +14,8 @@ import {
   wrapDek,
 } from "./crypto";
 import {
-  archiveKnowledgeEntry,
+  DECAY_GRACE_PERIOD_DAYS,
+  deleteKnowledgeEntry,
   findColdestEligibleEntry,
   sanitizeFtsQuery,
   searchKnowledgeRows,
@@ -71,24 +72,26 @@ export const SCHEDULER_ATTRIBUTION = "scheduler";
 // just the occasional pre-search block MAX_PRESEARCH_TOKENS (server.ts)
 // caps. Rule 4 (decay by use, knowledge-decay.ts) is what actually keeps this
 // number from being one a real team eventually has to fight with: hitting it
-// now archives the coldest eligible entry to make room rather than rejecting
-// the write, so 200 no longer needs re-litigating against a growing team's
-// real usage the way a hard wall would - "capped" below is the rare true
-// last resort (every existing entry is human-authored, or nothing has aged
-// out of its grace period yet), not the steady-state outcome.
+// now evicts (deletes, plus one activity_log record - not a soft archive,
+// see the "No `archived_at` column" note on ensureReady's ALTER above) the
+// coldest eligible entry to make room rather than rejecting the write, so
+// 200 no longer needs re-litigating against a growing team's real usage the
+// way a hard wall would - "capped" below is the rare true last resort
+// (every existing entry is human-authored, or nothing has aged out of its
+// grace period yet), not the steady-state outcome.
 const MAX_KNOWLEDGE_ENTRIES = 200;
 
 export type SetKnowledgeOutcome =
-  // `archived`, when present, is the key knowledge-decay.ts evicted to make
+  // `evicted`, when present, is the key knowledge-decay.ts deleted to make
   // room for this write - surfaced so callers (memory.ts) can log a decay
   // event the same way they already log a conflict or a cap.
-  | { outcome: "written"; archived?: string }
+  | { outcome: "written"; evicted?: string }
   // Task 4: an unattended (scheduler-attributed) write tried to change a
   // subject a human previously wrote. Not applied - see raiseMemoryConflict
   // below for where it landed instead.
   | { outcome: "conflict"; conflictId: string }
   // The team is at MAX_KNOWLEDGE_ENTRIES, this key doesn't exist yet, and
-  // rule 4 found nothing eligible to archive to make room (every existing
+  // rule 4 found nothing eligible to evict to make room (every existing
   // entry is either human-authored or still inside its decay grace period).
   // Not applied.
   | { outcome: "capped" };
@@ -158,9 +161,9 @@ export class TeamDO extends Agent<Env> {
     // Rule 4 (decay by use, §9a.6), added by idempotent ALTER rather than
     // baked into the CREATE TABLE above - same migration idiom server.ts's
     // ensureAgentProfileReady uses for agent_profile.enabled_vendors: an
-    // already-created DO's knowledge_meta from before these columns existed
-    // needs them added, since CREATE TABLE IF NOT EXISTS is a no-op against
-    // an existing table. `last_retrieved` is stamped by knowledge-decay.ts's
+    // already-created DO's knowledge_meta from before this column existed
+    // needs it added, since CREATE TABLE IF NOT EXISTS is a no-op against an
+    // existing table. `last_retrieved` is stamped by knowledge-decay.ts's
     // stampRetrieved, called from searchKnowledge (below) on a narrow top-N
     // of what searchKnowledgeRows retrieves - not on every search hit, and
     // never from searchKnowledgeSilently (the deterministic pre-search
@@ -169,16 +172,25 @@ export class TeamDO extends Agent<Env> {
     // named: AgentSearchProvider's own search() doesn't report which rows a
     // query matched, so retrieval stopped going through it and runs the
     // same query directly instead.
-    // `archived_at` is set by knowledge-decay.ts's archiveKnowledgeEntry when
-    // setKnowledgeEntry evicts the coldest eligible entry to make room at the
-    // cap - archived, not deleted, so the row (and its attribution) survives.
+    //
+    // No `archived_at` column - correction, same day, after review: the
+    // first pass soft-archived an evicted entry (kept the knowledge_meta row
+    // forever with a flag), reasoning it was "consistent with rule 3's
+    // supersede, not delete." That reasoning didn't survive contact with
+    // what actually reads the row: listKnowledgeSubjects/listKnowledgeEntries
+    // both exclude archived rows, nothing else queries them, and no UI
+    // surfaces them - so the "kept for attribution" benefit was never
+    // realized by anything, while the row stuck around forever regardless.
+    // That directly undercuts reason #1 MAX_KNOWLEDGE_ENTRIES exists for at
+    // all (§9b.5's 1 GB DO ceiling): the cap would bound the *active* count
+    // while the underlying table grew without bound anyway - worse than
+    // before decay existed, when hitting the cap just stopped growth outright.
+    // Eviction is a real delete now (knowledge-decay.ts's deleteKnowledgeEntry,
+    // shared with purgeKnowledgeEntry below) plus one activity_log row (see
+    // setKnowledgeEntry) - a bounded, already-pruned, already-visible-on-the-
+    // Activity-page record beats an unbounded, invisible one.
     try {
       this.sql`ALTER TABLE knowledge_meta ADD COLUMN last_retrieved TEXT`;
-    } catch {
-      // Column already exists - expected on every call after the first.
-    }
-    try {
-      this.sql`ALTER TABLE knowledge_meta ADD COLUMN archived_at TEXT`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -520,23 +532,40 @@ export class TeamDO extends Agent<Env> {
 
     // The cap only blocks a genuinely new subject - superseding an existing
     // one never grows the table, so it's always allowed even at the cap.
-    // Archived rows don't count toward the active total (they've already
-    // made room once) - the count only tracks what's actually live.
-    let archived: string | undefined;
+    let evicted: string | undefined;
     if (!existing) {
       const { count } = this.sql<{ count: number }>`
-        SELECT COUNT(*) as count FROM knowledge_meta WHERE archived_at IS NULL
+        SELECT COUNT(*) as count FROM knowledge_meta
       `[0];
       if (count >= MAX_KNOWLEDGE_ENTRIES) {
-        // Rule 4: archive the coldest eligible entry to make room rather
-        // than rejecting the write outright - see knowledge-decay.ts's own
+        // Rule 4: evict the coldest eligible entry to make room rather than
+        // rejecting the write outright - see knowledge-decay.ts's own
         // comments for the eligibility rules (scheduler-authored, past its
         // grace period) and ordering (coldest last_retrieved, falling back
-        // to created_at). Only "capped" when nothing qualifies.
+        // to created_at). Only "capped" when nothing qualifies. A real
+        // delete, not a soft archive (see ensureReady's ALTER comment) -
+        // read the content first so the activity_log record below still has
+        // something to show, since deleteKnowledgeEntry removes the row.
         const coldestKey = findColdestEligibleEntry(this.sql.bind(this), SCHEDULER_ATTRIBUTION);
         if (!coldestKey) return { outcome: "capped" };
-        archiveKnowledgeEntry(this.sql.bind(this), coldestKey);
-        archived = coldestKey;
+        const coldest = this.sql<{ content: string }>`
+          SELECT content FROM knowledge_meta WHERE key = ${coldestKey}
+        `[0];
+        deleteKnowledgeEntry(this.sql.bind(this), coldestKey);
+        await this.logActivity({
+          kind: "system",
+          taskName: `decay:${coldestKey}`,
+          agentName: "TeamDO",
+          runId: crypto.randomUUID(),
+          triggeredBy: SCHEDULER_ATTRIBUTION,
+          userText: "",
+          assistantText:
+            `Rule 4 decay: evicted "${coldestKey}" (unused past its ` +
+            `${DECAY_GRACE_PERIOD_DAYS}-day grace period) to make room for "${key}". ` +
+            `Last content: ${coldest?.content ?? "(unavailable)"}`,
+          status: "completed",
+        });
+        evicted = coldestKey;
       }
     }
 
@@ -544,12 +573,8 @@ export class TeamDO extends Agent<Env> {
     // Unqualified columns in the SET clause read the pre-update row;
     // `excluded.*` reads the incoming row - so the old content moves to
     // superseded_value in the same statement, no extra read needed.
-    // `archived_at`/`last_retrieved` reset to NULL on every write (new or
-    // superseding): a superseded fact's decay clock starts fresh with its
-    // new content, and a write to a previously-archived key is exactly how a
-    // subject comes back to life - AgentSearchProvider.set() above already
-    // re-inserted it into the search index unconditionally, this just makes
-    // knowledge_meta agree that it's live again.
+    // `last_retrieved` resets to NULL on every write (new or superseding): a
+    // superseded fact's decay clock starts fresh with its new content.
     this.sql`
       INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id)
       VALUES (${key}, ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
@@ -560,10 +585,9 @@ export class TeamDO extends Agent<Env> {
         agent_name = excluded.agent_name,
         run_id = excluded.run_id,
         created_at = datetime('now'),
-        last_retrieved = NULL,
-        archived_at = NULL
+        last_retrieved = NULL
     `;
-    return archived ? { outcome: "written", archived } : { outcome: "written" };
+    return evicted ? { outcome: "written", evicted } : { outcome: "written" };
   }
 
   // Task 3 of KB §13's memory-write-path directive: "show existing subjects
@@ -576,13 +600,8 @@ export class TeamDO extends Agent<Env> {
   // separate number - the two are the same list from two different angles.
   async listKnowledgeSubjects(): Promise<string[]> {
     this.ensureReady();
-    // Archived subjects excluded: rule 4 archived them because nobody has
-    // needed them in a while, so suggesting them for reuse doesn't help the
-    // model avoid a real near-duplicate. If the same subject genuinely comes
-    // up again, setKnowledgeEntry's upsert (and its archived_at = NULL reset)
-    // revives the row exactly as if it had never been archived.
     const rows = this.sql<{ key: string }>`
-      SELECT key FROM knowledge_meta WHERE archived_at IS NULL ORDER BY key LIMIT ${MAX_KNOWLEDGE_ENTRIES}
+      SELECT key FROM knowledge_meta ORDER BY key LIMIT ${MAX_KNOWLEDGE_ENTRIES}
     `;
     return rows.map((r) => r.key);
   }
@@ -635,8 +654,7 @@ export class TeamDO extends Agent<Env> {
           agent_name = excluded.agent_name,
           run_id = excluded.run_id,
           created_at = datetime('now'),
-          last_retrieved = NULL,
-          archived_at = NULL
+          last_retrieved = NULL
       `;
     }
     this.sql`
@@ -659,15 +677,18 @@ export class TeamDO extends Agent<Env> {
   //
   // `this.knowledge` (AgentSearchProvider) has no public delete - only
   // get/search/set (confirmed by reading node_modules/agents/dist/
-  // experimental/memory/session/index.js's AgentSearchProvider class). This
-  // goes straight at its own tables instead, since they live in this same
-  // DO's SQLite: cf_agents_search_entries and cf_agents_search_fts, both
-  // label-scoped to "knowledge" - the exact schema/scoping the provider's
-  // own set()/deleteFTS() already use, just without a public entry point
-  // for a caller-driven delete. `this.knowledge.get()` first guarantees
-  // those tables exist (they're created lazily on first get/search/set), so
-  // a purge attempted before any real knowledge write doesn't throw on a
-  // missing table.
+  // experimental/memory/session/index.js's AgentSearchProvider class).
+  // knowledge-decay.ts's deleteKnowledgeEntry goes straight at its own
+  // tables instead, since they live in this same DO's SQLite -
+  // cf_agents_search_entries and cf_agents_search_fts, both label-scoped to
+  // "knowledge" - the exact schema/scoping the provider's own
+  // set()/deleteFTS() already use, just without a public entry point for a
+  // caller-driven delete. Shared with rule 4's eviction (setKnowledgeEntry,
+  // above) rather than duplicated here - a purge and a decay eviction are
+  // different *reasons* to delete a row, not different deletes.
+  // `this.knowledge.get()` first guarantees those tables exist (they're
+  // created lazily on first get/search/set), so a purge attempted before any
+  // real knowledge write doesn't throw on a missing table.
   async purgeKnowledgeEntry(key: string): Promise<{ purged: boolean }> {
     this.ensureReady();
     await this.knowledge.get();
@@ -675,14 +696,7 @@ export class TeamDO extends Agent<Env> {
       SELECT 1 FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}
     `;
     if (existing.length === 0) return { purged: false };
-    this.sql`DELETE FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}`;
-    const ftsRows = this.sql<{ rowid: number }>`
-      SELECT rowid FROM cf_agents_search_fts WHERE label = 'knowledge' AND key = ${key}
-    `;
-    for (const row of ftsRows) {
-      this.sql`DELETE FROM cf_agents_search_fts WHERE rowid = ${row.rowid}`;
-    }
-    this.sql`DELETE FROM knowledge_meta WHERE key = ${key}`;
+    deleteKnowledgeEntry(this.sql.bind(this), key);
     return { purged: true };
   }
 
@@ -708,17 +722,17 @@ export class TeamDO extends Agent<Env> {
   }
 
   // No LIMIT here would mean this grows without bound (§9b.5) - 500 is a
-  // generous ceiling for what a single Memory page needs to show; a real
-  // prune/archive policy is a later block, not this one.
-  // Archived entries excluded: this is what the Memory page renders as
-  // "current team memory" - an archived row still exists in knowledge_meta
-  // (rule 4: archive, not delete) with full attribution, but is deliberately
-  // not shown here, same as it's excluded from search.
+  // generous ceiling for what a single Memory page needs to show. Rule 4's
+  // evictions are real deletes (setKnowledgeEntry, above), not a soft
+  // archive, so there's no separate "excluded but present" state to filter
+  // here - an evicted row is simply gone, same as a purged one; its record
+  // lives in activity_log instead (bounded by the team's retention prune,
+  // visible on the Activity page), not as a permanent knowledge_meta row.
   async listKnowledgeEntries() {
     this.ensureReady();
     return this.sql`
       SELECT key, content, superseded_value, written_by, agent_name, run_id, created_at
-      FROM knowledge_meta WHERE archived_at IS NULL ORDER BY created_at DESC LIMIT 500
+      FROM knowledge_meta ORDER BY created_at DESC LIMIT 500
     `;
   }
 

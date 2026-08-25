@@ -39,8 +39,7 @@ export function findColdestEligibleEntry(
 ): string | null {
   const rows = sql<{ key: string }>`
     SELECT key FROM knowledge_meta
-    WHERE archived_at IS NULL
-      AND written_by = ${schedulerAttribution}
+    WHERE written_by = ${schedulerAttribution}
       AND created_at < datetime('now', ${"-" + DECAY_GRACE_PERIOD_DAYS + " days"})
     ORDER BY COALESCE(last_retrieved, created_at) ASC
     LIMIT 1
@@ -48,18 +47,23 @@ export function findColdestEligibleEntry(
   return rows[0]?.key ?? null;
 }
 
-// Archive, not delete: "excluded from search, row retained with full
-// attribution... a silently vanishing fact is the same invisible failure as
-// the cap." Removes the row from Cloudflare's own search tables (the exact
-// two tables/idiom team.ts's purgeKnowledgeEntry already uses for a real
-// delete - cf_agents_search_entries/cf_agents_search_fts, both label-scoped
-// to "knowledge") so it stops surfacing in search or the deterministic
-// pre-search block, but knowledge_meta itself keeps the row: full attribution
-// stays queryable for audit, it's just no longer live. Reversible on purpose
-// - team.ts's setKnowledgeEntry clears archived_at again if the same subject
-// is ever written to afterward, since AgentSearchProvider.set() re-inserts
-// into both tables unconditionally regardless of what this deleted.
-export function archiveKnowledgeEntry(sql: SqlTaggedTemplate, key: string): void {
+// A real delete, not a soft archive - correction, same day, after review.
+// The first pass kept the knowledge_meta row forever with an `archived_at`
+// flag, reasoning it was "consistent with rule 3's supersede, not delete."
+// That doesn't hold up: nothing reads an archived row (listKnowledgeSubjects/
+// listKnowledgeEntries both exclude them, no UI surfaces them), so the "kept
+// for attribution" benefit was never realized, while the row stuck around
+// forever regardless - directly undercutting the storage-bounding reason
+// MAX_KNOWLEDGE_ENTRIES exists at all (team.ts, §9b.5's 1 GB DO ceiling).
+// Shares the same two-table search-index delete team.ts's purgeKnowledgeEntry
+// already used for a real delete (cf_agents_search_entries/cf_agents_search_fts,
+// both label-scoped to "knowledge") - this is that same delete, plus the
+// knowledge_meta row itself. What "not a silently vanishing fact" actually
+// needs is handled by the caller instead: setKnowledgeEntry logs an
+// activity_log entry for the eviction before calling this - bounded by the
+// team's existing retention prune and already visible on the Activity page,
+// which an `archived_at` row with no reader never was.
+export function deleteKnowledgeEntry(sql: SqlTaggedTemplate, key: string): void {
   const ftsRows = sql<{ rowid: number }>`
     SELECT rowid FROM cf_agents_search_fts WHERE label = 'knowledge' AND key = ${key}
   `;
@@ -67,7 +71,7 @@ export function archiveKnowledgeEntry(sql: SqlTaggedTemplate, key: string): void
     sql`DELETE FROM cf_agents_search_fts WHERE rowid = ${row.rowid}`;
   }
   sql`DELETE FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}`;
-  sql`UPDATE knowledge_meta SET archived_at = datetime('now') WHERE key = ${key}`;
+  sql`DELETE FROM knowledge_meta WHERE key = ${key}`;
 }
 
 // Same word-quoting AgentSearchProvider.search() uses (confirmed against
