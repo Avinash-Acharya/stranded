@@ -1148,13 +1148,104 @@ passes.
 **Day-1 status (Block 5):** shipped — rule 1 (extraction, gated end-of-run via
 `onChatResponse`, on a cheap Workers AI model, never the customer's chat model), rule 3
 (supersede: same-key upsert preserves the prior value in `superseded_value` rather than
-deleting it), and attribution (who/when/which agent/which run, all four columns). **Not**
-shipped, and don't file as done: rule 2's near-match dedupe (what's live is exact-key
-upsert, not FTS5 semantic-similarity matching — a smaller, different thing) and rule 4's
-decay by use (no `last_retrieved` tracking yet — see the TODO on `knowledge_meta`). **Real
-cost of the rule-2 gap, confirmed 2026-08-25 (§13):** one fact ("NODE-1 is noise") ended up
-stored as 7 separate entries under different keys across a handful of test runs — this isn't
+deleting it), rule 4 (decay by use — see "Rule 4, shipped 2026-08-25" below), and attribution
+(who/when/which agent/which run, all four columns). **Not** shipped, and don't file as done:
+rule 2's near-match dedupe (what's live is exact-key upsert, not FTS5 semantic-similarity
+matching — a smaller, different thing; still waits on Cloudflare Agent Memory). **Real cost
+of the rule-2 gap, confirmed 2026-08-25 (§13):** one fact ("NODE-1 is noise") ended up stored
+as 7 separate entries under different keys across a handful of test runs — this isn't
 hypothetical at even small usage volumes.
+
+**Rule 4, shipped 2026-08-25 (`knowledge-decay.ts`).** Coming off the Agent Memory bench
+alongside rule 2 — parked next to each other because they sit adjacent in the KB, not because
+they're the same kind of problem. Rule 2 is storage (semantic similarity, still Agent
+Memory's job); rule 4 is governance — which facts the product treats as live, and whether a
+human's word outranks a scheduler's. That survives an Agent Memory migration, so it was built
+now rather than waiting.
+
+- **Prerequisite resolved, not worked around.** The TODO this entry replaces said
+  `AgentSearchProvider.search()` doesn't report which rows a query matched, so there was no
+  cheap way to stamp only those rows. Confirmed by reading the SDK source
+  (`node_modules/agents/dist/experimental/memory/session/index.js`): `search()` really does
+  return one formatted string, not structured rows. Fix: retrieval now runs the identical
+  `MATCH`/`rank`/`LIMIT` query directly against the same `cf_agents_search_fts` table
+  (`knowledge-decay.ts`'s `searchKnowledgeRows`, `SEARCH_RESULT_LIMIT = 10` — same breadth
+  Cloudflare's own `AgentSearchProvider` used), formatted into the same `"[key]\ncontent"`
+  string the passthrough used to return. Stamping is now a separate, deliberately narrower
+  step — see "Stamp narrowly, not everything retrieved" below, added the same day after a
+  design review caught what shipping retrieval-equals-stamping would have done in practice.
+- **Eviction, not rejection, at the cap.** `setKnowledgeEntry` used to return `"capped"` the
+  moment a genuinely new subject arrived at `MAX_KNOWLEDGE_ENTRIES`. Now it first tries to
+  archive the coldest eligible entry to make room; `"capped"` is the true last resort (nothing
+  eligible — see below), not the steady-state outcome. This is also why the cap's number
+  stopped needing to be defended against a growing real team's usage the way a hard wall
+  would — 200 is a trigger for eviction now, not a wall a team eventually slams into.
+- **Archive, not delete.** Removed from `cf_agents_search_entries`/`cf_agents_search_fts`
+  (same two tables, same idiom `purgeKnowledgeEntry` already used for a real delete) so an
+  archived entry stops surfacing in search or the pre-search block, but its `knowledge_meta`
+  row survives with `archived_at` set — full attribution stays queryable, consistent with
+  rule 3's supersede-not-delete. Reversible: writing to the same subject again clears
+  `archived_at` (and resets `last_retrieved`), since `AgentSearchProvider.set()` re-inserts
+  into the search tables unconditionally regardless of what archiving removed.
+- **Human beats scheduler, applied to eviction, not just overwrite.** Only a
+  scheduler-authored entry (`written_by = "scheduler"`) is ever eviction-eligible — the same
+  precedence principle task 4's conflict check already applies to overwrites. Deliberately
+  "or none at all" rather than "a long horizon" for human-authored facts: a second magic-number
+  duration would need its own permanent babysitting, the same reason rule 2 stayed key-based
+  upsert instead of fuzzy/BM25 matching.
+- **Stamp narrowly, not everything retrieved (correction, same day, caught in design review
+  before it shipped further).** The first pass had retrieval and "this counts as use" as one
+  step: whatever `LIMIT 10` rows a query matched all got `last_retrieved` refreshed. That's
+  backwards for exactly the case rule 4 exists to fix — §13's real production state was one
+  fact ("NODE-1 is noise") stored under 10 keys, so a single real search for it would have
+  refreshed all 10 duplicates at once. One read buying ten timestamp refreshes makes the rows
+  most in need of rule 2's dedupe fix the *most* immortal under decay, and the duplicates do
+  worse damage before that: crowding the top-N so nothing else fits is a retrieval-quality
+  problem, decay immortality is the second-order effect on top of it. Fix: retrieval breadth
+  and decay signal are now two different numbers.
+  `SEARCH_RESULT_LIMIT = 10` (knowledge-decay.ts) still bounds how many rows one query
+  returns — unchanged, recall doesn't shrink. `STAMP_LIMIT = 2` bounds how many of those rows
+  get `last_retrieved` refreshed, via a separate `stampRetrieved(sql, keys)` call the caller
+  invokes on `rows.slice(0, STAMP_LIMIT)`. `TeamDO.searchKnowledge` (the `search_context` tool,
+  `/debug/team` — a model or a human deliberately choosing to look something up) calls both,
+  narrowly. `TeamDO.searchKnowledgeSilently` (the deterministic pre-search block,
+  `fetchDeterministicKnowledgeContext`) calls only the retrieval half — see the next bullet for
+  why that split exists at all, not just why it's narrow.
+- **Only a deliberate lookup counts as "use" — the pre-search block never stamps.** The
+  deterministic pre-search is code-driven (keyword-extracted from a scheduled task's own
+  prompt, not a subject the model or a human chose to look up) and runs unattended on every
+  scheduled/task run. If it stamped, the scheduler would quietly keep facts alive that no
+  human, and no model by its own actual choice, ever looked at — defeating rule 4's whole
+  point of evicting what nobody has needed. `TeamDO.searchKnowledge` and
+  `TeamDO.searchKnowledgeSilently` share retrieval (`runKnowledgeSearch`, private) and differ
+  only in whether the caller stamps afterward.
+- **Two edge cases, both handled and unit-tested against real embedded SQLite
+  (`knowledge-decay.test.ts`, not a hand-rolled fake — same idiom as `team-agents.test.ts`):**
+  cold-start asymmetry (a never-retrieved brand-new fact and a never-retrieved months-old fact
+  both have `last_retrieved = NULL`; ordering falls back to `COALESCE(last_retrieved,
+  created_at)` so "never read" competes on when it was written, not on an artificial floor —
+  plus a flat `DECAY_GRACE_PERIOD_DAYS = 7` so nothing is eligible until it's had a real chance
+  to be looked up at all), and FTS5 top-N bias (a genuinely good fact that consistently ranks
+  below `STAMP_LIMIT` never gets stamped, so it decays as if unused — narrowing the stamp
+  window to fix duplicate immortality makes this bias *more* likely to bite than the original
+  stamp-everything-retrieved behavior did, not less. **Documented as a known, accepted
+  boundary at current scale, not engineered around**: this module can't distinguish "nobody
+  needs this" from "this always loses on rank" — the honest fix is rule 2's semantic dedupe
+  collapsing duplicates before they compete for rank at all, not a bigger `STAMP_LIMIT`).
+- **Verification boundary, same shape as task 4's own conflict-raising branch (§13, disclosed
+  there too):** the eviction *ordering*, both edge cases, and the stamp-narrowing split
+  (`searchKnowledgeRows` retrieves without stamping anything; `stampRetrieved` stamps exactly
+  the keys it's given; a 10-duplicate scenario composing both the way `searchKnowledge` does
+  confirms only `STAMP_LIMIT` get refreshed) are live-verified against real SQLite (17 passing
+  tests exercising the actual `ORDER BY`/`datetime()`/`COALESCE`/FTS5 logic, not mocked). The
+  DO integration itself (migration idempotency, `searchKnowledge`/`searchKnowledgeSilently`
+  both returning correct output post-migration and post-split, supersede/purge continuing to
+  work with the new columns) was smoke-tested live against two separate real Durable Objects via
+  `wrangler dev`. What was **not** live-triggered: an actual 200-entry cap being crossed by real
+  traffic and archiving a real scheduler-authored row in anger — that needs either real time
+  (the 7-day grace period) or 200+ real extracted facts, neither practical within one
+  verification session. Same disclosed-boundary shape as before: code-reviewed and
+  logic-tested, not watched happen live at full scale.
 
 **2026-08-25 additions, all live-verified against real infrastructure, not mocked:**
 
@@ -1787,7 +1878,8 @@ single "NODE-1 is noise" fact is now stored as **7 separate entries**
 more written by the 2026-08-25 test run alone) — each end-of-run extraction picked a different
 key for the same fact instead of matching an existing one. Left unaddressed, this degrades
 retrieval quality and pads the `knowledge` block's token cost as a team's real usage
-accumulates — worth weighing against rule 4 (also deferred) for which gets picked up first.
+accumulates — worth weighing against rule 4 (also deferred at the time of this finding; shipped
+same day, see the "Rule 4, shipped 2026-08-25" entry in §9a.6) for which gets picked up first.
 
 *Original test plan, still the right shape for re-verifying after a fix:*
 1. Generate a Sentry Personal Token — scopes `org:read`, `project:read`, `event:read`.
@@ -2514,7 +2606,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 10 | One bucket-A tool (Sentry) | **2** | — |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Multi-agent fan-out on the Approvals list shipped (Aug 2026, onboarding redesign) — `agentNamesForFanout()` replaces the old `agent_default` hardcoding on both `/api/team/approvals` and `/api/team/activity`; see item 19 below. Remaining gap: no notification on a new pending approval (additive later, single choke point already exists) |
-| 12b | Memory write path (four rules) | **1** | Rules 1–3 shipped; rule 4 (decay by use) deferred — no cheap way to stamp `last_retrieved` today (§9a.6) |
+| 12b | Memory write path (four rules) | **1** | Rules 1, 3, 4 shipped (rule 4: decay by use, `knowledge-decay.ts`, 2026-08-25); rule 2 (near-match dedupe) still deferred — waits on Cloudflare Agent Memory (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
 | 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today |
 | 14b | Housekeeping + `destroy()` | **1** | Built and verified end-to-end (real signup → team → offboard) via the `/org` "Danger zone" (owner-only, type-team-name-to-confirm): `web` sequences archive-to-R2 → D1 org delete (cascades) → agent-side `destroy()`, in that order, so the irreversible step only runs after everything upstream succeeds. Gap to Tier 2: no durable audit record that team X was offboarded by user Y (the archive itself has no index/catalog — recovering one means knowing the R2 key), and the R2 skills prefix delete is a stub since skills don't exist yet |

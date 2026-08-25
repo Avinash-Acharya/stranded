@@ -1,0 +1,155 @@
+// Rule 4 of KB §9a.6's memory write path: "decay by use, not by age." Coming
+// off the Agent Memory bench (final verdict, 2026-08-25) alongside rule 2
+// (near-match dedupe) because they sit adjacent in the KB, not because
+// they're the same kind of problem - rule 2 is storage (semantic similarity,
+// still Agent Memory's job), rule 4 is governance: which facts the product
+// treats as live, and whether a human's word outranks a scheduler's. That
+// survives an Agent Memory migration, so it's built here rather than waiting.
+//
+// Extracted to its own module (not inlined as TeamDO methods, matching
+// team-agents.ts's own precedent) because this repo's vitest setup has no
+// @cloudflare/vitest-pool-workers - parameterizing on the same SqlTaggedTemplate
+// seam Team DO's `this.sql` already implements lets knowledge-decay.test.ts
+// exercise the real ORDER BY/date-arithmetic/COALESCE behavior against a real
+// embedded SQLite (node:sqlite), not a hand-rolled fake that could pass while
+// the actual query logic is wrong.
+import type { SqlTaggedTemplate } from "./team-agents";
+
+// Cold-start asymmetry: a fact with no last_retrieved yet (never read) is not
+// "least recently used" the way a fact read once, long ago, is - it might
+// have been written five minutes ago. Two defenses, not one: (1)
+// findColdestEligibleEntry's ORDER BY falls back to created_at via COALESCE,
+// so "never read" competes on when it was written, not on an artificial
+// floor that would evict every brand-new fact before an old, well-used one;
+// (2) this grace period keeps *any* entry - read or not - out of eviction
+// until it's had a real chance to be looked up at all.
+export const DECAY_GRACE_PERIOD_DAYS = 7;
+
+// Governance principle, the same one task 4's write-precedence check applies
+// in team.ts's setKnowledgeEntry (human-authored facts supersede an
+// unattended write) - here applied to eviction instead of overwrite. A
+// human-authored fact is never a decay candidate, no matter how cold, so
+// this can only ever return a scheduler-authored key. "Or none at all" (the
+// brief's own phrasing) rather than "a long horizon": a second magic-number
+// duration for human facts would need its own permanent babysitting - the
+// same reason rule 2 stayed key-based upsert instead of fuzzy/BM25 matching.
+export function findColdestEligibleEntry(
+  sql: SqlTaggedTemplate,
+  schedulerAttribution: string,
+): string | null {
+  const rows = sql<{ key: string }>`
+    SELECT key FROM knowledge_meta
+    WHERE archived_at IS NULL
+      AND written_by = ${schedulerAttribution}
+      AND created_at < datetime('now', ${"-" + DECAY_GRACE_PERIOD_DAYS + " days"})
+    ORDER BY COALESCE(last_retrieved, created_at) ASC
+    LIMIT 1
+  `;
+  return rows[0]?.key ?? null;
+}
+
+// Archive, not delete: "excluded from search, row retained with full
+// attribution... a silently vanishing fact is the same invisible failure as
+// the cap." Removes the row from Cloudflare's own search tables (the exact
+// two tables/idiom team.ts's purgeKnowledgeEntry already uses for a real
+// delete - cf_agents_search_entries/cf_agents_search_fts, both label-scoped
+// to "knowledge") so it stops surfacing in search or the deterministic
+// pre-search block, but knowledge_meta itself keeps the row: full attribution
+// stays queryable for audit, it's just no longer live. Reversible on purpose
+// - team.ts's setKnowledgeEntry clears archived_at again if the same subject
+// is ever written to afterward, since AgentSearchProvider.set() re-inserts
+// into both tables unconditionally regardless of what this deleted.
+export function archiveKnowledgeEntry(sql: SqlTaggedTemplate, key: string): void {
+  const ftsRows = sql<{ rowid: number }>`
+    SELECT rowid FROM cf_agents_search_fts WHERE label = 'knowledge' AND key = ${key}
+  `;
+  for (const row of ftsRows) {
+    sql`DELETE FROM cf_agents_search_fts WHERE rowid = ${row.rowid}`;
+  }
+  sql`DELETE FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}`;
+  sql`UPDATE knowledge_meta SET archived_at = datetime('now') WHERE key = ${key}`;
+}
+
+// Same word-quoting AgentSearchProvider.search() uses (confirmed against
+// node_modules/agents/dist/experimental/memory/session/index.js) so
+// searchKnowledgeRows' FTS5 MATCH behaves identically to the passthrough it
+// replaces - every word double-quoted and ANDed, not a semantic query.
+export function sanitizeFtsQuery(query: string): string {
+  return query
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => `"${w.replace(/"/g, '""')}"`)
+    .join(" ");
+}
+
+// AgentSearchProvider's own LIMIT (confirmed against its source) - how many
+// rows one FTS query can return. Retrieval breadth, unrelated to how many of
+// those rows count as "used" - see STAMP_LIMIT below for why this is now two
+// different numbers, not one.
+export const SEARCH_RESULT_LIMIT = 10;
+
+// Live finding (KB §13, 2026-08-25, before rule 2's dedup fix): "NODE-1 is
+// noise" landed under 10 different keys. A search for it returned all 10 -
+// and the original searchAndStamp stamped all 10, once per query. One real
+// read of one real fact bought ten timestamp refreshes, which is exactly
+// backwards: duplicates should decay *faster* under scrutiny (they're
+// crowding out everything else in the top-N, the worse half of the damage -
+// they poison retrieval before they ever become a decay problem), not get
+// rewarded with ten times the immortality a single well-formed fact would
+// earn from the same read. Narrowing what counts as "used" to the top few
+// results - not narrowing what gets retrieved - fixes the immortality
+// without trading away recall: SEARCH_RESULT_LIMIT above still returns
+// enough for a good answer, this just stops treating every duplicate that
+// happened to also match as evidence it was individually needed.
+export const STAMP_LIMIT = 2;
+
+// The decay directive's named prerequisite: AgentSearchProvider's own
+// search() returns one formatted string, not the matched rows, so there is
+// no hook to stamp only the rows a query actually hit (see that method's
+// source, same file as above) - team.ts's searchKnowledge no longer calls
+// it. This runs the identical MATCH/rank/LIMIT query directly against the
+// same tables to get structured rows back. Deliberately does not stamp
+// anything itself - retrieval and "this counts as use" are two different
+// questions now (see stampRetrieved below and team.ts's two callers, one
+// human/model-initiated and stamping, one deterministic pre-search and not).
+export function searchKnowledgeRows(
+  sql: SqlTaggedTemplate,
+  sanitizedQuery: string,
+): { key: string; content: string }[] {
+  try {
+    return sql<{ key: string; content: string }>`
+      SELECT f.key, f.content
+      FROM cf_agents_search_fts f
+      WHERE cf_agents_search_fts MATCH ${sanitizedQuery}
+        AND f.label = 'knowledge'
+      ORDER BY rank
+      LIMIT ${SEARCH_RESULT_LIMIT}
+    `;
+  } catch {
+    return [];
+  }
+}
+
+// A plain synchronous SQLite write, not something that needs fire-and-forget
+// batching - happens inline on the same request rather than being deferred
+// off the response path. Callers decide which keys count as "used"; this
+// just stamps whatever list it's given.
+export function stampRetrieved(sql: SqlTaggedTemplate, keys: string[]): void {
+  if (keys.length === 0) return;
+  const now = new Date().toISOString();
+  for (const key of keys) {
+    sql`UPDATE knowledge_meta SET last_retrieved = ${now} WHERE key = ${key}`;
+  }
+}
+
+// Known boundary, documented rather than engineered around (KB §9a.6): a
+// genuinely good fact that consistently ranks below STAMP_LIMIT in FTS5's
+// own `rank` ordering never gets stamped, so it decays exactly as if it were
+// actually unused - narrowing the stamp window to fix duplicate immortality
+// makes this specific bias *more* likely to bite than the old
+// stamp-everything-returned behavior did, not less. This module has no way
+// to distinguish "nobody needs this" from "this always loses on rank".
+// Acceptable at current scale (real query result sets are nowhere near
+// SEARCH_RESULT_LIMIT often enough for it to matter) but a real limitation
+// if that changes - the honest fix is rule 2's semantic dedupe collapsing
+// duplicates before they compete for rank at all, not a bigger STAMP_LIMIT.

@@ -120,13 +120,15 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 // Row 13 of the memory build-out - the DO-dependent half of deterministic
 // pre-search; extractSearchKeywords/buildTaskMessageWithKnowledge
 // (agent-profile.ts) are the pure half, unit-tested there without a
-// Workers runtime. Runs one `searchKnowledge` call per extracted keyword
-// (bounded by extractSearchKeywords' own `max`) rather than one call with
-// the whole prompt, since AgentSearchProvider ANDs every word of a single
-// query together - merges hits across calls, deduped by their full
-// "[key]\ncontent" block (searchKnowledge's own return format), capped at
-// MAX_PRESEARCH_RESULTS so a task with many broadly-matching keywords can't
-// balloon the submitted message.
+// Workers runtime. Runs one `searchKnowledgeSilently` call per extracted
+// keyword (bounded by extractSearchKeywords' own `max`) rather than one call
+// with the whole prompt, since AgentSearchProvider ANDs every word of a
+// single query together - merges hits across calls, deduped by their full
+// "[key]\ncontent" block (searchKnowledgeSilently's own return format),
+// capped at MAX_PRESEARCH_RESULTS so a task with many broadly-matching
+// keywords can't balloon the submitted message. This is a *merge* cap across
+// however many keyword calls ran, separate from knowledge-decay.ts's
+// SEARCH_RESULT_LIMIT, which bounds one call's own FTS query.
 const MAX_PRESEARCH_RESULTS = 10;
 
 // KB §13, re-verification 2026-08-25: this block's real token cost (not just
@@ -149,7 +151,12 @@ async function fetchDeterministicKnowledgeContext(
 ): Promise<string | null> {
   const seen = new Map<string, string>();
   for (const keyword of extractSearchKeywords(promptText)) {
-    const hit = await team.searchKnowledge(keyword);
+    // searchKnowledgeSilently, not searchKnowledge: this runs unattended, on
+    // every scheduled task, on keywords the model never chose - counting it
+    // as "use" for rule 4's decay would let the scheduler quietly keep
+    // facts alive that no human, and no model by its own choice, ever
+    // actually looked at (team.ts's own comment on the split).
+    const hit = await team.searchKnowledgeSilently(keyword);
     if (!hit) continue;
     for (const block of hit.split("\n\n")) seen.set(block, block);
   }
