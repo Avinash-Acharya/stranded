@@ -1063,6 +1063,21 @@ time. Originals are never deleted. Iterative, boundary-aware, configurable via
 **Micro-compaction** works per message: `truncateOlderMessages()` shortens long tool outputs
 on a copy. **This matters for us** — agent tool outputs get large.
 
+**Status: already active, not something we build (confirmed 2026-08-25).** `@cloudflare/think`
+0.15.1's `_assembleModelMessages()` (`node_modules/@cloudflare/think/dist/think.js:2463`) calls
+`truncateOlderMessages(...)` with no options on every single turn — the harness's turn entry
+point and its mid-turn proactive-recompaction guard both go through this one method, per its
+own doc comment. Unconditional, and not configurable via any public API: `TurnContext.messages`
+(the `beforeTurn` hook's own input) is documented as "Assembled model messages (truncated,
+pruned)" — by the time a subclass ever sees it, truncation has already run with the library
+defaults (`keepRecent: 4`, `maxToolOutputChars: 500`, `maxTextChars: 10000`). Verified
+behaviorally, not just by reading the call site: the same no-options call against an 8-message
+transcript with an oversized tool result and an oversized text block truncated both (20,099 →
+664 chars; 21,027 → 10,054 chars, the latter carrying `truncateOlderMessages`' own `"...
+[truncated N chars]"` marker) while leaving the last 4 messages byte-for-byte untouched. Nothing
+in `apps/agent` needs to call this — it was never actually the gap the memory build-out's status
+table assumed it was.
+
 ### 9a.4 What is ours — and it is a custom provider
 
 `AgentSearchProvider(this)` binds to *this agent's* Durable Object. **Point the provider at
