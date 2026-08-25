@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { FleetGraph } from "@/components/app/fleet-graph";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -36,6 +37,12 @@ export default function AgentsPage() {
   // Task 9 of the onboarding redesign: the "+ New agent" card's own state -
   // separate from the load/error state above so a failed creation doesn't
   // clobber the card list's own error banner.
+  // Fleet overview graph (n8n/Cloudflare-Workers-overview-influenced node
+  // diagram, KB §14d styling) is the new default view; the pre-existing
+  // card grid stays reachable as "List" for anyone who prefers it or is on
+  // a viewport too narrow for the graph to be useful.
+  const [view, setView] = useState<"graph" | "list">("graph");
+
   const [showNewAgent, setShowNewAgent] = useState(false);
   const [newAgentName, setNewAgentName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -114,7 +121,29 @@ export default function AgentsPage() {
         eyebrow="Fleet"
         title="Agents"
         action={
-          <div className="flex gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex border-2 border-black font-mono text-[11px] uppercase tracking-widest">
+              <button
+                onClick={() => setView("graph")}
+                className={
+                  view === "graph"
+                    ? "bg-black px-3 py-1.5 text-white"
+                    : "px-3 py-1.5 text-black hover:bg-black/5"
+                }
+              >
+                Graph
+              </button>
+              <button
+                onClick={() => setView("list")}
+                className={
+                  view === "list"
+                    ? "border-l-2 border-black bg-black px-3 py-1.5 text-white"
+                    : "border-l-2 border-black px-3 py-1.5 text-black hover:bg-black/5"
+                }
+              >
+                List
+              </button>
+            </div>
             <Button variant="outline" size="sm" onClick={load}>
               Refresh
             </Button>
@@ -175,6 +204,11 @@ export default function AgentsPage() {
         </Card>
       )}
 
+      {sorted && sorted.length > 0 && view === "graph" && (
+        <FleetGraph agents={sorted} orgName={org.name} onAddAgent={() => setShowNewAgent(true)} />
+      )}
+
+      {sorted && sorted.length > 0 && view === "list" && (
       <div className="grid gap-4 sm:grid-cols-2">
         {sorted?.map((a) => {
           // Task 6 step 6: a row mid-teardown gets a "Retry cleanup" action
@@ -237,6 +271,7 @@ export default function AgentsPage() {
           );
         })}
       </div>
+      )}
     </AppShell>
   );
 }

@@ -1,0 +1,401 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Bot, Building2, Cable, Clock, Cpu, Plus } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+// Fleet overview graph: the flowchart-style alternative to /agents' plain
+// card grid, styled entirely in the existing Modern-Brutalist system (KB
+// §14d - sharp corners, hard offset shadow via `.card-hover-effect`,
+// mono-uppercase labels). Node/edge diagram influenced by n8n's canvas and
+// Cloudflare's Workers overview page: a fixed, non-draggable pipeline
+// (Team -> Agents -> per-agent tools) rather than a freeform canvas -
+// nothing here is user-repositionable, which is what keeps a handful of
+// agents reading as a diagram instead of a mess.
+//
+// The Team -> connected-vendor relationship (bucket B / MCP) is
+// deliberately rendered as a chip list *inside* the Team node, not as its
+// own node column with per-agent edges: KB §9b.3 rule 1 makes vendor
+// credentials team-scoped, never per-agent, and `enabled_vendors` (the
+// only per-agent gate on them) isn't returned by getAgentEditConfig() today
+// - drawing an edge from every agent to every vendor would overstate what
+// the data actually shows. Bucket-A tools (`agent_profile.tools`) *are*
+// real per-agent data, so those get real nodes and real edges.
+
+type AgentRow = {
+  name: string;
+  displayName: string;
+  isPrimary: boolean;
+  status: "active" | "archived" | "destroying";
+  taskCount: number;
+  scheduleSummary: string | null;
+};
+
+type AgentTaskRow = {
+  id: string;
+  name: string;
+  schedule: string;
+  timezone: string;
+  enabled: number;
+};
+
+type AgentConfig = { tools: string[]; tasks: AgentTaskRow[] };
+
+type ConnectionsResponse = {
+  bucketA?: { id: string; label: string; connected: boolean }[];
+  bucketB?: { id: string; label: string; connected: boolean; state?: string | null }[];
+  llm?: { provider: string; model: string } | null;
+  error?: string;
+};
+
+type EdgeSpec = { from: string; to: string; dashed: boolean };
+type EdgePath = EdgeSpec & { d: string };
+
+const TEAM_NODE = "team";
+const ADD_NODE = "add-agent";
+const agentNode = (name: string) => `agent:${name}`;
+const toolNode = (id: string) => `tool:${id}`;
+
+function elbow(x1: number, y1: number, x2: number, y2: number): string {
+  const dx = Math.max(Math.abs(x2 - x1) * 0.5, 48);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+function IconChip({ icon: Icon }: { icon: typeof Bot }) {
+  return (
+    <span className="flex h-8 w-8 shrink-0 items-center justify-center bg-black text-white">
+      <Icon className="h-4 w-4" />
+    </span>
+  );
+}
+
+export function FleetGraph({
+  agents,
+  orgName,
+  onAddAgent,
+}: {
+  agents: AgentRow[];
+  orgName: string;
+  onAddAgent: () => void;
+}) {
+  const router = useRouter();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const nodeRefs = useRef(new Map<string, HTMLDivElement>());
+  const [paths, setPaths] = useState<EdgePath[]>([]);
+
+  const [connections, setConnections] = useState<ConnectionsResponse | null>(null);
+  const [configs, setConfigs] = useState<Record<string, AgentConfig | "loading" | "error">>({});
+
+  useEffect(() => {
+    fetch("/api/team/connections")
+      .then((res) => res.json() as Promise<ConnectionsResponse>)
+      .then(setConnections)
+      .catch(() => setConnections({ error: "Something went wrong — try again." }));
+  }, []);
+
+  useEffect(() => {
+    const live = agents.filter((a) => a.status !== "destroying");
+    setConfigs((prev) => {
+      const next = { ...prev };
+      for (const a of live) if (!(a.name in next)) next[a.name] = "loading";
+      return next;
+    });
+    live.forEach((a) => {
+      fetch(`/api/team/agent/${encodeURIComponent(a.name)}/config`)
+        .then((res) => res.json() as Promise<{ tools?: string[]; tasks?: AgentTaskRow[]; error?: string }>)
+        .then((data) => {
+          setConfigs((prev) => ({
+            ...prev,
+            [a.name]: data.error ? "error" : { tools: data.tools ?? [], tasks: data.tasks ?? [] },
+          }));
+        })
+        .catch(() => setConfigs((prev) => ({ ...prev, [a.name]: "error" })));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents.map((a) => a.name).join(",")]);
+
+  // Only bucket-A tools actually enabled on at least one agent become
+  // nodes - an unused-but-connected tool still lives on /connections, it
+  // just doesn't earn a spot in a diagram meant to show what's really wired
+  // up, not the full catalog.
+  const usedToolIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const cfg of Object.values(configs)) {
+      if (cfg === "loading" || cfg === "error") continue;
+      cfg.tools.forEach((id) => ids.add(id));
+    }
+    return [...ids];
+  }, [configs]);
+
+  const toolLabel = useCallback(
+    (id: string) => connections?.bucketA?.find((t) => t.id === id)?.label ?? id,
+    [connections],
+  );
+  const toolConnected = useCallback(
+    (id: string) => connections?.bucketA?.find((t) => t.id === id)?.connected ?? false,
+    [connections],
+  );
+
+  const sortedToolIds = useMemo(
+    () =>
+      [...usedToolIds].sort((a, b) => {
+        const c = Number(toolConnected(b)) - Number(toolConnected(a));
+        return c !== 0 ? c : toolLabel(a).localeCompare(toolLabel(b));
+      }),
+    [usedToolIds, toolConnected, toolLabel],
+  );
+
+  const connectedVendors = connections?.bucketB?.filter((v) => v.connected) ?? [];
+
+  const edgeSpecs = useMemo<EdgeSpec[]>(() => {
+    const specs: EdgeSpec[] = [];
+    for (const a of agents) {
+      specs.push({ from: TEAM_NODE, to: agentNode(a.name), dashed: a.status === "destroying" });
+      if (a.status === "destroying") continue;
+      const cfg = configs[a.name];
+      if (cfg && cfg !== "loading" && cfg !== "error") {
+        for (const toolId of cfg.tools) {
+          if (!sortedToolIds.includes(toolId)) continue;
+          specs.push({ from: agentNode(a.name), to: toolNode(toolId), dashed: !toolConnected(toolId) });
+        }
+      }
+    }
+    specs.push({ from: TEAM_NODE, to: ADD_NODE, dashed: true });
+    return specs;
+  }, [agents, configs, sortedToolIds, toolConnected]);
+
+  const registerNode = useCallback(
+    (id: string) => (el: HTMLDivElement | null) => {
+      if (el) nodeRefs.current.set(id, el);
+      else nodeRefs.current.delete(id);
+    },
+    [],
+  );
+
+  const recompute = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const rectOf = (id: string) => {
+      const el = nodeRefs.current.get(id);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        left: r.left - containerRect.left,
+        right: r.right - containerRect.left,
+        centerY: r.top - containerRect.top + r.height / 2,
+      };
+    };
+    const next: EdgePath[] = [];
+    for (const spec of edgeSpecs) {
+      const from = rectOf(spec.from);
+      const to = rectOf(spec.to);
+      if (!from || !to) continue;
+      next.push({ ...spec, d: elbow(from.right, from.centerY, to.left, to.centerY) });
+    }
+    setPaths(next);
+  }, [edgeSpecs]);
+
+  useLayoutEffect(() => {
+    recompute();
+    const container = containerRef.current;
+    const ro = new ResizeObserver(() => recompute());
+    if (container) ro.observe(container);
+    window.addEventListener("resize", recompute);
+    // Node set can settle a frame after this effect runs (fonts, config
+    // fetches resolving) - one deferred pass catches layout that shifted
+    // after the synchronous measurement above.
+    const raf = requestAnimationFrame(recompute);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", recompute);
+      cancelAnimationFrame(raf);
+    };
+  }, [recompute]);
+
+  const llmLabel = connections?.llm ? `${connections.llm.provider} · ${connections.llm.model}` : null;
+
+  return (
+    <div ref={scrollRef} className="overflow-x-auto pb-4">
+      <div ref={containerRef} className="relative min-w-[920px] py-2">
+        <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
+          <defs>
+            <marker id="fg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L8,4 L0,8 z" fill="black" />
+            </marker>
+            <marker id="fg-arrow-muted" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L8,4 L0,8 z" fill="rgb(163 163 163)" />
+            </marker>
+          </defs>
+          {paths.map((p, i) => (
+            <path
+              key={i}
+              d={p.d}
+              fill="none"
+              stroke={p.dashed ? "rgb(163 163 163)" : "black"}
+              strokeWidth={2}
+              strokeDasharray={p.dashed ? "5 4" : undefined}
+              markerEnd={p.dashed ? "url(#fg-arrow-muted)" : "url(#fg-arrow)"}
+            />
+          ))}
+        </svg>
+
+        <div className="relative flex items-start gap-24">
+          {/* Column 1: Team */}
+          <div className="flex w-64 shrink-0 flex-col justify-center" style={{ minHeight: 1 }}>
+            <div
+              ref={registerNode(TEAM_NODE)}
+              className="border-2 border-black bg-white p-4 shadow-[4px_4px_0px_0px_black]"
+            >
+              <div className="mb-3 flex items-center gap-3">
+                <IconChip icon={Building2} />
+                <div className="min-w-0">
+                  <p className="truncate font-sans text-base font-bold">{orgName}</p>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">Team</p>
+                </div>
+              </div>
+
+              <div className="mb-3 flex items-center gap-2 border-t border-black/10 pt-3">
+                <Cpu className="h-3.5 w-3.5 shrink-0 text-gray-500" />
+                {llmLabel ? (
+                  <span className="truncate font-mono text-xs text-gray-700">{llmLabel}</span>
+                ) : connections ? (
+                  <button
+                    onClick={() => router.push("/connections")}
+                    className="font-mono text-xs text-amber-600 underline-offset-4 hover:underline"
+                  >
+                    No LLM key — connect one
+                  </button>
+                ) : (
+                  <span className="font-mono text-xs text-gray-400">Loading…</span>
+                )}
+              </div>
+
+              {connectedVendors.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 border-t border-black/10 pt-3">
+                  {connectedVendors.map((v) => (
+                    <Badge key={v.id} tone="ok" className="normal-case tracking-normal">
+                      {v.label}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+
+              <button
+                onClick={() => router.push("/connections")}
+                className="mt-3 block w-full text-left font-mono text-[11px] uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+              >
+                Manage connections →
+              </button>
+            </div>
+          </div>
+
+          {/* Column 2: Agents */}
+          <div className="flex w-72 shrink-0 flex-col gap-6">
+            {agents.map((a) => {
+              const cfg = configs[a.name];
+              const statusBadge =
+                a.status === "destroying" ? (
+                  <Badge tone="wait">Cleanup stuck</Badge>
+                ) : a.status === "archived" ? (
+                  <Badge tone="neutral">Archived</Badge>
+                ) : (
+                  <Badge tone="ok">Active</Badge>
+                );
+              return (
+                <div key={a.name} ref={registerNode(agentNode(a.name))}>
+                  <button
+                    onClick={() => router.push(`/agents/${encodeURIComponent(a.name)}`)}
+                    className="card-hover-effect w-full bg-white p-4 text-left"
+                  >
+                    <div className="mb-2 flex items-center gap-3">
+                      <IconChip icon={Bot} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <p className="font-sans text-base font-bold leading-tight">{a.displayName}</p>
+                          {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
+                        </div>
+                        <p className="truncate font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                          {a.name}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mb-2">{statusBadge}</div>
+
+                    <div className="mb-2 flex items-center gap-1.5 border-t border-black/10 pt-2 font-mono text-[10px] text-gray-500">
+                      <Cpu className="h-3 w-3 shrink-0" />
+                      <span>Model: team default</span>
+                    </div>
+
+                    {cfg === "loading" && (
+                      <p className="font-mono text-[10px] text-gray-400">Loading schedule…</p>
+                    )}
+                    {cfg && cfg !== "loading" && cfg !== "error" && (
+                      <div className="space-y-1">
+                        {cfg.tasks.length === 0 && (
+                          <p className="font-mono text-[10px] text-gray-400">No scheduled tasks</p>
+                        )}
+                        {cfg.tasks.slice(0, 3).map((t) => (
+                          <div key={t.id} className="flex items-center gap-1.5 font-mono text-[10px] text-gray-600">
+                            <Clock className="h-3 w-3 shrink-0 text-gray-400" />
+                            <span
+                              className={cn(
+                                "h-1.5 w-1.5 shrink-0 rounded-full",
+                                t.enabled ? "bg-green-700" : "bg-gray-300",
+                              )}
+                            />
+                            <span className="truncate">{t.schedule}</span>
+                          </div>
+                        ))}
+                        {cfg.tasks.length > 3 && (
+                          <p className="font-mono text-[10px] text-gray-400">+{cfg.tasks.length - 3} more</p>
+                        )}
+                      </div>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+
+            <div ref={registerNode(ADD_NODE)}>
+              <button
+                onClick={onAddAgent}
+                className="flex w-full items-center justify-center gap-2 border-2 border-dashed border-black/30 bg-transparent p-4 font-mono text-xs uppercase tracking-widest text-gray-500 transition-colors hover:border-black hover:text-black"
+              >
+                <Plus className="h-4 w-4" />
+                Add agent
+              </button>
+            </div>
+          </div>
+
+          {/* Column 3: bucket-A tools in use */}
+          <div className="flex w-56 shrink-0 flex-col justify-center gap-6">
+            {sortedToolIds.length === 0 && (
+              <p className="font-mono text-xs text-gray-400">No tools enabled on any agent yet.</p>
+            )}
+            {sortedToolIds.map((id) => (
+              <div key={id} ref={registerNode(toolNode(id))}>
+                <button
+                  onClick={() => router.push("/connections")}
+                  className="card-hover-effect w-full bg-white p-4 text-left"
+                >
+                  <div className="mb-2 flex items-center gap-3">
+                    <IconChip icon={Cable} />
+                    <p className="truncate font-sans text-sm font-bold">{toolLabel(id)}</p>
+                  </div>
+                  <Badge tone={toolConnected(id) ? "ok" : "wait"}>
+                    {toolConnected(id) ? "Connected" : "Not connected"}
+                  </Badge>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
