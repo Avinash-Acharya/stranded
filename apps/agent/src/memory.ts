@@ -47,8 +47,18 @@ const EXTRACTION_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 // team (§9a.6: "one bad note pollutes the whole company"). Pure and
 // synchronous so it's directly unit-testable without a Workers AI binding -
 // same reasoning as tools/propose-config.ts's withProposeConfigIfLive.
+// Broadened 2026-08-25, live-caught by row 13's own verification run: the
+// original pattern only caught first-person self-description ("I am",
+// "my tools"). A real scheduled-digest run against this team's *actual*
+// seeded task wrote 5 entries that were really just the model paraphrasing
+// DEFAULT_TASK_PROMPT (agent-profile.ts) and the no-LLM-key boilerplate
+// back as if they were team facts - none of them said "I" anywhere, so
+// none were caught. "the digest (should|will)", "search_context",
+// "search the team's knowledge", "knowledge block", "onboarding",
+// "activate the agent", and "llm key" are the concrete phrases that slipped
+// through, added here by name rather than guessed in the abstract.
 const SELF_REFERENTIAL_PATTERN =
-  /\b(I am|I'm|as an AI|as your agent|this agent('s)?|my (instructions|tools|configuration|capabilities)|I (?:can|could|don't|do not) (?:help|have access))\b/i;
+  /\b(I am|I'm|as an AI|as your agent|this agent('s)?|the digest (should|will|includes?)|my (instructions|tools|configuration|capabilities)|I (?:can|could|don't|do not) (?:help|have access)|search_context|search the team's knowledge|knowledge block|onboarding|activate the agent|llm key)\b/i;
 
 // A specific count of something transient ("3 new issues", "found 2 alerts")
 // is the strongest deterministic signal of a one-off run status report
@@ -60,12 +70,60 @@ const EVENT_COUNT_PATTERN = /\b\d+\s+(?:new\s+)?(?:issues?|errors?|alerts?|email
 
 const MIN_FACT_LENGTH = 12;
 
-export function isDurableFactCandidate(key: string, content: string): boolean {
+// Same 2026-08-25 finding, the harder half: two of the five bad entries
+// weren't catchable by any keyword list without an unreasonable false-
+// positive rate - "If the team has already noted an issue as noise... say
+// so instead of just repeating the raw fields" reads grammatically like a
+// real conditional policy. What actually gives it away is that it's near-
+// verbatim DEFAULT_TASK_PROMPT, restated. A scheduled task's own prompt is
+// instructional text - never itself a team fact - so a candidate that's
+// mostly just a reworded copy of it is rejected on overlap, not keywords.
+//
+// Deliberately NOT applied to chat turns (isDurableFactCandidate only takes
+// `promptText` for a scheduled run - see extractAndWriteMemory below): for
+// a chat turn, userText is a human's own statement, and heavy overlap with
+// the extracted fact is the *expected*, correct case - the extraction
+// prompt's own example, "our staging DB is in us-east-1" -> "Staging DB is
+// in us-east-1", is close to 100% overlap by design.
+const OVERLAP_STOPWORDS = new Set([
+  "about", "after", "again", "against", "also", "before", "being", "between",
+  "could", "does", "doing", "during", "each", "even", "every", "from", "further",
+  "having", "into", "just", "more", "most", "other", "over", "same", "should",
+  "some", "such", "than", "that", "their", "them", "then", "there", "these",
+  "this", "those", "through", "under", "until", "very", "were", "what", "when",
+  "where", "which", "while", "with", "would",
+]);
+
+function significantWords(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s'-]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !OVERLAP_STOPWORDS.has(w)),
+  );
+}
+
+function isRestatementOfPrompt(content: string, promptText: string): boolean {
+  const contentWords = significantWords(content);
+  if (contentWords.size === 0) return false;
+  const promptWords = significantWords(promptText);
+  let overlap = 0;
+  for (const word of contentWords) if (promptWords.has(word)) overlap++;
+  return overlap / contentWords.size > 0.6;
+}
+
+export function isDurableFactCandidate(
+  key: string,
+  content: string,
+  context?: { promptText?: string },
+): boolean {
   const text = content.trim();
   if (!key.trim() || text.length < MIN_FACT_LENGTH) return false;
   if (text.endsWith("?")) return false; // questions aren't facts
   if (SELF_REFERENTIAL_PATTERN.test(text)) return false; // "own config" failure mode
   if (EVENT_COUNT_PATTERN.test(text)) return false; // "events" failure mode
+  if (context?.promptText && isRestatementOfPrompt(text, context.promptText)) return false;
   return true;
 }
 
@@ -75,7 +133,7 @@ export function isDurableFactCandidate(key: string, content: string): boolean {
 export async function extractAndWriteMemory(
   ai: Ai,
   team: DurableObjectStub<TeamDO>,
-  turn: { userText: string; assistantText: string },
+  turn: { userText: string; assistantText: string; isScheduledRun?: boolean },
   attribution: { writtenBy: string; agentName: string; runId: string },
 ): Promise<void> {
   if (!turn.assistantText.trim()) return;
@@ -99,8 +157,14 @@ export async function extractAndWriteMemory(
         `whole team's shared memory, and returning nothing is always safe.\n\n` +
         `User: ${turn.userText}\nAssistant: ${turn.assistantText}`,
     });
+    // See isDurableFactCandidate's own comment for why promptText is only
+    // passed for a scheduled run - turn.userText there is the task's own
+    // instructional prompt (agent_tasks.prompt / DEFAULT_TASK_PROMPT), never
+    // itself a team fact; for a chat turn it's a human's own words, where
+    // overlap with the extracted fact is expected and correct.
+    const gateContext = turn.isScheduledRun ? { promptText: turn.userText } : undefined;
     for (const fact of object.facts) {
-      if (!isDurableFactCandidate(fact.key, fact.content)) {
+      if (!isDurableFactCandidate(fact.key, fact.content, gateContext)) {
         console.log("[memory] gate rejected candidate fact", { key: fact.key, content: fact.content });
         continue;
       }

@@ -11,7 +11,7 @@ import type {
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createWorkersAI } from "workers-ai-provider";
-import { tool } from "ai";
+import { generateText, tool, type LanguageModel } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
 import { getAgentByName } from "agents";
@@ -21,13 +21,16 @@ import {
   type ContextProvider,
   type SearchProvider,
 } from "agents/experimental/memory/session";
+import { createCompactFunction } from "agents/experimental/memory/utils";
 import { createMcpHandler } from "agents/mcp/server";
 import {
   type AgentProfileRow,
   type AgentTaskRow,
   buildScheduledTasks,
+  buildTaskMessageWithKnowledge,
   DEFAULT_PROFILE_TOOL_IDS,
   enabledVendorIdsFromRow,
+  extractSearchKeywords,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -111,6 +114,32 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
   return {
     get: () => team.getSoul(),
   };
+}
+
+// Row 13 of the memory build-out - the DO-dependent half of deterministic
+// pre-search; extractSearchKeywords/buildTaskMessageWithKnowledge
+// (agent-profile.ts) are the pure half, unit-tested there without a
+// Workers runtime. Runs one `searchKnowledge` call per extracted keyword
+// (bounded by extractSearchKeywords' own `max`) rather than one call with
+// the whole prompt, since AgentSearchProvider ANDs every word of a single
+// query together - merges hits across calls, deduped by their full
+// "[key]\ncontent" block (searchKnowledge's own return format), capped at
+// MAX_PRESEARCH_RESULTS so a task with many broadly-matching keywords can't
+// balloon the submitted message.
+const MAX_PRESEARCH_RESULTS = 10;
+
+async function fetchDeterministicKnowledgeContext(
+  team: DurableObjectStub<TeamDO>,
+  promptText: string,
+): Promise<string | null> {
+  const seen = new Map<string, string>();
+  for (const keyword of extractSearchKeywords(promptText)) {
+    const hit = await team.searchKnowledge(keyword);
+    if (!hit) continue;
+    for (const block of hit.split("\n\n")) seen.set(block, block);
+  }
+  if (seen.size === 0) return null;
+  return Array.from(seen.values()).slice(0, MAX_PRESEARCH_RESULTS).join("\n\n");
 }
 
 const NO_LLM_KEY_MESSAGE =
@@ -244,6 +273,56 @@ function isLlmProvider(value: unknown): value is LlmProvider {
   );
 }
 
+// Extracted from beforeTurn (below) so row 15's macro-compaction summarizer
+// can resolve the exact same team-configured BYOK model, not a second
+// parallel notion of "what model does this team use" - KB §9a.5: "compaction
+// calls an LLM we supply - on the customer's BYOK key, so $0 to us," the
+// team's own configured chat model, not a separate Workers AI call the way
+// memory extraction (memory.ts) deliberately uses. Returns null for every
+// "no usable credential" case beforeTurn already handled by falling back to
+// noLlmKeyModel() - what null means is the caller's call: beforeTurn
+// substitutes the stub; the compaction closure in configureSession skips
+// compacting entirely rather than ever handing MockLanguageModelV4 a real
+// message range to "summarize" (gotcha 2, memory build-out row 15).
+function resolveBYOKModel(credential: string | null): LanguageModel | null {
+  if (!credential) return null;
+  const { provider, apiKey, model, baseURL } = JSON.parse(credential) as {
+    provider: unknown;
+    apiKey: string;
+    model?: string;
+    baseURL?: string; // only ever set when provider === "custom"
+  };
+  if (!isLlmProvider(provider)) return null;
+  // "custom" has no LLM_PROVIDERS row to fall back to - POST
+  // /api/team/credential always requires a model for it (there's no
+  // sensible default across arbitrary OpenAI-compatible servers), so a
+  // missing model here means corrupted/pre-migration credential state, not
+  // a normal path.
+  const resolvedModel = model ?? (provider === "custom" ? null : LLM_PROVIDERS[provider].defaultModel);
+  if (!resolvedModel) return null;
+  const resolvedBaseURL = provider === "custom" ? baseURL : LLM_PROVIDERS[provider].baseURL;
+  // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
+  // Responses API (@ai-sdk/openai's own dist/index.js literally throws
+  // createOpenAIResponsesChatCompletionsMismatchError with "use
+  // openai.chat('model-id') ... if your custom baseURL targets a Chat
+  // Completions-compatible endpoint" when it gets a Chat Completions stream
+  // back). Only real OpenAI (baseURL unchanged, provider === "openai")
+  // actually implements the Responses API - every other OpenAI-compatible
+  // provider (OpenRouter, Groq, and any "custom" baseURL) is Chat
+  // Completions-only, so they all go through `.chat(resolvedModel)`.
+  // OpenRouter's default free model hit this directly: production logs
+  // (2026-08-21) showed intermittent mid-stream `type: "response.failed"` /
+  // `server_error` failures ("Upstream error from Darkbloom: inference
+  // generation failed"), which was the Responses-API event shape leaking
+  // through OpenRouter's (apparently unreliable) Responses-API compatibility
+  // shim, not a real free-tier-model problem.
+  return provider === "anthropic"
+    ? createAnthropic({ apiKey })(resolvedModel)
+    : provider === "openai"
+      ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
+      : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
+}
+
 // http(s) only (a Worker can't usefully reach anything else anyway) and
 // trailing-slash-stripped so `${baseURL}/models` never ends up with a
 // doubled slash. Rejects garbage input at the door rather than letting a
@@ -297,6 +376,16 @@ function resolveCustomProviderConfig(rawBaseUrl: unknown):
 // needs the user's own account/keys). Numbers are the KB-decided ones.
 const TOKEN_CEILING = 100_000;
 const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
+
+// Row 15 of the memory build-out, gotcha 1: compactAfter's threshold must
+// sit well below TOKEN_CEILING (loopPolicyStopWhen's hard stop), or a long
+// turn hits the 100K-token ceiling and ends before compaction ever gets a
+// chance to fire and shrink what the *next* turn has to send - the ceiling
+// would then do its job (stop the turn) while defeating the reason
+// compaction exists (keep the turn from reaching the ceiling in the first
+// place). 60% of the ceiling, not a number derived from anything more
+// precise than "clearly well below."
+const COMPACTION_TOKEN_THRESHOLD = 60_000;
 
 // Confirmed against the `ai` package's types: TurnConfig.stopWhen is layered
 // *on top of* Think's own maxSteps safety bound, not a replacement for it -
@@ -1192,8 +1281,14 @@ export class StrandedAgent extends Think<Env> {
 
     this.currentRunKind = "scheduled";
     this.currentTaskName = row.name;
+    // Row 13: same deterministic pre-search as getScheduledTasks()'s real
+    // `submit` handler - a manual "Run now" click runs the exact same
+    // prompt an unattended fire would, so it needs the same fix, not a
+    // second policy for what's otherwise identical.
+    const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
+    const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
     const submission = await this.submitMessages([
-      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: row.prompt }] },
+      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
     ]);
     let status: string = submission.status;
     for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
@@ -1247,46 +1342,8 @@ export class StrandedAgent extends Think<Env> {
     // no migration shim - nothing in production ever held a real key under
     // the old name).
     const credential = await team.getCredential("llm");
-    if (!credential) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
-    const { provider, apiKey, model, baseURL } = JSON.parse(credential) as {
-      provider: unknown;
-      apiKey: string;
-      model?: string;
-      baseURL?: string; // only ever set when provider === "custom"
-    };
-    if (!isLlmProvider(provider)) {
-      return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
-    }
-    // "custom" has no LLM_PROVIDERS row to fall back to - POST
-    // /api/team/credential always requires a model for it (there's no
-    // sensible default across arbitrary OpenAI-compatible servers), so a
-    // missing model here means corrupted/pre-migration credential state,
-    // not a normal path.
-    const resolvedModel = model ?? (provider === "custom" ? null : LLM_PROVIDERS[provider].defaultModel);
-    if (!resolvedModel) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
-    const resolvedBaseURL = provider === "custom" ? baseURL : LLM_PROVIDERS[provider].baseURL;
-    // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
-    // Responses API (@ai-sdk/openai's own dist/index.js literally throws
-    // createOpenAIResponsesChatCompletionsMismatchError with "use
-    // openai.chat('model-id') ... if your custom baseURL targets a Chat
-    // Completions-compatible endpoint" when it gets a Chat Completions
-    // stream back). Only real OpenAI (baseURL unchanged, provider ===
-    // "openai") actually implements the Responses API - every other
-    // OpenAI-compatible provider (OpenRouter, Groq, and any "custom"
-    // baseURL) is Chat Completions-only, so they all go through
-    // `.chat(resolvedModel)`. OpenRouter's default free model hit this
-    // directly: production logs (2026-08-21) showed intermittent mid-stream
-    // `type: "response.failed"` / `server_error` failures ("Upstream error
-    // from Darkbloom: inference generation failed"), which was the
-    // Responses-API event shape leaking through OpenRouter's (apparently
-    // unreliable) Responses-API compatibility shim, not a real
-    // free-tier-model problem.
-    const resolvedLlm =
-      provider === "anthropic"
-        ? createAnthropic({ apiKey })(resolvedModel)
-        : provider === "openai"
-          ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
-          : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
+    const resolvedLlm = resolveBYOKModel(credential);
+    if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 
@@ -1337,7 +1394,32 @@ export class StrandedAgent extends Think<Env> {
       .withContext("skills", {
         provider: new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` }),
       })
-      .withCachedPrompt();
+      .withCachedPrompt()
+      // Row 15 of the memory build-out: macro-compaction. Re-resolves the
+      // team's BYOK model fresh on every actual compaction attempt, not
+      // once here at configureSession()-time - this method runs once per DO
+      // wake (confirmed by reading node_modules/@cloudflare/think's
+      // startThink(), which calls it once from onStart before this.session
+      // exists at all), but a credential can be pasted mid-session with no
+      // fresh wake, so baking a stale "no key yet" snapshot into the
+      // closure would leave compaction off indefinitely for exactly the
+      // team that just fixed the underlying problem. Gotcha 2: returning
+      // null here (not routing through noLlmKeyModel()) is the actual
+      // safety mechanism - createCompactFunction is only ever invoked with
+      // a real resolved model, so the fixed-string stub can never be asked
+      // to "summarize" a real message range and have that written into a
+      // permanent overlay.
+      .onCompaction(async (messages, context) => {
+        const credential = await team.getCredential("llm");
+        const model = resolveBYOKModel(credential);
+        if (!model) return null;
+        return createCompactFunction({
+          summarize: (prompt) => generateText({ model, prompt }).then((r) => r.text),
+        })(messages, context);
+      })
+      // Gotcha 1: see COMPACTION_TOKEN_THRESHOLD's own comment for why this
+      // sits well below TOKEN_CEILING rather than close to it.
+      .compactAfter(COMPACTION_TOKEN_THRESHOLD);
   }
 
   // Final verdict on tool connectivity (Aug 2026), Part 2: preloaded just
@@ -1543,6 +1625,16 @@ export class StrandedAgent extends Think<Env> {
     return this.session.search(query, { limit: limit ?? 10 });
   }
 
+  // TEMPORARY — debugging aid for row 15 (macro-compaction). Forces
+  // Session.compact() right now instead of waiting for compactAfter's
+  // token threshold, so gotcha 2 (never let a no-BYOK-key team hit
+  // MockLanguageModelV4 with a real message range) can be verified
+  // directly: with no valid "llm" credential this must return `null`, not
+  // throw and not write a garbage overlay.
+  async debugForceCompaction() {
+    return this.session.compact();
+  }
+
   // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
   // Day 1): "something a team currently does badly by hand" - a daily Sentry
   // triage digest, bucket-A only, zero configuration beyond the pasted key
@@ -1578,8 +1670,15 @@ export class StrandedAgent extends Think<Env> {
         // itself, whenever it next fires.
         this.currentRunKind = "scheduled";
         this.currentTaskName = row.name;
+        // Row 13: deterministic pre-search - see fetchDeterministicKnowledgeContext's
+        // own comment for why this exists instead of trusting the model to
+        // call search_context (KB §13's verification run: it didn't).
+        const teamId = this.name.split(":")[0];
+        const team = await getAgentByName(this.env.TeamDO, teamId);
+        const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
+        const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
         await this.submitMessages([
-          { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text: row.prompt }] },
+          { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
         ]);
       },
     });
@@ -1719,12 +1818,28 @@ export class StrandedAgent extends Think<Env> {
 
     if (result.status !== "completed") return;
 
+    // Row 16 of the memory build-out - a real bug, not a hypothetical:
+    // `currentUserId` is `this.sql`-backed and outlives any one turn (Block
+    // 10's whole reason for existing), and getScheduledTasks()'s `submit`
+    // handler (above) never clears or reassigns it for a scheduled run - it
+    // only sets currentRunKind/currentTaskName. Before this fix, a scheduled
+    // digest that ran after a real human had ever chatted with this agent
+    // wrote every extracted fact under that human's userId, not the
+    // scheduler's - a false attribution with no way to backfill the correct
+    // one after the fact. `triggeredBy` two fields up already special-cases
+    // this correctly (`scheduledKind === "scheduled" ? "scheduler" : ...`);
+    // `writtenBy` here needs the identical branch, not a separate policy.
+    // isScheduledRun: found via this same day's live verification of row 13
+    // - a scheduled task's userText is DEFAULT_TASK_PROMPT/agent_tasks.prompt
+    // (instructional text), not a human's statement, so memory.ts's gate
+    // needs to know to compare candidates against it for restatement rather
+    // than treating overlap as the expected, correct case chat turns are.
     await extractAndWriteMemory(
       this.env.AI,
       team,
-      { userText, assistantText },
+      { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
       {
-        writtenBy: currentUserId ?? "u_dev",
+        writtenBy: scheduledKind === "scheduled" ? "scheduler" : (currentUserId ?? "u_dev"),
         agentName,
         runId: result.requestId,
       },
@@ -1869,6 +1984,10 @@ export default {
     // from model behavior). POST writes directly via setKnowledgeEntry,
     // standing in for Block 5's not-yet-built gated extraction hook - the
     // only thing that should ever call this write path once it exists.
+    // DELETE is row 14 of the memory build-out - a genuine purge, distinct
+    // from rule 3's supersede (see TeamDO.purgeKnowledgeEntry's own comment
+    // for why supersede can't clean up §13's "NODE-1 is noise" mess, which
+    // is 7 separate keys, not one fact with a stale prior value).
     if (url.pathname === "/debug/team") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       if (request.method === "POST") {
@@ -1882,6 +2001,11 @@ export default {
           runId: crypto.randomUUID(),
         });
         return Response.json({ ok: true });
+      }
+      if (request.method === "DELETE") {
+        const key = url.searchParams.get("key");
+        if (!key) return Response.json({ error: "?key= is required" }, { status: 400 });
+        return Response.json(await team.purgeKnowledgeEntry(key));
       }
       const summary = await team.getKnowledgeSummary();
       const q = url.searchParams.get("q");
@@ -2002,6 +2126,27 @@ export default {
       return Response.json({ status, reply });
     }
 
+    // TEMPORARY — debugging aid for row 16 (attribution on scheduled/
+    // background writes). Sets currentUserId via the real runApprovedTurn
+    // RPC (normally only reachable from mcp-server.ts's run_agent tool) so
+    // the row-16 fix can be verified against a DO that has a real human
+    // userId sitting in its `this.sql`-backed state - the exact
+    // pre-condition the bug needed (a prior real user, then a later
+    // scheduled run) that a fresh DO can't reproduce on its own.
+    if (url.pathname === "/debug/approved-turn" && request.method === "POST") {
+      const { text, requestedBy, agentName } = await request.json<{
+        text: string;
+        requestedBy: string;
+        agentName?: string;
+      }>();
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${identity.teamId}:${agentName ?? "agent_default"}`,
+      );
+      const reply = await agent.runApprovedTurn(text, requestedBy);
+      return Response.json({ reply });
+    }
+
     // TEMPORARY — debugging aid for row 21 (search_history / Session.search()
     // - see debugSearchHistory's own comment). Exercises the SDK primitive
     // directly against this agent's real conversation history, independent
@@ -2018,6 +2163,36 @@ export default {
       };
       const results = await rpc.debugSearchHistory(q);
       return Response.json({ results });
+    }
+
+    // TEMPORARY — debugging aid for row 15 (macro-compaction). Forces
+    // Session.compact() now via debugForceCompaction's own RPC - see its
+    // comment for why (gotcha 2: no-BYOK-key teams must get `null` back,
+    // never a corrupted overlay).
+    if (url.pathname === "/debug/compact" && request.method === "POST") {
+      const agentName = url.searchParams.get("agentName") ?? "agent_default";
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
+      const rpc = agent as unknown as { debugForceCompaction(): Promise<unknown> };
+      const result = await rpc.debugForceCompaction();
+      return Response.json({ result });
+    }
+
+    // TEMPORARY — debugging aid for row 13 (deterministic pre-search).
+    // GET lists this agent's task ids/prompts (the real product path for
+    // this - apps/web's /api/team/agent/:name/tasks/:taskId/run - needs a
+    // real better-auth session, so this exists to exercise
+    // runTaskNow()/getScheduledTasks' submit path directly with just a
+    // capability token). POST runs one task now via the real RPC method,
+    // same credential guard a real schedule fire gets.
+    if (url.pathname === "/debug/tasks") {
+      const agentName = url.searchParams.get("agentName") ?? "agent_default";
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
+      if (request.method === "POST") {
+        const { taskId } = await request.json<{ taskId: string }>();
+        return Response.json(await agent.runTaskNow(taskId));
+      }
+      const config = await agent.getAgentEditConfig();
+      return Response.json({ tasks: config.tasks });
     }
 
     // Block 8: real product routes, separate namespace from /debug/* on

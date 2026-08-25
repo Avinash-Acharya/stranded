@@ -1156,6 +1156,47 @@ cost of the rule-2 gap, confirmed 2026-08-25 (§13):** one fact ("NODE-1 is nois
 stored as 7 separate entries under different keys across a handful of test runs — this isn't
 hypothetical at even small usage volumes.
 
+**2026-08-25 additions, all live-verified against real infrastructure, not mocked:**
+
+- **A genuine purge, `TeamDO.purgeKnowledgeEntry` / `DELETE /debug/team?key=`.** Distinct from
+  rule 3's supersede — for a fact that should never have been written at all, not one that
+  changed. Immediately useful in practice: it's what cleaned up the "NODE-1 is noise ×7"
+  duplicates and, in the same session, a fresh batch of 5 bad entries the next finding below
+  produced.
+- **Deterministic pre-search for scheduled/task runs.** The verification gate's actual root
+  cause — the model not reliably calling `search_context` — is sidestepped rather than fixed:
+  `getScheduledTasks()`'s `submit` handler and `runTaskNow()` now search team knowledge in code
+  (keyword-extracted from the task's own prompt, since `AgentSearchProvider.search()` ANDs every
+  word of one query together) and inject any hits ahead of the prompt, never fabricating a
+  "nothing found" preamble — see below for why that specific omission mattered.
+- **Attribution bug found and fixed, not just checked.** `currentUserId` is `this.sql`-backed
+  and outlives a turn; `getScheduledTasks()`'s `submit` never reset it. `logActivity`'s
+  `triggeredBy` already special-cased scheduled runs to `"scheduler"` — `extractAndWriteMemory`'s
+  `writtenBy`, three lines below it, didn't. A scheduled digest run after any real human had
+  chatted with the agent silently attributed every extracted fact to that human. Fixed to use
+  the identical branch. Unbackfillable for anything written before the fix.
+- **The write-gate hole the pre-search work exposed.** Running the real seeded digest task
+  (`runTaskNow`, real Workers AI extraction model, `wrangler dev`) wrote 5 entries — all of them
+  the model paraphrasing `DEFAULT_TASK_PROMPT` and the no-LLM-key boilerplate back as team facts.
+  None were caught: the write gate's self-referential check only matched first-person phrasing
+  ("I am", "my tools"); none of these five said "I" anywhere. Two were egregious enough for a
+  broadened keyword list ("onboarding", "activate the agent", "the digest should"); the other
+  two read grammatically like real conditional policies and were only catchable by comparing
+  candidate content against the task's own prompt for high word overlap — applied only to
+  scheduled runs, never chat turns, where overlap with what the human just said is the *correct*
+  case (the extraction prompt's own positive example is ~100% overlap by design). All 5 are now
+  a permanent regression test. This is exactly why the pre-search injection above never writes
+  an unconditional "nothing found" line: an absence claim echoed back is indistinguishable from
+  a real fact to a gate built on keyword/overlap heuristics, so the safer fix was to never put
+  it in the transcript in the first place.
+- **Macro-compaction wired** (`Session.onCompaction` + `.compactAfter(60_000)`, well under the
+  100K `TOKEN_CEILING`). Summarization runs on the team's own BYOK model (§9a.5: "$0 to us"),
+  resolved fresh on every actual compaction attempt rather than snapshotted once at
+  `configureSession()`-time, so a credential pasted mid-session doesn't leave compaction
+  permanently off until the next cold start. A team with no valid credential gets `null`
+  (skip) instead of ever handing `MockLanguageModelV4` a real message range to "summarize" —
+  confirmed live via a forced-compaction debug hook, not just by reading the code.
+
 ---
 
 ## 9b. The instance model

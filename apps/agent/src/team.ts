@@ -355,6 +355,44 @@ export class TeamDO extends Agent<Env> {
     `;
   }
 
+  // Row 14 of the memory build-out: a genuine delete, distinct from rule 3's
+  // supersede-not-delete (§9a.6) - supersede is for a fact that changed;
+  // this is for a fact that should never have been written at all. Needed
+  // to actually clean up cases like §13's "NODE-1 is noise" ending up
+  // stored under 7 different keys before row 12's write gate existed -
+  // superseding doesn't help there, since each duplicate has its own key
+  // and none of them "replace" another; they need to be individually
+  // removed.
+  //
+  // `this.knowledge` (AgentSearchProvider) has no public delete - only
+  // get/search/set (confirmed by reading node_modules/agents/dist/
+  // experimental/memory/session/index.js's AgentSearchProvider class). This
+  // goes straight at its own tables instead, since they live in this same
+  // DO's SQLite: cf_agents_search_entries and cf_agents_search_fts, both
+  // label-scoped to "knowledge" - the exact schema/scoping the provider's
+  // own set()/deleteFTS() already use, just without a public entry point
+  // for a caller-driven delete. `this.knowledge.get()` first guarantees
+  // those tables exist (they're created lazily on first get/search/set), so
+  // a purge attempted before any real knowledge write doesn't throw on a
+  // missing table.
+  async purgeKnowledgeEntry(key: string): Promise<{ purged: boolean }> {
+    this.ensureReady();
+    await this.knowledge.get();
+    const existing = this.sql`
+      SELECT 1 FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}
+    `;
+    if (existing.length === 0) return { purged: false };
+    this.sql`DELETE FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}`;
+    const ftsRows = this.sql<{ rowid: number }>`
+      SELECT rowid FROM cf_agents_search_fts WHERE label = 'knowledge' AND key = ${key}
+    `;
+    for (const row of ftsRows) {
+      this.sql`DELETE FROM cf_agents_search_fts WHERE rowid = ${row.rowid}`;
+    }
+    this.sql`DELETE FROM knowledge_meta WHERE key = ${key}`;
+    return { purged: true };
+  }
+
   async logActivity(entry: ActivityEntry): Promise<void> {
     this.ensureReady();
     this.sql`

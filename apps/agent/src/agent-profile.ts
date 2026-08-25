@@ -204,6 +204,65 @@ export function requiredCredentialProviders(row: AgentTaskRow, profileToolIds: s
   return Array.from(new Set(["llm", ...tools.map((t) => t.credentialProvider)]));
 }
 
+// Row 13 of the memory build-out: deterministic pre-search, not dependent
+// on the model choosing to call search_context. §13's live verification run
+// showed exactly this gap - `search_context` was never called during the
+// Sentry digest despite DEFAULT_TASK_PROMPT explicitly instructing it to.
+// `AgentSearchProvider.search()` ANDs every word of whatever string it's
+// given into one FTS5 MATCH query (confirmed by reading
+// node_modules/agents/dist/.../session/index.js) - passing an entire task
+// prompt as one query would almost never match a real entry, since a stored
+// fact is a single short sentence, not a paragraph. This instead pulls a
+// handful of content words out of the prompt and searches per-keyword in
+// server.ts, merging hits - see buildTaskMessageWithKnowledge below for how
+// the merged result gets folded into the submitted message.
+//
+// A short, task-agnostic stopword list, not a full NLP pipeline - this only
+// needs to strip words too common to usefully narrow an FTS5 search
+// (articles, prepositions, the digest prompt's own scaffolding language
+// like "before"/"instead"/"otherwise"). Deliberately conservative: a
+// stopword that leaks through just costs one wasted search call, not a
+// wrong answer.
+const SEARCH_KEYWORD_STOPWORDS = new Set([
+  "about", "affected", "already", "before", "call", "could", "daily", "digest",
+  "don't", "each", "every", "give", "instead", "issues", "itself", "just",
+  "keyword", "known", "least", "look", "many", "not", "none", "often",
+  "otherwise", "other", "own", "raw", "rather", "repeating", "say", "scheduled",
+  "short", "sorted", "than", "that", "their", "them", "then", "there", "these",
+  "this", "those", "top", "unresolved", "which", "with", "without", "would",
+  "yourself",
+]);
+
+// Exported for unit testing (server.ts has no @cloudflare/vitest-pool-workers
+// available to exercise the real DO-backed search call this feeds).
+export function extractSearchKeywords(text: string, max = 8): string[] {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s'-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 4 && !SEARCH_KEYWORD_STOPWORDS.has(w));
+  return Array.from(new Set(words)).slice(0, max);
+}
+
+// Folds deterministically-retrieved knowledge into the message actually
+// submitted for a scheduled/manual task run. `knowledge` is `null` when
+// nothing was found - deliberately produces the prompt unchanged in that
+// case rather than injecting a "nothing found" preamble: row 12's write
+// gate doesn't reliably catch a phrase like DEFAULT_TASK_PROMPT's own "no
+// Sentry project is connected yet" being echoed back by the model and later
+// mistaken for a durable fact by the end-of-run extraction pass, so the
+// safer fix is to never put that kind of absence claim in the transcript
+// from this path at all - see memory.ts's isDurableFactCandidate, which
+// this deliberately doesn't lean on as a backstop for this specific risk.
+export function buildTaskMessageWithKnowledge(prompt: string, knowledge: string | null): string {
+  if (!knowledge) return prompt;
+  return (
+    `[Retrieved automatically from the team's existing knowledge - reference it if ` +
+    `relevant, but do not restate it back as if it were new information]\n${knowledge}\n\n` +
+    `---\n\n${prompt}`
+  );
+}
+
 export interface ScheduledTaskDeps {
   // Batch credential check for one row's required providers - true only if
   // every required credential is present. Kept as one call per row (not
