@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { readUIMessageStream, type UIMessageChunk } from "ai";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { authClient } from "@/lib/auth-client";
@@ -137,6 +138,18 @@ export default function ChatClient() {
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [clearing, setClearing] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
+  // The agent Worker streams the assistant's reply as `cf_agent_use_chat_response`
+  // chunks (one per WS message, `body` a JSON-encoded AI SDK `UIMessageChunk`) on
+  // the same socket, well before the end-of-turn `cf_agent_chat_messages` broadcast
+  // that persists/replaces the full transcript below. `readUIMessageStream` is the
+  // AI SDK's own reducer for that chunk protocol - feeding chunks into it as they
+  // arrive (rather than waiting for the final broadcast) is what makes the reply
+  // render token-by-token instead of all at once.
+  const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
+  const activeStreamRef = useRef<{
+    requestId: string;
+    controller: ReadableStreamDefaultController<UIMessageChunk>;
+  } | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
   // the WS connect below, which always proceeds on the raw `agentName` and
@@ -162,6 +175,8 @@ export default function ChatClient() {
     setMessages([]);
     setPending(null);
     setAwaitingReply(false);
+    setStreamingMessage(null);
+    activeStreamRef.current = null;
 
     (async () => {
       const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(agentName)}`);
@@ -182,6 +197,31 @@ export default function ChatClient() {
           setMessages(msg.messages);
           setPending(null);
           setAwaitingReply(false);
+          setStreamingMessage(null);
+          activeStreamRef.current = null;
+          return;
+        }
+        if (msg.type === "cf_agent_use_chat_response") {
+          const active = activeStreamRef.current;
+          if (!active || msg.id !== active.requestId) return;
+          if (msg.error) {
+            try {
+              active.controller.error(new Error(msg.body || "Stream error"));
+            } catch {}
+            activeStreamRef.current = null;
+            return;
+          }
+          if (typeof msg.body === "string" && msg.body.trim()) {
+            try {
+              active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
+            } catch {}
+          }
+          if (msg.done) {
+            try {
+              active.controller.close();
+            } catch {}
+            activeStreamRef.current = null;
+          }
         }
       });
     })();
@@ -197,10 +237,34 @@ export default function ChatClient() {
     const text = input.trim();
     if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return;
     const messageId = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+
+    let controller: ReadableStreamDefaultController<UIMessageChunk>;
+    const chunkStream = new ReadableStream<UIMessageChunk>({
+      start(c) {
+        controller = c;
+      },
+    });
+    activeStreamRef.current = { requestId, controller: controller! };
+
+    (async () => {
+      try {
+        for await (const message of readUIMessageStream({
+          message: { id: `streaming-${requestId}`, role: "assistant", parts: [] },
+          stream: chunkStream,
+        })) {
+          setStreamingMessage(message as unknown as ChatMessage);
+        }
+      } catch {
+        // The end-of-turn `cf_agent_chat_messages` broadcast (handled above) is
+        // the source of truth for the final transcript either way.
+      }
+    })();
+
     wsRef.current.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
-        id: crypto.randomUUID(),
+        id: requestId,
         init: {
           method: "POST",
           body: JSON.stringify({
@@ -230,14 +294,20 @@ export default function ChatClient() {
     if (res.ok) {
       setMessages([]);
       setPending(null);
+      setStreamingMessage(null);
+      activeStreamRef.current = null;
     }
   }
 
-  // The real transcript wins once the DO reports it; `pending` only fills
-  // the gap until the first update after send() lands (see the WS message
-  // handler above, which clears it).
-  const displayMessages =
-    pending && !messages.some((m) => m.id === pending.id) ? [...messages, pending] : messages;
+  // The real transcript wins once the DO reports it; `pending` and
+  // `streamingMessage` only fill the gap until the first `cf_agent_chat_messages`
+  // update after send() lands (see the WS message handler above, which clears
+  // both).
+  const displayMessages = [
+    ...messages,
+    ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
+    ...(streamingMessage ? [streamingMessage] : []),
+  ];
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -328,7 +398,7 @@ export default function ChatClient() {
               )}
             </div>
           ))}
-          {awaitingReply && (
+          {awaitingReply && !streamingMessage && (
             <div className="px-5 py-4">
               <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
                 assistant
