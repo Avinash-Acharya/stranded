@@ -22,8 +22,14 @@ export async function GET(request: Request) {
 
   // ?verify=1 is a Block-7 verification convenience only (proves the
   // service binding + token round-trip end to end), not a product feature.
+  // ?q= rides along so this can also settle the memory-attribution question
+  // (KB §17 item 8) straight from the browser: it forwards to /debug/team's
+  // own `q` param, which is the only thing that triggers a real
+  // searchKnowledge() call instead of the passive count-only summary.
   if (url.searchParams.get("verify") === "1") {
-    const agentResponse = await env.AGENT.fetch("https://agent/debug/team", {
+    const q = url.searchParams.get("q");
+    const debugUrl = q ? `https://agent/debug/team?q=${encodeURIComponent(q)}` : "https://agent/debug/team";
+    const agentResponse = await env.AGENT.fetch(debugUrl, {
       headers: { Authorization: `Bearer ${minted.token}` },
     });
     const agentResult = await agentResponse.json();
