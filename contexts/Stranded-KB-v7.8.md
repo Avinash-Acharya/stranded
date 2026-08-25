@@ -1842,6 +1842,65 @@ already ships, rather than spending build time on user interviews for a half-bui
 This does not license a second or third prebuilt agent "just in case" — the empty-canvas
 warning above still holds. One candidate, built well, is the plan.
 
+**Verification gate re-run 2026-08-25 (later same day), after rows 13/14 shipped. Result:
+PASSED — gate closed.** Re-ran the exact test plan above against the real production
+`stranded` / `stranded-web` workers — same real Sentry project (`stranged-bg.sentry.io`,
+issues literally named NODE-1/NODE-2), same real Groq BYOK key, no debug-bypass tooling
+added, no mocks. Auth via `/api/agent-token?verify=1` (bearer token, 5-minute TTL). This
+team's production knowledge had 124 real entries accumulated from its own prior testing —
+enumerated via `/api/team/memory` and purged via `/debug/team?key=` in a loop, at the user's
+explicit direction ("the data in the production is just test... start a fresh for testing").
+Seeded exactly one fact (`NODE-1 is known noise, the team decided to ignore it.`), confirmed
+alone, triggered the digest:
+
+> NODE-2 – ReferenceError: nonExistentFunction is not defined. Frequency: 1 occurrence. Users
+> affected: 0.
+> NODE-1 – Error: Test Error... Marked in the team's knowledge as a false-positive and
+> therefore ignored in future checks.
+
+All three pass conditions from above are met: NODE-2 present with real fields, NODE-1
+suppressed rather than listed raw, reason stated and attributable to the seeded fact.
+Knowledge count held at exactly 1 entry after the run — the row-12 write gate did not leak
+the digest's own text back in. Confirmed this is row 13's deterministic pre-search doing the
+work, not the model's own initiative: a failed run immediately before this one (rate-limited
+by the BYOK provider, see below) still shows the seeded fact already present in the
+*injected user-message text*, before the model took a single step — `fetchDeterministicKnowledgeContext`
+matched it off keywords extracted from `DEFAULT_TASK_PROMPT` itself, not from the issue
+title. §13's original "the model does not reliably call `search_context`" gap is specifically
+closed for the scheduled-digest path, because that path no longer depends on the model
+choosing to call it at all.
+
+Row 17 (chat path) re-verified in the same session, same real team: seeded a fact stated
+nowhere else (`staging_deploy_window` — no prior chat, no Sentry data), asked "When do we
+deploy to staging?" in chat, got the right answer back. Unlike the digest path, chat gets no
+deterministic pre-search — this result depends on the model's own `search_context`
+initiative, and it fired correctly.
+
+**One real cost of testing this against production instead of a synthetic scenario: it
+surfaced the rule-2 dedup gap (already flagged above, "7 separate entries") twice more, live,
+in a way that matters more than the count.** Before the purge, this team's real accumulated
+memory held **10** separate NODE-1/NODE-2 entries — and they directly **contradict each
+other**: half say NODE-1 is the ignored/false-positive issue, half say NODE-2 is. A real
+digest run and a real chat reply from the day before reached opposite conclusions about which
+issue was "the ignored one," off the same underlying memory. Separately, the row-17 re-test
+above produced a fresh duplicate within seconds of running: the chat turn's own end-of-turn
+extraction wrote the seeded `staging_deploy_window` fact straight back under a *new* key,
+`staging_deploy_time`, instead of matching the existing one. Rule 2 (near-match dedupe, still
+not shipped per §9a.6) is no longer a theoretical gap to weigh against rule 4 — it is actively
+degrading this team's real retrieval quality today, and it compounds with every real run, not
+just test runs. Worth moving up in priority now that rows 11-16 are done.
+
+*Incidental finding, same run:* the real BYOK key (Groq, `openai/gpt-oss-120b`) hit its
+account's 8000 TPM rate limit once, mid-test — the deterministic pre-search's injected
+knowledge block adds real token cost to every scheduled-task turn, on top of whatever the
+task prompt and tool results already cost. A retry roughly a minute later cleared it (a
+per-minute quota). Not a bug, but a real trade-off row 13 introduced that's worth knowing
+about on a low-tier provider: the fix for "memory doesn't get used" adds token cost to every
+single unattended run, whether or not that run ends up needing the retrieved fact.
+
+All test-seeded entries were deleted afterward; production knowledge is empty pending real
+usage.
+
 ---
 
 ## 14. Build order
