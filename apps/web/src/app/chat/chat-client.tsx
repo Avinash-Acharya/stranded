@@ -12,7 +12,7 @@ import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Select } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 // Model replies come back as markdown (headings, lists, code, tables) - this
@@ -97,7 +97,17 @@ type ChatMessagePart =
       output?: unknown;
     };
 type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
-type AgentSummary = { name: string; displayName: string };
+// Same shape /agents' own card list uses (GET /api/team/agents) - the
+// picker below is deliberately the same card, not a slimmer lookup type,
+// since it now replaces that page's per-row "Chat ->" link entirely.
+type AgentSummary = {
+  name: string;
+  displayName: string;
+  isPrimary: boolean;
+  status: "active" | "archived" | "destroying";
+  taskCount: number;
+  scheduleSummary: string | null;
+};
 
 const STATUS_TONE = {
   connecting: "wait",
@@ -353,32 +363,45 @@ export default function ChatClient() {
           </div>
         }
       />
-      {agents.length > 1 ? (
-        <div className="mb-4 flex items-center gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+      {/* Replaces /agents' own per-row "Chat ->" link (KB open decision #19)
+          entirely - picking which agent to talk to now happens here, not
+          there. Same card content as that page's list view (displayName,
+          Primary badge, name, task count/schedule); "destroying" agents are
+          left out, same as that page treating them as not chat-safe (their
+          DO may not exist). Only shown once there's an actual choice to
+          make - a single-agent team skips straight to chat, same as before. */}
+      {agents.filter((a) => a.status !== "destroying").length > 1 && (
+        <div className="mb-4">
+          <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
             Agent
-          </span>
-          <Select
-            value={agentName}
-            onChange={(e) => switchAgent(e.target.value)}
-            className="w-auto"
-          >
-            {agents.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.displayName}
-              </option>
-            ))}
-          </Select>
-        </div>
-      ) : (
-        agentName !== DEFAULT_AGENT_NAME && (
-          <p className="mb-4 font-mono text-[11px] uppercase tracking-widest text-gray-500">
-            {agentName} ·{" "}
-            <Link href="/agents" className="underline-offset-4 hover:underline">
-              switch agent
-            </Link>
           </p>
-        )
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {agents
+              .filter((a) => a.status !== "destroying")
+              .map((a) => (
+                <Card
+                  key={a.name}
+                  hover
+                  className={cn("p-4", a.name === agentName && "border-2 bg-black/[0.03]")}
+                >
+                  <button onClick={() => switchAgent(a.name)} className="w-full text-left">
+                    <div className="mb-1 flex flex-wrap items-center gap-2">
+                      <p className="font-sans text-sm font-bold">{a.displayName}</p>
+                      {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
+                      {a.name === agentName && <Badge tone="ok">Current</Badge>}
+                    </div>
+                    <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                      {a.name}
+                    </p>
+                    <p className="font-mono text-xs text-gray-600">
+                      {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
+                      {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
+                    </p>
+                  </button>
+                </Card>
+              ))}
+          </div>
+        </div>
       )}
 
       <Card className="mb-4 min-h-[50vh]">

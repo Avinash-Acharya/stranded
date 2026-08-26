@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
@@ -242,6 +241,9 @@ export default function AgentsPage() {
 
           return (
             <Card key={a.name} hover className="p-5">
+              {/* Chat entry point moved to /chat itself (its own agent-picker
+                  cards, same shape as this one) - this card's only action is
+                  now editing the agent's config, not also starting a chat. */}
               <button
                 onClick={() => router.push(`/agents/${encodeURIComponent(a.name)}`)}
                 className="w-full text-left"
@@ -258,15 +260,6 @@ export default function AgentsPage() {
                   {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
                 </p>
               </button>
-              {/* Open decision #19, closed: every agent - not just the
-                  primary - can now open a real chat session against itself. */}
-              <Link
-                href={`/chat?agent=${encodeURIComponent(a.name)}`}
-                onClick={(e) => e.stopPropagation()}
-                className="mt-3 inline-block font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
-              >
-                Chat →
-              </Link>
             </Card>
           );
         })}
