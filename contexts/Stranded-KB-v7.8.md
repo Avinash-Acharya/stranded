@@ -1355,6 +1355,30 @@ the odds of a contradictory write. It does not eliminate them. The model still h
 the contradiction and choose to reuse the key rather than write a new one anyway — nothing here
 enforces that server-side.
 
+**2026-08-26, live-caught the exact failure the honest limit above predicted, plus one more.**
+An Activity log spot-check on a real team turned up two entries about the same subject under
+different keys: `important_node: "NODE-2 is now the only node flagged as important."` followed
+minutes later by `sentry:NODE-1: "Both NODE-1 and NODE-2 are currently marked as important
+issues."` — directly contradictory, never collapsed onto one row. Root cause wasn't the model
+failing to notice — it was code overruling it. `deriveSentryIssueSubject`'s key override (task
+2, above) ran unconditionally on every candidate whose content happened to contain a
+Sentry-shaped short ID plus a context word, even when the model had already read
+`existingSubjectsPromptBlock` and correctly chosen to reuse `important_node`. The override
+clobbered that correct choice and forced a fresh `sentry:NODE-1` key instead, producing exactly
+the contradiction task 3 exists to prevent. Fixed in `extractAndWriteMemory` (`memory.ts`): the
+override is now skipped whenever the model's own key already matches one of the entries
+`listRecentKnowledgeEntries` showed it — it still fires to collapse *novel* model-guessed keys
+(that's what it was built for, and the original 10-variants-of-one-fact regression fixtures
+still hold), it just no longer overrules a reuse decision the model already made correctly.
+Second, unrelated entry in the same spot-check: `important_node_update_criteria: "If you need
+to prioritize one over the other, let me know what criteria you're using (e.g., severity,
+impact) and we can dive deeper into the specific error details for each node."` — not a fact
+at all, the assistant's own offer to keep talking, phrased as a complete non-question sentence
+so none of the three existing gate checks caught it. Added a fourth (`ASSISTANT_OFFER_PATTERN`
+in `isDurableFactCandidate`) for "let me know" / "feel free to" / "we can dive deeper" / "if
+you'd like" style closers. Both fixes are gate/precedence fixes, not new abstractions; the
+honest-limit caveat above still stands regardless.
+
 ---
 
 ## 9b. The instance model
