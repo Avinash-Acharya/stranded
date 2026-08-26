@@ -12,7 +12,7 @@ import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 // Model replies come back as markdown (headings, lists, code, tables) - this
@@ -123,7 +123,13 @@ export default function ChatClient() {
   const agentName = searchParams.get("agent") ?? DEFAULT_AGENT_NAME;
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
-  const [agentDisplayName, setAgentDisplayName] = useState<string | null>(null);
+  // Every agent this team has, for the header's display name and the
+  // in-page switcher below - fetched once per team, not re-fetched on every
+  // agent switch (the list doesn't depend on which one this tab currently
+  // points at). Display name is derived from it below rather than kept as
+  // separate state, so switching between two already-fetched agents can't
+  // show a stale name while a second fetch that's no longer needed catches up.
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">(
@@ -157,15 +163,20 @@ export default function ChatClient() {
   // valid.
   useEffect(() => {
     if (!org) return;
-    setAgentDisplayName(null);
     fetch("/api/team/agents")
       .then((res) => res.json() as Promise<{ agents?: AgentSummary[] }>)
-      .then((data) => {
-        const match = data.agents?.find((a) => a.name === agentName);
-        if (match) setAgentDisplayName(match.displayName);
-      })
+      .then((data) => setAgents(data.agents ?? []))
       .catch(() => {});
-  }, [org, agentName]);
+  }, [org]);
+
+  const agentDisplayName = agents.find((a) => a.name === agentName)?.displayName ?? null;
+
+  // Navigates this tab to a different agent's chat - `/chat` bare for the
+  // default agent (matching every existing link's convention: an absent
+  // `?agent=` param already means the default), `?agent=<name>` otherwise.
+  function switchAgent(name: string) {
+    router.push(name === DEFAULT_AGENT_NAME ? "/chat" : `/chat?agent=${encodeURIComponent(name)}`);
+  }
 
   useEffect(() => {
     if (!org) return;
@@ -342,13 +353,32 @@ export default function ChatClient() {
           </div>
         }
       />
-      {agentName !== DEFAULT_AGENT_NAME && (
-        <p className="mb-4 font-mono text-[11px] uppercase tracking-widest text-gray-500">
-          {agentName} ·{" "}
-          <Link href="/agents" className="underline-offset-4 hover:underline">
-            switch agent
-          </Link>
-        </p>
+      {agents.length > 1 ? (
+        <div className="mb-4 flex items-center gap-2">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            Agent
+          </span>
+          <Select
+            value={agentName}
+            onChange={(e) => switchAgent(e.target.value)}
+            className="w-auto"
+          >
+            {agents.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.displayName}
+              </option>
+            ))}
+          </Select>
+        </div>
+      ) : (
+        agentName !== DEFAULT_AGENT_NAME && (
+          <p className="mb-4 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+            {agentName} ·{" "}
+            <Link href="/agents" className="underline-offset-4 hover:underline">
+              switch agent
+            </Link>
+          </p>
+        )
       )}
 
       <Card className="mb-4 min-h-[50vh]">
