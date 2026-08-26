@@ -70,14 +70,9 @@ interface KnowledgeMeta {
 export const SCHEDULER_ATTRIBUTION = "scheduler";
 
 // KB §13's memory-write-path directive, "plus a cap": a ceiling on entries
-// per team. Two reasons, not one: (1) rule-2 dedupe is still key-slug-based
-// (§9a.5), so every distinct key the model or a deterministic derivation
-// invents is a permanent row; (2) listKnowledgeSubjects() below feeds the
-// full subject list into every extraction prompt (task 3) so the model can
-// reuse an existing subject instead of inventing a near-duplicate - an
-// unbounded list there directly inflates every single turn's token cost, not
-// just the occasional pre-search block MAX_PRESEARCH_TOKENS (server.ts)
-// caps. Rule 4 (decay by use, knowledge-decay.ts) is what actually keeps this
+// per team. Rule-2 dedupe is still key-slug-based (§9a.5), so every distinct
+// key the model or a deterministic derivation invents is a permanent row.
+// Rule 4 (decay by use, knowledge-decay.ts) is what actually keeps this
 // number from being one a real team eventually has to fight with: hitting it
 // now evicts (deletes, plus one activity_log record - not a soft archive,
 // see the "No `archived_at` column" note on ensureReady's ALTER above) the
@@ -87,6 +82,16 @@ export const SCHEDULER_ATTRIBUTION = "scheduler";
 // (every existing entry is human-authored, or nothing has aged out of its
 // grace period yet), not the steady-state outcome.
 const MAX_KNOWLEDGE_ENTRIES = 200;
+
+// 2026-08-25's task 3 fed listKnowledgeSubjects()' full, unbounded key list
+// into every extraction prompt, bounded only by MAX_KNOWLEDGE_ENTRIES above -
+// affordable because a bare slug is cheap. 2026-08-26 (KB §9a.6, "pre-write
+// contradiction context") upgraded that list to key+content so the model can
+// actually see whether the fact it's about to write contradicts one already
+// stored, not just recognize the subject by its key name. Full content is far
+// more expensive per row than a slug, so it gets its own, much smaller cap
+// instead of continuing to share MAX_KNOWLEDGE_ENTRIES.
+const MAX_PREWRITE_SUBJECTS = 15;
 
 export type SetKnowledgeOutcome =
   // `evicted`, when present, is the key knowledge-decay.ts deleted to make
@@ -189,7 +194,7 @@ export class TeamDO extends Agent<Env> {
     // first pass soft-archived an evicted entry (kept the knowledge_meta row
     // forever with a flag), reasoning it was "consistent with rule 3's
     // supersede, not delete." That reasoning didn't survive contact with
-    // what actually reads the row: listKnowledgeSubjects/listKnowledgeEntries
+    // what actually reads the row: listRecentKnowledgeEntries/listKnowledgeEntries
     // both exclude archived rows, nothing else queries them, and no UI
     // surfaces them - so the "kept for attribution" benefit was never
     // realized by anything, while the row stuck around forever regardless.
@@ -606,23 +611,47 @@ export class TeamDO extends Agent<Env> {
         created_at = datetime('now'),
         last_retrieved = NULL
     `;
+    // Distinct from the eviction log above (that one only fires when this
+    // write forced a decay eviction to make room) - this fires on every
+    // successful write/supersede, the case that previously had no
+    // activity_log row of its own at all.
+    await this.logActivity({
+      kind: "system",
+      taskName: `memory_write:${key}`,
+      agentName: meta.agentName,
+      runId: meta.runId,
+      triggeredBy: meta.writtenBy,
+      userText: "",
+      assistantText: existing ? `Updated "${key}": ${content}` : `Wrote "${key}": ${content}`,
+      status: "completed",
+    });
     return evicted ? { outcome: "written", evicted } : { outcome: "written" };
   }
 
-  // Task 3 of KB §13's memory-write-path directive: "show existing subjects
-  // at write time... the model wrote `ignore_node` because it never saw
-  // `ignored_node` existed." Keys only, not content - memory.ts folds this
-  // into the extraction prompt on every turn, so keeping it to short slugs
-  // (not full facts) matters for token cost the same way
-  // MAX_PRESEARCH_TOKENS (server.ts) does for the pre-search block. Bounded
-  // by the same MAX_KNOWLEDGE_ENTRIES the write path enforces, not a
-  // separate number - the two are the same list from two different angles.
-  async listKnowledgeSubjects(): Promise<string[]> {
+  // Task 3 of KB §13's memory-write-path directive, upgraded 2026-08-26 (KB
+  // §9a.6, "pre-write contradiction context"): "show existing subjects at
+  // write time... the model wrote `ignore_node` because it never saw
+  // `ignored_node` existed" was fixed by a keys-only list, but that never let
+  // the model see whether a candidate fact actually contradicted what's
+  // already stored - it could only recognize a subject by guessing from the
+  // key name. Now returns content too. Ordered by created_at DESC - which
+  // setKnowledgeEntry resets on every write, insert or supersede, so this is
+  // effectively "most recently touched," not "first created." No relevance
+  // ranking against the new turn's text: there is no query available this
+  // early (extraction hasn't run yet), and ranking raw turn text against
+  // stored keys would be worse than not ranking at all. Bounded by
+  // MAX_PREWRITE_SUBJECTS, not MAX_KNOWLEDGE_ENTRIES - see that constant's
+  // own comment for why they're no longer the same number. Further
+  // token-budget shaping (per-entry truncation, the hard token ceiling,
+  // dropping from the tail if still over budget) lives in
+  // existingSubjectsPromptBlock (memory.ts), not here.
+  async listRecentKnowledgeEntries(): Promise<{ key: string; content: string }[]> {
     this.ensureReady();
-    const rows = this.sql<{ key: string }>`
-      SELECT key FROM knowledge_meta ORDER BY key LIMIT ${MAX_KNOWLEDGE_ENTRIES}
+    return this.sql<{ key: string; content: string }>`
+      SELECT key, content FROM knowledge_meta
+      ORDER BY created_at DESC
+      LIMIT ${MAX_PREWRITE_SUBJECTS}
     `;
-    return rows.map((r) => r.key);
   }
 
   // "the approvals surface" (KB §13 task 4) - read side. Deliberately not

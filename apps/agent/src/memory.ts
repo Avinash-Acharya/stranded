@@ -2,6 +2,7 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { createWorkersAI } from "workers-ai-provider";
 import type { TeamDO } from "./team";
+import { estimateTokens } from "./agent-profile";
 
 const extractionSchema = z.object({
   facts: z.array(
@@ -163,18 +164,51 @@ export function deriveSentryIssueSubject(content: string): string | null {
   return `sentry:${match[1].toUpperCase()}-${match[2]}`;
 }
 
-// KB §13's memory-write-path directive, task 3: "show existing subjects at
+// KB §13's memory-write-path directive, task 3, upgraded 2026-08-26 (KB
+// §9a.6, "pre-write contradiction context"): "show existing subjects at
 // write time... the model wrote `ignore_node` because it never saw
-// `ignored_node` existed." A plain list, not full facts (team.ts's
-// listKnowledgeSubjects keeps content out for the same token-cost reason) -
-// the model only needs to recognize a subject it already used, not re-read
-// what it said.
-export function existingSubjectsPromptBlock(subjects: string[]): string {
-  if (subjects.length === 0) return "";
+// `ignored_node` existed." A bare key list fixed the naming half of that but
+// not the actual problem it was named for - the model could reuse a key by
+// guessing the subject match from its slug, but never saw whether the new
+// fact it was about to write agreed or disagreed with what's already there.
+// This sends content too, so it can. Caveat, and it stays a caveat, not a
+// solved problem: this reduces the odds of a contradictory write, it doesn't
+// eliminate them - the model still has to notice and choose to reuse the
+// key. That's the accepted trade at this stage; see KB §9a.6 for why it's
+// not filed as done.
+//
+// team.ts's listRecentKnowledgeEntries already bounds row count
+// (MAX_PREWRITE_SUBJECTS, most-recently-touched first); this applies the
+// token ceiling on top, using the same estimateTokens accounting
+// MAX_PRESEARCH_TOKENS (server.ts) uses for the same kind of budget.
+// Truncates one long value rather than dropping the whole entry, then drops
+// from the tail (the oldest end of the already most-recent-first list) if
+// the running total still doesn't fit - a partial entry beats a missing one
+// for catching a contradiction.
+const MAX_PREWRITE_TOKENS = 1200;
+const MAX_PREWRITE_VALUE_CHARS = 300;
+
+export function existingSubjectsPromptBlock(
+  entries: { key: string; content: string }[],
+): string {
+  if (entries.length === 0) return "";
+  const lines: string[] = [];
+  let tokens = 0;
+  for (const { key, content } of entries) {
+    const value =
+      content.length > MAX_PREWRITE_VALUE_CHARS
+        ? `${content.slice(0, MAX_PREWRITE_VALUE_CHARS)}...`
+        : content;
+    const line = `- ${key}: ${value}`;
+    const lineTokens = estimateTokens(line);
+    if (lines.length > 0 && tokens + lineTokens > MAX_PREWRITE_TOKENS) break;
+    lines.push(line);
+    tokens += lineTokens;
+  }
   return (
-    `\n\nSubjects already in the team's knowledge (reuse one of these exact ` +
-    `keys if a fact below is about the same subject, rather than inventing a ` +
-    `new key for it): ${subjects.join(", ")}`
+    `\n\nKNOWN TEAM FACTS — if a fact below updates or contradicts one of ` +
+    `these, write it under that exact key. Do not invent a new key for it:\n` +
+    lines.join("\n")
   );
 }
 
@@ -190,9 +224,10 @@ export async function extractAndWriteMemory(
   if (!turn.assistantText.trim()) return;
   try {
     // Task 3: fetched before the extraction call so the model can see it -
-    // see existingSubjectsPromptBlock's own comment for why this is keys
-    // only, not content.
-    const existingSubjects = await team.listKnowledgeSubjects();
+    // see existingSubjectsPromptBlock's own comment: this now carries
+    // content, not just keys, so the model can catch a contradiction, not
+    // only recognize a subject by its key name.
+    const existingEntries = await team.listRecentKnowledgeEntries();
     const { object } = await generateObject({
       model: createWorkersAI({ binding: ai })(EXTRACTION_MODEL),
       schema: extractionSchema,
@@ -210,7 +245,7 @@ export async function extractAndWriteMemory(
         `- "our staging DB is in us-east-1" -> extract {key: "staging_region", content: "Staging DB is in us-east-1."}\n\n` +
         `If in doubt, return an empty list - a wrong or trivial entry pollutes the ` +
         `whole team's shared memory, and returning nothing is always safe.` +
-        `${existingSubjectsPromptBlock(existingSubjects)}\n\n` +
+        `${existingSubjectsPromptBlock(existingEntries)}\n\n` +
         `User: ${turn.userText}\nAssistant: ${turn.assistantText}`,
     });
     // See isDurableFactCandidate's own comment for why promptText is only

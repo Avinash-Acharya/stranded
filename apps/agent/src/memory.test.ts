@@ -182,19 +182,42 @@ describe("deriveSentryIssueSubject", () => {
   });
 });
 
-// Task 3 - "show existing subjects at write time." Pure prompt-text builder,
-// same reasoning as buildTaskMessageWithKnowledge (agent-profile.ts) for why
-// this is exported and tested directly rather than only through the live
+// Task 3 - "show existing subjects at write time," upgraded 2026-08-26 to
+// carry content, not just keys, so the model can catch a contradiction, not
+// only recognize a subject by its key name. Pure prompt-text builder, same
+// reasoning as buildTaskMessageWithKnowledge (agent-profile.ts) for why this
+// is exported and tested directly rather than only through the live
 // extraction call.
 describe("existingSubjectsPromptBlock", () => {
-  it("returns an empty string when there are no existing subjects yet", () => {
+  it("returns an empty string when there are no existing entries yet", () => {
     expect(existingSubjectsPromptBlock([])).toBe("");
   });
 
-  it("lists existing subjects and instructs reuse over inventing a new key", () => {
-    const block = existingSubjectsPromptBlock(["staging_deploy_window", "sentry:NODE-1"]);
-    expect(block).toContain("staging_deploy_window");
-    expect(block).toContain("sentry:NODE-1");
-    expect(block.toLowerCase()).toContain("reuse");
+  it("lists existing subjects with their content and instructs reuse over inventing a new key", () => {
+    const block = existingSubjectsPromptBlock([
+      { key: "staging_deploy_window", content: "Deploys happen Tuesdays at 2pm." },
+      { key: "sentry:NODE-1", content: "NODE-1 is known noise, ignore it." },
+    ]);
+    expect(block).toContain("staging_deploy_window: Deploys happen Tuesdays at 2pm.");
+    expect(block).toContain("sentry:NODE-1: NODE-1 is known noise, ignore it.");
+    expect(block.toLowerCase()).toContain("do not invent a new key");
+  });
+
+  it("truncates one long value rather than dropping the whole entry", () => {
+    const longContent = "x".repeat(500);
+    const block = existingSubjectsPromptBlock([{ key: "long_fact", content: longContent }]);
+    expect(block).toContain("long_fact:");
+    expect(block).toContain("...");
+    expect(block.length).toBeLessThan(longContent.length);
+  });
+
+  it("keeps the most recent entries and drops from the tail once the token budget is exceeded", () => {
+    const entries = Array.from({ length: 15 }, (_, i) => ({
+      key: `fact_${i}`,
+      content: "word ".repeat(150), // large enough that not all 15 fit under the token cap
+    }));
+    const block = existingSubjectsPromptBlock(entries);
+    expect(block).toContain("fact_0:"); // most recent (first in the caller's order) always included
+    expect(block).not.toContain("fact_14:"); // oldest of the batch, dropped first
   });
 });

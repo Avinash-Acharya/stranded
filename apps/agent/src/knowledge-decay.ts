@@ -50,7 +50,7 @@ export function findColdestEligibleEntry(
 // A real delete, not a soft archive - correction, same day, after review.
 // The first pass kept the knowledge_meta row forever with an `archived_at`
 // flag, reasoning it was "consistent with rule 3's supersede, not delete."
-// That doesn't hold up: nothing reads an archived row (listKnowledgeSubjects/
+// That doesn't hold up: nothing reads an archived row (listRecentKnowledgeEntries/
 // listKnowledgeEntries both exclude them, no UI surfaces them), so the "kept
 // for attribution" benefit was never realized, while the row stuck around
 // forever regardless - directly undercutting the storage-bounding reason
