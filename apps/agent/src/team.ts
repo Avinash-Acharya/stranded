@@ -341,7 +341,7 @@ export class TeamDO extends Agent<Env> {
     this.sql`
       CREATE TABLE IF NOT EXISTS team_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        retention_days INTEGER NOT NULL DEFAULT 90
+        retention_days INTEGER NOT NULL DEFAULT 7
       )
     `;
     // Task 2 of the onboarding redesign: the registry of which agents exist
@@ -393,7 +393,7 @@ export class TeamDO extends Agent<Env> {
     const rows = this.sql<{ retention_days: number }>`
       SELECT retention_days FROM team_settings WHERE id = 1
     `;
-    return rows[0]?.retention_days ?? 90;
+    return rows[0]?.retention_days ?? 7;
   }
 
   async setRetentionDays(days: number): Promise<void> {

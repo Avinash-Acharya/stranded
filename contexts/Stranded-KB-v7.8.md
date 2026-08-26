@@ -2253,7 +2253,7 @@ directly on `TeamDO`/`StrandedAgent` stubs. Housekeeping is two separate pieces:
   against duplicate scheduling). Scoped to `activity_log` only — high-volume, low-retained-
   value — not `knowledge_meta`, which §9a.6's "supersede, don't delete" rule protects from any
   generic sweep. Retention is a **per-team** value (`team_settings.retention_days`, default
-  90), not a hardcoded constant: §11a.9 names audit/activity retention as the Scale-tier
+  7), not a hardcoded constant: §11a.9 names audit/activity retention as the Scale-tier
   ($99) lever, so hardcoding one number for every team would have baked in pricing policy
   before it's sold. No billing UI writes this yet — every team gets the default until one does.
 - **Offboarding**: a real gap found on plan review — `destroy()` alone does not offboard a
