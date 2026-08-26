@@ -116,30 +116,41 @@ const STATUS_TONE = {
   error: "err",
 } as const;
 
-// Open decision #19, closed: which agent DO this tab talks to now travels
-// as `?agent=<name>` (set by /agents/:name's "Open chat" link, or the
-// per-row "Chat" button on /agents), read here and threaded through
+// Open decision #19, closed: which agent DO this tab talks to travels as
+// `?agent=<name>` (set by /agents/:name's "Open chat" link, or a card in
+// this page's own picker below), read here and threaded through
 // /api/agent-token so the minted capability token's signed `agentName`
 // claim - not this raw param - is what apps/agent's server.ts actually
 // trusts (it validates that claim against the team's registry before
 // addressing a DO; see identity.ts and server.ts's WS fallback block).
-// Absent entirely, this still means the primary agent, same as before -
-// existing bookmarks/links to plain /chat keep working unchanged.
+// Absent AND only one real agent exists, this still means that agent,
+// same as before - existing single-agent bookmarks/links to plain /chat
+// keep working unchanged. Absent with more than one agent now means the
+// picker instead (see the agentName resolution below) - no chat interface
+// or connection opens until a card is actually clicked, updated behavior
+// from decision #19's original "always defaults to the primary" text.
 const DEFAULT_AGENT_NAME = "agent_default";
 
 export default function ChatClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const agentName = searchParams.get("agent") ?? DEFAULT_AGENT_NAME;
+  const explicitAgentParam = searchParams.get("agent");
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   // Every agent this team has, for the header's display name and the
-  // in-page switcher below - fetched once per team, not re-fetched on every
+  // in-page picker below - fetched once per team, not re-fetched on every
   // agent switch (the list doesn't depend on which one this tab currently
   // points at). Display name is derived from it below rather than kept as
   // separate state, so switching between two already-fetched agents can't
   // show a stale name while a second fetch that's no longer needed catches up.
   const [agents, setAgents] = useState<AgentSummary[]>([]);
+  // Distinct from `agents.length === 0`: that's also true before the first
+  // fetch resolves, and the agentName resolution below needs to tell "no
+  // agents yet" apart from "don't know yet" - the latter must not be
+  // treated as "only one agent, connect straight to the default" even for
+  // a single instant, or a multi-agent team would flash a connecting chat
+  // interface before the picker below has any data to decide it shouldn't.
+  const [agentsLoaded, setAgentsLoaded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">(
@@ -176,20 +187,40 @@ export default function ChatClient() {
     fetch("/api/team/agents")
       .then((res) => res.json() as Promise<{ agents?: AgentSummary[] }>)
       .then((data) => setAgents(data.agents ?? []))
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setAgentsLoaded(true));
   }, [org]);
+
+  // "destroying" agents aren't chat-safe (their DO may not exist) - left out
+  // of both the picker and the "is there really a choice" count below, same
+  // as /agents treating that status specially rather than as a normal card.
+  const selectableAgents = agents.filter((a) => a.status !== "destroying");
+
+  // The agent this tab actually connects to - null means "not yet", either
+  // because the choice is still being resolved (agents haven't loaded) or
+  // because it's genuinely ambiguous and the picker below needs to render
+  // instead. An explicit `?agent=` always wins outright, without waiting on
+  // the fetch above, since a direct link already states its own answer.
+  const agentName: string | null =
+    explicitAgentParam ??
+    (!agentsLoaded ? null : selectableAgents.length > 1 ? null : DEFAULT_AGENT_NAME);
 
   const agentDisplayName = agents.find((a) => a.name === agentName)?.displayName ?? null;
 
-  // Navigates this tab to a different agent's chat - `/chat` bare for the
-  // default agent (matching every existing link's convention: an absent
-  // `?agent=` param already means the default), `?agent=<name>` otherwise.
+  // Navigates this tab into a specific agent's chat - always an explicit
+  // `?agent=`, never bare `/chat`, even for the default agent: bare `/chat`
+  // is what means "show the picker" now (see agentName's resolution above),
+  // so collapsing back to it here would bounce a just-picked default agent
+  // straight back to the picker instead of into its chat.
   function switchAgent(name: string) {
-    router.push(name === DEFAULT_AGENT_NAME ? "/chat" : `/chat?agent=${encodeURIComponent(name)}`);
+    router.push(`/chat?agent=${encodeURIComponent(name)}`);
   }
 
   useEffect(() => {
-    if (!org) return;
+    // No connection at all until there's a real agent to talk to - either
+    // resolution is still pending or the picker needs to be shown instead
+    // (both are agentName === null, see its resolution above).
+    if (!org || agentName === null) return;
     let cancelled = false;
     let ws: WebSocket | null = null;
     setStatus("connecting");
@@ -306,6 +337,7 @@ export default function ChatClient() {
   // route). Clears local state directly rather than waiting on a WS
   // broadcast: the DO has nothing left to broadcast until the next message.
   async function clearChat() {
+    if (agentName === null) return; // guard only - the button that calls this never renders without one
     if (!confirm("Clear all chat history for this agent? This can't be undone.")) return;
     setClearing(true);
     const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/messages`, {
@@ -347,6 +379,43 @@ export default function ChatClient() {
     (m) => m.userId === session.user.id && (m.role === "owner" || m.role === "admin"),
   );
 
+  // No chat interface and no connection at all until an agent is actually
+  // chosen - replaces /agents' own per-row "Chat ->" link (KB open decision
+  // #19) entirely; picking which agent to talk to now happens only here.
+  // Same card content as that page's list view (displayName, Primary badge,
+  // name, task count/schedule). Reached either while still resolving
+  // (agentsLoaded false - a brief instant, not shown as a picker with zero
+  // cards) or once resolution lands on "genuinely ambiguous."
+  if (agentName === null) {
+    return (
+      <AppShell>
+        <PageHeader eyebrow="Live" title="Choose an agent" />
+        {!agentsLoaded && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+        {agentsLoaded && (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {selectableAgents.map((a) => (
+              <Card key={a.name} hover className="p-4">
+                <button onClick={() => switchAgent(a.name)} className="w-full text-left">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                    <p className="font-sans text-sm font-bold">{a.displayName}</p>
+                    {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
+                  </div>
+                  <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                    {a.name}
+                  </p>
+                  <p className="font-mono text-xs text-gray-600">
+                    {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
+                    {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
+                  </p>
+                </button>
+              </Card>
+            ))}
+          </div>
+        )}
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
       <PageHeader
@@ -354,6 +423,11 @@ export default function ChatClient() {
         title={agentDisplayName ?? "Chat"}
         action={
           <div className="flex items-center gap-3">
+            {selectableAgents.length > 1 && (
+              <Button variant="outline" size="sm" onClick={() => router.push("/chat")}>
+                Switch agent
+              </Button>
+            )}
             {canClearChat && displayMessages.length > 0 && (
               <Button variant="outline" size="sm" disabled={clearing} onClick={clearChat}>
                 {clearing ? "Clearing…" : "Clear chat"}
@@ -363,46 +437,6 @@ export default function ChatClient() {
           </div>
         }
       />
-      {/* Replaces /agents' own per-row "Chat ->" link (KB open decision #19)
-          entirely - picking which agent to talk to now happens here, not
-          there. Same card content as that page's list view (displayName,
-          Primary badge, name, task count/schedule); "destroying" agents are
-          left out, same as that page treating them as not chat-safe (their
-          DO may not exist). Only shown once there's an actual choice to
-          make - a single-agent team skips straight to chat, same as before. */}
-      {agents.filter((a) => a.status !== "destroying").length > 1 && (
-        <div className="mb-4">
-          <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-            Agent
-          </p>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {agents
-              .filter((a) => a.status !== "destroying")
-              .map((a) => (
-                <Card
-                  key={a.name}
-                  hover
-                  className={cn("p-4", a.name === agentName && "border-2 bg-black/[0.03]")}
-                >
-                  <button onClick={() => switchAgent(a.name)} className="w-full text-left">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <p className="font-sans text-sm font-bold">{a.displayName}</p>
-                      {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                      {a.name === agentName && <Badge tone="ok">Current</Badge>}
-                    </div>
-                    <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                      {a.name}
-                    </p>
-                    <p className="font-mono text-xs text-gray-600">
-                      {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
-                      {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
-                    </p>
-                  </button>
-                </Card>
-              ))}
-          </div>
-        </div>
-      )}
 
       <Card className="mb-4 min-h-[50vh]">
         {status === "open" && displayMessages.length === 0 && (
