@@ -7,9 +7,11 @@ export const AGENT_TOKEN_TTL_SECONDS = 5 * 60;
 // (CLAUDE.md), so the per-team agent-count ceiling has to arrive as a signed
 // claim on the capability token, sourced here where D1 access actually
 // lives. `organization` (schema.ts) has no plan-tier column yet - there is
-// no real billing feature to look up - so every team resolves to `free` for
-// now. This map exists so wiring in a real tier lookup later is a one-line
-// change in resolveMaxAgents, not a new mechanism.
+// no real billing feature to look up, and no way for a team to actually be
+// on a paid plan yet - so enforcing KB §11a.1's free-tier ceiling (1 agent)
+// right now would cap every team in existence, not just free ones. This map
+// exists so wiring in a real tier lookup later is a one-line change in
+// resolveMaxAgents, not a new mechanism.
 const PLAN_AGENT_LIMITS = {
   free: 1,
   pro: 5,
@@ -22,8 +24,12 @@ const PLAN_AGENT_LIMITS = {
 
 // `teamId` is intentionally unused until a real plan-tier lookup exists -
 // kept as a parameter so call sites don't need to change when that lands.
+// Returns the `scale` (unlimited) ceiling rather than `free` until billing
+// exists: no cap should ship ahead of a plan system able to enforce one.
+// Swapping this back to a real per-team lookup (and back to `free` as the
+// unconfigured default) is the one-line change the comment above describes.
 function resolveMaxAgents(_teamId: string): number {
-  return PLAN_AGENT_LIMITS.free;
+  return PLAN_AGENT_LIMITS.scale;
 }
 
 export type MintedAgentToken =

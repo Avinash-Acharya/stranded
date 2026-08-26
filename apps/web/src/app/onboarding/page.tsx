@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
@@ -25,12 +25,24 @@ type StepperKey = "calibration" | "meet";
 // more; see apps/web/src/app/agents/[name]/page.tsx for the full shape).
 type SeededTask = { id: string; name: string; schedule: string; timezone: string };
 
-// Mirrors apps/agent/src/agent-destroy.ts's PRIMARY_AGENT_NAME (also
-// hardcoded independently in apps/web/src/app/chat/page.tsx's
-// CURRENT_AGENT_NAME, same reasoning as that file's comment: per-agent
-// routing doesn't exist yet, so every team's one zero-config agent is
-// always this name).
+// Mirrors apps/agent/src/agent-destroy.ts's PRIMARY_AGENT_NAME. Per-agent
+// chat routing exists now (KB open decision #19, closed) - this stays a
+// literal, not a lookup, because onboarding always sets up a team's first,
+// zero-config agent specifically, never an arbitrary one.
 const PRIMARY_AGENT_NAME = "agent_default";
+
+// The bucket-A catalog entry shape GET /api/team/connections returns -
+// mirrors apps/web/src/app/connections/page.tsx's own BucketAEntry (page-
+// local, not a shared type, same convention every other response shape in
+// this app already follows).
+type BucketAEntry = {
+  id: string;
+  label: string;
+  fields: string[];
+  connected: boolean;
+  details: Record<string, string> | null;
+  warning: string | null;
+};
 
 const STEPS: { key: StepperKey; label: string }[] = [
   { key: "calibration", label: "Calibration" },
@@ -82,11 +94,40 @@ export default function OnboardingPage() {
   const { data: session, isPending } = authClient.useSession();
   const [step, setStep] = useState<Step>("llm");
 
-  const [sentryToken, setSentryToken] = useState("");
-  const [sentryOrg, setSentryOrg] = useState("");
-  const [sentryProject, setSentryProject] = useState("");
-  const [toolError, setToolError] = useState<string | null>(null);
-  const [toolSubmitting, setToolSubmitting] = useState(false);
+  // Catalog-driven bucket-A tool step (was hardcoded to Sentry - this page
+  // predates IMAP's addition to bucketACredentialProviders and never got
+  // updated to match, even though the backend (server.ts's
+  // resolveBucketACredential) and /connections have been provider-agnostic
+  // since Task 9). Fetched fresh each time this step is entered so a
+  // provider connected via another tab/session mid-onboarding drops out of
+  // the list rather than being offered again.
+  const [toolCatalog, setToolCatalog] = useState<BucketAEntry[] | null>(null);
+  const [toolCatalogError, setToolCatalogError] = useState<string | null>(null);
+  const [toolFormValues, setToolFormValues] = useState<Record<string, Record<string, string>>>({});
+  const [toolError, setToolError] = useState<Record<string, string>>({});
+  const [toolSubmitting, setToolSubmitting] = useState<string | null>(null);
+
+  function setToolField(providerId: string, field: string, value: string) {
+    setToolFormValues((prev) => ({ ...prev, [providerId]: { ...prev[providerId], [field]: value } }));
+  }
+
+  function loadToolCatalog() {
+    setToolCatalogError(null);
+    fetch("/api/team/connections")
+      .then((res) => res.json() as Promise<{ bucketA?: BucketAEntry[]; error?: string }>)
+      .then((data) => {
+        if (data.error) {
+          setToolCatalogError(data.error);
+          return;
+        }
+        setToolCatalog((data.bucketA ?? []).filter((p) => !p.connected));
+      })
+      .catch(() => setToolCatalogError("Something went wrong — try again."));
+  }
+
+  useEffect(() => {
+    if (step === "tool" && toolCatalog === null && !toolCatalogError) loadToolCatalog();
+  }, [step, toolCatalog, toolCatalogError]);
 
   // "Meet your agent" step state: setting up (creating agent_default +
   // loading its seeded task) is distinct from running that task on demand.
@@ -110,26 +151,22 @@ export default function OnboardingPage() {
     return { ok: true as const };
   }
 
-  async function onSubmitToolKey(e: React.FormEvent) {
+  async function onSubmitToolKey(provider: BucketAEntry, e: React.FormEvent) {
     e.preventDefault();
-    setToolError(null);
-    setToolSubmitting(true);
-    const result = await submitCredential({
-      provider: "sentry",
-      token: sentryToken,
-      org: sentryOrg,
-      project: sentryProject,
-    });
-    setToolSubmitting(false);
+    setToolError((prev) => ({ ...prev, [provider.id]: "" }));
+    setToolSubmitting(provider.id);
+    const values = toolFormValues[provider.id] ?? {};
+    const result = await submitCredential({ provider: provider.id, ...values });
+    setToolSubmitting(null);
     if (!result.ok) {
-      setToolError(result.error);
+      setToolError((prev) => ({ ...prev, [provider.id]: result.error }));
       return;
     }
     fireFunnelEvent("tool_key_pasted");
     void enterMeetStep();
   }
 
-  // Task 8 brief item 2: on successful calibration (whether Sentry was
+  // Task 8 brief item 2: on successful calibration (whether a tool was
   // connected or skipped - both submit and skip call this), create the
   // team's primary agent. POST /api/team/agent/primary is idempotent on the
   // agent side (needsPrimaryBackfill), so a slow-network retry or
@@ -223,37 +260,66 @@ export default function OnboardingPage() {
 
         {step === "tool" && (
           <Card className="p-6 sm:p-8">
-            <h2 className="mb-6 font-sans text-2xl font-thin uppercase tracking-tight">
-              Connect Sentry <span className="italic">(optional)</span>
+            <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
+              Connect a tool <span className="italic">(optional)</span>
             </h2>
-            <form onSubmit={onSubmitToolKey} className="space-y-5">
-              <Field label="Sentry token">
-                <Input
-                  type="password"
-                  value={sentryToken}
-                  onChange={(e) => setSentryToken(e.target.value)}
-                  required
-                />
-              </Field>
-              <Field label="Org">
-                <Input value={sentryOrg} onChange={(e) => setSentryOrg(e.target.value)} required />
-              </Field>
-              <Field label="Project">
-                <Input
-                  value={sentryProject}
-                  onChange={(e) => setSentryProject(e.target.value)}
-                  required
-                />
-              </Field>
-              {toolError && (
-                <p role="alert" className="font-mono text-xs text-red-700">
-                  {toolError}
-                </p>
-              )}
-              <Button type="submit" disabled={toolSubmitting} className="w-full justify-center">
-                {toolSubmitting ? "Checking…" : "Save key"}
-              </Button>
-            </form>
+            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+              Your agent&apos;s daily digest is set up for Sentry by default — connect it, or
+              another tool, or skip this and change it later.
+            </p>
+
+            {toolCatalog === null && !toolCatalogError && (
+              <p className="font-mono text-xs uppercase tracking-widest text-gray-500">Loading…</p>
+            )}
+            {toolCatalogError && (
+              <p role="alert" className="font-mono text-xs text-red-700">
+                {toolCatalogError}
+              </p>
+            )}
+            {toolCatalog?.length === 0 && (
+              <p className="font-mono text-xs text-gray-500">
+                Every available tool is already connected.
+              </p>
+            )}
+
+            <div className="space-y-5">
+              {toolCatalog?.map((provider) => (
+                <div key={provider.id} className="border border-black/10 p-4">
+                  <p className="mb-3 font-sans text-base font-bold">{provider.label}</p>
+                  {provider.warning && (
+                    <p className="mb-3 border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+                      {provider.warning}
+                    </p>
+                  )}
+                  <form onSubmit={(e) => onSubmitToolKey(provider, e)} className="space-y-3">
+                    {provider.fields.map((field) => (
+                      <Field key={field} label={field}>
+                        <Input
+                          type={/token|password|secret/i.test(field) ? "password" : "text"}
+                          placeholder={provider.id === "imap" && field === "port" ? "993" : undefined}
+                          value={toolFormValues[provider.id]?.[field] ?? ""}
+                          onChange={(e) => setToolField(provider.id, field, e.target.value)}
+                          required
+                        />
+                      </Field>
+                    ))}
+                    {toolError[provider.id] && (
+                      <p role="alert" className="font-mono text-xs text-red-700">
+                        {toolError[provider.id]}
+                      </p>
+                    )}
+                    <Button
+                      type="submit"
+                      disabled={toolSubmitting === provider.id}
+                      className="w-full justify-center"
+                    >
+                      {toolSubmitting === provider.id ? "Checking…" : `Save ${provider.label} key`}
+                    </Button>
+                  </form>
+                </div>
+              ))}
+            </div>
+
             <div className="mt-4 flex items-center justify-between">
               <button
                 onClick={() => void enterMeetStep()}
@@ -261,7 +327,7 @@ export default function OnboardingPage() {
               >
                 Skip for now
               </button>
-              {/* Task 9 brief item 4: onboarding's Sentry step is one of the
+              {/* Task 9 brief item 4: onboarding's tool step is one of the
                   two places the Connections screen must be reachable from. */}
               <LinkButton href="/connections" variant="ghost" size="sm">
                 More tools →
