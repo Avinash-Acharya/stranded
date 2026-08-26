@@ -56,6 +56,23 @@ describe("isDurableFactCandidate", () => {
     ).toBe(false);
   });
 
+  // Live regression, 2026-08-26 (Activity log spot-check): a candidate that
+  // reads as a complete, non-question sentence and still isn't a fact - it's
+  // the assistant's own offer to keep talking.
+  it("rejects the assistant's own offer to keep talking - 'let me know' failure mode", () => {
+    expect(
+      isDurableFactCandidate(
+        "important_node_update_criteria",
+        "If you need to prioritize one over the other, let me know what criteria you're " +
+          "using (e.g., severity, impact) and we can dive deeper into the specific error " +
+          "details for each node.",
+      ),
+    ).toBe(false);
+    expect(
+      isDurableFactCandidate("help_offer", "Feel free to reach out if you'd like more detail."),
+    ).toBe(false);
+  });
+
   it("accepts a longer, non-numeric team policy statement", () => {
     expect(
       isDurableFactCandidate(

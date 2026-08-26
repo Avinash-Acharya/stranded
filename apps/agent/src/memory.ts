@@ -69,6 +69,18 @@ const SELF_REFERENTIAL_PATTERN =
 // this same extraction path.
 const EVENT_COUNT_PATTERN = /\b\d+\s+(?:new\s+)?(?:issues?|errors?|alerts?|emails?|messages?|events?|incidents?)\b/i;
 
+// 2026-08-26, live-caught via an Activity log spot-check: a candidate can be
+// a complete, non-question declarative sentence and still not be a team
+// fact - "let me know what criteria you're using (e.g., severity, impact)
+// and we can dive deeper into the specific error details for each node" is
+// the assistant extending an offer to keep talking, not a policy. It ends
+// with a period, says nothing self-referential, and names no event count, so
+// none of the three checks above catch it. These phrases are near-
+// exclusively how a chat model closes a turn, never how a durable fact
+// reads.
+const ASSISTANT_OFFER_PATTERN =
+  /\b(let me know|feel free to|we can dive deeper|happy to help|don't hesitate|if you(?:'d| would)? (?:like|want|need))\b/i;
+
 const MIN_FACT_LENGTH = 12;
 
 // Same 2026-08-25 finding, the harder half: two of the five bad entries
@@ -124,6 +136,7 @@ export function isDurableFactCandidate(
   if (text.endsWith("?")) return false; // questions aren't facts
   if (SELF_REFERENTIAL_PATTERN.test(text)) return false; // "own config" failure mode
   if (EVENT_COUNT_PATTERN.test(text)) return false; // "events" failure mode
+  if (ASSISTANT_OFFER_PATTERN.test(text)) return false; // "let me know" failure mode
   if (context?.promptText && isRestatementOfPrompt(text, context.promptText)) return false;
   return true;
 }
@@ -261,8 +274,21 @@ export async function extractAndWriteMemory(
       }
       // Task 2: code overrides the model's key when the subject is
       // deterministically derivable from the content itself - see
-      // deriveSentryIssueSubject's own comment.
-      const subject = deriveSentryIssueSubject(fact.content) ?? fact.key;
+      // deriveSentryIssueSubject's own comment. 2026-08-26, live-caught: that
+      // override ran unconditionally, so it could clobber a correct reuse
+      // the model had just made from existingSubjectsPromptBlock's contents
+      // - a fact naming "NODE-1" alongside "issues" forced `sentry:NODE-1`
+      // even when the model had already (correctly) chosen to update a
+      // pre-existing non-sentry key covering the same subject (e.g.
+      // `important_node`), producing two contradictory rows instead of one
+      // updated row. The override exists to collapse the model's own *novel*
+      // key guesses onto one canonical form across turns - it was never
+      // meant to overrule a key the model picked because it already saw it
+      // in the known-facts block. Skip the override when the model's key is
+      // already one of the entries it was just shown.
+      const subject = existingEntries.some((e) => e.key === fact.key)
+        ? fact.key
+        : (deriveSentryIssueSubject(fact.content) ?? fact.key);
       const result = await team.setKnowledgeEntry(subject, fact.content, attribution);
       if (result.outcome === "conflict") {
         console.log("[memory] write blocked: unattended run vs. human-authored subject", {
