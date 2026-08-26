@@ -1305,6 +1305,56 @@ now rather than waiting.
   (skip) instead of ever handing `MockLanguageModelV4` a real message range to "summarize" —
   confirmed live via a forced-compaction debug hook, not just by reading the code.
 
+**2026-08-26: a proposed "extend pre-search to carry keys" brief turned out to already be
+shipped, under a different name — audited, not re-implemented.** The brief asked for existing
+knowledge keys to be surfaced inside the turn so end-of-run extraction reuses them instead of
+inventing new ones for the same subject. That is task 3 above (`existingSubjectsPromptBlock` +
+`TeamDO.listKnowledgeSubjects`), already wired unconditionally into `extractAndWriteMemory`
+(`memory.ts`) for **every** run, chat included — not scheduled-only, contrary to the brief's
+"known limitation, accept it: chat turns have no pre-search" framing, which was checked against
+the current code and does not hold. The brief also asked for the injection to land in row 13's
+turn-message slot; task 3's version is injected into a wholly separate, isolated
+`generateObject` prompt (the extraction call itself) rather than into the customer-visible
+turn or the cached system prompt — stricter isolation than the brief asked for, not less, so
+moving it into row 13's slot as literally proposed would have been a regression (leaking
+internal key bookkeeping into the transcript, adding token/cache-prefix cost where today there
+is none). Not touched. One real, narrow gap the audit did find and fix: `setKnowledgeEntry`
+only called `logActivity` on its eviction branch — a normal write or supersede left no
+per-key activity_log row at all. Added one `logActivity` call (kind `"system"`, `taskName:
+"memory_write:<key>"`) on every successful write, distinct from the eviction log. Rule 2
+(near-match/semantic dedupe) stays parked on Cloudflare Agent Memory pricing per §9a.2/§9a.5 —
+nothing here changes that.
+
+**2026-08-26, same-day follow-up: task 3 upgraded from keys-only to key+content ("pre-write
+contradiction context").** The audit above was right that a bare key list only let the model
+*recognize* a subject by guessing from its slug — it never saw the existing content, so it
+had no way to notice a candidate fact actually contradicted what's already stored.
+`TeamDO.listKnowledgeSubjects` (keys, `ORDER BY key`, bounded by `MAX_KNOWLEDGE_ENTRIES`) is
+now `TeamDO.listRecentKnowledgeEntries` (key **and** content, `ORDER BY created_at DESC` — reset
+on every write/supersede, so effectively "most recently touched" — bounded by its own
+`MAX_PREWRITE_SUBJECTS = 15`, no longer sharing a cap with the 200-entry ceiling now that
+content, not a slug, is what's being sent). `existingSubjectsPromptBlock` (`memory.ts`) renders
+`- key: content`, truncates one long value at 300 chars rather than dropping the whole entry,
+and applies a `MAX_PREWRITE_TOKENS = 1200` ceiling on top via the same `estimateTokens`
+accounting `MAX_PRESEARCH_TOKENS` (server.ts, row 13) uses — dropping from the tail (the oldest
+end of the already most-recent-first list) if the total still doesn't fit. Still only the
+pre-write extraction prompt; row 13, `search_context`, `freezeSystemPrompt()`, and the
+customer-visible transcript are all untouched, same as the audit found.
+
+**Not rule 2.** Rule 2 (§9a.6) is code computing similarity between facts — still parked on
+Cloudflare Agent Memory pricing, unchanged. This is a bigger prompt shown to the model that's
+about to write anyway, not a server-side matcher. Don't file it under the rule-2 parking
+rationale.
+
+**The 15-entry cap has a trigger, not a guess: revisit when any real team's knowledge crosses
+roughly 50 subjects** — at that point 15 most-recent stops being a representative enough window
+for the model to reliably find the one it should be contradicting.
+
+**Honest limit, written down on purpose so it isn't later remembered as solved:** this reduces
+the odds of a contradictory write. It does not eliminate them. The model still has to notice
+the contradiction and choose to reuse the key rather than write a new one anyway — nothing here
+enforces that server-side.
+
 ---
 
 ## 9b. The instance model
