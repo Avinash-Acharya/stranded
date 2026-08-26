@@ -32,6 +32,17 @@ export interface AgentProfileRow {
   // connect/disconnect actions write this, so nothing the model reads can
   // widen it mid-run (KB §16, §8.7's security line).
   enabled_vendors: string;
+  // Which LLM credential this agent uses - an id into TeamDO's `credentials`
+  // vault ("llm" for the team's default key, "llm:<slug>" for a named one
+  // added later), not a bare model-id string. Selecting a whole credential
+  // rather than just a model string is what lets one agent run on a
+  // different key entirely, not only a different model off the same one -
+  // see llmCredentialIdFromRow below. `null` means "use the team default."
+  // Column name kept as `model_override` (no migration needed - nothing
+  // ever wrote to it before this).  Same security posture as
+  // `enabled_vendors`: never patchable via applyConfigPatch/propose_config,
+  // only through the dedicated setLlmCredentialId RPC a human's edit-form
+  // save calls (KB §16 - nothing the model reads may pick its own model).
   model_override: string | null;
   updated_at: string;
 }
@@ -186,6 +197,15 @@ export const DEFAULT_ENABLED_VENDOR_IDS: string[] = [];
 export function enabledVendorIdsFromRow(row: AgentProfileRow | null): string[] {
   if (!row) return DEFAULT_ENABLED_VENDOR_IDS;
   return parseToolIds(row.enabled_vendors, DEFAULT_ENABLED_VENDOR_IDS);
+}
+
+// The team's always-present default LLM credential's vault id (TeamDO's
+// `credentials` table, server.ts's LLM branch of POST /api/team/credential).
+// Every other named config a team adds lives under `llm:<slug>`.
+export const DEFAULT_LLM_CREDENTIAL_ID = "llm";
+
+export function llmCredentialIdFromRow(row: AgentProfileRow | null): string {
+  return row?.model_override || DEFAULT_LLM_CREDENTIAL_ID;
 }
 
 // A scheduled task's tool set: its own `tools` override if set, otherwise

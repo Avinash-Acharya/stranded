@@ -26,18 +26,36 @@ const DEFAULT_MODELS: Record<Exclude<LlmProvider, "custom">, string> = {
 // fifth). `onSaved` is the one point of divergence: onboarding advances its
 // step and fires a funnel event, Connections just reloads and closes the
 // form.
+//
+// Per-agent model selection (Aug 2026): `endpoint`/`method` let this same
+// card also PATCH an *existing* named or default config (key rotation -
+// Connections' "Change key" action) instead of always POSTing to the
+// always-present default slot, and `showNameField` adds the one extra input
+// (`name`) creating a brand-new named config needs that rotating an
+// existing one doesn't - both still go through this one form, never a
+// second bespoke one, per the request that drove this change ("show them
+// the same card").
 export function LlmKeyForm({
   initialProvider = "anthropic",
   initialBaseURL = "",
   submitLabel = "Save key",
   onSaved,
+  endpoint = "/api/team/credential",
+  method = "POST",
+  showNameField = false,
+  initialName = "",
 }: {
   initialProvider?: LlmProvider;
   initialBaseURL?: string;
   submitLabel?: string;
   onSaved: () => void;
+  endpoint?: string;
+  method?: "POST" | "PATCH";
+  showNameField?: boolean;
+  initialName?: string;
 }) {
   const [provider, setProvider] = useState<LlmProvider>(initialProvider);
+  const [name, setName] = useState(initialName);
   const [apiKey, setApiKey] = useState("");
   const [baseURL, setBaseURL] = useState(initialBaseURL);
   const [models, setModels] = useState<string[] | null>(null);
@@ -92,14 +110,14 @@ export function LlmKeyForm({
     e.preventDefault();
     setError(null);
     setSubmitting(true);
-    const res = await fetch("/api/team/credential", {
-      method: "POST",
+    const fields =
+      provider === "custom"
+        ? { provider, apiKey, model: selectedModel, baseURL }
+        : { provider, apiKey, model: selectedModel };
+    const res = await fetch(endpoint, {
+      method,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(
-        provider === "custom"
-          ? { provider, apiKey, model: selectedModel, baseURL }
-          : { provider, apiKey, model: selectedModel },
-      ),
+      body: JSON.stringify(showNameField ? { name, ...fields } : fields),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     setSubmitting(false);
@@ -117,6 +135,16 @@ export function LlmKeyForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
+      {showNameField && (
+        <Field label="Name">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Fast Groq"
+            required
+          />
+        </Field>
+      )}
       <div>
         <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
           Provider

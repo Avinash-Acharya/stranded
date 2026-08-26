@@ -28,10 +28,13 @@ import {
   type AgentTaskRow,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
+  DEFAULT_ENABLED_VENDOR_IDS,
+  DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
+  llmCredentialIdFromRow,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -46,7 +49,7 @@ import {
   writeAgentProfile,
 } from "./agent-config";
 import { agentNamesForFanout, agentsWithPrimaryFallback } from "./agent-fanout";
-import { planAgentCreation } from "./agent-naming";
+import { planAgentCreation, uniqueAgentName } from "./agent-naming";
 import {
   type DestroyAgentResult,
   type DestroyDeps,
@@ -397,6 +400,56 @@ function resolveCustomProviderConfig(rawBaseUrl: unknown):
     modelsUrl: `${baseURL}/models`,
     validateUrl: `${baseURL}/models`,
     validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+  };
+}
+
+// Per-agent model selection: the "field-shape check -> live validate call ->
+// build what to store" sequence POST /api/team/credential's LLM branch
+// always did inline, pulled out so POST/PATCH /api/team/llm-configs (named
+// credentials added after the team's always-present default) validate a
+// key exactly the same way instead of a second, drifting copy of this
+// logic - same "one code path" reasoning bucket-A's resolveBucketACredential
+// already follows (bucket-a-credentials.ts). Returns the exact JSON shape
+// setCredential should store (minus the `name` field, which only a caller
+// creating/renaming a config knows) so resolveBYOKModel reads back
+// byte-for-byte the same thing regardless of which route wrote it.
+async function validateLlmCredential(
+  provider: unknown,
+  rest: { apiKey?: unknown; model?: unknown; baseURL?: unknown },
+): Promise<
+  | { ok: true; provider: LlmProvider; credential: Record<string, unknown> }
+  | { ok: false; status: number; error: string }
+> {
+  if (!isLlmProvider(provider)) {
+    return { ok: false, status: 400, error: `Unknown provider: ${provider}` };
+  }
+  const { apiKey, model, baseURL: rawBaseUrl } = rest;
+  if (typeof apiKey !== "string" || apiKey.length < 10) {
+    return { ok: false, status: 400, error: "apiKey is required" };
+  }
+  const config =
+    provider === "custom" ? resolveCustomProviderConfig(rawBaseUrl) : LLM_PROVIDERS[provider];
+  if ("error" in config) return { ok: false, status: 400, error: config.error };
+  const check = await fetch(config.validateUrl, {
+    headers: config.validateHeaders(apiKey),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!check.ok) return { ok: false, status: 400, error: "that key didn't work" };
+  // "custom" has no LLM_PROVIDERS.defaultModel to fall back to - there is no
+  // sensible default across arbitrary OpenAI-compatible servers, so a model
+  // is required for it (every caller's form always sends one, picked from
+  // the live list this same config just validated against).
+  const resolvedModel = typeof model === "string" && model ? model : config.defaultModel;
+  if (!resolvedModel) {
+    return { ok: false, status: 400, error: "model is required for a custom provider" };
+  }
+  return {
+    ok: true,
+    provider,
+    credential:
+      provider === "custom"
+        ? { provider, apiKey, model: resolvedModel, baseURL: config.baseURL }
+        : { provider, apiKey, model: resolvedModel },
   };
 }
 
@@ -1355,23 +1408,36 @@ export class StrandedAgent extends Think<Env> {
     return createWorkersAI({ binding: this.env.AI })("@cf/moonshotai/kimi-k2.6");
   }
 
+  // Per-agent model selection: every agent defaults to the team's "llm"
+  // vault slot, but agent_profile.model_override (llmCredentialIdFromRow)
+  // can point it at a different named credential instead - a different
+  // model off the same key, or a different key entirely, either way
+  // selected by picking a whole named credential (see AgentProfileRow's own
+  // doc comment for why a credential id, not a bare model string). Falls
+  // back to the team default if the referenced id was since renamed or
+  // deleted, rather than failing every turn over a dangling reference - the
+  // same graceful-degradation idiom `parseToolIds`/
+  // `agentsWithPrimaryFallback` already use elsewhere in this codebase.
+  private async resolveLlmCredential(team: DurableObjectStub<TeamDO>): Promise<string | null> {
+    const id = llmCredentialIdFromRow(this.getAgentProfileRow());
+    const credential = await team.getCredential(id);
+    if (credential) return credential;
+    return id === DEFAULT_LLM_CREDENTIAL_ID ? null : team.getCredential(DEFAULT_LLM_CREDENTIAL_ID);
+  }
+
   // Block 9 / KB §11.1: per-turn BYOK override, not a getModel() change.
   // beforeTurn() is async and fires fresh on every turn (unlike getModel(),
   // which Think calls synchronously once per resolution) - so a freshly
-  // pasted or rotated key takes effect on the very next message, not "next
-  // DO cold start." Deliberately not cached on an instance field the way
+  // pasted or rotated key (or a freshly changed per-agent model_override)
+  // takes effect on the very next message, not "next DO cold start."
+  // Deliberately not cached on an instance field the way
   // currentRunKind/currentUserId are: those exist because getModel() can't
   // await, but beforeTurn() can, so there's no sync/async gap to bridge and
   // therefore no hibernation-lifetime question to reason about here at all.
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig | void> {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
-    // Unified "llm" vault slot, not one row per provider - §11a.10 says
-    // "paste one key", so a team has exactly one active LLM credential at a
-    // time. Renamed from the old per-provider "anthropic" key (clean break,
-    // no migration shim - nothing in production ever held a real key under
-    // the old name).
-    const credential = await team.getCredential("llm");
+    const credential = await this.resolveLlmCredential(team);
     const resolvedLlm = resolveBYOKModel(credential);
     if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
@@ -1440,7 +1506,7 @@ export class StrandedAgent extends Think<Env> {
       // to "summarize" a real message range and have that written into a
       // permanent overlay.
       .onCompaction(async (messages, context) => {
-        const credential = await team.getCredential("llm");
+        const credential = await this.resolveLlmCredential(team);
         const model = resolveBYOKModel(credential);
         if (!model) return null;
         return createCompactFunction({
@@ -1539,6 +1605,31 @@ export class StrandedAgent extends Think<Env> {
       tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
       enabled_vendors: JSON.stringify([...ids]),
       model_override: current?.model_override ?? null,
+      updated_at: new Date().toISOString(),
+    });
+  }
+
+  // Per-agent model selection, the write half: the only place
+  // agent_profile.model_override is ever written. Human-only, same reasoning
+  // as setVendorEnabled just above - never reachable from a tool or a
+  // propose_config patch (KB §16: nothing the model reads may pick its own
+  // model). `id` is a llm-config vault id (DEFAULT_LLM_CREDENTIAL_ID or
+  // "llm:<slug>") or `null` for "use the team default" - validated against
+  // the team's real config list by the caller (server.ts's
+  // /api/team/agent/:name/config PATCH route) before this ever runs, so a
+  // stale/typo'd id can't be written in the first place; resolveLlmCredential
+  // (beforeTurn) is the separate, later-stage fallback for a config that
+  // existed at write time but was deleted since.
+  async setLlmCredentialId(id: string | null): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    writeAgentProfile(this.sql.bind(this), {
+      id: 1,
+      name: current?.name ?? this.name.split(":")[1],
+      instructions: current?.instructions ?? "",
+      tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+      enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+      model_override: id,
       updated_at: new Date().toISOString(),
     });
   }
@@ -1740,11 +1831,13 @@ export class StrandedAgent extends Think<Env> {
     instructions: string;
     tools: string[];
     tasks: AgentTaskRow[];
+    llmCredentialId: string;
   }> {
     return {
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
+      llmCredentialId: llmCredentialIdFromRow(this.getAgentProfileRow()),
     };
   }
 
@@ -2310,10 +2403,20 @@ export default {
 
       if (request.method === "GET") {
         const config = await agent.getAgentEditConfig();
-        return Response.json({ name, ...config, toolCatalog: TOOL_CATALOG_ENTRIES });
+        return Response.json({
+          name,
+          ...config,
+          toolCatalog: TOOL_CATALOG_ENTRIES,
+          // Per-agent model selection: bundled into the same GET so the
+          // edit page's model picker doesn't need a second round-trip -
+          // same reasoning toolCatalog is already bundled here for.
+          llmConfigs: await team.listLlmCredentials(),
+        });
       }
 
-      const body = await request.json<ConfigPatchBody & { displayName?: string }>();
+      const body = await request.json<
+        ConfigPatchBody & { displayName?: string; llmCredentialId?: string | null }
+      >();
       const result = await agent.applyConfigPatch(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: 400 });
@@ -2325,12 +2428,33 @@ export default {
         taskCount: result.taskCount,
         scheduleSummary: result.scheduleSummary,
       });
+      const changeParts: string[] = result.changeSummary ? [result.changeSummary] : [];
+      // Per-agent model selection: a sibling field to `profile`/`tasks`, not
+      // routed through applyConfigPatch - same reasoning enabled_vendors'
+      // own connect/disconnect actions bypass it (KB §16's security line).
+      // Validated against the team's real config list here, at write time,
+      // rather than trusting the client - a stale/typo'd id would otherwise
+      // silently degrade at *read* time (resolveLlmCredential's fallback),
+      // which is the right behavior for a config deleted after the fact but
+      // the wrong one for a bad write that could just be rejected outright.
+      if (body.llmCredentialId !== undefined) {
+        if (body.llmCredentialId !== null) {
+          const configs = await team.listLlmCredentials();
+          if (!configs.some((c) => c.id === body.llmCredentialId)) {
+            return Response.json(
+              { error: `unknown LLM config '${body.llmCredentialId}'` },
+              { status: 400 },
+            );
+          }
+        }
+        await agent.setLlmCredentialId(body.llmCredentialId);
+        changeParts.push("model changed");
+      }
       // Brief item 4's "your call, keep it simple": folded into this same
       // PATCH rather than a separate route. Applied only after the
       // config write above has already succeeded, so a rejected schedule
       // never leaves the display name changed while the rest of the
       // request failed.
-      const changeParts: string[] = result.changeSummary ? [result.changeSummary] : [];
       if (typeof body.displayName === "string" && body.displayName.trim()) {
         await team.setAgentDisplayName(name, body.displayName.trim());
         changeParts.push(`renamed to "${body.displayName.trim()}"`);
@@ -2833,41 +2957,21 @@ export default {
       const { provider, ...rest } = body;
 
       if (isLlmProvider(provider)) {
-        const { apiKey, model, baseURL: rawBaseUrl } = rest as {
-          apiKey?: unknown;
-          model?: unknown;
-          baseURL?: unknown;
-        };
-        if (typeof apiKey !== "string" || apiKey.length < 10) {
-          return Response.json({ error: "apiKey is required" }, { status: 400 });
-        }
-        const config =
-          provider === "custom" ? resolveCustomProviderConfig(rawBaseUrl) : LLM_PROVIDERS[provider];
-        if ("error" in config) return Response.json({ error: config.error }, { status: 400 });
-        const check = await fetch(config.validateUrl, {
-          headers: config.validateHeaders(apiKey),
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!check.ok) {
-          return Response.json({ error: "that key didn't work" }, { status: 400 });
-        }
-        // "custom" has no LLM_PROVIDERS.defaultModel to fall back to - there
-        // is no sensible default across arbitrary OpenAI-compatible servers,
-        // so a model is required for it (the Connections/onboarding form
-        // always sends one, picked from the live list this same config just
-        // validated against).
-        const resolvedModel = typeof model === "string" && model ? model : config.defaultModel;
-        if (!resolvedModel) {
-          return Response.json({ error: "model is required for a custom provider" }, { status: 400 });
-        }
+        const result = await validateLlmCredential(
+          provider,
+          rest as { apiKey?: unknown; model?: unknown; baseURL?: unknown },
+        );
+        if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
         const team = await getAgentByName(env.TeamDO, identity.teamId);
+        // Every team's original single key, unchanged storage id
+        // (DEFAULT_LLM_CREDENTIAL_ID) - `name: "Default"` is new (per-agent
+        // model selection's listLlmCredentials needs *something* to show
+        // for it), but purely additive: resolveBYOKModel only ever reads
+        // provider/apiKey/model/baseURL back, so this is safe to add
+        // without a migration for rows written before this field existed.
         await team.setCredential(
-          "llm",
-          JSON.stringify(
-            provider === "custom"
-              ? { provider, apiKey, model: resolvedModel, baseURL: config.baseURL }
-              : { provider, apiKey, model: resolvedModel },
-          ),
+          DEFAULT_LLM_CREDENTIAL_ID,
+          JSON.stringify({ name: "Default", ...result.credential }),
         );
         return Response.json({ ok: true });
       }
@@ -2910,6 +3014,193 @@ export default {
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       await team.deleteCredential(providerId);
+      return Response.json({ ok: true });
+    }
+
+    // Per-agent model selection: lists every LLM credential a team has
+    // stored (the always-present default plus any named ones), for the
+    // Connections page's config list and every agent-edit page's model
+    // picker. No role gate, matching GET /api/team/connections's own (any
+    // member can see what's connected; only owner/admin can change it).
+    if (url.pathname === "/api/team/llm-configs" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      return Response.json({ configs: await team.listLlmCredentials() });
+    }
+
+    // Per-agent model selection: adds a new *named* LLM credential alongside
+    // the team's default "llm" slot - "same key as the default, different
+    // model" and "an entirely different key" both just mean creating one of
+    // these and pointing an agent at it (PATCH /api/team/agent/:name/config
+    // below). Owner/admin gated, unlike the always-present default's own
+    // POST /api/team/credential (unchanged, ungated, for onboarding) -
+    // adding a *named, selectable* config is real config management, same
+    // gate every other Task-9-era write route in this file already uses.
+    if (url.pathname === "/api/team/llm-configs" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const body = await request.json<{
+        name?: unknown;
+        provider?: unknown;
+        apiKey?: unknown;
+        model?: unknown;
+        baseURL?: unknown;
+      }>();
+      const { name, provider, ...rest } = body;
+      if (typeof name !== "string" || !name.trim()) {
+        return Response.json({ error: "name is required" }, { status: 400 });
+      }
+      const result = await validateLlmCredential(provider, rest);
+      if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      // Slugified and de-duplicated the same way an agent's own display
+      // name is (agent-naming.ts's uniqueAgentName) - the bare "llm" id is
+      // seeded into the collision set so a config literally named "llm"
+      // can't collide with the default slot's own storage key.
+      const existing = await team.listLlmCredentials();
+      const existingSlugs = existing.map((c) => (c.id === DEFAULT_LLM_CREDENTIAL_ID ? "llm" : c.id.slice(4)));
+      const { name: slug } = uniqueAgentName(name, existingSlugs);
+      const id = `llm:${slug}`;
+      await team.setCredential(id, JSON.stringify({ name: name.trim(), ...result.credential }));
+      return Response.json({ ok: true, id });
+    }
+
+    // Per-agent model selection: edits an existing LLM credential in place -
+    // the default "llm" slot or a named one. Two independent things a body
+    // can ask for, either or both: `apiKey` present means a real key
+    // rotation (live-validated exactly like creating one, same shared
+    // helper); `model` and/or `name` present with no `apiKey` means a
+    // lighter change that never needs the key at all - the whole point
+    // being that changing which model a stored key uses shouldn't force
+    // re-entering that key. Owner/admin gated like every other config write.
+    if (
+      url.pathname.startsWith("/api/team/llm-configs/") &&
+      !url.pathname.endsWith("/models") &&
+      request.method === "PATCH"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const id = decodeURIComponent(url.pathname.slice("/api/team/llm-configs/".length));
+      if (!id || id.includes("/")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const raw = await team.getCredential(id);
+      if (!raw) return Response.json({ error: `unknown LLM config '${id}'` }, { status: 404 });
+      const current = JSON.parse(raw) as {
+        name?: string;
+        provider: string;
+        apiKey: string;
+        model: string;
+        baseURL?: string;
+      };
+      const body = await request.json<{
+        name?: unknown;
+        apiKey?: unknown;
+        model?: unknown;
+        baseURL?: unknown;
+      }>();
+      if (body.apiKey === undefined && body.model === undefined && body.name === undefined) {
+        return Response.json({ error: "nothing to update" }, { status: 400 });
+      }
+      const nextName =
+        typeof body.name === "string" && body.name.trim() ? body.name.trim() : (current.name ?? "Default");
+      if (typeof body.apiKey === "string") {
+        // Key rotation - re-validated live exactly like a brand-new config,
+        // against the credential's own (unchangeable) provider. A rejected
+        // key never touches the stored row - the old one keeps working
+        // until a *validated* replacement lands, same "empty box, nothing
+        // removed until the new one proves out" behavior the onboarding/
+        // Connections key-paste form already has.
+        const result = await validateLlmCredential(current.provider, {
+          apiKey: body.apiKey,
+          model: typeof body.model === "string" && body.model ? body.model : current.model,
+          baseURL: body.baseURL ?? current.baseURL,
+        });
+        if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+        await team.setCredential(id, JSON.stringify({ name: nextName, ...result.credential }));
+        return Response.json({ ok: true });
+      }
+      // Model-only (or name-only) change: no live call, no apiKey ever sent
+      // by the client - just the existing decrypted row with `model`/`name`
+      // swapped, re-encrypted under the same id.
+      const nextModel = typeof body.model === "string" && body.model ? body.model : current.model;
+      await team.setCredential(
+        id,
+        JSON.stringify({
+          name: nextName,
+          provider: current.provider,
+          apiKey: current.apiKey,
+          model: nextModel,
+          ...(current.baseURL ? { baseURL: current.baseURL } : {}),
+        }),
+      );
+      return Response.json({ ok: true });
+    }
+
+    // Per-agent model selection: loads the real model list for an *already
+    // stored* credential using the key already on file - never sent back to
+    // or re-typed by the client - the server-side equivalent of GET
+    // /api/team/models (which takes a not-yet-stored key via a header) for
+    // the "change model, not key" flow.
+    if (
+      url.pathname.startsWith("/api/team/llm-configs/") &&
+      url.pathname.endsWith("/models") &&
+      request.method === "GET"
+    ) {
+      const id = decodeURIComponent(
+        url.pathname.slice("/api/team/llm-configs/".length, -"/models".length),
+      );
+      if (!id || id.includes("/")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const raw = await team.getCredential(id);
+      if (!raw) return Response.json({ error: `unknown LLM config '${id}'` }, { status: 404 });
+      const { provider, apiKey, baseURL } = JSON.parse(raw) as {
+        provider: string;
+        apiKey: string;
+        baseURL?: string;
+      };
+      if (!isLlmProvider(provider)) {
+        return Response.json({ error: `unknown LLM config '${id}'` }, { status: 404 });
+      }
+      const config = provider === "custom" ? resolveCustomProviderConfig(baseURL) : LLM_PROVIDERS[provider];
+      if ("error" in config) return Response.json({ error: config.error }, { status: 400 });
+      const headers = config.validateHeaders(apiKey);
+      const authCheck = await fetch(config.validateUrl, { headers, signal: AbortSignal.timeout(10000) });
+      if (!authCheck.ok) return Response.json({ error: "that key didn't work" }, { status: 400 });
+      const res =
+        config.modelsUrl === config.validateUrl
+          ? authCheck
+          : await fetch(config.modelsUrl, { headers, signal: AbortSignal.timeout(10000) });
+      const data = await res.json<{ data: Array<{ id: string }> }>();
+      return Response.json(
+        { models: data.data.map((m) => m.id) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    // Per-agent model selection: removes a named config. The default "llm"
+    // slot can't be deleted this way (its own dedicated onboarding/
+    // Connections flow owns that lifecycle, same carve-out the bucket-A
+    // DELETE route above already documents) - keeps "every agent with no
+    // explicit override has a working default" true without needing to
+    // fan this delete out across every agent DO that might reference it.
+    if (url.pathname.startsWith("/api/team/llm-configs/") && request.method === "DELETE") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const id = decodeURIComponent(url.pathname.slice("/api/team/llm-configs/".length));
+      if (!id || id.includes("/")) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      if (id === DEFAULT_LLM_CREDENTIAL_ID) {
+        return Response.json({ error: "cannot delete the default LLM key" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.deleteCredential(id);
       return Response.json({ ok: true });
     }
 

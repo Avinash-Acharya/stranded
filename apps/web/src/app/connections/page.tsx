@@ -8,7 +8,7 @@ import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 
 // Task 9 of the onboarding redesign: the Connections screen (brief item 4) -
 // what's connected (either bucket, with disconnect), what bucket-A tools are
@@ -58,11 +58,16 @@ type BucketBEntry = {
   needsOAuthApp?: boolean;
   hasOAuthApp?: boolean;
 };
-type LlmEntry = { provider: string; model: string; baseURL?: string };
+// Per-agent model selection (Aug 2026): one team can now hold more than one
+// LLM credential - the always-present default (id "llm") plus any named
+// ones added from this page - so this is a list, not the single `LlmEntry`
+// it replaces. Fed by GET /api/team/llm-configs, not
+// /api/team/connections (which still returns bucketA/bucketB/callbackUrl
+// only - unchanged, since nothing else there needed to grow).
+type LlmConfigEntry = { id: string; name: string; provider: string; model: string; baseURL?: string };
 type ConnectionsResponse = {
   bucketA?: BucketAEntry[];
   bucketB?: BucketBEntry[];
-  llm?: LlmEntry | null;
   // Bucket B (KB §8.7): the one fixed redirect URI every OAuth-app vendor -
   // catalog or custom - must be registered with. Shown on the custom-server
   // OAuth form so a customer can paste it into their own app's settings
@@ -78,10 +83,24 @@ export default function ConnectionsPage() {
 
   const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
   const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
-  const [llm, setLlm] = useState<LlmEntry | null | undefined>(undefined);
   const [callbackUrl, setCallbackUrl] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
-  const [editingLlm, setEditingLlm] = useState(false);
+
+  // Per-agent model selection: every stored LLM credential, default first.
+  // `editingLlmKey` (an id, or "new" for the add-another-model flow, or
+  // null) opens the full LlmKeyForm card - the "empty box, must validate
+  // before the old one is touched" flow, same as onboarding. `editingLlmId`
+  // opens the lighter "change model only" card instead - mutually exclusive
+  // per row, so a card never shows both forms at once.
+  const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[] | null>(null);
+  const [editingLlmKey, setEditingLlmKey] = useState<string | "new" | null>(null);
+  const [editingLlmModelId, setEditingLlmModelId] = useState<string | null>(null);
+  const [modelChoices, setModelChoices] = useState<Record<string, string[]>>({});
+  const [modelChoiceLoading, setModelChoiceLoading] = useState<string | null>(null);
+  const [modelChoiceError, setModelChoiceError] = useState<Record<string, string>>({});
+  const [selectedModelChoice, setSelectedModelChoice] = useState<Record<string, string>>({});
+  const [modelSaving, setModelSaving] = useState<string | null>(null);
+  const [llmDeleting, setLlmDeleting] = useState<string | null>(null);
 
   // Per-bucket-A-provider paste form state, keyed by provider id, so more
   // than one unconnected provider can have its own form open without
@@ -172,16 +191,82 @@ export default function ConnectionsPage() {
         }
         setBucketA(data.bucketA ?? []);
         setBucketB(data.bucketB ?? []);
-        setLlm(data.llm ?? null);
         setCallbackUrl(data.callbackUrl ?? "");
       })
       .catch(() => setError("Something went wrong — try again."));
   }
 
+  function loadLlmConfigs() {
+    fetch("/api/team/llm-configs")
+      .then((res) => res.json() as Promise<{ configs?: LlmConfigEntry[]; error?: string }>)
+      .then((data) => {
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        setLlmConfigs(data.configs ?? []);
+      })
+      .catch(() => setError("Something went wrong — try again."));
+  }
+
   useEffect(() => {
-    if (org) load();
+    if (org) {
+      load();
+      loadLlmConfigs();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [org]);
+
+  // Per-agent model selection: "Change model" opens this lighter flow
+  // instead of the full LlmKeyForm - loads the real model list for the
+  // config's *already-stored* key (GET .../models never sends or re-asks
+  // for the key itself), so switching models never requires re-entering it.
+  async function openChangeModel(config: LlmConfigEntry) {
+    setEditingLlmKey(null);
+    setEditingLlmModelId(config.id);
+    setModelChoiceError((prev) => ({ ...prev, [config.id]: "" }));
+    if (modelChoices[config.id]) return;
+    setModelChoiceLoading(config.id);
+    const res = await fetch(`/api/team/llm-configs/${encodeURIComponent(config.id)}/models`);
+    const data = (await res.json()) as { models?: string[]; error?: string };
+    setModelChoiceLoading(null);
+    if (!res.ok || !data.models) {
+      setModelChoiceError((prev) => ({ ...prev, [config.id]: data.error ?? "could not load models" }));
+      return;
+    }
+    setModelChoices((prev) => ({ ...prev, [config.id]: data.models! }));
+    setSelectedModelChoice((prev) => ({
+      ...prev,
+      [config.id]: data.models!.includes(config.model) ? config.model : data.models![0],
+    }));
+  }
+
+  async function saveModelChoice(id: string, e: React.FormEvent) {
+    e.preventDefault();
+    setModelSaving(id);
+    setModelChoiceError((prev) => ({ ...prev, [id]: "" }));
+    const res = await fetch(`/api/team/llm-configs/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: selectedModelChoice[id] }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    setModelSaving(null);
+    if (!res.ok || !data.ok) {
+      setModelChoiceError((prev) => ({ ...prev, [id]: data.error ?? "request failed" }));
+      return;
+    }
+    setEditingLlmModelId(null);
+    loadLlmConfigs();
+  }
+
+  async function deleteLlmConfig(id: string) {
+    if (!confirm("Remove this LLM config? Any agent using it falls back to the default key.")) return;
+    setLlmDeleting(id);
+    await fetch(`/api/team/llm-configs/${encodeURIComponent(id)}`, { method: "DELETE" });
+    setLlmDeleting(null);
+    loadLlmConfigs();
+  }
 
   function setField(providerId: string, field: string, value: string) {
     setFormValues((prev) => ({
@@ -337,7 +422,7 @@ export default function ConnectionsPage() {
   const availableA = bucketA?.filter((p) => !p.connected) ?? [];
   const connectedB = bucketB?.filter((v) => v.connected) ?? [];
   const availableB = bucketB?.filter((v) => !v.connected) ?? [];
-  const loaded = bucketA !== null && bucketB !== null && llm !== undefined;
+  const loaded = bucketA !== null && bucketB !== null && llmConfigs !== null;
 
   return (
     <AppShell>
@@ -362,40 +447,172 @@ export default function ConnectionsPage() {
         <div className="max-w-2xl space-y-8">
           <section>
             <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-              LLM
+              LLM keys
             </h2>
-            <Card className="p-5">
-              {!editingLlm ? (
+            <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
+              Every agent uses the default key unless its own edit page points it at a
+              different one - a different model off the same key, or a different key
+              entirely.
+            </p>
+
+            {llmConfigs.length === 0 && editingLlmKey !== "new-default" && (
+              <Card className="p-5">
                 <div className="flex items-center justify-between">
-                  <div>
-                    {llm ? (
-                      <>
-                        <p className="font-sans text-base font-bold">{llm.provider}</p>
-                        <p className="mt-1 font-mono text-xs text-gray-500">{llm.model}</p>
-                        {llm.baseURL && (
-                          <p className="mt-1 font-mono text-xs text-gray-400">{llm.baseURL}</p>
-                        )}
-                      </>
-                    ) : (
-                      <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
-                    )}
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => setEditingLlm(true)}>
-                    {llm ? "Change key or model" : "Add key"}
+                  <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
+                  <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
+                    Add key
                   </Button>
                 </div>
-              ) : (
+              </Card>
+            )}
+            {llmConfigs.length === 0 && editingLlmKey === "new-default" && (
+              <Card className="p-5">
                 <LlmKeyForm
-                  initialProvider={(llm?.provider as LlmProvider) ?? "anthropic"}
-                  initialBaseURL={llm?.baseURL ?? ""}
-                  submitLabel={llm ? "Save changes" : "Save key"}
+                  submitLabel="Save key"
                   onSaved={() => {
-                    setEditingLlm(false);
-                    load();
+                    setEditingLlmKey(null);
+                    loadLlmConfigs();
                   }}
                 />
-              )}
-            </Card>
+              </Card>
+            )}
+
+            <div className="space-y-4">
+              {llmConfigs.map((config) => (
+                <Card key={config.id} className="p-5">
+                  {editingLlmKey === config.id ? (
+                    <>
+                      <p className="mb-3 font-sans text-base font-bold">{config.name}</p>
+                      <LlmKeyForm
+                        initialProvider={config.provider as LlmProvider}
+                        initialBaseURL={config.baseURL ?? ""}
+                        initialName={config.name}
+                        submitLabel="Save new key"
+                        endpoint={`/api/team/llm-configs/${encodeURIComponent(config.id)}`}
+                        method="PATCH"
+                        onSaved={() => {
+                          setEditingLlmKey(null);
+                          loadLlmConfigs();
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditingLlmKey(null)}
+                        className="mt-3 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : editingLlmModelId === config.id ? (
+                    <>
+                      <p className="mb-3 font-sans text-base font-bold">{config.name}</p>
+                      {modelChoiceLoading === config.id && (
+                        <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+                          Loading models…
+                        </p>
+                      )}
+                      {modelChoices[config.id] && (
+                        <form onSubmit={(e) => saveModelChoice(config.id, e)} className="space-y-3">
+                          <Field label="Model">
+                            <Select
+                              value={selectedModelChoice[config.id] ?? ""}
+                              onChange={(e) =>
+                                setSelectedModelChoice((prev) => ({ ...prev, [config.id]: e.target.value }))
+                              }
+                            >
+                              {modelChoices[config.id].map((m) => (
+                                <option key={m} value={m}>
+                                  {m}
+                                </option>
+                              ))}
+                            </Select>
+                          </Field>
+                          {modelChoiceError[config.id] && (
+                            <p role="alert" className="font-mono text-xs text-red-700">
+                              {modelChoiceError[config.id]}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-3">
+                            <Button type="submit" size="sm" disabled={modelSaving === config.id}>
+                              {modelSaving === config.id ? "Saving…" : "Save model"}
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingLlmModelId(null)}
+                              className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                      {!modelChoiceLoading && !modelChoices[config.id] && modelChoiceError[config.id] && (
+                        <p role="alert" className="font-mono text-xs text-red-700">
+                          {modelChoiceError[config.id]}
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="font-sans text-base font-bold">{config.name}</p>
+                        <p className="mt-1 font-mono text-xs text-gray-500">
+                          {config.provider} · {config.model}
+                        </p>
+                        {config.baseURL && (
+                          <p className="mt-1 font-mono text-xs text-gray-400">{config.baseURL}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button variant="outline" size="sm" onClick={() => openChangeModel(config)}>
+                          Change model
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={() => setEditingLlmKey(config.id)}>
+                          Change key
+                        </Button>
+                        {config.id !== "llm" && (
+                          <button
+                            type="button"
+                            disabled={llmDeleting === config.id}
+                            onClick={() => deleteLlmConfig(config.id)}
+                            className="font-mono text-xs uppercase tracking-widest text-red-700 underline-offset-4 hover:underline"
+                          >
+                            {llmDeleting === config.id ? "Removing…" : "Remove"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              ))}
+
+              {llmConfigs.length > 0 &&
+                (editingLlmKey === "new-named" ? (
+                  <Card className="p-5">
+                    <LlmKeyForm
+                      submitLabel="Save"
+                      endpoint="/api/team/llm-configs"
+                      method="POST"
+                      showNameField
+                      onSaved={() => {
+                        setEditingLlmKey(null);
+                        loadLlmConfigs();
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setEditingLlmKey(null)}
+                      className="mt-3 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                    >
+                      Cancel
+                    </button>
+                  </Card>
+                ) : (
+                  <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-named")}>
+                    + Add another model
+                  </Button>
+                ))}
+            </div>
           </section>
 
           <section>

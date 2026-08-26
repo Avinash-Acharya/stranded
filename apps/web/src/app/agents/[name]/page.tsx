@@ -8,7 +8,7 @@ import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Field, Input, Textarea } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
 
 // Task 6 of the onboarding redesign: the plain-form edit page for one
 // agent's row - name (read-only), display name, instructions, tools
@@ -31,11 +31,18 @@ type AgentTaskRow = {
   prompt: string;
   enabled: number; // SQLite boolean: 0 or 1, matches apps/agent's AgentTaskRow
 };
+// Per-agent model selection (Aug 2026): one of the team's stored LLM
+// credentials this agent could run on - the always-present default (id
+// "llm") or a named one, each a full {provider, key, model} bundle, so
+// picking one config already picks both which key and which model.
+type LlmConfigEntry = { id: string; name: string; provider: string; model: string; baseURL?: string };
 type ConfigResponse = {
   instructions: string;
   tools: string[];
   tasks: AgentTaskRow[];
   toolCatalog: ToolCatalogEntry[];
+  llmConfigs: LlmConfigEntry[];
+  llmCredentialId: string;
   error?: string;
 };
 type AgentSummary = { name: string; displayName: string; isPrimary: boolean };
@@ -81,6 +88,8 @@ export default function AgentEditPage() {
   const [toolCatalog, setToolCatalog] = useState<ToolCatalogEntry[]>([]);
   const [selectedTools, setSelectedTools] = useState<Set<string>>(new Set());
   const [tasks, setTasks] = useState<EditableTask[]>([]);
+  const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[]>([]);
+  const [selectedLlmId, setSelectedLlmId] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -119,6 +128,18 @@ export default function AgentEditPage() {
           new Set(config.tools.filter((id) => config.toolCatalog.some((t) => t.id === id))),
         );
         setToolCatalog(config.toolCatalog);
+        setLlmConfigs(config.llmConfigs);
+        // Same "an orphaned id has no option to select" lesson KB §14 item 7
+        // already drew for the tools checkboxes above: if the stored
+        // llmCredentialId no longer matches a real config (renamed/deleted
+        // since), fall back to whatever the default resolves to rather than
+        // leaving the picker on a value it can't render - re-saving other
+        // fields would otherwise silently resend the same dangling id.
+        setSelectedLlmId(
+          config.llmConfigs.some((c) => c.id === config.llmCredentialId)
+            ? config.llmCredentialId
+            : (config.llmConfigs[0]?.id ?? ""),
+        );
         setTasks(
           config.tasks.map((t) => ({
             _key: t.id,
@@ -167,6 +188,10 @@ export default function AgentEditPage() {
           prompt: t.prompt,
           enabled: t.enabled,
         })),
+        // Omitted entirely (not just an empty string) when there's nothing
+        // to pick from yet - same "leave the field out, not a placeholder
+        // value" idea `tasks` already follows one level up.
+        ...(selectedLlmId ? { llmCredentialId: selectedLlmId } : {}),
       }),
     });
     const data = (await res.json()) as { error?: string };
@@ -283,6 +308,29 @@ export default function AgentEditPage() {
                   <p className="font-mono text-xs text-gray-500">No tools available yet.</p>
                 )}
               </div>
+            </div>
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <span className="block font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  Model
+                </span>
+                <LinkButton href="/connections" variant="ghost" size="sm">
+                  Manage keys
+                </LinkButton>
+              </div>
+              {llmConfigs.length === 0 ? (
+                <p className="font-mono text-xs text-gray-500">
+                  No LLM key connected yet - add one from Connections.
+                </p>
+              ) : (
+                <Select value={selectedLlmId} onChange={(e) => setSelectedLlmId(e.target.value)}>
+                  {llmConfigs.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} — {c.provider} / {c.model}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </div>
           </Card>
 

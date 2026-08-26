@@ -962,6 +962,53 @@ export class TeamDO extends Agent<Env> {
     }
   }
 
+  // Per-agent model selection: lists every stored LLM credential (the
+  // always-present default "llm" slot plus any named "llm:<slug>" ones a
+  // team added from the Connections page), decrypted only far enough to
+  // read back non-secret metadata - never the apiKey, same
+  // decrypt-then-pick-safe-fields idiom GET /api/team/connections already
+  // uses for bucket-A credentials' `nonSecretFields`. Feeds both the
+  // Connections page's config list and every agent-edit page's model
+  // picker. A row that fails to decrypt or parse is skipped, same
+  // "degrade, don't crash the caller" reasoning as getCredential's own
+  // catch above - a listing endpoint has even less business surfacing a
+  // decrypt failure than a chat turn does.
+  async listLlmCredentials(): Promise<
+    Array<{ id: string; name: string; provider: string; model: string; baseURL?: string }>
+  > {
+    this.ensureReady();
+    const rows = this.sql<{ provider: string }>`
+      SELECT provider FROM credentials WHERE provider = 'llm' OR provider LIKE 'llm:%'
+      ORDER BY created_at ASC
+    `;
+    const out: Array<{ id: string; name: string; provider: string; model: string; baseURL?: string }> = [];
+    for (const row of rows) {
+      const raw = await this.getCredential(row.provider);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw) as {
+          name?: string;
+          provider: string;
+          model: string;
+          baseURL?: string;
+        };
+        out.push({
+          id: row.provider,
+          // Pre-this-feature rows (every team's original single "llm" key)
+          // never had a `name` field - label it "Default" rather than
+          // leaving it blank.
+          name: parsed.name || (row.provider === "llm" ? "Default" : row.provider),
+          provider: parsed.provider,
+          model: parsed.model,
+          baseURL: parsed.baseURL,
+        });
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  }
+
   // KB §14 item 7(b) update: vendor MCP OAuth tokens (mcp-oauth-provider.ts)
   // are Team-scoped, not per-agent - TeamMcpOAuthStorage proxies
   // DurableObjectOAuthClientProvider's storage calls here instead of an

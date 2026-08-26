@@ -9,6 +9,7 @@ import {
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
+  llmCredentialIdFromRow,
   parseToolIds,
   profileToolIdsFromRow,
   requiredCredentialProviders,
@@ -154,6 +155,38 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
 
   it("drops unknown tool ids instead of throwing", () => {
     expect(resolveTools(["sentry", "not-a-real-tool"])).toEqual([sentryTool]);
+  });
+});
+
+describe("llmCredentialIdFromRow (per-agent model selection)", () => {
+  it("defaults to the team's default LLM credential id when no agent_profile row exists yet", () => {
+    expect(llmCredentialIdFromRow(null)).toBe("llm");
+  });
+
+  it("defaults to the team's default id when model_override is null", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+    };
+    expect(llmCredentialIdFromRow(row)).toBe("llm");
+  });
+
+  it("reads a stored named-config override back", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify([]),
+      model_override: "llm:groq-fast",
+      updated_at: "2026-08-20T00:00:00.000Z",
+    };
+    expect(llmCredentialIdFromRow(row)).toBe("llm:groq-fast");
   });
 });
 
