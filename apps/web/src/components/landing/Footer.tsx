@@ -25,6 +25,21 @@ export function Footer() {
           <Link href="/signup" className="transition-colors duration-200 hover:text-black">
             Sign up
           </Link>
+          <Link href="/contact" className="transition-colors duration-200 hover:text-black">
+            Contact
+          </Link>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-black/10 pt-6 font-mono text-[11px] uppercase tracking-widest text-gray-500 md:flex-row md:items-center md:justify-between">
+        <span>&copy; {new Date().getFullYear()} Stranded. All rights reserved.</span>
+        <div className="flex gap-6">
+          <Link href="/privacy" className="transition-colors duration-200 hover:text-black">
+            Privacy Policy
+          </Link>
+          <Link href="/terms" className="transition-colors duration-200 hover:text-black">
+            Terms of Service
+          </Link>
         </div>
       </div>
     </footer>

@@ -96,6 +96,54 @@ h6 {
   transform: translate(-4px, -4px);
 }
 
+/* Long-form legal/contact copy — same tokens as the rest of the product,
+   just without re-declaring heading/paragraph styles on every page. */
+.legal-content h2 {
+  margin-top: 3rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 3px solid black;
+  font-size: 1.375rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.legal-content h2:first-child {
+  margin-top: 0;
+}
+.legal-content h3 {
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+.legal-content p {
+  margin-bottom: 1rem;
+  line-height: 1.75;
+  color: oklch(0.147 0.004 49.25 / 85%);
+}
+.legal-content ul {
+  margin: 0 0 1.25rem 1.25rem;
+  list-style: disc;
+}
+.legal-content li {
+  margin-bottom: 0.5rem;
+  line-height: 1.75;
+  color: oklch(0.147 0.004 49.25 / 85%);
+}
+.legal-content a {
+  color: black;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legal-content a:hover {
+  opacity: 0.6;
+}
+.legal-content strong {
+  font-weight: 700;
+  color: black;
+}
+
 @keyframes ripple {
   0% {
     transform: scale(1);

@@ -32,6 +32,18 @@ export function AuthShell({
       </div>
 
       <div className="relative z-10 w-full max-w-sm">{children}</div>
+
+      <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+        <Link href="/contact" className="transition-opacity hover:opacity-60">
+          Contact
+        </Link>
+        <Link href="/terms" className="transition-opacity hover:opacity-60">
+          Terms
+        </Link>
+        <Link href="/privacy" className="transition-opacity hover:opacity-60">
+          Privacy
+        </Link>
+      </div>
     </main>
   );
 }

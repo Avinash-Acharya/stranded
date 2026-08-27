@@ -146,6 +146,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             Sign out
           </button>
         </div>
+
+        <div className="flex items-center justify-center gap-4 border-t border-black/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+          <Link href="/contact" className="hover:text-black">
+            Contact
+          </Link>
+          <Link href="/terms" className="hover:text-black">
+            Terms
+          </Link>
+          <Link href="/privacy" className="hover:text-black">
+            Privacy
+          </Link>
+        </div>
       </aside>
 
       {/* Mobile top bar */}
@@ -184,6 +196,17 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               Sign out
             </button>
+          </div>
+          <div className="flex items-center justify-center gap-4 border-t border-black/10 py-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-black">
+              Contact
+            </Link>
+            <Link href="/terms" onClick={() => setMobileOpen(false)} className="hover:text-black">
+              Terms
+            </Link>
+            <Link href="/privacy" onClick={() => setMobileOpen(false)} className="hover:text-black">
+              Privacy
+            </Link>
           </div>
         </div>
       )}
