@@ -24,6 +24,44 @@ conflict, v7.8 wins.**
    per-unit meter sit under a flat rate we publish. That is now a standing rule about *any*
    vendor, proven once, not a Composio-specific scar. §4.2.
 
+**Amended in place, Aug 2026 (post-v7.8, no version bump — same convention as every other
+dated correction already inline in this doc) — the prebuilt-agent strategy is retired:**
+
+1. **§13's "one prebuilt agent, bucket A, zero configuration" resolution is retired, not just
+   its Sentry candidate swapped for another.** `sentryTriageDigest` — the seeded daily-digest
+   task that used to exist on every team's `agent_default` before a human ever touched
+   onboarding — is gone, and nothing replaces it as a *seeded* default. Driven by repeated,
+   explicit, escalating user instruction across several sessions against any agent, tool, or
+   task existing before the user creates it themselves — a silently-materialized agent (or one
+   auto-carrying a Sentry credential/task the user never pasted) reads as a trust violation,
+   not a convenience. New §13a records the correction in full; §17 decisions #1 and #3 are
+   reopened accordingly, not left reading as closed.
+2. **Onboarding is now chat-driven, not a static form sequence.** LLM key → a real
+   conversation with the agent (the same `propose_config`/`BUILDER_MODE_INSTRUCTIONS`
+   mechanism §14 item 7's chat-editing already uses for any unconfigured agent, not a second
+   onboarding-only code path) → editable name → connect only what that conversation actually
+   named as needed → done. Every step after the LLM key is skippable; skipping all of them
+   still yields a real agent with just a key and a model, never a silently seeded tool or
+   task. §13a.
+3. **Sentry is no longer a bucket-A (pasted token/org/project) credential.** It moved to
+   the same "paste any MCP server URL" path every other MCP vendor without a registered
+   platform app uses (§8.4) — Sentry publishes its own remote MCP server, so there was never
+   a reason to hand-maintain a REST client and a bucket-A form for it. **Bucket A is IMAP-only
+   now** (§8.2b unchanged) — §14c row 10 corrected, §17 decision #3 reopened.
+4. **The primary agent's non-deletability is now stated in the product, not just implied by
+   the routing.** Every chat/approval/MCP route still addresses `agent_default` by its fixed
+   name (§9b.1, §14a.4), so it was never actually deletable on its own — `/agents/:name` now
+   says so explicitly instead of just omitting the button. §13a.
+5. **A real offboarding-order bug fixed: destroy the agent DOs before deleting the D1
+   `organization` row, never after.** §14c row 14b previously described (and had verified) the
+   old order — archive → D1 delete → DO `destroy()` — which has a real failure mode: a stuck
+   DO left the team's D1 row already gone while its agents were still live, so the error
+   message's own advice ("the team was left intact, retry") was false — there was no team left
+   to retry through, since `member` rows had already cascaded away with `organization`. Fixed
+   by moving `destroy()` before the D1 delete, so a failed destroy leaves D1 (and the owner's
+   ability to retry) untouched — the actual point of the archive/destroy split (§9c.5, §14c
+   row 14b corrected).
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for
@@ -1952,7 +1990,12 @@ a text box, has to invent their own use case, and closes the tab.**
 Selection test: *something a team currently does badly by hand that no tool already does in
 one click.* GitHub→Slack PR notifications **fail** this test.
 
-**Status (Aug 2026): candidate named, job-validation deliberately deferred.**
+**Superseded, Aug 2026 — see §13a.** The "one prebuilt agent, bucket A only" resolution below,
+and the `sentryTriageDigest` candidate that carried it, are retired; the rest of this
+section's verification narrative (memory/`search_context` attribution) remains accurate
+history and is left as-written.
+
+**Status (Aug 2026, as it stood before §13a): candidate named, job-validation deliberately deferred.**
 `sentryTriageDigest` (§14 Block 9, `apps/agent/src/server.ts`) is the working candidate for
 this slot: it's bucket A (one pasted key), already daily-scheduled, and it already searches
 team knowledge before writing the digest so a team's prior "this one's noise" verdict isn't
@@ -2111,6 +2154,88 @@ single unattended run, whether or not that run ends up needing the retrieved fac
 
 All test-seeded entries were deleted afterward; production knowledge is empty pending real
 usage.
+
+---
+
+## 13a. Correction to the record (Aug 2026) — the prebuilt-agent strategy is retired
+
+**Everything above this section is left as-written — it's real, verified history of the
+memory/`search_context` path, and the verdicts (rule-2 dedupe gap, deterministic pre-search
+closing the retrieval gap, real chat/digest attribution both proven) still hold. What's
+retired is the *strategy the digest task was serving*, not the verification work itself.**
+
+**What changed.** `sentryTriageDigest` — the one seeded task every team's `agent_default` used
+to carry into its first "Meet your agent" screen, on a pasted Sentry token, before a human
+ever configured anything — no longer exists. Nothing replaces it as a *seeded* default. The
+"one prebuilt agent, bucket A only, zero configuration" resolution this whole section argued
+for is retired as a strategy, not narrowed to a different candidate.
+
+**Why, stated plainly.** Across several sessions the user gave the same instruction with
+increasing force: *"no agent will be formed until the user does it by themselves"*; *"why is
+Sentry there when the default agent was created? I never added any Sentry key or token"*;
+*"please don't hardcode anything at all."* The empty-canvas argument this section makes — a
+blank agent and a text box loses people — is still true as a description of the risk. What it
+got wrong was the fix: **trading the empty-canvas risk for a trust risk is not a good trade.**
+A user who signs up and finds an agent already carrying a vendor credential and a scheduled
+job they never set up has a worse first impression than one who sees a text box, even if the
+text box converts less on paper. This was never validated against a real user (§13's own "job
+validation deferred to MVP-validation phase" caveat was accurate) — it was retired on direct
+product-owner instruction, not on new evidence that the empty-canvas fix itself was wrong.
+
+**What replaced it: the door stays narrow, but the narrowing happens in conversation, not in a
+seed row.** Onboarding is now: LLM key and model (unchanged, still the one hard-required step)
+→ a real chat with the agent, asking what job it should do → the agent proposes instructions,
+tools, and a schedule via `propose_config` (§14 item 7, `apps/agent/src/tools/propose-config.ts`
+— the exact same tool and confirm-card `/chat` already uses for any agent with no
+`agent_profile` row yet, gated into "builder mode" framing by `BUILDER_MODE_INSTRUCTIONS` —
+**not a second, onboarding-only code path**) → the user reviews and confirms before anything
+is written → an editable name step (a plain rename, not routed through the model — the agent
+already exists by this point, so `propose_config`'s `name` field, which only fires for a
+brand-new not-yet-created agent, never populates here) → a connect step that shows only the
+specific tools the confirmed config actually named, cross-checked against what's already
+connected — never the full catalog unprompted. **Every step after the LLM key is skippable,
+and skipping all of them still yields a real, usable agent — key and model set, nothing
+else** — the same "an agent physically cannot call a tool it isn't connected to" invariant
+(§8.7) now also means *the agent doesn't proceed to configure itself just because a human
+clicked past the parts they didn't want to do yet.*
+
+**A second, load-bearing consequence: bucket A lost its only vendor.** `sentryTriageDigest`'s
+credential was Sentry's pasted token/org/project — the thing that made "bucket A only" a real
+constraint for the prebuilt-agent slot (§13's original "must be bucket A" hard requirement).
+With the seeded task gone, there's no reason to keep hand-maintaining a REST client and a
+paste form for a vendor that ships its own remote MCP server (§8.4 already listed Sentry among
+them). Sentry now connects the same way any other MCP-serving vendor without a registered
+platform app does — paste its server URL, same generic path GitHub's bucket-C flow and a
+self-hosted server both already share. **Bucket A is IMAP-only now** (§8.2b, unaffected by
+this change — email genuinely has no MCP server to point at). §14c row 10 and §17 decision #3
+are corrected to match; treat every other "Sentry, wired as the bucket-A digest candidate"
+reference elsewhere in this KB (§13's own body above, §14b, §14c rows 7/19, §17 decisions #1/
+#8) as historical narrative of work that shipped and was later retired, not a description of
+what exists today.
+
+**Third consequence, stated once so it doesn't need repeating at every call site: no agent,
+tool, or task is ever created as a side effect of anything except a human's own explicit
+action in that moment.** This already followed from `getAgentByName`'s lazy-creation semantics
+being a known hazard (§9b.1 — any code path that addresses a Durable Object by name, even a
+read, can silently instantiate it), but it was violated in practice more than once this pass:
+a background approval-count poll and an auto-connecting chat page were both found silently
+materializing `agent_default` on a page load or sign-in, before the user had ever pressed
+anything onboarding-shaped. Both fixed by never addressing an agent DO by name until a real
+registry row already says it exists, or until the exact user action that's supposed to create
+one actually fires. **Restated as a standing rule: a display, a poll, or a redirect must never
+be the thing that causes a Durable Object bearing team-visible state to spring into
+existence.**
+
+**Fourth, smaller consequence: the primary agent's non-deletability is now stated, not just
+implied.** `agent_default` was already architecturally undeletable on its own — every chat,
+approval, and MCP route addresses it by its fixed name (§9b.1, §14a.4), so removing it alone
+would leave a team logged into a product with no agent behind it; only full team offboarding
+(§9c.5) actually removes it, by destroying every agent in the registry at once. That was true
+before this pass too, it just wasn't visible: `/agents/:name`'s edit page silently omitted the
+archive/delete card for the primary agent with no explanation. It now shows an explanatory
+card instead — the constraint didn't change, only whether a user can tell it's a constraint
+and not a missing feature. (User's own call, via an explicit either/or: keep the guard, but
+make it evident — not reopen it.)
 
 ---
 
@@ -2663,15 +2788,23 @@ at 50 requests/day on a no-card key. Two things this can't self-close without a 
 the user: the general happy-path confirmation, and the one test that actually matters — that a
 free OpenRouter model genuinely calls `sentry_list_issues` when it should, not just replies.
 
-**Correction (Aug 2026) — "configurable baseURL" above overclaimed.** BYOK is
-provider-agnostic across **three named vendors only** (Anthropic, OpenAI, OpenRouter) —
-`LlmProvider` is a closed union in `apps/agent/src/server.ts`, and each vendor's `baseURL` is
-a hardcoded constant, not something a user supplies. **Arbitrary OpenAI-compatible base URLs
-(a customer's own LiteLLM gateway, vLLM, Azure endpoint) are not supported — deferred until
-a customer asks.** Cheap to add later precisely because it's deferred correctly: one more
-`LLM_PROVIDERS` entry whose `baseURL` comes from the credential instead of a constant, one
-more onboarding text input. Not worth building against a buyer (§4.3: a 10-person team with
-no platform staff) who has never asked for it.
+**Correction (Aug 2026) — "configurable baseURL" above overclaimed at the time, then actually
+shipped.** BYOK was, for a while, provider-agnostic across three named vendors only
+(Anthropic, OpenAI, OpenRouter). Since corrected twice: **Groq added as a fourth named vendor**
+(same OpenAI-compatible shape, its own hardcoded `baseURL`), and — the thing the paragraph
+above said wasn't worth building — **a genuine `"custom"` provider now exists**: `LlmProvider`
+in `apps/agent/src/server.ts` includes `"custom"`, whose `baseURL` comes from the credential
+itself (`resolveCustomProviderConfig`), not a constant, exactly the "one more `LLM_PROVIDERS`
+entry" shape predicted above. Reaches a customer's own LiteLLM gateway, vLLM, Azure endpoint,
+or any other OpenAI-compatible server. **Two real bugs found and fixed in it, Aug 2026:** (1)
+the `web` Worker's `GET /api/team/models` proxy read `provider` off the incoming request but
+silently dropped `baseURL` when forwarding to the `agent` Worker — every custom-provider "Load
+models" click failed with "a valid http(s) baseURL is required" regardless of what was typed,
+confirmed via Workers Observability logs showing the forwarded request had no `baseURL` param
+at all. (2) the validator's `normalizeBaseUrl` used `new URL(raw)` (which silently trims
+whitespace per the URL spec) to validate, then returned the *untrimmed* original string — a
+copy-pasted URL with stray leading/trailing whitespace passed validation but then poisoned
+every subsequent `${baseURL}/models` call built from it.
 
 ---
 
@@ -2722,18 +2855,18 @@ the default hypothesis to disprove, not the exception to discover by accident.
 | 7 | Tool layer (bucket A + C) | **1** | **GitHub is bucket C, not B — corrected Aug 2026 (§8.2, §8.4a); we hold the registered OAuth app, no customer admin involved.** Bucket C's connect flow had never actually completed for any vendor — an unrelated identity-gate bug 401'd every vendor's OAuth callback silently (§8.4a). Fixed and verified end-to-end for GitHub (connect + proactive refresh, both against a real account); still only one vendor wired, still no monitoring beyond the activity log. **Found live in production, Aug 2026, fixed same day.** `propose_config`'s `tools` field was never validated against the real catalog (`TOOL_CATALOG_ENTRIES` — currently just `sentry`) — the confirm-time write path (`validateConfigPatch`, `agent-config.ts`) only checked "is this an array of strings," never membership. A model proposed a nonexistent tool id (`"bash"`) for a "watch for errors" request with no real bucket-A tool wired to match; the user confirmed it in good faith, it wrote clean to `agent_profile.tools`, and only at read time did `resolveTools()` (`agent-profile.ts:158-159`) silently filter the unknown id out — by design, so one bad id doesn't break the rest of the array, but with no error surfaced anywhere. Net effect: the agent ended up with an empty real tool set and no signal anything was wrong, so on every subsequent turn (scheduled or live chat) the model — having no actual tool to reach for a "check for errors" ask — hallucinated a plausible-sounding but entirely fictional capability instead (in the observed case, a `bash` tool grepping a "workspace" that doesn't exist; Stranded has no shell/filesystem access by design, §15). **Fixed**: `validateConfigPatch` now rejects any `profile.tools` or task-level `tools` override containing an id outside `TOOL_CATALOG_ENTRIES`, naming the bad id(s) and the real catalog in the same plain-error surface a bad schedule string already used (the confirm-card already renders `patchData.error` verbatim, no UI change needed). Deliberately did **not** touch `propose_config`'s own Zod schema or `execute()` — that tool is documented and tested as a pure echo (no validation, no write; see the module's own header comment and `propose-config.test.ts`), and constraining its input schema risked reproducing the exact "Tool call validation failed" hard-crash class fixed earlier the same day (a model-generated argument failing schema validation aborts the whole turn, before `execute` ever runs — different and much riskier than a normal in-`execute` thrown error, which the AI SDK turns into a recoverable tool-result the model can see and correct from). The one enforcement point is the same PATCH gate an invalid schedule already goes through — proven end-to-end (not just unit-level) via a `propose_config`-shaped payload run through `applyConfigPatch` in `tools/propose-config.test.ts`. **Second bug, found immediately after shipping the above, same day: the fix alone locked the affected team out of fixing its own agent.** `/agents/[name]`'s edit form (`apps/web`) seeded its tools checkboxes' state directly from the stored (already-poisoned) `tools` array, including the orphaned `"bash"` id — but the checkbox list only ever renders the real catalog, so there was no checkbox to uncheck it with. Every save re-submitted the untouched `"bash"` alongside real changes and now correctly bounced off the new server-side check, with no way out of the form itself. Fixed by filtering the loaded `tools` array down to ids present in the loaded `toolCatalog` before seeding checkbox state — an orphaned id silently drops off on load instead of round-tripping forever. **Lesson: a stricter server-side validator can turn a previously-silent bad row into a hard lockout wherever a client seeds its editable state from that same field without re-validating against the current catalog — check every writer of a newly-validated field, not just the validator itself.** **Final verdict on tool connectivity build (Aug 2026), same day as the KB corrections it also required (§8.7, §8.8): `PlatformDO` (platform secrets, admin-gated seed route), the reshaped `VendorAuth` catalog (`none`/`token`/`dcr`/`oauth-registered`), the unified `connectVendor()` function, custom (paste-a-URL) servers via a new `TeamDO.custom_mcp_servers` table, and per-agent `agent_profile.enabled_vendors` all shipped — `tsc --noEmit` and the full vitest suite (203 tests) clean on both `apps/agent` and `apps/web`. Live-verified against a real `wrangler dev` Durable Object, not just unit tests: the admin secret gate (401/401/200 across no-header/wrong-secret/correct-secret), the full GitHub oauth-registered connect producing a real, correctly-formed `accounts.github.com` URL, disconnect actually clearing both the live MCP connection and `enabled_vendors`, and all three custom-server validation rejections (catalog-id collision, private/link-local URL, non-`https://` URL). Still tier 1, not 2: production still has `GITHUB_OAUTH_CLIENT_SECRET` as a plain Worker secret (not yet cut over to `PlatformDO` the way §8.8's root-key migration was, and not yet deleted after cutover), still one vendor registered, still no per-agent *routing* for vendor connections (every connect/self-heal path is still hardcoded to `agent_default`, unchanged from before this pass) — see §8.7 for the honest scope limits. |
 | 8 | Credential vault | **2** | Root key is a Secrets Store binding in both local dev and production (§8.8, open decision #9 now closed) — production cutover done 2026-08-20 |
 | 9 | Token refresh for OAuth connections (bucket B/C) | **2** | Proactive refresh-on-wake shipped and unit-tested (obtained_at stamping, elapsed-fraction staleness, in-flight lock on TeamDO, broken-connection marking) — see §14's item 9 for the same-day correction to a per-agent, flat-window first pass. Now verified against a real live GitHub OAuth connection after fixing the callback-routing bug that had silently blocked every connect attempt (§8.4a) — a forced refresh produced a real new token from GitHub's servers |
-| 10 | One bucket-A tool (Sentry) | **2** | — |
+| 10 | One bucket-A tool (now IMAP) | **1** | **Corrected Aug 2026 (§13a) — Sentry is no longer a bucket-A tool.** It moved to the generic "paste an MCP server URL" path (§8.4); bucket A now holds only IMAP (§8.2b). Dropped from Tier 2 to Tier 1: with the seeded digest task gone, IMAP isn't attached to any job by default, and its live-mailbox check is still manual, not automated |
 | 11 | Loop policy | **1** | Values decided, wrangler `limits` live, and `stopWhen` now enforces a 100k-token and 5-minute wall-clock ceiling per turn (checked between AI SDK steps). Known gap, written down not glossed over: a single tool call that hangs sails past the wall-clock cap since it's only evaluated between steps, and `cpu_ms` doesn't catch network wait either |
 | 12 | Approval path | **1** | `run_agent` is the only gated action today (§14 item 12) — no other tool needs it yet. Multi-agent fan-out on the Approvals list shipped (Aug 2026, onboarding redesign) — `agentNamesForFanout()` replaces the old `agent_default` hardcoding on both `/api/team/approvals` and `/api/team/activity`; see item 19 below. Remaining gap: no notification on a new pending approval (additive later, single choke point already exists) |
 | 12b | Memory write path (four rules) | **1** | Rules 1, 3, 4 shipped (rule 4: decay by use, `knowledge-decay.ts`, 2026-08-25); rule 2 (near-match dedupe) still deferred — waits on Cloudflare Agent Memory (§9a.6) |
 | 13 | Scheduling (DO alarms) | **2** | — |
 | 14 | Activity log | **2** | `TeamDO.onStart()` schedules a daily `pruneActivityLog` cron per team, retention configurable via `team_settings.retention_days` (default 90) — no billing UI writes a non-default value yet, but every team has a real ceiling today. **Filterable + paginated (Aug 2026, §9d.1):** `listActivity` takes kind/status/agent/actor/search/date-range filters with real keyset pagination (`activity-log.ts`, unit-tested against real SQLite); `getActivityFacets()` feeds the UI's filter dropdowns and surfaces `retention_days` so a date filter past the window doesn't look broken. New `kind: "config"` logs agent instructions/tools/tasks/rename edits (`agent-config.ts`'s `diffProfile`/`diffTasks`), attributed to the real actor, only when something actually changed. |
-| 14b | Housekeeping + `destroy()` | **1** | Built and verified end-to-end (real signup → team → offboard) via the `/org` "Danger zone" (owner-only, type-team-name-to-confirm): `web` sequences archive-to-R2 → D1 org delete (cascades) → agent-side `destroy()`, in that order, so the irreversible step only runs after everything upstream succeeds. Gap to Tier 2: no durable audit record that team X was offboarded by user Y (the archive itself has no index/catalog — recovering one means knowing the R2 key), and the R2 skills prefix delete is a stub since skills don't exist yet |
+| 14b | Housekeeping + `destroy()` | **1** | Built and verified end-to-end (real signup → team → offboard) via the `/org` "Danger zone" (owner-only, type-team-name-to-confirm). **Order corrected, Aug 2026 (§13a):** the sequence documented here previously — archive-to-R2 → D1 org delete → agent-side `destroy()` — was itself the bug. `organization` cascades to `member` on delete, so a stuck `destroy()` (a real, observed case — see §14 item 19's own housekeeping notes) left the team's D1 row gone while its agent DOs were still live and undestroyed; the error message's own advice ("the team was left intact, retry") was false, since the owner's session could no longer resolve membership for an org D1 had already forgotten. **Now: archive → agent-side `destroy()` → D1 org delete**, so a failed destroy leaves D1 (and the owner's ability to retry through the normal UI) untouched — the actual point of the archive/destroy split. Gap to Tier 2 unchanged: no durable audit record that team X was offboarded by user Y (the archive itself has no index/catalog — recovering one means knowing the R2 key), and the R2 skills prefix delete is a stub since skills don't exist yet |
 | 15 | Basic UI | **2** | Every route restyled (§14d) including Approvals and the offboarding "Danger zone" — no more unstyled/missing pages |
 | 16 | Billing | **0** | Not started |
 | 17 | Metering | **0** | Not started |
 | 18 | Observability config | **2** | Already wired in `wrangler.jsonc` — traces on, `storeMessages`/`storeTools` correctly left off |
-| 19 | Multi-agent per team (agent registry) | **1** | **New, Aug 2026 (onboarding redesign, 9-task plan + final review, all merged to `main`).** A team is no longer hardcoded to exactly one agent: `team_agents` (index on `TeamDO`) plus per-agent `agent_profile`/`agent_tasks` (on each agent's own `StrandedAgent` DO) make instructions/tools/schedule/tasks stored and chat-editable (`propose_config` tool, gated off scheduled/approved runs — see §16 note below) or form-editable (`/agents`, `/agents/[name]`). Creation is slug-named, plan-capped (`maxAgents` JWT claim); destroy is a strict 4-step sequence (mark → archive to R2 → destroy DO → remove from registry, never proceeding past a failed step) — **live-verified against a real `wrangler dev` Durable Object, not just unit tests**: created 3 extra agents, deleted one directly, ran team offboarding, then re-touched all 4 DO ids (recreating the 3 non-primary ones under their now-freed identical slugs, which necessarily addresses the same DO id) and confirmed every one came back pristine — no leftover config, proving genuine storage wipe, not just a registry-row removal. Gap to Tier 2: legacy (pre-this-feature) teams' primary agent isn't in the registry until they touch a route that backfills it (`agentsWithPrimaryFallback`/`ensurePrimaryAgentRegistered` paper over this everywhere it matters, but there's no proactive migration); no monitoring beyond the activity log. **Per-agent chat routing shipped (Aug 2026) — see open decision #19, closed.** `/chat?agent=:name` now opens a real, validated WebSocket against any agent the team owns, not just the primary. |
+| 19 | Multi-agent per team (agent registry) | **1** | **New, Aug 2026 (onboarding redesign, 9-task plan + final review, all merged to `main`).** A team is no longer hardcoded to exactly one agent: `team_agents` (index on `TeamDO`) plus per-agent `agent_profile`/`agent_tasks` (on each agent's own `StrandedAgent` DO) make instructions/tools/schedule/tasks stored and chat-editable (`propose_config` tool, gated off scheduled/approved runs — see §16 note below) or form-editable (`/agents`, `/agents/[name]`). Creation is slug-named, plan-capped (`maxAgents` JWT claim); destroy is a strict 4-step sequence (mark → archive to R2 → destroy DO → remove from registry, never proceeding past a failed step) — **live-verified against a real `wrangler dev` Durable Object, not just unit tests**: created 3 extra agents, deleted one directly, ran team offboarding, then re-touched all 4 DO ids (recreating the 3 non-primary ones under their now-freed identical slugs, which necessarily addresses the same DO id) and confirmed every one came back pristine — no leftover config, proving genuine storage wipe, not just a registry-row removal. Gap to Tier 2: legacy (pre-this-feature) teams' primary agent isn't in the registry until they touch a route that backfills it (`agentsWithPrimaryFallback`/`ensurePrimaryAgentRegistered` paper over this everywhere it matters, but there's no proactive migration); no monitoring beyond the activity log. **Per-agent chat routing shipped (Aug 2026) — see open decision #19, closed.** `/chat?agent=:name` now opens a real, validated WebSocket against any agent the team owns, not just the primary. **No-silent-creation fixes, Aug 2026 (§13a):** a background approval-count poll and an auto-connecting chat page were both found silently materializing `agent_default` (via `getAgentByName`'s lazy-creation semantics, §9b.1) on a page load or sign-in, before onboarding ever ran — both fixed to never address an agent DO by name until a real registry row says it exists. `/agents/:name` now states explicitly, for the primary agent, that it can't be archived on its own (routing constraint unchanged, just no longer an unexplained missing button). |
 
 **Re-derive this table by reading the code, not by trusting it verbatim next session.** It's a
 snapshot — this KB has gone stale against the code before (§14's own inbound-MCP correction is
@@ -2823,7 +2956,7 @@ convention. None of them need a bespoke visual identity; a dashboard page earns 
 | Marketplace of user-built agents | Reintroduces payouts immediately |
 | Prepaid credits or wallet | Reintroduces the RBI PPI question |
 | Markup on inference / reselling Workers AI | Cents of profit for a variable cost line. §11 |
-| **A user-configurable BYOK base URL (arbitrary OpenAI-compatible gateway)** | **No buyer has asked. An afternoon of work whenever one does — the credential shape already takes it as an optional field. §14 Block 9 follow-up** |
+| ~~A user-configurable BYOK base URL (arbitrary OpenAI-compatible gateway)~~ | **Built anyway, Aug 2026 — no longer a "do not build" row.** Shipped as the `"custom"` LLM provider (§14 Block 9 follow-up); two real bugs found and fixed in it the same month, see that section |
 | Per-seat pricing | Taxes shared memory, the one thing we sell |
 | **Letting a vendor's per-unit meter sit under a flat rate we publish** | **§4.2. Nearly caught us out on 48 hours' notice** |
 | **Any tool-aggregation vendor, as a dependency or a BYO option** | **Removed entirely in v7.8, not economically useful. §8** |
@@ -2888,9 +3021,9 @@ reaches a vault we own.
 
 | # | Decision | Status |
 |---|---|---|
-| 1 | ~~The first job / prebuilt agent (§13)~~ | **Candidate settled for the current build phase (Aug 2026) — Sentry issue-triage digest (`sentryTriageDigest`). User-validation of the choice is deliberately deferred to the MVP-validation phase, not tracked as an open/blocking decision right now. §13, §14c** |
+| 1 | The first job / prebuilt agent (§13) | **Reopened (Aug 2026) — the whole strategy, not just the candidate. `sentryTriageDigest`'s seeded task is gone; nothing replaces it as a *seeded* default. Onboarding narrows the door via a chat conversation instead (§13a). Whether a single prebuilt job is still worth building at all, and if so which, is genuinely open again — no candidate is currently settled.** |
 | 2 | Name and domain | **Name decided: Stranded. Domain still open — buy it in hour zero (§14b.2)** |
-| 3 | ~~Which one API-key tool ships first~~ | **CLOSED (Aug 2026).** Sentry, already wired as the daily-digest candidate for #1 (§13), live-verified with a real key. IMAP/email (§8.2b) is a second reachable bucket-A path, unit-tested end-to-end; still needs one manual live check against a real mailbox before calling it Tier 2, and still isn't attached to a job. **Closed rather than left open because the underlying question — which bucket-A tool to pick — has been overtaken by bucket C shipping (§8.2c): GitHub is live end-to-end (§8.4a), the vault work it was gated on (decision #9) closed 2026-08-20, and the path is no longer gated on the request form either — the user's call was to build against ~10 fixed, most-commonly-used vendors directly (self-service ones first, per §8.2c's cost split) rather than wait on that signal. Vendor list beyond GitHub not yet chosen — a prioritization question for the catalog (§8.7), not a blocking open decision.** |
+| 3 | ~~Which one API-key tool ships first~~ | **CLOSED (Aug 2026), then corrected same month.** Originally closed on Sentry, wired as the daily-digest candidate for #1 (§13) and live-verified with a real key — **that candidate no longer exists (§13a); Sentry moved off bucket-A entirely, onto the same "paste an MCP server URL" path every MCP-serving vendor without a registered platform app uses (§8.4).** **Bucket A is IMAP-only now** (§8.2b) — unit-tested end-to-end, still needs one manual live check against a real mailbox before calling it Tier 2, and still isn't attached to any job (no seeded task exists to attach it to). The original closing rationale — that bucket C shipping (§8.2c) overtook the underlying "which bucket-A tool" question — still stands; this entry is corrected only on which vendor bucket A itself currently contains. |
 | 4 | ~~Subscription price points~~ | **CLOSED — Free / Pro $29 unlimited runs / Scale $99** |
 | 5 | ~~Loop policy defaults — max steps, token ceiling, retry count, DO wall-clock ceiling, `keepAlive` policy~~ | **Token ceiling and DO wall-clock ceiling now enforced (Aug 2026); the rest still deferred.** `maxSteps`: Think's own default (10/turn), unchanged — real usage still sits at ~2 steps. Retry: 3 attempts (already set on `sentryTriageDigest`). **Token ceiling (100K/turn) and DO wall-clock ceiling (5 min/run) are now real, via `StrandedAgent.beforeTurn` returning `TurnConfig.stopWhen` — the AI SDK's own layered-stop-condition mechanism (confirmed against `@cloudflare/think`'s and `ai`'s types, not hand-rolled), not Think's `maxSteps` being overridden.** `startedAt` for the wall-clock check is a closure local to `beforeTurn`, deliberately not an instance field — this codebase has been bitten twice already by plain fields not surviving a DO hibernation gap (`currentUserId`, Block 10; flagged again on `currentTaskId` during the approval-path review), and a closure captured per-turn has no such question to answer. **Known limitation, not glossed over**: `stopWhen` only fires *between* AI SDK steps, so a single tool call that hangs for twenty minutes sails past the wall-clock cap — `limits.cpu_ms` doesn't catch it either since network wait isn't CPU time. Still a rounding error at today's ≈$0.0056/hour DO wall-clock rate, but worth having on record. **Halt-and-notify message not wired**: `ChatResponseResult` doesn't expose which condition ended a turn (checked directly against Think's types, not assumed), so the activity log can't yet distinguish "hit a cap" from "finished normally" — logged as a real follow-up gap rather than claimed as done. `keepAlive` policy and wrangler `limits.subrequests`/`limits.cpu_ms` remain deferred, unchanged from before.** |
 | 6 | Trial inference allowance | **Conditionally reopened — §11.1** |
