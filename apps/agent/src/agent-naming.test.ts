@@ -110,9 +110,6 @@ describe("uniqueAgentName", () => {
 
 describe("planAgentCreation", () => {
   it("allows creation when under the plan's agent limit, unsuffixed", () => {
-    // maxAgents: 2, not 1 - an empty registry still implicitly has one real
-    // agent (the primary, force-included below), so this needs headroom for
-    // both it and the new one.
     const plan = planAgentCreation([], 2, "Invoice Watcher");
     expect(plan).toEqual({
       ok: true,
@@ -152,29 +149,14 @@ describe("planAgentCreation", () => {
     });
   });
 
-  // Final whole-branch review finding 1: a legacy team whose primary was
-  // never backfilled into team_agents (no row at all - `existingAgents` is
-  // empty) has a real, running `agent_default` DO all the same. Before this
-  // fix, activeCount was computed from the registry alone and undercounted
-  // by one, so a free-tier team (maxAgents: 1) could create a *second*
-  // agent via "+ New agent" without ever hitting its real plan cap.
-  it("counts an unregistered-but-real primary against maxAgents, not just registered rows", () => {
-    const plan = planAgentCreation([], 1, "Second Agent");
-    expect(plan.ok).toBe(false);
-    if (!plan.ok) {
-      expect(plan.status).toBe(409);
-      expect(plan.error).toMatch(/plan allows up to 1/);
-    }
-  });
-
-  it("does not let the synthesized primary's phantom name collide with a real agent named similarly", () => {
-    // agent_default can never be produced by slugify (it maps to
-    // "agent-default", not "agent_default" - see agent-destroy.ts's
-    // PRIMARY_AGENT_NAME comment), so this is just confirming the
-    // fallback's synthesized row doesn't leak into the *returned* plan.
-    const plan = planAgentCreation([], 5, "Agent Default");
+  // No agent is force-included into the count or the uniqueness set (see
+  // agent-fanout.ts's header comment) - a team whose primary was never
+  // actually created has zero real agents, full stop, so a free-tier team
+  // (maxAgents: 1) creating its first agent - primary or not - must succeed.
+  it("does not count an unregistered primary against maxAgents - nothing has been created yet", () => {
+    const plan = planAgentCreation([], 1, "First Agent");
     expect(plan.ok).toBe(true);
-    if (plan.ok) expect(plan.name).toBe("agent-default");
+    if (plan.ok) expect(plan.name).toBe("first-agent");
   });
 });
 
@@ -199,17 +181,13 @@ describe("create-route simulation (planAgentCreation gating the real team_agents
     expect(rows.find((r) => r.name === "invoice-watcher")?.display_name).toBe("Invoice Watcher");
   });
 
-  // Final whole-branch review finding 1, exercised against the real
-  // team_agents table this time: a team with NO team_agents row for its
-  // primary at all (the legacy-team gap, not simulated above) still can't
-  // create a second agent past maxAgents: 1 via "+ New agent" - the
-  // unregistered primary counts against the cap even though the registry
-  // itself is empty.
-  it("an unregistered primary counts against maxAgents even though the registry is empty", () => {
+  // A team with no team_agents rows at all has no agents, full stop - its
+  // first creation (primary or not) must succeed against any real cap.
+  it("an empty registry has no agents to count against maxAgents", () => {
     const sql = fakeSql(makeDb());
-    const plan = simulateCreateRoute(sql, 1, "Second Agent", "u_owner");
-    expect(plan.ok).toBe(false);
-    expect(listAgents(sql)).toHaveLength(0);
+    const plan = simulateCreateRoute(sql, 1, "First Agent", "u_owner");
+    expect(plan.ok).toBe(true);
+    expect(listAgents(sql)).toHaveLength(1);
   });
 
   it("two creations with the same display name in one team produce two distinct, unique slugs", () => {

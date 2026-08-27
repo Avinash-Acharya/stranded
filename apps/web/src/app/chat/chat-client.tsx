@@ -123,13 +123,12 @@ const STATUS_TONE = {
 // claim - not this raw param - is what apps/agent's server.ts actually
 // trusts (it validates that claim against the team's registry before
 // addressing a DO; see identity.ts and server.ts's WS fallback block).
-// Absent AND only one real agent exists, this still means that agent,
+// Absent AND exactly one real agent exists, this still means that agent,
 // same as before - existing single-agent bookmarks/links to plain /chat
-// keep working unchanged. Absent with more than one agent now means the
-// picker instead (see the agentName resolution below) - no chat interface
-// or connection opens until a card is actually clicked, updated behavior
-// from decision #19's original "always defaults to the primary" text.
-const DEFAULT_AGENT_NAME = "agent_default";
+// keep working unchanged. Absent with more than one real agent, or none at
+// all, means the picker/empty-state instead (see the agentName resolution
+// below) - no chat interface or connection opens until there is a real
+// agent and a card for it has actually been clicked.
 
 // Chat load/scroll UX task: Think's chat harness always sends the full
 // stored transcript over the WebSocket (confirmed by reading
@@ -229,14 +228,21 @@ export default function ChatClient() {
   // as /agents treating that status specially rather than as a normal card.
   const selectableAgents = agents.filter((a) => a.status !== "destroying");
 
-  // The agent this tab actually connects to - null means "not yet", either
-  // because the choice is still being resolved (agents haven't loaded) or
-  // because it's genuinely ambiguous and the picker below needs to render
-  // instead. An explicit `?agent=` always wins outright, without waiting on
-  // the fetch above, since a direct link already states its own answer.
+  // The agent this tab actually connects to - null means "not yet": either
+  // the choice is still being resolved (agents haven't loaded), it's
+  // genuinely ambiguous (more than one real agent), or there is no real
+  // agent to connect to at all. An explicit `?agent=` always wins outright,
+  // without waiting on the fetch above, since a direct link already states
+  // its own answer - apps/agent's own registry check is what rejects it if
+  // it turns out to be stale. Deliberately does NOT fall back to
+  // DEFAULT_AGENT_NAME when the team has zero real agents: that used to open
+  // a WebSocket to `agent_default` regardless of whether it had ever been
+  // created, which - because getAgentByName lazily creates the Durable
+  // Object on first contact - silently formed a real, seeded agent as a side
+  // effect of a page load instead of a user's own action.
   const agentName: string | null =
     explicitAgentParam ??
-    (!agentsLoaded ? null : selectableAgents.length > 1 ? null : DEFAULT_AGENT_NAME);
+    (!agentsLoaded ? null : selectableAgents.length === 1 ? selectableAgents[0].name : null);
 
   const agentDisplayName = agents.find((a) => a.name === agentName)?.displayName ?? null;
 
@@ -478,15 +484,26 @@ export default function ChatClient() {
   // chosen - replaces /agents' own per-row "Chat ->" link (KB open decision
   // #19) entirely; picking which agent to talk to now happens only here.
   // Same card content as that page's list view (displayName, Primary badge,
-  // name, task count/schedule). Reached either while still resolving
-  // (agentsLoaded false - a brief instant, not shown as a picker with zero
-  // cards) or once resolution lands on "genuinely ambiguous."
+  // name, task count/schedule). Reached while still resolving (agentsLoaded
+  // false - a brief instant, not shown as a picker with zero cards), once
+  // resolution lands on "genuinely ambiguous" (more than one real agent), or
+  // - distinctly - when the team has no real agent at all yet: that case
+  // gets its own empty state below rather than falling into an empty grid,
+  // since the fix is "go create one," not "pick one."
   if (agentName === null) {
     return (
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
         {!agentsLoaded && <p className="font-mono text-sm text-gray-500">Loading…</p>}
-        {agentsLoaded && (
+        {agentsLoaded && selectableAgents.length === 0 && (
+          <Card className="p-8 text-center">
+            <p className="mb-4 font-mono text-sm text-gray-500">
+              No agents yet — set one up before starting a chat.
+            </p>
+            <Button onClick={() => router.push("/onboarding")}>Get started</Button>
+          </Card>
+        )}
+        {agentsLoaded && selectableAgents.length > 0 && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {selectableAgents.map((a) => (
               <Card key={a.name} hover className="p-4">
