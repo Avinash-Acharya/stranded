@@ -11,21 +11,23 @@ import { getPlatformDO, type PlatformVendorRow } from "../platform";
 // old `{type:"header"} | {type:"oauth"}` shape. `oauth-registered` carries
 // `clientIdEnvVar`, not a literal `clientId` string, even though the doc's
 // illustrative catalog entry shows a bare string ("public config, safe in
-// git"): GitHub's own OAuth App is registered once per deployment (a
+// git"): a static entry's own OAuth App is registered once per deployment (a
 // localhost-callback dev app and a real-domain prod app are necessarily two
-// different registrations, since GitHub validates `redirect_uri` by exact
-// match - KB §8.4a), so the *client id* is genuinely environment-specific
-// even though it isn't secret. The env var *name* is the catalog data; its
-// value is still just a Worker var, same as AGENT_PUBLIC_URL already is.
-// `clientSecret` never appears here at all - it's looked up by vendor `id`
-// from PlatformDO at connect time (platform.ts, KB §8.8).
+// different registrations, since most vendors validate `redirect_uri` by
+// exact match - KB §8.4a's GitHub example), so the *client id* is genuinely
+// environment-specific even though it isn't secret. The env var *name* is
+// the catalog data; its value is still just a Worker var, same as
+// AGENT_PUBLIC_URL already is. `clientSecret` never appears here at all -
+// it's looked up by vendor `id` from PlatformDO at connect time
+// (platform.ts, KB §8.8).
 //
 // `secretSource` (Aug 2026, bucket-B-is-deferred-not-dropped correction):
 // splits `oauth-registered` into the two places its client id/secret pair
 // can come from, matching KB §8.2's two right-hand columns.
-//   - "platform" (bucket C, our own registered app) - `clientIdEnvVar` names
-//     a Worker var, the secret comes from PlatformDO. This is the only kind
-//     in the catalog today (github).
+//   - "platform" (bucket C, our own registered app) - a static entry names a
+//     Worker var via `clientIdEnvVar`; an admin-dashboard-added entry
+//     carries the id as a literal `clientId` instead (no Worker var to
+//     name). Either way the secret comes from PlatformDO.
 //   - "team" (bucket B, the customer's own registered app) - no
 //     `clientIdEnvVar`, because there's no single client id to name: each
 //     team pastes its own app's client id *and* secret, stored in that
@@ -42,8 +44,8 @@ import { getPlatformDO, type PlatformVendorRow } from "../platform";
 
 // `clientId` (Aug 2026, admin dashboard): a second way to name the platform
 // client id, alongside the original `clientIdEnvVar`. A *static* catalog
-// entry (github, below) still uses a Worker var, because it's checked into
-// this file and reviewed like any other config. A row added through the
+// entry still uses a Worker var, because it's checked into this file and
+// reviewed like any other config. A row added through the
 // admin dashboard (apps/admin) has no Worker var to point at - PlatformDO
 // has no code-deploy step - so it carries the id as a literal string
 // instead, resolved the same way client secrets already are. Exactly one of
@@ -71,16 +73,14 @@ export interface VendorMcpServer {
   logoUrl?: string;
 }
 
-export const vendorMcpServers: VendorMcpServer[] = [
-  {
-    id: "github",
-    label: "GitHub",
-    url: "https://api.githubcopilot.com/mcp/",
-    // Requires real OAuth - GitHub's MCP server doesn't support Dynamic
-    // Client Registration. See mcp-oauth-provider.ts and platform.ts.
-    auth: { type: "oauth-registered", secretSource: "platform", clientIdEnvVar: "GITHUB_OAUTH_CLIENT_ID" },
-  },
-];
+// Empty as of the admin dashboard (apps/admin) shipping - GitHub was the one
+// static entry here and has been fully removed (catalog row, OAuth app
+// secrets, PlatformDO's stored secret), not just delisted. Every vendor from
+// here forward is added at runtime through the dashboard (dynamicVendors,
+// below), not by editing this file - a static entry is still supported for
+// a vendor that genuinely needs to ship with the deployment, just no longer
+// the only way to add one.
+export const vendorMcpServers: VendorMcpServer[] = [];
 
 // Admin-dashboard-added vendors (Aug 2026): the mutable overlay on top of
 // the static array above. A `const` array reference (never reassigned) so

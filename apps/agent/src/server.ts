@@ -2016,11 +2016,6 @@ declare global {
     // secret - reading it is `await env.CREDENTIAL_KEY.get()`, not a direct
     // string (confirmed against @cloudflare/workers-types' own declaration).
     CREDENTIAL_KEY: SecretsStoreSecret;
-    // Public config (not secret) - see tools/mcp-servers.ts's `clientIdEnvVar`
-    // field. GITHUB_OAUTH_CLIENT_SECRET is deliberately gone from this
-    // interface: it now lives in PlatformDO, seeded via /debug/platform-secret,
-    // never a Worker env var again (KB §8.8's "platform secrets" note).
-    GITHUB_OAUTH_CLIENT_ID: string;
     // Gate for /debug/platform-secret only (below) - independent of team
     // identity entirely, since PlatformDO is a single, cross-tenant store: a
     // per-team capability token must never be sufficient to read or
@@ -2124,6 +2119,16 @@ export default {
         return Response.json({ error: "vendorId and secret are both required" }, { status: 400 });
       }
       await getPlatformDO(env).setPlatformSecret(vendorId, secret);
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === "/debug/platform-secret" && request.method === "DELETE") {
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      const vendorId = url.searchParams.get("vendorId");
+      if (!vendorId) return Response.json({ error: "vendorId query param is required" }, { status: 400 });
+      await getPlatformDO(env).deletePlatformSecret(vendorId);
       return Response.json({ ok: true });
     }
 
