@@ -474,6 +474,27 @@ export default function AgentEditPage() {
               </Button>
             </Card>
           )}
+
+          {/* The primary agent has no standalone archive/delete: every chat,
+              approval, and MCP route addresses it by its fixed name, so
+              removing it on its own would leave the team logged in to a
+              product with no agent behind it. This card exists so that fact
+              is visible here, not just an absent button a user has to
+              puzzle out - the only way to remove this agent is offboarding
+              the whole team. */}
+          {isPrimary && (
+            <Card className="border-black/10 bg-black/[0.02] p-6">
+              <p className="mb-1 font-sans text-lg font-bold">Can&apos;t be deleted on its own</p>
+              <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
+                This is the team&apos;s primary agent - chat, approvals, and scheduled tasks all
+                run through it, so it can&apos;t be archived individually. Removing it means
+                offboarding the whole team, from your team&apos;s Danger zone.
+              </p>
+              <LinkButton href="/org" variant="outline" size="sm">
+                Go to team settings
+              </LinkButton>
+            </Card>
+          )}
         </form>
       )}
     </AppShell>
