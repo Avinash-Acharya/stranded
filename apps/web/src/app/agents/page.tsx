@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
@@ -13,7 +14,9 @@ import { Field, Input } from "@/components/ui/input";
 // Task 6 of the onboarding redesign: the real per-agent registry shape from
 // the now-real GET /api/team/agents (apps/agent's server.ts, step 2 of the
 // brief) - replaces the old hardcoded single-entry `AgentEntry` shape this
-// page used to render.
+// page used to render. `currentStage` (stage visibility feature) is the
+// live "what is this agent doing right now" label pushed onto the registry
+// by the agent's own DO - null means idle/unknown.
 type AgentRow = {
   name: string;
   displayName: string;
@@ -21,14 +24,38 @@ type AgentRow = {
   status: "active" | "archived" | "destroying";
   taskCount: number;
   scheduleSummary: string | null;
+  currentStage: string | null;
 };
+
+// Stage visibility feature: this page holds no WebSocket (that's only
+// chat-client.tsx), so "live" here means a short-interval react-query poll
+// instead of a push - matches the scope agreed for the agent pages ("at
+// least for now").
+const STAGE_POLL_MS = 5_000;
+
+async function fetchAgents(): Promise<AgentRow[]> {
+  const res = await fetch("/api/team/agents");
+  const data = (await res.json()) as { error?: string; agents?: AgentRow[] };
+  if (data.error) throw new Error(data.error);
+  return data.agents ?? [];
+}
 
 export default function AgentsPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
-  const [agents, setAgents] = useState<AgentRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const {
+    data: agents,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: ["team-agents"],
+    queryFn: fetchAgents,
+    enabled: !!org,
+    refetchInterval: STAGE_POLL_MS,
+  });
+  const error = queryError instanceof Error ? queryError.message : null;
   // Task 6 step 6: tracks which "Retry cleanup" button is mid-flight, so a
   // double-click can't fire the retry-destroy RPC twice for the same row.
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -46,33 +73,23 @@ export default function AgentsPage() {
   const [newAgentName, setNewAgentName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-
-  function load() {
-    fetch("/api/team/agents")
-      .then((res) => res.json() as Promise<{ error?: string; agents?: AgentRow[] }>)
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else setAgents(data.agents ?? []);
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }
+  // Distinct from the query's own `error` above (that one reflects the last
+  // GET /api/team/agents itself) - this is for the retry-destroy action's
+  // own outcome, so a failed retry doesn't get silently overwritten the next
+  // time the poll above refetches successfully.
+  const [actionError, setActionError] = useState<string | null>(null);
 
   function retryCleanup(name: string) {
     setRetrying(name);
     fetch(`/api/team/agent/${encodeURIComponent(name)}/retry-destroy`, { method: "POST" })
       .then((res) => res.json() as Promise<{ error?: string }>)
       .then((data) => {
-        if (data.error) setError(data.error);
-        load();
+        if (data.error) setActionError(data.error);
+        return queryClient.invalidateQueries({ queryKey: ["team-agents"] });
       })
-      .catch(() => setError("Something went wrong — try again."))
+      .catch(() => setActionError("Something went wrong — try again."))
       .finally(() => setRetrying(null));
   }
-
-  useEffect(() => {
-    if (org) load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org]);
 
   // Task 9 brief item 1: "+ New agent" card -> POST /api/team/agent (Task 3)
   // -> straight into /agents/:name for the freshly-registered, empty agent.
@@ -143,7 +160,7 @@ export default function AgentsPage() {
                 List
               </button>
             </div>
-            <Button variant="outline" size="sm" onClick={load}>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>
               Refresh
             </Button>
             <Button size="sm" onClick={() => setShowNewAgent((v) => !v)}>
@@ -190,9 +207,9 @@ export default function AgentsPage() {
         </Card>
       )}
 
-      {error && (
+      {(error || actionError) && (
         <p role="alert" className="mb-4 font-mono text-xs text-red-700">
-          {error}
+          {actionError ?? error}
         </p>
       )}
       {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
@@ -259,6 +276,11 @@ export default function AgentsPage() {
                   {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
                   {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
                 </p>
+                {a.currentStage && (
+                  <Badge tone="wait" className="mt-3">
+                    {a.currentStage}
+                  </Badge>
+                )}
               </button>
             </Card>
           );

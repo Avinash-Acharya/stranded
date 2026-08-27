@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
@@ -131,6 +131,15 @@ const STATUS_TONE = {
 // from decision #19's original "always defaults to the primary" text.
 const DEFAULT_AGENT_NAME = "agent_default";
 
+// Chat load/scroll UX task: Think's chat harness always sends the full
+// stored transcript over the WebSocket (confirmed by reading
+// node_modules/@cloudflare/think/dist/think.js's _buildIdleConnectMessages/
+// _broadcastMessages) - that network payload isn't something this repo
+// controls. This bounds render cost instead: only the most recent N
+// messages of the already-received transcript are in the DOM at once: see
+// windowedMessages/loadEarlier below.
+const VISIBLE_MESSAGE_WINDOW = 40;
+
 export default function ChatClient() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -177,6 +186,30 @@ export default function ChatClient() {
     requestId: string;
     controller: ReadableStreamDefaultController<UIMessageChunk>;
   } | null>(null);
+  // Stage visibility feature: what the agent is currently doing mid-turn
+  // (server.ts's beforeToolCall/afterToolCall broadcast this as a distinct
+  // `stranded_agent_stage` frame). Shown in place of the generic
+  // "Thinking…" fallback below - fixes the bug where the turn looked
+  // stalled during the extra round-trip a tool call (most commonly the
+  // framework's own memory-writing set_context tool) adds.
+  const [stage, setStage] = useState<string | null>(null);
+  // Chat load/scroll UX: how many of the tail of `messages` are actually
+  // rendered - see VISIBLE_MESSAGE_WINDOW's own comment. Reset to the
+  // default window whenever this tab connects to a (possibly different)
+  // agent, not on every incoming message (that would silently undo a user's
+  // own "load earlier" click the next time the agent replies).
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_MESSAGE_WINDOW);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Whether the viewport was already at (or very near) the bottom before
+  // the transcript grew - only auto-follow new content when the user hasn't
+  // scrolled away to read history, same "stick to bottom" convention
+  // WhatsApp/ChatGPT use. Starts true so the very first load lands scrolled
+  // down without requiring a scroll event first.
+  const stickToBottomRef = useRef(true);
+  // Set right before revealing more history (loadEarlier below) so the
+  // layout effect that follows can hold the viewport on the same messages
+  // instead of jumping to the top of the newly-taller scroll area.
+  const prevScrollHeightRef = useRef<number | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
   // the WS connect below, which always proceeds on the raw `agentName` and
@@ -228,6 +261,9 @@ export default function ChatClient() {
     setPending(null);
     setAwaitingReply(false);
     setStreamingMessage(null);
+    setStage(null);
+    setVisibleCount(VISIBLE_MESSAGE_WINDOW);
+    stickToBottomRef.current = true;
     activeStreamRef.current = null;
 
     (async () => {
@@ -250,7 +286,12 @@ export default function ChatClient() {
           setPending(null);
           setAwaitingReply(false);
           setStreamingMessage(null);
+          setStage(null);
           activeStreamRef.current = null;
+          return;
+        }
+        if (msg.type === "stranded_agent_stage") {
+          setStage(msg.stage ?? null);
           return;
         }
         if (msg.type === "cf_agent_use_chat_response") {
@@ -327,6 +368,7 @@ export default function ChatClient() {
     );
     setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
     setAwaitingReply(true);
+    setStage(null);
     setInput("");
   }
 
@@ -348,6 +390,8 @@ export default function ChatClient() {
       setMessages([]);
       setPending(null);
       setStreamingMessage(null);
+      setStage(null);
+      setVisibleCount(VISIBLE_MESSAGE_WINDOW);
       activeStreamRef.current = null;
     }
   }
@@ -361,6 +405,57 @@ export default function ChatClient() {
     ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
     ...(streamingMessage ? [streamingMessage] : []),
   ];
+
+  // Chat load/scroll UX: only the tail is actually rendered - see
+  // VISIBLE_MESSAGE_WINDOW's own comment. No new fetch - this slices the
+  // array the WebSocket already delivered in full.
+  const hasEarlierMessages = displayMessages.length > visibleCount;
+  const windowedMessages = displayMessages.slice(
+    Math.max(0, displayMessages.length - visibleCount),
+  );
+
+  function loadEarlier() {
+    if (scrollRef.current) prevScrollHeightRef.current = scrollRef.current.scrollHeight;
+    setVisibleCount((c) => c + VISIBLE_MESSAGE_WINDOW);
+  }
+
+  // Holds the viewport on the same messages after "Load earlier" grows the
+  // scroll area from the top, instead of visually jumping - runs before
+  // paint so there's no flash of the wrong scroll position.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && prevScrollHeightRef.current !== null) {
+      el.scrollTop += el.scrollHeight - prevScrollHeightRef.current;
+      prevScrollHeightRef.current = null;
+    }
+  }, [visibleCount]);
+
+  // "Have to scroll all the way down every time" fix: follow the transcript
+  // to the bottom on the initial load and every time it grows - but only
+  // while the viewport was already at the bottom (stickToBottomRef, updated
+  // by onScroll below), so a user who scrolled up to read history doesn't
+  // get yanked back down by an incoming reply.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [displayMessages.length, streamingMessage]);
+
+  function onTranscriptScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
+
+  // Visible text only, ignoring tool-call parts - a turn whose only content
+  // so far is a tool call (e.g. the framework's set_context) must still show
+  // the waiting indicator below, not hide it the instant that first chunk
+  // arrives with no text in it yet (the root cause of the "looks stalled"
+  // bug - see stage's own comment above).
+  const streamingText = (streamingMessage?.parts ?? [])
+    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+    .map((p) => p.text ?? "")
+    .join("");
+  const showWaitingIndicator = awaitingReply && !streamingText.trim();
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -438,7 +533,7 @@ export default function ChatClient() {
         }
       />
 
-      <Card className="mb-4 min-h-[50vh]">
+      <Card className="mb-4 flex h-[65vh] flex-col overflow-hidden">
         {status === "open" && displayMessages.length === 0 && (
           <p className="p-6 font-mono text-sm text-gray-500">
             No messages yet — if you haven&apos;t connected an LLM key,{" "}
@@ -457,42 +552,79 @@ export default function ChatClient() {
             and try again.
           </p>
         )}
-        <div className="divide-y divide-black/10">
-          {displayMessages.map((m) => (
-            <div
-              key={m.id}
-              className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
-            >
-              <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
-                {m.role}
-              </p>
-              <div className="font-mono text-sm leading-relaxed">
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
-                  {m.parts
-                    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                    .map((p) => p.text)
-                    .join("")}
-                </ReactMarkdown>
-              </div>
-              {m.parts.map((p, i) =>
-                p.type === "tool-propose_config" && p.state === "output-available" ? (
-                  <ProposeConfigCard
-                    key={p.toolCallId ?? i}
-                    input={(p.output ?? p.input) as ProposedConfig}
-                    currentAgentName={agentName}
-                  />
-                ) : null,
-              )}
-            </div>
-          ))}
-          {awaitingReply && !streamingMessage && (
-            <div className="px-5 py-4">
-              <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
-                assistant
-              </p>
-              <p className="font-mono text-sm text-gray-400">Thinking…</p>
+        {/* Chat load/scroll UX: this inner pane, not the page, scrolls - a
+            fixed-height viewport is what makes both loadEarlier's scroll-
+            preservation math and the stick-to-bottom auto-follow above
+            well-defined (same contained-scroll-pane shape WhatsApp/ChatGPT
+            use, rather than the whole page growing forever). */}
+        <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
+          {hasEarlierMessages && (
+            <div className="border-b border-black/10 p-3 text-center">
+              <button
+                type="button"
+                onClick={loadEarlier}
+                className="font-mono text-[11px] uppercase tracking-widest text-gray-500 underline-offset-4 hover:text-black hover:underline"
+              >
+                Load earlier messages
+              </button>
             </div>
           )}
+          <div className="divide-y divide-black/10">
+            {windowedMessages.map((m) => (
+              <div
+                key={m.id}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
+              >
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                  {m.role}
+                </p>
+                <div className="font-mono text-sm leading-relaxed">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={MARKDOWN_COMPONENTS}>
+                    {m.parts
+                      .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                      .map((p) => p.text)
+                      .join("")}
+                  </ReactMarkdown>
+                </div>
+                {m.parts.map((p, i) => {
+                  if (p.type === "tool-propose_config" && p.state === "output-available") {
+                    return (
+                      <ProposeConfigCard
+                        key={p.toolCallId ?? i}
+                        input={(p.output ?? p.input) as ProposedConfig}
+                        currentAgentName={agentName}
+                      />
+                    );
+                  }
+                  // Stage-visibility bug fix: makes a turn that was only a
+                  // memory write (the framework's own set_context tool, see
+                  // stage's own comment above) visible in the finished
+                  // transcript, not just as a live spinner that's since
+                  // disappeared - this is the case that used to render as a
+                  // blank assistant bubble.
+                  if (p.type === "tool-set_context" && p.state === "output-available") {
+                    return (
+                      <p
+                        key={p.toolCallId ?? i}
+                        className="mt-2 inline-block border border-black/20 bg-black/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-gray-600"
+                      >
+                        Updated memory
+                      </p>
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            ))}
+            {showWaitingIndicator && (
+              <div className="px-5 py-4">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                  assistant
+                </p>
+                <p className="font-mono text-sm text-gray-400">{stage ?? "Thinking…"}</p>
+              </div>
+            )}
+          </div>
         </div>
       </Card>
 

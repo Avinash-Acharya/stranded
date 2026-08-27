@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -45,7 +46,28 @@ type ConfigResponse = {
   llmCredentialId: string;
   error?: string;
 };
-type AgentSummary = { name: string; displayName: string; isPrimary: boolean };
+type AgentSummary = {
+  name: string;
+  displayName: string;
+  isPrimary: boolean;
+  currentStage: string | null;
+};
+
+// Stage visibility feature: a short-interval poll against the same
+// GET /api/team/agents the /agents list page polls, keyed the same way
+// (["team-agents"]) so react-query can share one cached, in-flight request
+// across both pages during a navigation. Deliberately NOT used to re-source
+// this form's own editable fields (displayName etc.) - only currentStage,
+// which has no form field and can't be stomped by a background refetch. The
+// one-time Promise.all load below stays the source of truth for everything
+// the form actually edits.
+const STAGE_POLL_MS = 5_000;
+
+async function fetchAgentSummaries(): Promise<AgentSummary[]> {
+  const res = await fetch("/api/team/agents");
+  const data = (await res.json()) as { agents?: AgentSummary[] };
+  return data.agents ?? [];
+}
 
 // The form's own task shape: `enabled` as a real boolean (the UI's natural
 // type, vs. the DB's 0/1), plus a `_key` for React list identity that
@@ -78,6 +100,13 @@ export default function AgentEditPage() {
 
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+  const { data: agentSummaries } = useQuery({
+    queryKey: ["team-agents"],
+    queryFn: fetchAgentSummaries,
+    enabled: !!org,
+    refetchInterval: STAGE_POLL_MS,
+  });
+  const currentStage = agentSummaries?.find((a) => a.name === name)?.currentStage ?? null;
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -235,6 +264,7 @@ export default function AgentEditPage() {
         action={
           <div className="flex items-center gap-3">
             {isPrimary && <Badge tone="neutral">Primary</Badge>}
+            {currentStage && <Badge tone="wait">{currentStage}</Badge>}
             <LinkButton href={`/chat?agent=${encodeURIComponent(name)}`} variant="outline" size="sm">
               Open chat
             </LinkButton>
