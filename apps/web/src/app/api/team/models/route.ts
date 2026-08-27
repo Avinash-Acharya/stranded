@@ -18,13 +18,15 @@ export async function GET(request: Request) {
     return Response.json({ error: "X-Llm-Api-Key header required" }, { status: 400 });
   }
 
-  const provider = new URL(request.url).searchParams.get("provider") ?? "";
-  const res = await env.AGENT.fetch(
-    `https://agent/api/team/models?provider=${encodeURIComponent(provider)}`,
-    {
-      headers: { Authorization: `Bearer ${minted.token}`, "X-Llm-Api-Key": apiKey },
-    },
-  );
+  const reqUrl = new URL(request.url);
+  const provider = reqUrl.searchParams.get("provider") ?? "";
+  const baseURL = reqUrl.searchParams.get("baseURL");
+  const agentUrl = new URL("https://agent/api/team/models");
+  agentUrl.searchParams.set("provider", provider);
+  if (baseURL !== null) agentUrl.searchParams.set("baseURL", baseURL);
+  const res = await env.AGENT.fetch(agentUrl.toString(), {
+    headers: { Authorization: `Bearer ${minted.token}`, "X-Llm-Api-Key": apiKey },
+  });
   const data = await res.json();
   return Response.json(data, { status: res.status });
 }
