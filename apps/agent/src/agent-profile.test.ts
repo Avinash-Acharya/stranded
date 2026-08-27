@@ -3,9 +3,6 @@ import {
   type AgentTaskRow,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
-  DEFAULT_TASK_PROMPT,
-  DEFAULT_TASK_SCHEDULE,
-  DEFAULT_TASK_TIMEZONE,
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
@@ -14,12 +11,26 @@ import {
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
-  seedDefaultTaskIfEmpty,
-  shouldSeedDefaultTask,
 } from "./agent-profile";
 import { buildToolSet } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
 import type { TeamDO } from "./team";
+
+// Realistic sample prompt text for the pure-function tests below
+// (extractSearchKeywords, buildTaskMessageWithKnowledge) - a real task's
+// prompt, not anything the product seeds automatically (agent-profile.ts no
+// longer ships a default task or a default tool for any agent).
+const SAMPLE_TASK_PROMPT =
+  "This is a scheduled daily check, not a user request. Look up the " +
+  "team's unresolved Sentry issues sorted by frequency. Before writing " +
+  "the digest, search the team's knowledge for each issue by title or " +
+  "keyword - the knowledge block only shows a count until you search it, " +
+  "so you must call search_context yourself, it will not appear on its " +
+  "own. If the team has already noted an issue as noise, already fixed, " +
+  "or otherwise handled, say so instead of just repeating the raw Sentry " +
+  "fields. Then give a short digest of the top ones (title, how often, " +
+  "how many users affected). If there are none, or no Sentry project is " +
+  "connected yet, say so in one sentence - don't pad it out.";
 
 // Minimal stand-in for a `DurableObjectStub<TeamDO>` - only the RPC methods
 // buildToolSet/getScheduledTasks actually call, same spirit as
@@ -47,53 +58,9 @@ function taskRow(overrides: Partial<AgentTaskRow> = {}): AgentTaskRow {
   };
 }
 
-describe("seedDefaultTaskIfEmpty (brief item 2: seed-on-empty)", () => {
-  it("seeds exactly the one default row when agent_tasks is empty (brand-new agent, first read)", () => {
-    const seeded = seedDefaultTaskIfEmpty([], "task_new", "2026-08-20T09:00:00.000Z");
-    expect(seeded).toHaveLength(1);
-    expect(seeded[0]).toMatchObject({
-      id: "task_new",
-      name: "Sentry triage digest",
-      schedule: DEFAULT_TASK_SCHEDULE,
-      timezone: DEFAULT_TASK_TIMEZONE,
-      prompt: DEFAULT_TASK_PROMPT,
-      tools: null,
-      enabled: 1,
-    });
-    // Global Constraint 3: the seeded schedule string must match Think's
-    // DSL grammar exactly - "every day at HH:mm".
-    expect(seeded[0].schedule).toBe("every day at 09:00");
-  });
-
-  it("does not re-seed when a row already exists, even a disabled/custom one", () => {
-    const existing = [taskRow({ id: "existing", name: "Something else" })];
-    const seeded = seedDefaultTaskIfEmpty(existing, "task_new", "2026-08-20T09:00:00.000Z");
-    expect(seeded).toBe(existing);
-    expect(seeded).toHaveLength(1);
-    expect(seeded[0].id).toBe("existing");
-  });
-});
-
-describe("shouldSeedDefaultTask (Task 9 fix: seed-on-empty must be primary-only)", () => {
-  it("is true for the primary agent's own name", () => {
-    expect(shouldSeedDefaultTask("agent_default")).toBe(true);
-  });
-
-  it("is false for a freshly created secondary agent's name - the bug this task fixes", () => {
-    // Before this fix, ensureDefaultTaskSeeded (server.ts) had no
-    // agent-name check at all, so a brand-new secondary agent created via
-    // this task's own "+ New agent" flow silently got the same daily
-    // Sentry digest the primary agent gets - contradicting the brief's own
-    // verification requirement ("confirm it starts empty - no default
-    // Sentry task, that's only for the primary agent").
-    expect(shouldSeedDefaultTask("invoice-watcher")).toBe(false);
-    expect(shouldSeedDefaultTask("second-agent")).toBe(false);
-  });
-});
-
 describe("agent_profile.tools -> tool set (brief item 3)", () => {
-  it("defaults to [\"sentry\"] when no agent_profile row exists yet", () => {
-    expect(profileToolIdsFromRow(null)).toEqual(["sentry"]);
+  it("defaults to an empty list when no agent_profile row exists yet - no tool is assumed", () => {
+    expect(profileToolIdsFromRow(null)).toEqual([]);
   });
 
   it("reads a stored agent_profile.tools = [\"sentry\"] and produces a tool set containing the Sentry tool", () => {
@@ -239,14 +206,14 @@ describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)
     expect(Object.keys(tasks)).toHaveLength(0);
   });
 
-  it("the default seeded row produces a matching ThinkScheduledTasks entry", () => {
-    const rows = seedDefaultTaskIfEmpty([], "task_default", "2026-08-20T09:00:00.000Z");
+  it("a daily wall-clock row produces a matching ThinkScheduledTasks entry", () => {
+    const rows = [taskRow({ id: "task_daily", schedule: "every day at 09:00", timezone: "UTC" })];
     const tasks = buildScheduledTasks(rows, ["sentry"], {
       checkCredentials: async () => true,
       submit: async () => {},
     });
-    expect(Object.keys(tasks)).toEqual(["task_default"]);
-    expect(tasks.task_default).toMatchObject({
+    expect(Object.keys(tasks)).toEqual(["task_daily"]);
+    expect(tasks.task_daily).toMatchObject({
       schedule: "every day at 09:00",
       timezone: "UTC",
     });
@@ -294,7 +261,7 @@ describe("requiredCredentialProviders", () => {
 // Row 13 of the memory build-out: deterministic pre-search's pure half.
 describe("extractSearchKeywords", () => {
   it("drops short words and stopwords, keeps significant content words", () => {
-    const keywords = extractSearchKeywords(DEFAULT_TASK_PROMPT);
+    const keywords = extractSearchKeywords(SAMPLE_TASK_PROMPT);
     expect(keywords).toContain("sentry");
     expect(keywords).toContain("frequency");
     expect(keywords).not.toContain("the");
@@ -320,8 +287,8 @@ describe("buildTaskMessageWithKnowledge", () => {
     // Row 13's specific safety requirement: no "nothing found" preamble,
     // since that kind of absence statement can later be mistaken for a
     // durable fact by extraction (memory.ts) if the model echoes it back.
-    const result = buildTaskMessageWithKnowledge(DEFAULT_TASK_PROMPT, null);
-    expect(result).toBe(DEFAULT_TASK_PROMPT);
+    const result = buildTaskMessageWithKnowledge(SAMPLE_TASK_PROMPT, null);
+    expect(result).toBe(SAMPLE_TASK_PROMPT);
     expect(result.toLowerCase()).not.toContain("nothing found");
     expect(result.toLowerCase()).not.toContain("no relevant");
   });

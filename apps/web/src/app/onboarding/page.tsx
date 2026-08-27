@@ -20,10 +20,11 @@ import { cn } from "@/lib/utils";
 type Step = "llm" | "tool" | "meet";
 type StepperKey = "calibration" | "meet";
 
-// The seeded default task row this step displays and can trigger - only the
-// fields the "Meet your agent" card needs (apps/agent's AgentTaskRow has
-// more; see apps/web/src/app/agents/[name]/page.tsx for the full shape).
-type SeededTask = { id: string; name: string; schedule: string; timezone: string };
+// The task row the "Meet your agent" card displays and can trigger, once a
+// human has created one - only the fields that card needs (apps/agent's
+// AgentTaskRow has more; see apps/web/src/app/agents/[name]/page.tsx for the
+// full shape).
+type AgentTask = { id: string; name: string; schedule: string; timezone: string };
 
 // Mirrors apps/agent/src/agent-destroy.ts's PRIMARY_AGENT_NAME. Per-agent
 // chat routing exists now (KB open decision #19, closed) - this stays a
@@ -133,7 +134,7 @@ export default function OnboardingPage() {
   // loading its seeded task) is distinct from running that task on demand.
   const [meetLoading, setMeetLoading] = useState(false);
   const [meetError, setMeetError] = useState<string | null>(null);
-  const [task, setTask] = useState<SeededTask | null>(null);
+  const [task, setTask] = useState<AgentTask | null>(null);
 
   const [runState, setRunState] = useState<
     "idle" | "running" | "done" | "no_credentials" | "error"
@@ -170,11 +171,10 @@ export default function OnboardingPage() {
   // connected or skipped - both submit and skip call this), create the
   // team's primary agent. POST /api/team/agent/primary is idempotent on the
   // agent side (needsPrimaryBackfill), so a slow-network retry or
-  // back-navigation into this step again is safe. Once created, its DO has
-  // already seeded the default Sentry-digest task (Task 1's seed-on-empty
-  // path, triggered by registerAndTouchAgent's DO touch) - loaded here via
-  // the same GET /api/team/agent/:name/config route the agent edit page
-  // uses (Task 6), since the plain team-agents list
+  // back-navigation into this step again is safe. No default task is seeded
+  // - the config fetched here will normally come back empty right after
+  // creation - loaded via the same GET /api/team/agent/:name/config route
+  // the agent edit page uses (Task 6), since the plain team-agents list
   // (GET /api/team/agents) only carries a schedule *summary* string, not
   // the task row's id the Run now button needs to address it.
   async function enterMeetStep() {
@@ -191,7 +191,7 @@ export default function OnboardingPage() {
       const configRes = await fetch(
         `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
       );
-      const config = (await configRes.json()) as { tasks?: SeededTask[]; error?: string };
+      const config = (await configRes.json()) as { tasks?: AgentTask[]; error?: string };
       if (!configRes.ok || config.error) {
         setMeetError(config.error ?? "Could not load your agent's tasks — try again.");
         return;
@@ -204,11 +204,11 @@ export default function OnboardingPage() {
     }
   }
 
-  // Brief item 3: the "Run now" button - manually triggers the seeded task
-  // through the same credential-guard rule the real 09:00 UTC run would hit
-  // (apps/agent's runTaskNow). Its `ok`/`error` response shape is what lets
-  // this distinguish a real digest reply from "Sentry was skipped" cleanly,
-  // rather than both looking like a generic failure.
+  // Brief item 3: the "Run now" button - manually triggers whatever task the
+  // human has since created here, through the same credential-guard rule its
+  // real scheduled run would hit (apps/agent's runTaskNow). Its `ok`/`error`
+  // response shape is what lets this distinguish a real reply from a missing
+  // credential cleanly, rather than both looking like a generic failure.
   async function onRunNow() {
     if (!task) return;
     setRunState("running");
@@ -264,8 +264,7 @@ export default function OnboardingPage() {
               Connect a tool <span className="italic">(optional)</span>
             </h2>
             <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
-              Your agent&apos;s daily digest is set up for Sentry by default — connect it, or
-              another tool, or skip this and change it later.
+              Connect a tool now, or skip this and connect one later from Connections.
             </p>
 
             {toolCatalog === null && !toolCatalogError && (
@@ -342,7 +341,8 @@ export default function OnboardingPage() {
               Meet your agent
             </h2>
             <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
-              Every team starts with one agent, already scheduled to do something useful.
+              Your agent is set up with no tools or scheduled tasks yet — add them from chat
+              or its settings.
             </p>
 
             {meetLoading && (
@@ -370,8 +370,8 @@ export default function OnboardingPage() {
 
                 {runState === "no_credentials" && (
                   <p className="mt-4 font-mono text-xs text-gray-500">
-                    No Sentry connected yet — connect it from this agent&apos;s settings, or try
-                    the chat below instead.
+                    This task needs a tool that isn&apos;t connected yet — connect it from
+                    Connections, or try the chat below instead.
                   </p>
                 )}
                 {runState === "error" && (
@@ -393,7 +393,10 @@ export default function OnboardingPage() {
             )}
 
             {!meetLoading && !meetError && !task && (
-              <p className="mb-6 font-mono text-xs text-gray-500">No scheduled tasks yet.</p>
+              <p className="mb-6 font-mono text-xs text-gray-500">
+                No scheduled tasks yet — describe one in chat, or add it from this agent&apos;s
+                settings.
+              </p>
             )}
 
             <div className="border-t border-black/10 pt-6">

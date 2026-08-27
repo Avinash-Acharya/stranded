@@ -1,10 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TASK_PROMPT } from "./agent-profile";
 import {
   deriveSentryIssueSubject,
   existingSubjectsPromptBlock,
   isDurableFactCandidate,
 } from "./memory";
+
+// The prompt of the team's real scheduled task at the time of the 2026-08-25
+// regression below - a Sentry digest this particular team had actually set
+// up, not anything the product seeds automatically (agent-profile.ts ships
+// no default task or default tool for any agent). Kept verbatim as sample
+// text so the regression test below still exercises the exact overlap this
+// gate has to catch.
+const SAMPLE_SCHEDULED_TASK_PROMPT =
+  "This is a scheduled daily check, not a user request. Look up the " +
+  "team's unresolved Sentry issues sorted by frequency. Before writing " +
+  "the digest, search the team's knowledge for each issue by title or " +
+  "keyword - the knowledge block only shows a count until you search it, " +
+  "so you must call search_context yourself, it will not appear on its " +
+  "own. If the team has already noted an issue as noise, already fixed, " +
+  "or otherwise handled, say so instead of just repeating the raw Sentry " +
+  "fields. Then give a short digest of the top ones (title, how often, " +
+  "how many users affected). If there are none, or no Sentry project is " +
+  "connected yet, say so in one sentence - don't pad it out.";
 
 // Row 12 of the memory build-out: the deterministic gate that runs on every
 // candidate fact before it reaches TeamDO.setKnowledgeEntry. See memory.ts's
@@ -88,15 +105,15 @@ describe("isDurableFactCandidate", () => {
     ).toBe(true);
   });
 
-  // Live regression, 2026-08-25: running the real seeded default task
+  // Live regression, 2026-08-25: running a real scheduled Sentry-digest task
   // (runTaskNow, via wrangler dev against the real Workers AI extraction
   // model) wrote these 5 entries before this fix - none of them are team
-  // facts, all are the model paraphrasing DEFAULT_TASK_PROMPT or the
+  // facts, all are the model paraphrasing its own task prompt or the
   // no-LLM-key boilerplate back as if they were. Purged via the row-14
   // route once discovered; kept here so the gate can't regress on exactly
   // this failure mode again.
   it("rejects the 5 entries a real scheduled digest run actually produced (regression)", () => {
-    const promptContext = { promptText: DEFAULT_TASK_PROMPT };
+    const promptContext = { promptText: SAMPLE_SCHEDULED_TASK_PROMPT };
     const observed = [
       "To create a Sentry issue digest, search the team's knowledge for each issue by title or keyword, as the knowledge block only shows a count until you search it.",
       "If the team has already noted an issue as noise, already fixed, or otherwise handled, say so instead of just repeating the raw Sentry fields.",
@@ -124,13 +141,13 @@ describe("isDurableFactCandidate", () => {
 
   it("still accepts a real fact stated in a scheduled run's context that doesn't overlap the prompt", () => {
     // Guards against the overlap check becoming too aggressive: a fact with
-    // genuinely new content (not a restatement of DEFAULT_TASK_PROMPT)
+    // genuinely new content (not a restatement of the task's own prompt)
     // must still pass even when promptText is supplied.
     expect(
       isDurableFactCandidate(
         "node1_noise",
         "NODE-1 is a known false positive from the health-check probe - do not escalate it.",
-        { promptText: DEFAULT_TASK_PROMPT },
+        { promptText: SAMPLE_SCHEDULED_TASK_PROMPT },
       ),
     ).toBe(true);
   });

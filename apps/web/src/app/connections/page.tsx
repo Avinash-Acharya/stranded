@@ -15,8 +15,8 @@ import { Field, Input, Select } from "@/components/ui/input";
 // still available (a paste-a-key form built from step 2's generalized
 // catalog, not a hardcoded Sentry form), and what bucket-B vendors are still
 // available (one-click connect, GitHub only - per the plan, no new vendors
-// added speculatively). Reachable from onboarding's Sentry step and from
-// /agents/[name]'s tools section (both link here) and from the chat
+// added speculatively). Reachable from onboarding's tool-connect step and
+// from /agents/[name]'s tools section (both link here) and from the chat
 // confirm-card when a proposed task needs a tool that isn't connected yet
 // (propose-config-card.tsx).
 

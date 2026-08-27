@@ -1,5 +1,4 @@
 import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think";
-import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 import { scheduleAcceptsTimezone } from "./schedule-validation";
 import type { BucketATool } from "./tools/registry";
 import { sentryTool } from "./tools/sentry";
@@ -69,7 +68,12 @@ const TOOL_CATALOG: Record<string, BucketATool<any>> = {
   imap: imapTool,
 };
 
-export const DEFAULT_PROFILE_TOOL_IDS: string[] = ["sentry"];
+// No bucket-A tool is enabled by a brand-new agent - same "short default
+// list, not a thing users discover" reasoning DEFAULT_ENABLED_VENDOR_IDS
+// below already uses for bucket B. A tool becomes enabled only once a human
+// actually picks it (chat, or the agent edit form's checkbox list) - never
+// an assumption about which vendor this team happens to use.
+export const DEFAULT_PROFILE_TOOL_IDS: string[] = [];
 
 export interface ToolCatalogEntry {
   id: string;
@@ -87,76 +91,13 @@ export const TOOL_CATALOG_ENTRIES: ToolCatalogEntry[] = [
   { id: "imap", label: "Email (IMAP)", description: imapTool.description },
 ];
 
-export const DEFAULT_TASK_NAME = "Sentry triage digest";
-// Think's scheduling DSL (Global Constraint 3): `every day at HH:mm`.
-export const DEFAULT_TASK_SCHEDULE = "every day at 09:00";
-export const DEFAULT_TASK_TIMEZONE = "UTC";
-
-// Verbatim from the pre-Task-1 hardcoded handler (server.ts, the
-// sentryTriageDigest literal) - preserves the zero-configuration default for
-// a brand-new agent exactly as it behaved before this table existed.
-export const DEFAULT_TASK_PROMPT =
-  "This is a scheduled daily check, not a user request. Look up the " +
-  "team's unresolved Sentry issues sorted by frequency. Before writing " +
-  "the digest, search the team's knowledge for each issue by title or " +
-  "keyword - the knowledge block only shows a count until you search it, " +
-  "so you must call search_context yourself, it will not appear on its " +
-  "own. If the team has already noted an issue as noise, already fixed, " +
-  "or otherwise handled, say so instead of just repeating the raw Sentry " +
-  "fields. Then give a short digest of the top ones (title, how often, " +
-  "how many users affected). If there are none, or no Sentry project is " +
-  "connected yet, say so in one sentence - don't pad it out.";
-
-// Pure builder for the one seed row a brand-new agent gets - kept separate
-// from the INSERT itself so the exact field values are directly testable
-// without touching `this.sql`.
-export function buildDefaultTaskRow(id: string, now: string): AgentTaskRow {
-  return {
-    id,
-    name: DEFAULT_TASK_NAME,
-    schedule: DEFAULT_TASK_SCHEDULE,
-    timezone: DEFAULT_TASK_TIMEZONE,
-    prompt: DEFAULT_TASK_PROMPT,
-    tools: null,
-    enabled: 1,
-    last_run_at: null,
-    last_run_status: null,
-    created_at: now,
-    updated_at: now,
-  };
-}
-
-// Brief item 2's "seed-on-empty" decision, isolated as a pure function of
-// "what rows already exist" so it's testable independent of `this.sql`:
-// zero existing rows means a brand-new agent, so it gets exactly the one
-// default row; any existing rows (including a team that deliberately
-// deleted every task) are returned unchanged - never re-seeded.
-export function seedDefaultTaskIfEmpty(
-  existingRows: AgentTaskRow[],
-  id: string,
-  now: string,
-): AgentTaskRow[] {
-  if (existingRows.length > 0) return existingRows;
-  return [buildDefaultTaskRow(id, now)];
-}
-
-// Task 9 fix (onboarding redesign): the "which agent" half of the
-// seed-on-empty decision, split out from seedDefaultTaskIfEmpty's "how many
-// rows exist" half so both are independently unit-testable. Written under
-// Task 1, before a team could have more than one agent, seedDefaultTaskIfEmpty
-// alone answered "should this brand-new agent get the default digest" - true
-// at the time, since "zero rows" and "this is the team's one and only agent"
-// were the same fact. Task 3 added the ability to create additional agents
-// without updating the seeding call site, so a brand-new *secondary* agent
-// (this task's own "+ New agent" flow) silently inherited the daily Sentry
-// digest the moment its DO was first touched - contradicting this task's own
-// verification requirement ("confirm it starts empty - no default Sentry
-// task, that's only for the primary agent"). server.ts's
-// ensureDefaultTaskSeeded calls this before ever calling
-// seedDefaultTaskIfEmpty.
-export function shouldSeedDefaultTask(agentName: string): boolean {
-  return agentName === PRIMARY_AGENT_NAME;
-}
+// No agent - primary or not - is seeded with a task of any kind. A brand-new
+// agent's `agent_tasks` starts genuinely empty; a team gets a scheduled task
+// only once a human writes one (chat, or the agent edit form), pointed at
+// whichever tool(s) they actually connected. Nothing here should assume a
+// vendor - not even Sentry, the only bucket-A tool this product shipped
+// with - since that assumption is exactly what silently spun up a live,
+// scheduled "Sentry triage digest" for teams that never touched Sentry.
 
 // Safe JSON-array-of-strings parse, used for both agent_profile.tools and a
 // task row's own tools override. Malformed/non-array JSON falls back rather
@@ -226,8 +167,8 @@ export function requiredCredentialProviders(row: AgentTaskRow, profileToolIds: s
 
 // Row 13 of the memory build-out: deterministic pre-search, not dependent
 // on the model choosing to call search_context. §13's live verification run
-// showed exactly this gap - `search_context` was never called during the
-// Sentry digest despite DEFAULT_TASK_PROMPT explicitly instructing it to.
+// showed exactly this gap - `search_context` was never called during a
+// scheduled digest run despite its own prompt explicitly instructing it to.
 // `AgentSearchProvider.search()` ANDs every word of whatever string it's
 // given into one FTS5 MATCH query (confirmed by reading
 // node_modules/agents/dist/.../session/index.js) - passing an entire task
@@ -268,8 +209,8 @@ export function extractSearchKeywords(text: string, max = 8): string[] {
 // submitted for a scheduled/manual task run. `knowledge` is `null` when
 // nothing was found - deliberately produces the prompt unchanged in that
 // case rather than injecting a "nothing found" preamble: row 12's write
-// gate doesn't reliably catch a phrase like DEFAULT_TASK_PROMPT's own "no
-// Sentry project is connected yet" being echoed back by the model and later
+// gate doesn't reliably catch a task prompt's own "say so if there's
+// nothing to report" instruction being echoed back by the model and later
 // mistaken for a durable fact by the end-of-run extraction pass, so the
 // safer fix is to never put that kind of absence claim in the transcript
 // from this path at all - see memory.ts's isDurableFactCandidate, which

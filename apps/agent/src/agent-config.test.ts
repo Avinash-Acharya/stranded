@@ -14,7 +14,7 @@ import {
   validateConfigPatch,
   writeAgentProfile,
 } from "./agent-config";
-import { buildScheduledTasks, seedDefaultTaskIfEmpty, type AgentProfileRow, type AgentTaskRow } from "./agent-profile";
+import { buildScheduledTasks, type AgentProfileRow, type AgentTaskRow } from "./agent-profile";
 import type { SqlTaggedTemplate } from "./team-agents";
 
 // Same node:sqlite-backed stand-in for `this.sql` as team-agents.test.ts -
@@ -273,7 +273,7 @@ describe("mergeProfilePatch", () => {
       instructions: "be nice",
       model_override: null,
     });
-    expect(JSON.parse(merged.tools)).toEqual(["sentry"]); // DEFAULT_PROFILE_TOOL_IDS
+    expect(JSON.parse(merged.tools)).toEqual([]); // DEFAULT_PROFILE_TOOL_IDS - no tool assumed
   });
 
   it("leaves an unpatched field (tools) untouched when only instructions is patched", () => {
@@ -560,22 +560,15 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
   });
 });
 
-// Code review fix on this task: server.ts's getAgentEditConfig() (the GET
-// read path behind `/agents/:name`) used to call ensureDefaultTaskSeeded()
-// on every read, which re-seeds a default task whenever agent_tasks has zero
-// rows. That check can't distinguish "brand-new agent" from "team
-// deliberately cleared every task via PATCH tasks: []" - both look like
-// existingRows.length === 0 - so a GET (no role gate) could silently
-// resurrect a deleted task with no reconcile call and no registry summary
-// update. Fixed by removing the seed call from the read path entirely (a
-// brand-new agent is already seeded at creation time via
-// registerAndTouchAgent()'s DO touch, per server.ts). This suite can't
-// exercise server.ts's getAgentEditConfig() directly (no DO runtime in this
-// repo's vitest setup - see agent-config.ts's own header comment) so it
-// proves the invariant at the layer that IS testable: reading agent_tasks
-// after a legitimate PATCH tasks: [] must be side-effect-free, and must
-// leave the registry summary matching storage.
-describe("read path must not resurrect a deliberately emptied task list (code review fix)", () => {
+// server.ts's getAgentEditConfig() (the GET read path behind `/agents/:name`)
+// is a plain SELECT with no seed call of any kind - no code path seeds a
+// default task for any agent any more (agent-profile.ts no longer has one to
+// call). This suite can't exercise server.ts's getAgentEditConfig() directly
+// (no DO runtime in this repo's vitest setup - see agent-config.ts's own
+// header comment) so it proves the invariant at the layer that IS testable:
+// reading agent_tasks after a legitimate PATCH tasks: [] must be
+// side-effect-free, and must leave the registry summary matching storage.
+describe("read path must not resurrect a deliberately emptied task list", () => {
   it("after PATCH tasks: [] reaches zero tasks, a plain read stays at zero and never reinserts a task", async () => {
     const sql = fakeSql(makeDb());
     replaceAgentTasks(sql, [taskRow({ id: "t1" })]);
@@ -596,23 +589,14 @@ describe("read path must not resurrect a deliberately emptied task list (code re
       changeSummary: "1 task removed (Daily digest)",
     });
 
-    // Simulate the fixed read path: getAgentEditConfig() now does nothing
-    // but a plain SELECT (this same getAgentTaskRows helper) - no seed call.
-    // Reading twice must be idempotent: a read-triggered write (the bug this
-    // test guards) would show a row appearing after the "GET".
+    // The read path (getAgentEditConfig()) does nothing but a plain SELECT
+    // (this same getAgentTaskRows helper). Reading twice must be idempotent:
+    // a read-triggered write would show a row appearing after the "GET".
     expect(getAgentTaskRows(sql)).toHaveLength(0);
     expect(getAgentTaskRows(sql)).toHaveLength(0); // reading is not a write
 
-    // Documents the hazard this fix avoids: had the read path still called
-    // seedDefaultTaskIfEmpty (agent-profile.ts) the way it used to, this
-    // exact zero-row state - reached deliberately, not because the agent is
-    // new - would have produced a seeded row.
-    const wouldHaveSeeded = seedDefaultTaskIfEmpty(getAgentTaskRows(sql), "seed-id", "now");
-    expect(wouldHaveSeeded).toHaveLength(1); // proves the hazard was real, not hypothetical
-
     // The registry summary computed at PATCH time must still match what's
-    // actually in storage after the GET - this is exactly the invariant the
-    // bug broke (registry taskCount: 0 vs. DO storage taskCount: 1).
+    // actually in storage after the GET.
     expect(summarizeTasks(getAgentTaskRows(sql))).toEqual({ taskCount: 0, scheduleSummary: null });
   });
 });

@@ -40,8 +40,6 @@ import {
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
-  seedDefaultTaskIfEmpty,
-  shouldSeedDefaultTask,
   TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
 import {
@@ -1066,43 +1064,6 @@ export class StrandedAgent extends Think<Env> {
     return profileToolIdsFromRow(this.getAgentProfileRow());
   }
 
-  // Seed-on-empty (brief item 2): a brand-new agent DO has zero agent_tasks
-  // rows, so this reproduces the one pre-Task-1 hardcoded default exactly
-  // once, the first time getScheduledTasks() runs. Never re-seeds once any
-  // row exists, including a team that deliberately deleted every task.
-  //
-  // Task 9 fix: this method was written under Task 1, before a team could
-  // have more than one agent - "zero rows exist" and "this is the team's
-  // one and only agent" were the same fact back then, so it didn't check
-  // which agent it was seeding. Task 3 added the ability to create
-  // additional agents without updating this method, so a brand-new
-  // *secondary* agent (created via POST /api/team/agent, this task's own
-  // "+ New agent" flow) silently inherited the daily Sentry digest the
-  // moment its DO was first touched by registerAndTouchAgent - directly
-  // contradicting this task's own verification requirement ("confirm it
-  // starts empty (no default Sentry task - that's only for the primary
-  // agent)"). Restricting the seed to the primary agent's own name is what
-  // actually makes a new agent start empty; DEFAULT_PROFILE_TOOL_IDS
-  // (agent-profile.ts) is untouched by this fix - a brand-new agent still
-  // sees "sentry" as an available tool the moment a human configures it via
-  // chat or the edit form, same as before.
-  private ensureDefaultTaskSeeded(): void {
-    this.ensureAgentProfileReady();
-    const agentName = this.name.split(":")[1] ?? this.name;
-    if (!shouldSeedDefaultTask(agentName)) return;
-    const existing = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
-    const seeded = seedDefaultTaskIfEmpty(existing, crypto.randomUUID(), new Date().toISOString());
-    if (seeded === existing) return;
-    const row = seeded[0];
-    this.sql`
-      INSERT INTO agent_tasks
-        (id, name, schedule, timezone, prompt, tools, enabled, last_run_at, last_run_status, created_at, updated_at)
-      VALUES
-        (${row.id}, ${row.name}, ${row.schedule}, ${row.timezone}, ${row.prompt}, ${row.tools},
-         ${row.enabled}, ${row.last_run_at}, ${row.last_run_status}, ${row.created_at}, ${row.updated_at})
-    `;
-  }
-
   private setCurrentUserId(userId: string | undefined): void {
     this.ensureAgentMetaReady();
     if (userId === undefined) return;
@@ -1349,16 +1310,15 @@ export class StrandedAgent extends Think<Env> {
 
   // Task 8 of the onboarding redesign: the manual "Run now" trigger for one
   // of this agent's own `agent_tasks` rows (the onboarding "Meet your
-  // agent" card, and the seeded default digest specifically) - checked for
-  // an existing manual-trigger mechanism first: /debug/message (below)
-  // submits arbitrary free text and skips the credential guard entirely, so
-  // it can't reproduce "what would actually happen at 09:00 UTC" the way
-  // this needs to (brief: "shows a real digest response, or a clear 'no
-  // Sentry connected yet' message"). This instead runs the row's own
+  // agent" card, for whatever task a human has since created there) -
+  // checked for an existing manual-trigger mechanism first: /debug/message
+  // (below) submits arbitrary free text and skips the credential guard
+  // entirely, so it can't reproduce "what would actually happen at the
+  // scheduled time" the way this needs to. This instead runs the row's own
   // `prompt` through the exact same credential-guard rule
   // getScheduledTasks() applies automatically (requiredCredentialProviders,
-  // agent-profile.ts) so a skipped Sentry step surfaces here the same way
-  // it would on the real scheduled run - not a silent success. Reuses
+  // agent-profile.ts) so a missing credential surfaces here the same way it
+  // would on the real scheduled run - not a silent success. Reuses
   // runApprovedTurn's submit -> poll -> read-back shape immediately above,
   // and the same currentRunKind/currentTaskName attribution
   // getScheduledTasks()'s own `submit` sets, so a manually-triggered run
@@ -1366,7 +1326,7 @@ export class StrandedAgent extends Think<Env> {
   async runTaskNow(
     taskId: string,
   ): Promise<{ ok: true; reply: string | null } | { ok: false; error: string }> {
-    this.ensureDefaultTaskSeeded();
+    this.ensureAgentProfileReady();
     const rows = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks WHERE id = ${taskId}`;
     const row = rows[0];
     if (!row) return { ok: false, error: "task not found" };
@@ -1809,23 +1769,18 @@ export class StrandedAgent extends Think<Env> {
     return this.session.compact();
   }
 
-  // KB §14b.2 block 4, §13's selection test, open decision #1 (closed for
-  // Day 1): "something a team currently does badly by hand" - a daily Sentry
-  // triage digest, bucket-A only, zero configuration beyond the pasted key
-  // already wired in Block 3. Task 1 of the onboarding redesign: this no
-  // longer hardcodes that one digest - it reads `agent_tasks` (seeding the
-  // exact same default on a brand-new agent's first read, brief item 2) and
-  // maps every `enabled = 1` row into a ThinkScheduledTask via
-  // buildScheduledTasks (agent-profile.ts), schedule/timezone carried
-  // through unchanged. `submit` below reuses the original handler's
-  // submission shape verbatim, just parameterized by the row's own prompt.
-  // Block 9's credential guard is preserved, generalized per-row: a team
-  // missing any of a task's required credentials (always "llm", plus every
-  // resolved tool's credentialProvider) gets no scheduled run at all for
-  // that row - no currentRunKind set, no activity row written - same as
-  // before.
+  // Reads whatever `agent_tasks` rows a human has actually created (chat, or
+  // the agent edit form) and maps every `enabled = 1` row into a
+  // ThinkScheduledTask via buildScheduledTasks (agent-profile.ts),
+  // schedule/timezone carried through unchanged - a brand-new agent has zero
+  // rows here and so schedules nothing until someone adds a task. `submit`
+  // below reuses the original handler's submission shape verbatim, just
+  // parameterized by the row's own prompt. The credential guard is per-row:
+  // a team missing any of a task's required credentials (always "llm", plus
+  // every resolved tool's credentialProvider) gets no scheduled run at all
+  // for that row - no currentRunKind set, no activity row written.
   getScheduledTasks(): ThinkScheduledTasks {
-    this.ensureDefaultTaskSeeded();
+    this.ensureAgentProfileReady();
     const rows = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
     const profileToolIds = this.getProfileToolIds();
     return buildScheduledTasks(rows, profileToolIds, {
@@ -1866,20 +1821,12 @@ export class StrandedAgent extends Think<Env> {
   // with an incompatible (async, differently-shaped) signature doesn't
   // typecheck.
   //
-  // Deliberately does NOT call `ensureDefaultTaskSeeded()` (code review
-  // finding on this task): that helper's "zero rows" check can't tell a
-  // brand-new agent apart from a team that deliberately PATCHed `tasks: []`
-  // down to zero via applyConfigPatch below - both look identical as
-  // `existingRows.length === 0`. A GET route resurrecting a deliberately
-  // emptied task list (with no reconcile call and no registry summary
-  // update, since GET isn't in the business of writing) would desync the
-  // registry's `taskCount` from the DO's real storage, and GET has no role
-  // gate, so any member viewing the page could trigger it. No seed call is
-  // needed here anyway: `registerAndTouchAgent()` above already touches a
+  // Deliberately does NOT call `ensureAgentProfileReady()` itself: this is a
+  // GET route, and `registerAndTouchAgent()` above already touches a
   // brand-new agent's DO via `getAgentByName()` at creation time, which
   // awaits `onStart()`, which runs `_reconcileDeclaredScheduledTasks() ->
-  // getScheduledTasks()` - the actual seed-on-empty path (Task 1) - before
-  // anyone could ever reach this edit route for that agent.
+  // getScheduledTasks()` - which does create the tables - before anyone
+  // could ever reach this edit route for that agent.
   async getAgentEditConfig(): Promise<{
     instructions: string;
     tools: string[];
