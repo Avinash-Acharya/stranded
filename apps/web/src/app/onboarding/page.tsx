@@ -233,7 +233,7 @@ export default function OnboardingPage() {
   }
 
   return (
-    <AppShell>
+    <AppShell hideNav>
       <PageHeader eyebrow="First run" title="Get started" />
       <Stepper current={stepperKey(step)} />
 

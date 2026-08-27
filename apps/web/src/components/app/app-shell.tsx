@@ -73,7 +73,18 @@ function NavLinks({
   );
 }
 
-export function AppShell({ children }: { children: ReactNode }) {
+export function AppShell({
+  children,
+  hideNav = false,
+}: {
+  children: ReactNode;
+  // Onboarding renders inside AppShell but must not offer a way to wander
+  // off to another section before the flow is done - the sidebar/mobile nav
+  // links are the only way that happens, so this drops just those while
+  // keeping sign-out (leaving the app entirely is fine; skipping ahead
+  // inside it isn't).
+  hideNav?: boolean;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session } = authClient.useSession();
@@ -88,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const canDecideApprovals = role === "owner" || role === "admin";
 
   useEffect(() => {
-    if (!org || !canDecideApprovals) {
+    if (!org || !canDecideApprovals || hideNav) {
       setPendingApprovals(0);
       return;
     }
@@ -110,11 +121,31 @@ export function AppShell({ children }: { children: ReactNode }) {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [org, canDecideApprovals]);
+  }, [org, canDecideApprovals, hideNav]);
 
   async function onSignOut() {
     await authClient.signOut();
     router.push("/login");
+  }
+
+  if (hideNav) {
+    return (
+      <div className="min-h-screen bg-[#f4f4f4] text-black">
+        <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-black bg-white px-4 py-3 sm:px-10">
+          <div className="flex items-center gap-2">
+            <Image src="/logo.svg" alt="Stranded" width={22} height={22} />
+            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+          </div>
+          <button
+            onClick={onSignOut}
+            className="border-2 border-black px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-black hover:text-white"
+          >
+            Sign out
+          </button>
+        </div>
+        <main className="px-5 pb-16 pt-20 sm:px-10">{children}</main>
+      </div>
+    );
   }
 
   return (
