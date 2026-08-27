@@ -1,0 +1,282 @@
+<title>Stranded - Vendor Admin</title>
+<meta name="robots" content="noindex, nofollow" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    max-width: 760px;
+    margin: 40px auto;
+    padding: 0 16px;
+    color: #111;
+    background: #fff;
+  }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  p.sub { color: #666; margin-top: 0; font-size: 13px; }
+  fieldset { border: 1px solid #ccc; margin-bottom: 24px; padding: 12px 16px; }
+  legend { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #555; padding: 0 4px; }
+  label { display: block; font-size: 12px; margin: 10px 0 4px; color: #333; }
+  input, select { width: 100%; padding: 6px 8px; font-family: inherit; font-size: 13px; border: 1px solid #999; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 8px 14px;
+    border: 1px solid #111;
+    background: #111;
+    color: #fff;
+    cursor: pointer;
+    margin-top: 12px;
+  }
+  button.secondary { background: #fff; color: #111; }
+  button.danger { background: #fff; color: #b00020; border-color: #b00020; }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .vendor {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid #ddd;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+  .vendor img { width: 28px; height: 28px; object-fit: contain; }
+  .vendor .meta { flex: 1; }
+  .vendor .id { font-size: 11px; color: #888; }
+  .msg { font-size: 12px; padding: 8px; margin: 8px 0; display: none; }
+  .msg.err { background: #fee; color: #b00020; display: block; }
+  .msg.ok { background: #efe; color: #0a6b1a; display: block; }
+  .hint { font-size: 11px; color: #888; }
+</style>
+
+<h1>Stranded — Vendor Admin</h1>
+<p class="sub">Adds/edits/removes bucket-C vendor MCP catalog entries in PlatformDO. Not linked from the public site — keep this URL private.</p>
+
+<fieldset>
+  <legend>Connection</legend>
+  <label>Agent worker base URL</label>
+  <input id="baseUrl" placeholder="https://stranded.stranded.workers.dev" />
+  <label>Admin secret (PLATFORM_ADMIN_SECRET)</label>
+  <input id="secret" type="password" placeholder="x-platform-admin-secret" />
+  <button id="connectBtn">Connect</button>
+  <div id="connectMsg" class="msg"></div>
+</fieldset>
+
+<fieldset id="listSection" style="display:none">
+  <legend>Current vendors</legend>
+  <div id="vendorList"></div>
+  <button id="refreshBtn" class="secondary" type="button">Refresh</button>
+</fieldset>
+
+<fieldset id="formSection" style="display:none">
+  <legend>Add / update a vendor</legend>
+  <form id="vendorForm">
+    <label>Vendor id (lowercase, no spaces — e.g. "slack")</label>
+    <input id="vendorId" required pattern="[a-z0-9-]+" />
+    <label>Label (shown on the Connections page)</label>
+    <input id="label" required />
+    <label>MCP server URL</label>
+    <input id="mcpUrl" type="url" placeholder="https://example.com/mcp" required />
+    <label>Logo (optional, image file)</label>
+    <input id="logo" type="file" accept="image/*" />
+
+    <label>Auth type</label>
+    <select id="authType">
+      <option value="none">None</option>
+      <option value="dcr">Dynamic Client Registration (dcr)</option>
+      <option value="token">Bearer token (bucket-A credential)</option>
+      <option value="oauth-registered">OAuth — registered app</option>
+    </select>
+
+    <div id="tokenFields" style="display:none">
+      <label>Credential provider id (must match an existing bucket-A provider)</label>
+      <input id="credentialProvider" />
+    </div>
+
+    <div id="oauthFields" style="display:none">
+      <label>Secret source</label>
+      <select id="secretSource">
+        <option value="platform">Platform — Stranded's own app (client id + secret below)</option>
+        <option value="team">Team — each team pastes their own app on the Connections page</option>
+      </select>
+      <div id="platformSecretFields">
+        <label>Client id</label>
+        <input id="clientId" />
+        <label>Client secret</label>
+        <input id="clientSecret" type="password" />
+        <p class="hint">Leave client secret blank when editing an existing vendor to keep the one already stored.</p>
+      </div>
+      <label>Scopes (comma-separated, optional)</label>
+      <input id="scopes" placeholder="repo, read:org" />
+    </div>
+
+    <button type="submit">Save vendor</button>
+  </form>
+  <div id="formMsg" class="msg"></div>
+</fieldset>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let baseUrl = "";
+  let secret = "";
+
+  function headers(extra) {
+    return Object.assign({ "x-platform-admin-secret": secret }, extra || {});
+  }
+
+  function showMsg(el, text, ok) {
+    el.textContent = text;
+    el.className = "msg " + (ok ? "ok" : "err");
+  }
+
+  $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || "https://stranded.stranded.workers.dev";
+  $("secret").value = sessionStorage.getItem("adminSecret") || "";
+
+  $("connectBtn").addEventListener("click", async () => {
+    baseUrl = $("baseUrl").value.replace(/\/$/, "");
+    secret = $("secret").value;
+    if (!baseUrl || !secret) {
+      showMsg($("connectMsg"), "Base URL and secret are both required.", false);
+      return;
+    }
+    try {
+      const res = await fetch(baseUrl + "/admin/vendors", { headers: headers() });
+      if (!res.ok) {
+        showMsg($("connectMsg"), "Connect failed: " + res.status + " " + (await res.text()), false);
+        return;
+      }
+      localStorage.setItem("adminAgentBaseUrl", baseUrl);
+      sessionStorage.setItem("adminSecret", secret);
+      showMsg($("connectMsg"), "Connected.", true);
+      $("listSection").style.display = "";
+      $("formSection").style.display = "";
+      await loadVendors();
+    } catch (e) {
+      showMsg($("connectMsg"), "Connect failed: " + e.message, false);
+    }
+  });
+
+  async function loadVendors() {
+    const res = await fetch(baseUrl + "/admin/vendors", { headers: headers() });
+    const data = await res.json();
+    const list = $("vendorList");
+    list.innerHTML = "";
+    if (!data.vendors || data.vendors.length === 0) {
+      list.innerHTML = '<p class="hint">No admin-added vendors yet. Built-in vendors (e.g. github) aren\'t shown here — they\'re still edited in code.</p>';
+      return;
+    }
+    for (const v of data.vendors) {
+      const row = document.createElement("div");
+      row.className = "vendor";
+      row.innerHTML =
+        (v.logoUrl ? '<img src="' + v.logoUrl + '" alt="" />' : '<div style="width:28px"></div>') +
+        '<div class="meta"><div>' + v.label + (v.hasSecret ? " · has secret" : "") + '</div><div class="id">' + v.vendorId + " · " + v.authType + '</div></div>';
+      const editBtn = document.createElement("button");
+      editBtn.className = "secondary";
+      editBtn.type = "button";
+      editBtn.textContent = "Edit";
+      editBtn.addEventListener("click", () => fillForm(v));
+      const delBtn = document.createElement("button");
+      delBtn.className = "danger";
+      delBtn.type = "button";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", () => deleteVendor(v.vendorId));
+      row.appendChild(editBtn);
+      row.appendChild(delBtn);
+      list.appendChild(row);
+    }
+  }
+
+  function fillForm(v) {
+    $("vendorId").value = v.vendorId;
+    $("label").value = v.label;
+    $("mcpUrl").value = v.url;
+    $("authType").value = v.authType;
+    $("credentialProvider").value = v.credentialProvider || "";
+    $("secretSource").value = v.secretSource || "platform";
+    $("clientId").value = v.clientId || "";
+    $("clientSecret").value = "";
+    $("scopes").value = (v.scopes || []).join(", ");
+    toggleAuthFields();
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  }
+
+  async function deleteVendor(id) {
+    if (!confirm("Delete vendor \"" + id + "\"? This also removes its stored secret.")) return;
+    await fetch(baseUrl + "/admin/vendors/" + encodeURIComponent(id), { method: "DELETE", headers: headers() });
+    await loadVendors();
+  }
+
+  $("refreshBtn").addEventListener("click", loadVendors);
+
+  function toggleAuthFields() {
+    const type = $("authType").value;
+    $("tokenFields").style.display = type === "token" ? "" : "none";
+    $("oauthFields").style.display = type === "oauth-registered" ? "" : "none";
+    togglePlatformFields();
+  }
+  function togglePlatformFields() {
+    $("platformSecretFields").style.display = $("secretSource").value === "platform" ? "" : "none";
+  }
+  $("authType").addEventListener("change", toggleAuthFields);
+  $("secretSource").addEventListener("change", togglePlatformFields);
+  toggleAuthFields();
+
+  $("vendorForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const vendorId = $("vendorId").value.trim();
+    const authType = $("authType").value;
+    const body = {
+      vendorId,
+      label: $("label").value.trim(),
+      url: $("mcpUrl").value.trim(),
+      authType,
+    };
+    if (authType === "token") {
+      body.credentialProvider = $("credentialProvider").value.trim();
+    }
+    if (authType === "oauth-registered") {
+      body.secretSource = $("secretSource").value;
+      const scopes = $("scopes").value.trim();
+      if (scopes) body.scopes = scopes.split(",").map((s) => s.trim()).filter(Boolean);
+      if (body.secretSource === "platform") {
+        if ($("clientId").value.trim()) body.clientId = $("clientId").value.trim();
+        if ($("clientSecret").value) body.clientSecret = $("clientSecret").value;
+      }
+    }
+    try {
+      const res = await fetch(baseUrl + "/admin/vendors", {
+        method: "POST",
+        headers: headers({ "content-type": "application/json" }),
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMsg($("formMsg"), data.error || "Save failed", false);
+        return;
+      }
+      const logoFile = $("logo").files[0];
+      if (logoFile) {
+        const logoRes = await fetch(baseUrl + "/admin/vendors/" + encodeURIComponent(vendorId) + "/logo", {
+          method: "POST",
+          headers: headers({ "content-type": logoFile.type || "image/png" }),
+          body: logoFile,
+        });
+        if (!logoRes.ok) {
+          showMsg($("formMsg"), "Vendor saved, but logo upload failed.", false);
+          await loadVendors();
+          return;
+        }
+      }
+      showMsg($("formMsg"), "Saved.", true);
+      $("vendorForm").reset();
+      toggleAuthFields();
+      await loadVendors();
+    } catch (err) {
+      showMsg($("formMsg"), "Save failed: " + err.message, false);
+    }
+  });
+
+  if (baseUrl === "" && $("secret").value) {
+    $("connectBtn").click();
+  }
+</script>

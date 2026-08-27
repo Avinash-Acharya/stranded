@@ -33,7 +33,7 @@ import { UNUSED_CALLBACK_URL, VendorMcpOAuthProvider } from "./mcp-oauth-provide
 import { getPlatformSecret } from "./platform";
 import * as teamAgents from "./team-agents";
 import type { TeamAgentRow } from "./team-agents";
-import { vendorMcpServers } from "./tools/mcp-servers";
+import { vendorMcpServers, dynamicVendors, findVendorMcpServer, ensureDynamicVendorsLoaded } from "./tools/mcp-servers";
 
 const DEFAULT_SOUL =
   "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
@@ -1074,6 +1074,10 @@ export class TeamDO extends Agent<Env> {
   // hibernation wake, before that agent's own self-heal has run).
   async refreshVendorOAuthConnections(): Promise<void> {
     this.ensureReady();
+    // This runs off a TeamDO alarm, a separate DO invocation from the main
+    // Worker's fetch handler that normally keeps dynamicVendors warm - so
+    // it can't assume that cache is populated in this isolate.
+    await ensureDynamicVendorsLoaded(this.env);
     // Bucket B for custom servers (Aug 2026): a custom row with
     // auth_type = 'oauth' needs the same proactive refresh as a catalog
     // oauth-registered vendor - it's the same underlying OAuth grant, just
@@ -1082,7 +1086,7 @@ export class TeamDO extends Agent<Env> {
       SELECT * FROM custom_mcp_servers WHERE auth_type = 'oauth'
     `;
     await Promise.all([
-      ...vendorMcpServers
+      ...[...vendorMcpServers, ...dynamicVendors]
         .filter((server) => server.auth.type === "oauth-registered")
         .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url)),
       ...customOAuthRows.map((row) => this.refreshVendorOAuthConnectionOnce(row.id, row.url)),
@@ -1096,8 +1100,9 @@ export class TeamDO extends Agent<Env> {
   // fake near-expiry - proves the refresh mechanics work against a real
   // vendor connection without touching the token's stored bytes directly.
   async debugForceRefreshVendorOAuthConnection(serverId: string): Promise<void> {
-    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
-    if (!server) return;
+    await ensureDynamicVendorsLoaded(this.env);
+    const server = findVendorMcpServer(serverId);
+    if (!server || server.auth.type !== "oauth-registered") return;
     await this.doRefreshVendorOAuthConnection(server.id, server.url, 0);
   }
 
@@ -1131,12 +1136,17 @@ export class TeamDO extends Agent<Env> {
     // method already runs on the TeamDO instance that owns it. A serverId
     // with no catalog match (a custom server) is always "team" - there's no
     // other place a custom server's client id/secret could come from.
-    const server = vendorMcpServers.find((s) => s.id === serverId && s.auth.type === "oauth-registered");
+    const server = findVendorMcpServer(serverId);
     let clientId: string | undefined;
     let clientSecret: string | null | undefined;
     let scopes: string[] | undefined;
     if (server && server.auth.type === "oauth-registered" && server.auth.secretSource === "platform") {
-      clientId = (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+      // Same clientIdEnvVar/clientId fallback as connectVendor in server.ts -
+      // see mcp-servers.ts's VendorAuth comment.
+      clientId = server.auth.clientId
+        ?? (server.auth.clientIdEnvVar
+          ? (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
+          : undefined);
       clientSecret = await getPlatformSecret(this.env, serverId);
     } else {
       const app = await this.getOAuthAppCredential(serverId);

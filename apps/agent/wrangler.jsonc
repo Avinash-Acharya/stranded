@@ -26,7 +26,10 @@
   // bucket - see configureSession() in server.ts.
   "r2_buckets": [
     { "binding": "ARCHIVE", "bucket_name": "stranded-archive" },
-    { "binding": "SKILLS", "bucket_name": "stranded-skills" }
+    { "binding": "SKILLS", "bucket_name": "stranded-skills" },
+    // Admin dashboard (apps/admin) vendor catalog logos - server.ts's
+    // /admin/vendors/:id/logo and /platform-assets/:key.
+    { "binding": "PLATFORM_ASSETS", "bucket_name": "stranded-platform-assets" }
   ],
   // The fixed /mcp/callback route (server.ts) is unauthenticated by
   // necessity (a vendor's OAuth redirect can't carry our capability token) -

@@ -1,3 +1,5 @@
+import { getPlatformDO, type PlatformVendorRow } from "../platform";
+
 // The vendor MCP catalog (KB §6 outbound, §8.4, §8.7). Unlike a `BucketATool`,
 // there is no per-vendor code to write here - the SDK does tool discovery
 // against the vendor's own remote MCP server. Adding the next vendor is one
@@ -38,11 +40,19 @@
 // currently-known four - see KB §8.2). Adding one of those then is a
 // catalog row plus a real MCP URL, not new code.
 
+// `clientId` (Aug 2026, admin dashboard): a second way to name the platform
+// client id, alongside the original `clientIdEnvVar`. A *static* catalog
+// entry (github, below) still uses a Worker var, because it's checked into
+// this file and reviewed like any other config. A row added through the
+// admin dashboard (apps/admin) has no Worker var to point at - PlatformDO
+// has no code-deploy step - so it carries the id as a literal string
+// instead, resolved the same way client secrets already are. Exactly one of
+// the two is ever set; see resolvePlatformClientId in server.ts/team.ts.
 export type VendorAuth =
   | { type: "none" }
   | { type: "token"; credentialProvider: string }
   | { type: "dcr" }
-  | { type: "oauth-registered"; secretSource: "platform"; clientIdEnvVar: string; scopes?: string[] }
+  | { type: "oauth-registered"; secretSource: "platform"; clientIdEnvVar?: string; clientId?: string; scopes?: string[] }
   | { type: "oauth-registered"; secretSource: "team"; scopes?: string[] };
 
 export interface VendorMcpServer {
@@ -54,6 +64,11 @@ export interface VendorMcpServer {
   label: string;
   url: string;
   auth: VendorAuth;
+  // Admin-dashboard-added vendors only (apps/admin) - an R2-hosted image
+  // URL. No static catalog entry sets this; undefined renders as the
+  // Connections page's plain-text fallback (same as before this field
+  // existed), same "additive metadata only" note as `label` above.
+  logoUrl?: string;
 }
 
 export const vendorMcpServers: VendorMcpServer[] = [
@@ -67,6 +82,67 @@ export const vendorMcpServers: VendorMcpServer[] = [
   },
 ];
 
+// Admin-dashboard-added vendors (Aug 2026): the mutable overlay on top of
+// the static array above. A `const` array reference (never reassigned) so
+// every existing `...vendorMcpServers` spread / `vendorMcpServers.find(...)`
+// call site keeps working untouched - only server.ts's and team.ts's few
+// call sites needed a second `...dynamicVendors` spread or an OR'd lookup
+// (see findVendorMcpServer below). Populated by ensureDynamicVendorsLoaded,
+// never written to directly from outside this module.
+export const dynamicVendors: VendorMcpServer[] = [];
+
+function platformVendorRowToVendor(row: PlatformVendorRow): VendorMcpServer {
+  const base = { id: row.vendorId, label: row.label, url: row.url, logoUrl: row.logoUrl ?? undefined };
+  switch (row.authType) {
+    case "none":
+      return { ...base, auth: { type: "none" } };
+    case "dcr":
+      return { ...base, auth: { type: "dcr" } };
+    case "token":
+      return { ...base, auth: { type: "token", credentialProvider: row.credentialProvider ?? row.vendorId } };
+    case "oauth-registered":
+      return row.secretSource === "team"
+        ? { ...base, auth: { type: "oauth-registered", secretSource: "team", scopes: row.scopes ?? undefined } }
+        : {
+            ...base,
+            auth: {
+              type: "oauth-registered",
+              secretSource: "platform",
+              clientId: row.clientId ?? undefined,
+              scopes: row.scopes ?? undefined,
+            },
+          };
+  }
+}
+
+let dynamicVendorsLoadedAt = 0;
+const DYNAMIC_VENDORS_TTL_MS = 30_000;
+
+// Called once per request (server.ts, ahead of every catalog consumer) -
+// cheap no-op once warm (a Date.now() comparison), so it costs nothing on
+// the request paths that never touch the vendor catalog at all. A stale
+// isolate serves up to 30s of lag on a newly-added vendor before its next
+// natural refresh; forceRefreshDynamicVendors below skips that wait for the
+// admin dashboard's own view of its own write.
+export async function ensureDynamicVendorsLoaded(env: Env): Promise<void> {
+  if (Date.now() - dynamicVendorsLoadedAt < DYNAMIC_VENDORS_TTL_MS) return;
+  dynamicVendorsLoadedAt = Date.now();
+  try {
+    const rows = await getPlatformDO(env).listVendorCatalogEntries();
+    dynamicVendors.length = 0;
+    dynamicVendors.push(...rows.map(platformVendorRowToVendor));
+  } catch {
+    // Best-effort - a failed refresh just keeps whatever was loaded last
+    // (or empty, on a first-ever load), same spirit as getPlatformSecret's
+    // decrypt-failure fallback.
+  }
+}
+
+export function forceRefreshDynamicVendors(env: Env): Promise<void> {
+  dynamicVendorsLoadedAt = 0;
+  return ensureDynamicVendorsLoaded(env);
+}
+
 export function findVendorMcpServer(id: string): VendorMcpServer | undefined {
-  return vendorMcpServers.find((s) => s.id === id);
+  return vendorMcpServers.find((s) => s.id === id) ?? dynamicVendors.find((s) => s.id === id);
 }

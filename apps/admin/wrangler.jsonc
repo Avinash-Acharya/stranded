@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // A dedicated, separate Worker on its own URL - deliberately not a route
+  // inside `web` or `agent`. It's pure static assets (no Worker script, no
+  // bindings, no secrets of its own) - the page itself calls the `agent`
+  // Worker's /admin/vendors routes directly, cross-origin, carrying
+  // PLATFORM_ADMIN_SECRET as a header the operator types in once. Keeping it
+  // a separate Worker means its URL can be kept off the public site (no link
+  // to it anywhere in apps/web) without that isolation depending on any
+  // app-level routing code.
+  "name": "stranded-admin",
+  "compatibility_date": "2026-01-28",
+  "assets": {
+    "directory": "./public"
+  }
+}

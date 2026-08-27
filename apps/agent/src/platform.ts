@@ -27,6 +27,25 @@ import { decryptSecret, encryptSecret, importVaultKey } from "./crypto";
 // addMcpServer" pattern in server.ts's connectVendor for why the read
 // itself has to happen before the SDK's synchronous createMcpOAuthProvider
 // callback, not because this class needs to be fast.
+// A dynamically-added catalog entry (admin dashboard, apps/admin) - the non-
+// secret half of a VendorMcpServer row (tools/mcp-servers.ts). The matching
+// client secret, when auth_type is oauth-registered/platform, lives in
+// platform_secrets above, keyed by the same vendor_id - never duplicated
+// here. client_id is deliberately plaintext (KB §8.7: "public config, safe
+// in git" - true whether it sits in a Worker var or this table).
+export interface PlatformVendorRow {
+  vendorId: string;
+  label: string;
+  url: string;
+  authType: "none" | "token" | "dcr" | "oauth-registered";
+  secretSource: "platform" | "team" | null;
+  clientId: string | null;
+  credentialProvider: string | null;
+  scopes: string[] | null;
+  logoUrl: string | null;
+  hasSecret: boolean;
+}
+
 export class PlatformDO extends Agent<Env> {
   private ready = false;
 
@@ -38,6 +57,26 @@ export class PlatformDO extends Agent<Env> {
         ciphertext TEXT NOT NULL,
         iv         TEXT NOT NULL,
         updated_at TEXT NOT NULL
+      )
+    `;
+    // Admin-dashboard-added vendors (apps/admin, gated the same way as
+    // setPlatformSecret below) - lets a new vendor MCP server go live
+    // without a code change + redeploy of this Worker. Built-in vendors
+    // (tools/mcp-servers.ts's `vendorMcpServers`) never get a row here;
+    // findVendorMcpServer checks both.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS platform_vendors (
+        vendor_id           TEXT PRIMARY KEY,
+        label               TEXT NOT NULL,
+        url                 TEXT NOT NULL,
+        auth_type           TEXT NOT NULL,
+        secret_source       TEXT,
+        client_id           TEXT,
+        credential_provider TEXT,
+        scopes              TEXT,
+        logo_url            TEXT,
+        created_at          TEXT NOT NULL,
+        updated_at          TEXT NOT NULL
       )
     `;
     this.ready = true;
@@ -95,6 +134,79 @@ export class PlatformDO extends Agent<Env> {
     this.ensureReady();
     const rows = this.sql<{ vendor_id: string }>`SELECT vendor_id FROM platform_secrets`;
     return rows.map((r) => r.vendor_id);
+  }
+
+  // Server-side only, called from the admin-dashboard routes (server.ts's
+  // /admin/vendors, same PLATFORM_ADMIN_SECRET gate as setPlatformSecret
+  // above). The client secret, if any, is written separately via
+  // setPlatformSecret - this never touches that table directly, so a caller
+  // that only wants to edit the label/url/logo can't accidentally clobber an
+  // already-stored secret by omitting it.
+  async setVendorCatalogEntry(row: Omit<PlatformVendorRow, "hasSecret">): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO platform_vendors
+        (vendor_id, label, url, auth_type, secret_source, client_id, credential_provider, scopes, logo_url, created_at, updated_at)
+      VALUES (
+        ${row.vendorId}, ${row.label}, ${row.url}, ${row.authType}, ${row.secretSource},
+        ${row.clientId}, ${row.credentialProvider}, ${row.scopes ? JSON.stringify(row.scopes) : null},
+        ${row.logoUrl}, datetime('now'), datetime('now')
+      )
+      ON CONFLICT(vendor_id) DO UPDATE SET
+        label = excluded.label,
+        url = excluded.url,
+        auth_type = excluded.auth_type,
+        secret_source = excluded.secret_source,
+        client_id = excluded.client_id,
+        credential_provider = excluded.credential_provider,
+        scopes = excluded.scopes,
+        logo_url = excluded.logo_url,
+        updated_at = excluded.updated_at
+    `;
+  }
+
+  // Sets only logo_url on an existing row - split from setVendorCatalogEntry
+  // so the admin dashboard's "upload logo" step (which happens before the
+  // rest of the form is known to be valid, since the file has to go to R2
+  // first to get a URL) never has to resend every other field just to avoid
+  // wiping them.
+  async setVendorLogoUrl(vendorId: string, logoUrl: string): Promise<void> {
+    this.ensureReady();
+    this.sql`UPDATE platform_vendors SET logo_url = ${logoUrl}, updated_at = datetime('now') WHERE vendor_id = ${vendorId}`;
+  }
+
+  async listVendorCatalogEntries(): Promise<PlatformVendorRow[]> {
+    this.ensureReady();
+    const rows = this.sql<{
+      vendor_id: string;
+      label: string;
+      url: string;
+      auth_type: PlatformVendorRow["authType"];
+      secret_source: string | null;
+      client_id: string | null;
+      credential_provider: string | null;
+      scopes: string | null;
+      logo_url: string | null;
+    }>`SELECT * FROM platform_vendors`;
+    const secretVendorIds = new Set(await this.listPlatformSecretVendorIds());
+    return rows.map((r) => ({
+      vendorId: r.vendor_id,
+      label: r.label,
+      url: r.url,
+      authType: r.auth_type,
+      secretSource: (r.secret_source as PlatformVendorRow["secretSource"]) ?? null,
+      clientId: r.client_id,
+      credentialProvider: r.credential_provider,
+      scopes: r.scopes ? (JSON.parse(r.scopes) as string[]) : null,
+      logoUrl: r.logo_url,
+      hasSecret: secretVendorIds.has(r.vendor_id),
+    }));
+  }
+
+  async deleteVendorCatalogEntry(vendorId: string): Promise<void> {
+    this.ensureReady();
+    this.sql`DELETE FROM platform_vendors WHERE vendor_id = ${vendorId}`;
+    this.sql`DELETE FROM platform_secrets WHERE vendor_id = ${vendorId}`;
   }
 }
 

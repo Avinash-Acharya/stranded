@@ -50,6 +50,10 @@ type BucketBEntry = {
   // vendor - both connect through the same path, this only changes what the
   // UI shows.
   isCustom?: boolean;
+  // Admin dashboard (apps/admin): an R2-hosted logo URL for a vendor added
+  // through it - null for the static catalog (github) and for custom
+  // (paste-a-URL) servers, same as before this field existed.
+  logoUrl?: string | null;
   // Bucket B (KB §8.2): true for a catalog vendor whose client id/secret has
   // to come from this team's own vault rather than ours - shows a
   // paste-your-app form instead of a plain Connect button until
@@ -655,7 +659,12 @@ export default function ConnectionsPage() {
               ))}
               {connectedB.map((v) => (
                 <Card key={v.id} className="flex items-center justify-between p-4">
-                  <div>
+                  <div className="flex items-start gap-3">
+                    {v.logoUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={v.logoUrl} alt="" className="mt-0.5 h-6 w-6 object-contain" />
+                    )}
+                    <div>
                     <p className="font-sans text-base font-bold">{v.label}</p>
                     <div className="mt-1 flex items-center gap-2">
                       <Badge tone={v.state === "connected" || v.state === "ready" ? "ok" : v.state === "failed" ? "err" : "wait"}>
@@ -672,6 +681,7 @@ export default function ConnectionsPage() {
                     {v.error && (
                       <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
                     )}
+                    </div>
                   </div>
                   <Button
                     variant="outline"
@@ -788,7 +798,13 @@ export default function ConnectionsPage() {
                   </Card>
                 ) : (
                   <Card key={v.id} className="flex items-center justify-between p-4">
-                    <p className="font-sans text-base font-bold">{v.label}</p>
+                    <div className="flex items-center gap-3">
+                      {v.logoUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={v.logoUrl} alt="" className="h-6 w-6 object-contain" />
+                      )}
+                      <p className="font-sans text-base font-bold">{v.label}</p>
+                    </div>
                     <div className="text-right">
                       <Button
                         size="sm"

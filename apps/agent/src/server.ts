@@ -65,14 +65,22 @@ import { resolveIdentity } from "./identity";
 import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
-import { getPlatformDO, getPlatformSecret, PlatformDO } from "./platform";
+import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import { SCHEDULER_ATTRIBUTION, TeamDO, type CustomMcpServerRow } from "./team";
 import {
   bucketACredentialProviders,
   findBucketACredentialProvider,
   resolveBucketACredential,
 } from "./tools/bucket-a-credentials";
-import { findVendorMcpServer, vendorMcpServers, type VendorAuth, type VendorMcpServer } from "./tools/mcp-servers";
+import {
+  findVendorMcpServer,
+  vendorMcpServers,
+  dynamicVendors,
+  ensureDynamicVendorsLoaded,
+  forceRefreshDynamicVendors,
+  type VendorAuth,
+  type VendorMcpServer,
+} from "./tools/mcp-servers";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
@@ -693,9 +701,15 @@ async function connectVendor(
       let scopes: string[] | undefined;
       if (server.auth.secretSource === "platform") {
         // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
-        clientId = (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar];
+        // A static catalog entry (github) names a Worker var; an admin-
+        // dashboard-added entry carries the id as a literal instead (see
+        // mcp-servers.ts's VendorAuth comment) - exactly one is ever set.
+        clientId = server.auth.clientId
+          ?? (server.auth.clientIdEnvVar
+            ? (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
+            : undefined);
         if (!clientId) {
-          return { status: 500, body: { error: `${server.auth.clientIdEnvVar} is not configured` } };
+          return { status: 500, body: { error: `${server.auth.clientIdEnvVar ?? server.id} client id is not configured` } };
         }
         // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
         // not D1 - see platform.ts's own comment for why.
@@ -1549,10 +1563,16 @@ export class StrandedAgent extends Think<Env> {
   private async ensureVendorMcpServersConnected(team: DurableObjectStub<TeamDO>) {
     const enabledIds = new Set(this.getEnabledVendorIds());
     if (enabledIds.size === 0) return;
+    // This DO runs in its own isolate, separate from the Worker's top-level
+    // fetch() where ensureDynamicVendorsLoaded is otherwise called - module
+    // state (dynamicVendors) isn't shared across isolates, so it has to be
+    // loaded here too.
+    await ensureDynamicVendorsLoaded(this.env);
     const connected = this.getMcpServers().servers;
     const customRows = await team.listCustomMcpServers();
     const candidates: VendorMcpServer[] = [
       ...vendorMcpServers,
+      ...dynamicVendors,
       ...customRows.map(customServerToVendor),
     ];
     for (const server of candidates) {
@@ -2024,6 +2044,13 @@ declare global {
     // (below) until a real UI exists - same "TEMPORARY, occasionally useful"
     // spirit as /debug/team's knowledge-seeding route.
     SKILLS: R2Bucket;
+    // Admin dashboard (apps/admin) vendor logos - served back publicly via
+    // GET /platform-assets/:key above. Small images, not structured state,
+    // so R2 is the right home per the stack table (KB §14a.1) same as
+    // ARCHIVE/SKILLS above, just its own bucket rather than a shared prefix
+    // since logos have a different lifecycle (edited/replaced ad hoc from
+    // the admin page) than either.
+    PLATFORM_ASSETS: R2Bucket;
     // Session-cache KV (KB §14a.1's stack table) - the fixed /mcp/callback
     // route's only job is routing an unauthenticated redirect to the right
     // team's DO, so this holds a short-lived state -> teamId mapping, not
@@ -2099,6 +2126,134 @@ export default {
       await getPlatformDO(env).setPlatformSecret(vendorId, secret);
       return Response.json({ ok: true });
     }
+
+    // Admin dashboard (apps/admin, a separate static-only Worker whose URL
+    // is known only to whoever runs this deployment) - lets a new vendor MCP
+    // server go live without a code change + redeploy of this Worker. Same
+    // gate, same "cross-tenant, so team auth is the wrong tool" reasoning as
+    // /debug/platform-secret directly above; the catalog these routes edit
+    // (platform_vendors, platform.ts) is exactly as cross-tenant as the
+    // secrets table already living there. CORS is wide open on this handful
+    // of routes only, not the rest of this Worker: a page on another origin
+    // still can't do anything here without also knowing
+    // PLATFORM_ADMIN_SECRET, which the browser's CORS preflight can't smuggle
+    // in on its own.
+    if (url.pathname === "/admin/vendors" || url.pathname.startsWith("/admin/vendors/")) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          headers: {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+            "access-control-allow-headers": "content-type, x-platform-admin-secret",
+          },
+        });
+      }
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+        return Response.json({ error: "Unauthorized" }, { status: 401, headers: { "access-control-allow-origin": "*" } });
+      }
+      const cors = { "access-control-allow-origin": "*" };
+      const platform = getPlatformDO(env);
+
+      if (url.pathname === "/admin/vendors" && request.method === "GET") {
+        const rows = await platform.listVendorCatalogEntries();
+        return Response.json({ vendors: rows }, { headers: cors });
+      }
+
+      if (url.pathname === "/admin/vendors" && request.method === "POST") {
+        const body = await request.json<{
+          vendorId?: string;
+          label?: string;
+          url?: string;
+          authType?: PlatformVendorRow["authType"];
+          secretSource?: PlatformVendorRow["secretSource"];
+          clientId?: string;
+          clientSecret?: string;
+          credentialProvider?: string;
+          scopes?: string[];
+        }>();
+        const { vendorId, label, url: mcpUrl, authType } = body;
+        if (!vendorId || !label || !mcpUrl || !authType) {
+          return Response.json(
+            { error: "vendorId, label, url, and authType are all required" },
+            { status: 400, headers: cors },
+          );
+        }
+        if (findVendorMcpServer(vendorId) && !dynamicVendors.some((v) => v.id === vendorId)) {
+          return Response.json(
+            { error: `"${vendorId}" is already a built-in vendor id - pick a different vendor id` },
+            { status: 400, headers: cors },
+          );
+        }
+        await platform.setVendorCatalogEntry({
+          vendorId,
+          label,
+          url: mcpUrl,
+          authType,
+          secretSource: authType === "oauth-registered" ? (body.secretSource ?? "platform") : null,
+          clientId: body.clientId ?? null,
+          credentialProvider: body.credentialProvider ?? null,
+          scopes: body.scopes ?? null,
+          logoUrl: null,
+        });
+        if (body.clientSecret) {
+          await platform.setPlatformSecret(vendorId, body.clientSecret);
+        }
+        await forceRefreshDynamicVendors(env);
+        return Response.json({ ok: true }, { headers: cors });
+      }
+
+      const logoMatch = url.pathname.match(/^\/admin\/vendors\/([^/]+)\/logo$/);
+      if (logoMatch && request.method === "POST") {
+        const vendorId = decodeURIComponent(logoMatch[1]);
+        const contentType = request.headers.get("content-type") ?? "application/octet-stream";
+        if (!contentType.startsWith("image/")) {
+          return Response.json({ error: "logo upload must be an image" }, { status: 400, headers: cors });
+        }
+        const ext = contentType.split("/")[1]?.split(/[+;]/)[0] ?? "png";
+        const key = `logos/${vendorId}.${ext}`;
+        await env.PLATFORM_ASSETS.put(key, request.body, { httpMetadata: { contentType } });
+        const logoUrl = `${env.AGENT_PUBLIC_URL.replace(/\/$/, "")}/platform-assets/${key}`;
+        await platform.setVendorLogoUrl(vendorId, logoUrl);
+        await forceRefreshDynamicVendors(env);
+        return Response.json({ ok: true, logoUrl }, { headers: cors });
+      }
+
+      const deleteMatch = url.pathname.match(/^\/admin\/vendors\/([^/]+)$/);
+      if (deleteMatch && request.method === "DELETE") {
+        const vendorId = decodeURIComponent(deleteMatch[1]);
+        await platform.deleteVendorCatalogEntry(vendorId);
+        await forceRefreshDynamicVendors(env);
+        return Response.json({ ok: true }, { headers: cors });
+      }
+
+      return Response.json({ error: "not found" }, { status: 404, headers: cors });
+    }
+
+    // Serves a logo uploaded via /admin/vendors/:id/logo above - public, no
+    // auth: it's just an image, same trust level as any other static asset
+    // this app serves, and the Connections page's <img> tags need to load it
+    // cross-origin from apps/web without a token.
+    if (url.pathname.startsWith("/platform-assets/") && request.method === "GET") {
+      const key = url.pathname.slice("/platform-assets/".length);
+      const object = await env.PLATFORM_ASSETS.get(key);
+      if (!object) return new Response("Not found", { status: 404 });
+      return new Response(object.body, {
+        headers: {
+          "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
+          "cache-control": "public, max-age=86400",
+          "access-control-allow-origin": "*",
+        },
+      });
+    }
+
+    // Keeps the dynamic (admin-added) vendor overlay warm for every route
+    // below that reads the catalog - findVendorMcpServer, vendorMcpServers/
+    // dynamicVendors spreads in connectVendorMcpServer, /api/team/connections,
+    // etc. Cheap once warm (see mcp-servers.ts). Placed after the
+    // unauthenticated fast paths above (mcp/callback, the admin routes,
+    // platform-assets) so those never pay for a DO round trip they don't need.
+    await ensureDynamicVendorsLoaded(env);
 
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
@@ -3466,9 +3621,21 @@ export default {
       const customRows = await team.listCustomMcpServers();
       const bucketB = await Promise.all(
         [
-          ...vendorMcpServers.map((v) => ({ id: v.id, label: v.label, isCustom: false, auth: v.auth })),
-          ...customRows.map((c) => ({ id: c.id, label: c.label, isCustom: true, auth: null as VendorAuth | null })),
-        ].map(async ({ id, label, isCustom, auth }) => {
+          ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
+            id: v.id,
+            label: v.label,
+            isCustom: false,
+            auth: v.auth,
+            logoUrl: v.logoUrl ?? null,
+          })),
+          ...customRows.map((c) => ({
+            id: c.id,
+            label: c.label,
+            isCustom: true,
+            auth: null as VendorAuth | null,
+            logoUrl: null as string | null,
+          })),
+        ].map(async ({ id, label, isCustom, auth, logoUrl }) => {
           const server = mcpState.servers[id];
           // Bucket B (KB §8.2): a catalog vendor whose client id/secret has
           // to come from this team's own vault, not our env/PlatformDO - the
@@ -3482,6 +3649,7 @@ export default {
             id,
             label,
             isCustom,
+            logoUrl,
             connected: Boolean(server),
             state: server?.state ?? null,
             authUrl: server?.auth_url ?? null,
