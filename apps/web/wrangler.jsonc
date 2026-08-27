@@ -64,7 +64,7 @@
         }
       ],
       "vars": {
-        "BETTER_AUTH_URL": "https://stranded-web.stranded.workers.dev",
+        "BETTER_AUTH_URL": "https://stranded.page",
         "AGENT_PUBLIC_URL": "https://stranded.stranded.workers.dev"
       }
     }
