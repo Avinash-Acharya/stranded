@@ -199,12 +199,19 @@ const NO_LLM_KEY_MESSAGE =
 // route the confirm-card calls are identical either way.
 const BUILDER_MODE_INSTRUCTIONS =
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
-  "out what job it should do: what should it watch or check, how often, and which tools " +
-  "(from what's connected) it needs. If this is a brand-new, not-yet-named agent, also ask " +
-  "what to call it. Once you and the user agree, call propose_config with the full proposed " +
-  "instructions, tools, and task schedule - do not call it speculatively before discussing " +
-  "it with the user. propose_config never saves anything by itself; the user reviews and " +
-  "confirms the proposal in the UI before anything is written.";
+  "out what job it should do: what should it watch or check, how often, and which tools it " +
+  "needs. If this is a brand-new, not-yet-named agent, also ask what to call it. Once you " +
+  "and the user agree, call propose_config with the full proposed instructions, tools, and " +
+  "task schedule - do not call it speculatively before discussing it with the user. " +
+  "propose_config never saves anything by itself; the user reviews and confirms the " +
+  "proposal in the UI before anything is written.\n\n" +
+  "On tools specifically: the only bucket-A tool (paste a credential, `tools` array) is " +
+  "\"imap\" (email) - only propose it if the job is actually about email; never assume it. " +
+  "For anything else - Sentry, GitHub, Linear, or any other vendor - this product connects " +
+  "to it as a remote MCP server, not a pasted API key: tell the user which vendor(s) they'll " +
+  "need and that they can connect one by pasting that vendor's MCP server URL (most vendors " +
+  "publish one, e.g. Sentry's is a real remote MCP server) from Connections. Do not put " +
+  "vendor ids in the `tools` array - that array is bucket-A only.";
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must

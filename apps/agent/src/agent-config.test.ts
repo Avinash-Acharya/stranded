@@ -195,7 +195,7 @@ describe("validateConfigPatch", () => {
   });
 
   it("accepts a profile-only patch", () => {
-    expect(validateConfigPatch({ profile: { instructions: "be nice", tools: ["sentry"] } })).toEqual({
+    expect(validateConfigPatch({ profile: { instructions: "be nice", tools: ["imap"] } })).toEqual({
       ok: true,
     });
   });
@@ -212,7 +212,7 @@ describe("validateConfigPatch", () => {
   // This is the fix, checked at the same PATCH gate a bad schedule already
   // goes through.
   it("rejects profile.tools containing an id outside the real tool catalog", () => {
-    const result = validateConfigPatch({ profile: { tools: ["sentry", "bash"] } });
+    const result = validateConfigPatch({ profile: { tools: ["imap", "bash"] } });
     expect(result).toEqual({
       ok: false,
       error: expect.stringContaining("bash"),
@@ -518,7 +518,7 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
       { sql, reconcile, now: () => "now", genId: () => "id" },
       "agent_default",
       {
-        profile: { instructions: "be nice", tools: ["sentry"] },
+        profile: { instructions: "be nice", tools: ["imap"] },
         tasks: [taskInput({ name: "New task" })],
       },
     );

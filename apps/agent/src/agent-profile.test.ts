@@ -13,7 +13,7 @@ import {
   resolveTools,
 } from "./agent-profile";
 import { buildToolSet } from "./tools/registry";
-import { sentryTool } from "./tools/sentry";
+import { imapTool } from "./tools/imap";
 import type { TeamDO } from "./team";
 
 // Realistic sample prompt text for the pure-function tests below
@@ -63,24 +63,24 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
     expect(profileToolIdsFromRow(null)).toEqual([]);
   });
 
-  it("reads a stored agent_profile.tools = [\"sentry\"] and produces a tool set containing the Sentry tool", () => {
+  it("reads a stored agent_profile.tools = [\"imap\"] and produces a tool set containing the IMAP tool", () => {
     const profileRow = {
       id: 1,
       name: "agent_default",
       instructions: "",
-      tools: JSON.stringify(["sentry"]),
+      tools: JSON.stringify(["imap"]),
       enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
     };
     const toolIds = profileToolIdsFromRow(profileRow);
-    expect(toolIds).toEqual(["sentry"]);
+    expect(toolIds).toEqual(["imap"]);
 
     const tools = resolveTools(toolIds);
-    expect(tools).toEqual([sentryTool]);
+    expect(tools).toEqual([imapTool]);
 
-    const toolSet = buildToolSet(fakeTeamStub({ sentry: "creds" }), tools);
-    expect(Object.keys(toolSet)).toContain("sentry_list_issues");
+    const toolSet = buildToolSet(fakeTeamStub({ imap: "creds" }), tools);
+    expect(Object.keys(toolSet)).toContain("imap_list_unread");
   });
 
   it("falls back to the default id list on malformed JSON rather than throwing", () => {
@@ -121,7 +121,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
   });
 
   it("drops unknown tool ids instead of throwing", () => {
-    expect(resolveTools(["sentry", "not-a-real-tool"])).toEqual([sentryTool]);
+    expect(resolveTools(["imap", "not-a-real-tool"])).toEqual([imapTool]);
   });
 });
 
@@ -222,9 +222,9 @@ describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)
   it("skips a scheduled run (no submit call) when a required credential is missing - the per-row guard", async () => {
     const rows = [taskRow({ tools: null })];
     const submit = vi.fn(async () => {});
-    const tasks = buildScheduledTasks(rows, ["sentry"], {
-      // Simulates a team with an LLM key but no Sentry credential yet.
-      checkCredentials: async (providers) => !providers.includes("sentry"),
+    const tasks = buildScheduledTasks(rows, ["imap"], {
+      // Simulates a team with an LLM key but no IMAP credential yet.
+      checkCredentials: async (providers) => !providers.includes("imap"),
       submit,
     });
     await tasks.task_1.handler?.({} as never);
@@ -234,7 +234,7 @@ describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)
   it("runs the row's prompt via submit once every required credential is present", async () => {
     const rows = [taskRow({ id: "task_ok", prompt: "run this exact prompt" })];
     const submit = vi.fn(async () => {});
-    const tasks = buildScheduledTasks(rows, ["sentry"], {
+    const tasks = buildScheduledTasks(rows, ["imap"], {
       checkCredentials: async () => true,
       submit,
     });
@@ -247,14 +247,14 @@ describe("buildScheduledTasks (brief item 2: agent_tasks -> ThinkScheduledTasks)
 describe("requiredCredentialProviders", () => {
   it("always requires \"llm\" plus each resolved tool's credentialProvider", () => {
     const row = taskRow({ tools: null });
-    expect(requiredCredentialProviders(row, ["sentry"])).toEqual(
-      expect.arrayContaining(["llm", "sentry"]),
+    expect(requiredCredentialProviders(row, ["imap"])).toEqual(
+      expect.arrayContaining(["llm", "imap"]),
     );
   });
 
   it("uses the row's own tools override instead of the profile default when set", () => {
     const row = taskRow({ tools: JSON.stringify([]) });
-    expect(requiredCredentialProviders(row, ["sentry"])).toEqual(["llm"]);
+    expect(requiredCredentialProviders(row, ["imap"])).toEqual(["llm"]);
   });
 });
 

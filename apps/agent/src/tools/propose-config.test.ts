@@ -67,13 +67,13 @@ function makeDb(): DatabaseSync {
 function validProposal(overrides: Partial<ProposeConfigInput> = {}): ProposeConfigInput {
   return {
     instructions: "Watch for production outages and summarize them daily.",
-    tools: ["sentry"],
+    tools: ["imap"],
     tasks: [
       {
         name: "Nightly sweep",
         schedule: "every day at 09:00",
         timezone: "UTC",
-        prompt: "Check for unresolved Sentry issues and summarize the top ones.",
+        prompt: "Check unread mail and summarize the top items.",
         enabled: true,
       },
     ],
@@ -203,7 +203,7 @@ describe("a propose_config proposal with an invalid schedule, applied via Task 6
   it("a proposal naming a tool id outside the real catalog is rejected, and writes nothing", async () => {
     const sql = fakeSql(makeDb());
     const reconcile = vi.fn(async () => {});
-    const proposal = validProposal({ tools: ["sentry", "bash"] });
+    const proposal = validProposal({ tools: ["imap", "bash"] });
 
     const result = await applyConfigPatch(
       { sql, reconcile, now: () => "now", genId: () => "id" },

@@ -8,8 +8,11 @@
 // those describe how a tool *runs* once connected (an AI SDK `tool()` with
 // an execute function); this describes how its credential gets *validated
 // and stored* at paste time, which happens once, server-side, with no model
-// involved. The two catalogs happen to share the id "sentry" today because
-// they're two facets of the same vendor, not because they're the same list.
+// involved. Sentry used to be the shared example between the two catalogs
+// (pasted token/org/project) - it's reached via its own remote MCP server
+// now instead (the generic "paste an MCP URL" flow, not this one), so this
+// list is IMAP-only until the next bucket-A vendor that genuinely needs a
+// pasted, non-OAuth credential shows up.
 //
 // Kept DO-independent (no Workers-runtime API, `fetch` passed in rather than
 // called globally) so the full paste -> live-validate decision is directly
@@ -58,19 +61,6 @@ export interface BucketACredentialProvider {
 // Adding the next bucket-A credential (Linear, Stripe, ...) is one more
 // entry here, not a new `if (provider === ...)` branch in server.ts.
 export const bucketACredentialProviders: BucketACredentialProvider[] = [
-  {
-    id: "sentry",
-    label: "Sentry",
-    fields: ["token", "org", "project"],
-    nonSecretFields: ["org", "project"],
-    async validate({ token, org, project }, io) {
-      const response = await io.fetch(`https://sentry.io/api/0/projects/${org}/${project}/issues/?limit=1`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10000),
-      });
-      return response.ok;
-    },
-  },
   {
     id: "imap",
     label: "Email (IMAP)",

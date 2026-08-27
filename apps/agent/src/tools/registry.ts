@@ -27,9 +27,8 @@ export interface BucketATool<TInput> {
 // the harness-level backstop: every tool call gets its own hard ceiling
 // here, at the one choke point every tool call already passes through,
 // independent of whether a given tool's own `run()` remembers to self-police
-// (sentry.ts and imap-client.ts both already do, via
-// `AbortSignal.timeout`/`withTimeout` - this doesn't replace those, it
-// covers the tool that forgets to). On timeout this throws, which the AI SDK
+// (imap-client.ts already does, via `AbortSignal.timeout`/`withTimeout` -
+// this doesn't replace that, it covers the tool that forgets to). On timeout this throws, which the AI SDK
 // turns into a normal recoverable tool-result error (not a hard crash) -
 // the model sees "this tool timed out" and the turn's step completes, so the
 // wall-clock `stopWhen` check can finally run. Known remaining limit, same

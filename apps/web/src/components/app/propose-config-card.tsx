@@ -61,11 +61,17 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 export function ProposeConfigCard({
   input,
   currentAgentName,
+  onSaved,
 }: {
   input: ProposedConfig;
   /** The agent DO this chat is currently talking to - used as the PATCH
    *  target when `input.name` is absent (an edit to the existing agent). */
   currentAgentName: string;
+  /** Onboarding's chat step: fires once the config is actually written, so
+   *  the wizard can advance to its next step instead of leaving the human
+   *  to notice the "Saved" badge and find their own way forward - the
+   *  general chat page never passes this and behaves exactly as before. */
+  onSaved?: (agentName: string) => void;
 }) {
   const [state, setState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +150,7 @@ export function ProposeConfigCard({
 
       setSavedName(targetName);
       setState("saved");
+      onSaved?.(targetName);
     } catch {
       setState("error");
       setError("Something went wrong — try again.");

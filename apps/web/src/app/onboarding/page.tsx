@@ -1,24 +1,28 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
+import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-// Task 8 of the onboarding redesign: `llm` and `tool` used to be their own
-// Stepper entries; they're now two sub-forms of one "Calibration" phase
-// (brief item 1) - same forms, same live-validation behavior, just one
-// fewer step visually. `meet` replaces the old `run` step's canned WS
-// message (brief item 3). Internal state still tracks `llm`/`tool`
-// separately (unchanged submit/skip logic per sub-form) - only the
-// Stepper's *display* collapses them into one box, via stepperKey() below.
-type Step = "llm" | "tool" | "meet";
-type StepperKey = "calibration" | "meet";
+// Redesigned onboarding (per the user's own spec, given verbatim): LLM key
+// -> a real chat with the agent, which asks what job it should do and ends
+// in a propose_config confirm-card (the exact same mechanism /chat already
+// uses for an unconfigured agent - server.ts's BUILDER_MODE_INSTRUCTIONS)
+// -> name the agent (editable) -> connect whatever tools that config
+// actually needs -> Meet your agent. Every step from "chat" onward is
+// skippable; the one guarantee is an agent with an LLM key and model even
+// if everything else was skipped - never a silently seeded tool/task/name.
+type Step = "llm" | "chat" | "name" | "connect" | "meet";
+type StepperKey = "setup" | "meet";
 
 // The task row the "Meet your agent" card displays and can trigger, once a
 // human has created one - only the fields that card needs (apps/agent's
@@ -35,7 +39,10 @@ const PRIMARY_AGENT_NAME = "agent_default";
 // The bucket-A catalog entry shape GET /api/team/connections returns -
 // mirrors apps/web/src/app/connections/page.tsx's own BucketAEntry (page-
 // local, not a shared type, same convention every other response shape in
-// this app already follows).
+// this app already follows). Bucket A is IMAP-only now - Sentry moved to
+// its own remote MCP server, connected the same generic way any other
+// vendor's MCP server is (paste its URL, from Connections) - never a
+// paste-a-token-and-two-slugs form again.
 type BucketAEntry = {
   id: string;
   label: string;
@@ -45,13 +52,18 @@ type BucketAEntry = {
   warning: string | null;
 };
 
+type ChatMessagePart =
+  | { type: "text"; text?: string }
+  | { type: string; toolCallId?: string; state?: string; input?: unknown; output?: unknown };
+type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
+
 const STEPS: { key: StepperKey; label: string }[] = [
-  { key: "calibration", label: "Calibration" },
+  { key: "setup", label: "Set up" },
   { key: "meet", label: "Meet your agent" },
 ];
 
 function stepperKey(step: Step): StepperKey {
-  return step === "meet" ? "meet" : "calibration";
+  return step === "meet" ? "meet" : "setup";
 }
 
 function fireFunnelEvent(kind: string) {
@@ -90,20 +102,251 @@ function Stepper({ current }: { current: StepperKey }) {
   );
 }
 
+// The "chat" step's embedded conversation - deliberately a smaller, purpose-
+// built pane rather than a reuse of /chat's ChatClient: this is always a
+// short, fresh, single-agent conversation (no picker, no switch-agent, no
+// clear-chat, no message windowing), and keeping it separate means the
+// redesign here can't regress the general chat page. Shares the WS wire
+// protocol and streaming reducer with chat-client.tsx by necessity (both
+// talk to the same Think-harness endpoint), not by copy-paste convenience.
+function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) => void }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">("connecting");
+  const [pending, setPending] = useState<ChatMessage | null>(null);
+  const [awaitingReply, setAwaitingReply] = useState(false);
+  const [stage, setStage] = useState<string | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
+  const activeStreamRef = useRef<{
+    requestId: string;
+    controller: ReadableStreamDefaultController<UIMessageChunk>;
+  } | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let ws: WebSocket | null = null;
+    (async () => {
+      const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(PRIMARY_AGENT_NAME)}`);
+      if (!res.ok) {
+        if (!cancelled) setStatus("error");
+        return;
+      }
+      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
+      if (cancelled) return;
+      ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
+      wsRef.current = ws;
+      ws.addEventListener("open", () => setStatus("open"));
+      ws.addEventListener("close", () => setStatus("closed"));
+      ws.addEventListener("error", () => setStatus("error"));
+      ws.addEventListener("message", (event) => {
+        const msg = JSON.parse(event.data);
+        if (msg.type === "cf_agent_chat_messages") {
+          setMessages(msg.messages);
+          setPending(null);
+          setAwaitingReply(false);
+          setStreamingMessage(null);
+          setStage(null);
+          activeStreamRef.current = null;
+          return;
+        }
+        if (msg.type === "stranded_agent_stage") {
+          setStage(msg.stage ?? null);
+          return;
+        }
+        if (msg.type === "cf_agent_use_chat_response") {
+          const active = activeStreamRef.current;
+          if (!active || msg.id !== active.requestId) return;
+          if (msg.error) {
+            try {
+              active.controller.error(new Error(msg.body || "Stream error"));
+            } catch {}
+            activeStreamRef.current = null;
+            return;
+          }
+          if (typeof msg.body === "string" && msg.body.trim()) {
+            try {
+              active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
+            } catch {}
+          }
+          if (msg.done) {
+            try {
+              active.controller.close();
+            } catch {}
+            activeStreamRef.current = null;
+          }
+        }
+      });
+    })();
+    return () => {
+      cancelled = true;
+      ws?.close();
+    };
+  }, []);
+
+  const displayMessages = [
+    ...messages,
+    ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
+    ...(streamingMessage ? [streamingMessage] : []),
+  ];
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [displayMessages.length, streamingMessage]);
+
+  function send(e: React.FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    const messageId = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+
+    let controller: ReadableStreamDefaultController<UIMessageChunk>;
+    const chunkStream = new ReadableStream<UIMessageChunk>({
+      start(c) {
+        controller = c;
+      },
+    });
+    activeStreamRef.current = { requestId, controller: controller! };
+
+    (async () => {
+      try {
+        for await (const message of readUIMessageStream({
+          message: { id: `streaming-${requestId}`, role: "assistant", parts: [] },
+          stream: chunkStream,
+        })) {
+          setStreamingMessage(message as unknown as ChatMessage);
+        }
+      } catch {
+        // The end-of-turn cf_agent_chat_messages broadcast (handled above) is
+        // the source of truth for the final transcript either way.
+      }
+    })();
+
+    wsRef.current.send(
+      JSON.stringify({
+        type: "cf_agent_use_chat_request",
+        id: requestId,
+        init: {
+          method: "POST",
+          body: JSON.stringify({
+            messages: [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
+          }),
+        },
+      }),
+    );
+    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    setAwaitingReply(true);
+    setStage(null);
+    setInput("");
+  }
+
+  const streamingText = (streamingMessage?.parts ?? [])
+    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+    .map((p) => p.text ?? "")
+    .join("");
+  const showWaitingIndicator = awaitingReply && !streamingText.trim();
+
+  return (
+    <>
+      <Card className="mb-4 flex h-[55vh] flex-col overflow-hidden">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto">
+          {status === "open" && displayMessages.length === 0 && (
+            <p className="p-6 font-mono text-sm text-gray-500">
+              Say what you want this agent to do — how often, what to watch or check. It'll ask
+              follow-ups if it needs them.
+            </p>
+          )}
+          {status === "error" && (
+            <p className="p-6 font-mono text-sm text-red-700">Couldn't connect — try reloading.</p>
+          )}
+          <div className="divide-y divide-black/10">
+            {displayMessages.map((m) => (
+              <div
+                key={m.id}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
+              >
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                  {m.role}
+                </p>
+                <div className="font-mono text-sm leading-relaxed">
+                  <ChatMarkdown
+                    text={m.parts
+                      .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                      .map((p) => p.text)
+                      .join("")}
+                  />
+                </div>
+                {m.parts.map((p, i) => {
+                  if (p.type === "tool-propose_config" && p.state === "output-available") {
+                    return (
+                      <ProposeConfigCard
+                        key={p.toolCallId ?? i}
+                        input={(p.output ?? p.input) as ProposedConfig}
+                        currentAgentName={PRIMARY_AGENT_NAME}
+                        onSaved={onConfigSaved}
+                      />
+                    );
+                  }
+                  return null;
+                })}
+              </div>
+            ))}
+            {showWaitingIndicator && (
+              <div className="px-5 py-4">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                  assistant
+                </p>
+                <p className="font-mono text-sm text-gray-400">{stage ?? "Thinking…"}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      <form onSubmit={send} className="flex gap-3">
+        <Input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          autoComplete="off"
+          placeholder={
+            displayMessages.length === 0
+              ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
+              : "Send a message…"
+          }
+          className="flex-1"
+        />
+        <button
+          type="submit"
+          disabled={status !== "open"}
+          className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          Send
+        </button>
+      </form>
+    </>
+  );
+}
+
 export default function OnboardingPage() {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
   const [step, setStep] = useState<Step>("llm");
 
-  // Catalog-driven bucket-A tool step (was hardcoded to Sentry - this page
-  // predates IMAP's addition to bucketACredentialProviders and never got
-  // updated to match, even though the backend (server.ts's
-  // resolveBucketACredential) and /connections have been provider-agnostic
-  // since Task 9). Fetched fresh each time this step is entered so a
-  // provider connected via another tab/session mid-onboarding drops out of
-  // the list rather than being offered again.
-  const [toolCatalog, setToolCatalog] = useState<BucketAEntry[] | null>(null);
-  const [toolCatalogError, setToolCatalogError] = useState<string | null>(null);
+  // "name" step
+  const [agentName, setAgentName] = useState("");
+  const [nameSubmitting, setNameSubmitting] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+
+  // "connect" step - only the specific bucket-A tools the confirmed config
+  // actually named, filtered to what's still unconnected. Never the full
+  // catalog: showing IMAP (or anything else) unprompted is exactly what
+  // this redesign removes - it only appears here once the chat above
+  // decided it's actually needed.
+  const [neededTools, setNeededTools] = useState<BucketAEntry[]>([]);
+  const [connectLoading, setConnectLoading] = useState(false);
   const [toolFormValues, setToolFormValues] = useState<Record<string, Record<string, string>>>({});
   const [toolError, setToolError] = useState<Record<string, string>>({});
   const [toolSubmitting, setToolSubmitting] = useState<string | null>(null);
@@ -112,26 +355,8 @@ export default function OnboardingPage() {
     setToolFormValues((prev) => ({ ...prev, [providerId]: { ...prev[providerId], [field]: value } }));
   }
 
-  function loadToolCatalog() {
-    setToolCatalogError(null);
-    fetch("/api/team/connections")
-      .then((res) => res.json() as Promise<{ bucketA?: BucketAEntry[]; error?: string }>)
-      .then((data) => {
-        if (data.error) {
-          setToolCatalogError(data.error);
-          return;
-        }
-        setToolCatalog((data.bucketA ?? []).filter((p) => !p.connected));
-      })
-      .catch(() => setToolCatalogError("Something went wrong — try again."));
-  }
-
-  useEffect(() => {
-    if (step === "tool" && toolCatalog === null && !toolCatalogError) loadToolCatalog();
-  }, [step, toolCatalog, toolCatalogError]);
-
-  // "Meet your agent" step state: setting up (creating agent_default +
-  // loading its seeded task) is distinct from running that task on demand.
+  // "meet" step state: loading whatever tasks the chat step's confirmed
+  // config actually created is distinct from running one on demand.
   const [meetLoading, setMeetLoading] = useState(false);
   const [meetError, setMeetError] = useState<string | null>(null);
   const [task, setTask] = useState<AgentTask | null>(null);
@@ -141,53 +366,104 @@ export default function OnboardingPage() {
   >("idle");
   const [runReply, setRunReply] = useState<string | null>(null);
 
-  async function submitCredential(payload: Record<string, unknown>) {
-    const res = await fetch("/api/team/credential", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    if (!res.ok || !data.ok) return { ok: false as const, error: data.error ?? "request failed" };
-    return { ok: true as const };
+  // Task 8 brief item 2, still true in this redesign: the team's primary
+  // agent is created as a direct, visible consequence of finishing the LLM-
+  // key step - never a background side effect of a page load or sign-in.
+  // It starts with no agent_profile row at all, which is what puts it in
+  // builder mode (server.ts's BUILDER_MODE_INSTRUCTIONS) for the chat step
+  // right after. POST /api/team/agent/primary is idempotent
+  // (needsPrimaryBackfill), so re-entering this step is safe.
+  async function onLlmKeySaved() {
+    fireFunnelEvent("llm_key_pasted");
+    const res = await fetch("/api/team/agent/primary", { method: "POST" });
+    if (!res.ok) {
+      // Rare (only a real backend failure - the route itself has no
+      // validation to fail here). Stay on this step; LlmKeyForm's own
+      // "Save key" button can just be pressed again once whatever broke
+      // clears, same retry story every other step in this flow already has.
+      return;
+    }
+    setStep("chat");
   }
+
+  // Fires once the chat step's confirm-card actually writes a config -
+  // moves on to naming, then to connecting whatever it decided this agent
+  // needs.
+  function onConfigSaved() {
+    setStep("name");
+  }
+
+  async function onSubmitName(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = agentName.trim();
+    if (!trimmed) {
+      setStep("connect");
+      return;
+    }
+    setNameSubmitting(true);
+    setNameError(null);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ displayName: trimmed }),
+    });
+    setNameSubmitting(false);
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      setNameError(data.error ?? "Could not save that name — try again.");
+      return;
+    }
+    setStep("connect");
+  }
+
+  // Entering "connect": read back what the just-confirmed config actually
+  // named in its `tools` array, then cross-reference GET /api/team/connections
+  // so only the specific ones still unconnected get a form - never the full
+  // bucket-A catalog, and never IMAP unless the chat itself decided this job
+  // needs it.
+  useEffect(() => {
+    if (step !== "connect") return;
+    setConnectLoading(true);
+    (async () => {
+      const [configRes, connectionsRes] = await Promise.all([
+        fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`),
+        fetch("/api/team/connections"),
+      ]);
+      const config = (await configRes.json().catch(() => ({}))) as { tools?: string[] };
+      const connections = (await connectionsRes.json().catch(() => ({}))) as {
+        bucketA?: BucketAEntry[];
+      };
+      const wantedIds = new Set(config.tools ?? []);
+      setNeededTools((connections.bucketA ?? []).filter((p) => wantedIds.has(p.id) && !p.connected));
+      setConnectLoading(false);
+    })();
+  }, [step]);
 
   async function onSubmitToolKey(provider: BucketAEntry, e: React.FormEvent) {
     e.preventDefault();
     setToolError((prev) => ({ ...prev, [provider.id]: "" }));
     setToolSubmitting(provider.id);
     const values = toolFormValues[provider.id] ?? {};
-    const result = await submitCredential({ provider: provider.id, ...values });
+    const res = await fetch("/api/team/credential", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ provider: provider.id, ...values }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
     setToolSubmitting(null);
-    if (!result.ok) {
-      setToolError((prev) => ({ ...prev, [provider.id]: result.error }));
+    if (!res.ok || !data.ok) {
+      setToolError((prev) => ({ ...prev, [provider.id]: data.error ?? "request failed" }));
       return;
     }
     fireFunnelEvent("tool_key_pasted");
-    void enterMeetStep();
+    setNeededTools((prev) => prev.filter((p) => p.id !== provider.id));
   }
 
-  // Task 8 brief item 2: on successful calibration (whether a tool was
-  // connected or skipped - both submit and skip call this), create the
-  // team's primary agent. POST /api/team/agent/primary is idempotent on the
-  // agent side (needsPrimaryBackfill), so a slow-network retry or
-  // back-navigation into this step again is safe. No default task is seeded
-  // - the config fetched here will normally come back empty right after
-  // creation - loaded via the same GET /api/team/agent/:name/config route
-  // the agent edit page uses (Task 6), since the plain team-agents list
-  // (GET /api/team/agents) only carries a schedule *summary* string, not
-  // the task row's id the Run now button needs to address it.
   async function enterMeetStep() {
     setStep("meet");
     setMeetLoading(true);
     setMeetError(null);
     try {
-      const createRes = await fetch("/api/team/agent/primary", { method: "POST" });
-      if (!createRes.ok) {
-        const created = (await createRes.json().catch(() => ({}))) as { error?: string };
-        setMeetError(created.error ?? "Could not set up your agent — try again.");
-        return;
-      }
       const configRes = await fetch(
         `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
       );
@@ -204,11 +480,6 @@ export default function OnboardingPage() {
     }
   }
 
-  // Brief item 3: the "Run now" button - manually triggers whatever task the
-  // human has since created here, through the same credential-guard rule its
-  // real scheduled run would hit (apps/agent's runTaskNow). Its `ok`/`error`
-  // response shape is what lets this distinguish a real reply from a missing
-  // credential cleanly, rather than both looking like a generic failure.
   async function onRunNow() {
     if (!task) return;
     setRunState("running");
@@ -248,41 +519,75 @@ export default function OnboardingPage() {
               we haven&apos;t hardened yet. Fine for trying this out, not yet something
               we&apos;d ask a paying customer to trust.
             </p>
-            <LlmKeyForm
-              submitLabel="Save key"
-              onSaved={() => {
-                fireFunnelEvent("llm_key_pasted");
-                setStep("tool");
-              }}
-            />
+            <LlmKeyForm submitLabel="Save key" onSaved={onLlmKeySaved} />
           </Card>
         )}
 
-        {step === "tool" && (
-          <Card className="p-6 sm:p-8">
+        {step === "chat" && (
+          <>
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
-              Connect a tool <span className="italic">(optional)</span>
+              What should it do?
             </h2>
             <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
-              Connect a tool now, or skip this and connect one later from Connections.
+              Tell it what you want, in your own words. Once you agree on a job, it&apos;ll show
+              you a proposed configuration to confirm before anything is saved.
+            </p>
+            <OnboardingChat onConfigSaved={onConfigSaved} />
+            <div className="mt-4 text-center">
+              <button
+                onClick={() => setStep("connect")}
+                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+              >
+                Skip for now
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === "name" && (
+          <Card className="p-6 sm:p-8">
+            <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
+              Name your agent <span className="italic">(optional)</span>
+            </h2>
+            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+              Defaults to &quot;Default Agent&quot; — you can always rename it later from its
+              settings.
+            </p>
+            <form onSubmit={onSubmitName} className="space-y-4">
+              <Field label="Name">
+                <Input
+                  value={agentName}
+                  onChange={(e) => setAgentName(e.target.value)}
+                  placeholder="Default Agent"
+                />
+              </Field>
+              {nameError && (
+                <p role="alert" className="font-mono text-xs text-red-700">
+                  {nameError}
+                </p>
+              )}
+              <Button type="submit" disabled={nameSubmitting} className="w-full justify-center">
+                {nameSubmitting ? "Saving…" : "Continue"}
+              </Button>
+            </form>
+          </Card>
+        )}
+
+        {step === "connect" && (
+          <Card className="p-6 sm:p-8">
+            <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
+              Connect what it needs <span className="italic">(optional)</span>
+            </h2>
+            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+              {connectLoading
+                ? "Checking what's needed…"
+                : neededTools.length > 0
+                  ? "Your agent asked for these — connect now, or later from Connections."
+                  : "Nothing pasted-credential needs connecting. Anything vendor-based (Sentry, GitHub, ...) connects as an MCP server from Connections."}
             </p>
 
-            {toolCatalog === null && !toolCatalogError && (
-              <p className="font-mono text-xs uppercase tracking-widest text-gray-500">Loading…</p>
-            )}
-            {toolCatalogError && (
-              <p role="alert" className="font-mono text-xs text-red-700">
-                {toolCatalogError}
-              </p>
-            )}
-            {toolCatalog?.length === 0 && (
-              <p className="font-mono text-xs text-gray-500">
-                Every available tool is already connected.
-              </p>
-            )}
-
             <div className="space-y-5">
-              {toolCatalog?.map((provider) => (
+              {neededTools.map((provider) => (
                 <div key={provider.id} className="border border-black/10 p-4">
                   <p className="mb-3 font-sans text-base font-bold">{provider.label}</p>
                   {provider.warning && (
@@ -324,12 +629,10 @@ export default function OnboardingPage() {
                 onClick={() => void enterMeetStep()}
                 className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
               >
-                Skip for now
+                {neededTools.length > 0 ? "Skip for now" : "Continue"}
               </button>
-              {/* Task 9 brief item 4: onboarding's tool step is one of the
-                  two places the Connections screen must be reachable from. */}
               <LinkButton href="/connections" variant="ghost" size="sm">
-                More tools →
+                Connections →
               </LinkButton>
             </div>
           </Card>
@@ -340,14 +643,10 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Meet your agent
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
-              Your agent is set up with no tools or scheduled tasks yet — add them from chat
-              or its settings.
-            </p>
 
             {meetLoading && (
               <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
-                Setting up…
+                Loading…
               </p>
             )}
             {meetError && (
