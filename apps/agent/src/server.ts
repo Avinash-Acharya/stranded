@@ -371,9 +371,10 @@ function resolveBYOKModel(credential: string | null): LanguageModel | null {
 // malformed baseURL surface later as a confusing fetch failure.
 function normalizeBaseUrl(raw: string): string | null {
   try {
-    const parsed = new URL(raw);
+    const trimmed = raw.trim();
+    const parsed = new URL(trimmed);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    return raw.replace(/\/+$/, "");
+    return trimmed.replace(/\/+$/, "");
   } catch {
     return null;
   }
