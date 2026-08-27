@@ -596,24 +596,25 @@ export default function ChatClient() {
                       />
                     );
                   }
-                  // Stage-visibility bug fix: makes a turn that was only a
-                  // memory write (the framework's own set_context tool, see
-                  // stage's own comment above) visible in the finished
-                  // transcript, not just as a live spinner that's since
-                  // disappeared - this is the case that used to render as a
-                  // blank assistant bubble.
-                  if (p.type === "tool-set_context" && p.state === "output-available") {
-                    return (
-                      <p
-                        key={p.toolCallId ?? i}
-                        className="mt-2 inline-block border border-black/20 bg-black/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-gray-600"
-                      >
-                        Updated memory
-                      </p>
-                    );
-                  }
                   return null;
                 })}
+                {/* Stage-visibility bug fix: makes a turn that included a
+                    memory write (the framework's own set_context tool, see
+                    stage's own comment above) visible in the finished
+                    transcript, not just as a live spinner that's since
+                    disappeared - this is the case that used to render as a
+                    blank assistant bubble. One indicator per message, not
+                    one per tool call: the model can (and did) call
+                    set_context more than once in a single turn, and stacking
+                    several `inline-block` pills with no gap between them
+                    rendered as illegible run-together boxes. */}
+                {m.parts.some(
+                  (p) => p.type === "tool-set_context" && p.state === "output-available",
+                ) && (
+                  <p className="mt-2 block w-fit border border-black/20 bg-black/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-gray-600">
+                    Updated memory
+                  </p>
+                )}
               </div>
             ))}
             {showWaitingIndicator && (
