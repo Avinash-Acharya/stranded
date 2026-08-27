@@ -37,6 +37,14 @@ export interface TeamAgentRow {
   status: "active" | "archived" | "destroying";
   task_count: number;
   schedule_summary: string | null;
+  // Live "what is this agent doing right now" label (stage visibility
+  // feature) - pushed here by the agent's own DO from its beforeToolCall/
+  // afterToolCall/onChatResponse hooks (server.ts), the same
+  // denormalized-onto-the-registry pattern updateAgentSummary already uses
+  // for taskCount/scheduleSummary. NULL means idle/unknown, never a
+  // placeholder string - the /agents and /agents/:name pages only render a
+  // badge when this is non-null.
+  current_stage: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -44,7 +52,7 @@ export interface TeamAgentRow {
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
-    SELECT name, display_name, is_primary, status, task_count, schedule_summary, created_by, created_at, updated_at
+    SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, created_by, created_at, updated_at
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -83,6 +91,20 @@ export function updateAgentSummary(
     SET task_count = ${summary.taskCount},
         schedule_summary = ${summary.scheduleSummary},
         updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+// Deliberately separate from updateAgentSummary rather than folded into it:
+// that RPC fires from the config-patch flow (whole-object writes with both
+// fields always in hand), while this fires from the per-turn tool-call hooks
+// below, which only ever know the stage, never the task count/schedule. Same
+// no-existence-check reasoning as updateAgentSummary - a stage update racing
+// removeAgent just no-ops.
+export function updateAgentStage(sql: SqlTaggedTemplate, name: string, stage: string | null): void {
+  sql`
+    UPDATE team_agents
+    SET current_stage = ${stage}, updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;
 }

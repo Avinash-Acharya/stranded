@@ -149,6 +149,7 @@ function makeRegistryDb(): DatabaseSync {
       status           TEXT NOT NULL DEFAULT 'active',
       task_count       INTEGER NOT NULL DEFAULT 0,
       schedule_summary TEXT,
+      current_stage    TEXT,
       created_by       TEXT NOT NULL,
       created_at       TEXT NOT NULL,
       updated_at       TEXT NOT NULL
@@ -406,6 +407,7 @@ describe("retry-destroy for a row stuck in 'destroying' (Task 4)", () => {
         status: "destroying",
         task_count: 0,
         schedule_summary: null,
+        current_stage: null,
         created_by: "u_owner",
         created_at: "2026-08-21T00:00:00.000Z",
         updated_at: "2026-08-21T00:00:00.000Z",

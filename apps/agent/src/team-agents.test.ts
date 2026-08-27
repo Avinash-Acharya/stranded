@@ -7,6 +7,7 @@ import {
   removeAgent,
   setAgentDisplayName,
   type SqlTaggedTemplate,
+  updateAgentStage,
   updateAgentSummary,
 } from "./team-agents";
 
@@ -56,6 +57,7 @@ function makeDb(): DatabaseSync {
       status           TEXT NOT NULL DEFAULT 'active',
       task_count       INTEGER NOT NULL DEFAULT 0,
       schedule_summary TEXT,
+      current_stage    TEXT,
       created_by       TEXT NOT NULL,
       created_at       TEXT NOT NULL,
       updated_at       TEXT NOT NULL
@@ -134,6 +136,23 @@ describe("team_agents registry (Task 2)", () => {
     expect(row.is_primary).toBe(1);
     expect(row.status).toBe("active");
     expect(row.created_by).toBe("u_dev");
+  });
+
+  it("updateAgentStage updates only current_stage plus updated_at", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    updateAgentStage(sql, "agent_default", "calling_tool:set_context");
+    const row = listAgents(sql)[0];
+    expect(row.current_stage).toBe("calling_tool:set_context");
+    expect(row.task_count).toBe(0);
+    updateAgentStage(sql, "agent_default", null);
+    expect(listAgents(sql)[0].current_stage).toBeNull();
+  });
+
+  it("updateAgentStage no-ops on a nonexistent name rather than throwing", () => {
+    const sql = fakeSql(makeDb());
+    expect(() => updateAgentStage(sql, "does_not_exist", "thinking")).not.toThrow();
+    expect(listAgents(sql)).toHaveLength(0);
   });
 
   it("listAgents returns all rows regardless of status", () => {

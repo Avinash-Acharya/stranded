@@ -5,6 +5,8 @@ import type {
   ChatResponseResult,
   Session,
   ThinkScheduledTasks,
+  ToolCallContext,
+  ToolCallResultContext,
   TurnConfig,
   TurnContext,
 } from "@cloudflare/think";
@@ -62,6 +64,7 @@ import {
 } from "./agent-destroy";
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
+import { stageLabelForTool } from "./agent-stage";
 import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
@@ -1457,6 +1460,36 @@ export class StrandedAgent extends Think<Env> {
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
   }
 
+  // Stage visibility feature (see stageLabelForTool's own comment above for
+  // why this exists): broadcasts over the same WebSocket the chat UI already
+  // holds open, as a distinct `stranded_agent_stage` frame the client
+  // switches on alongside the framework's own cf_agent_* frame types -
+  // additive, not a replacement for anything Think already sends. Also
+  // pushes the label onto this agent's team_agents row (TeamDO.updateAgentStage)
+  // so a page with no live socket (the /agents list, an agent's own edit
+  // page) can show "what is this agent doing right now" via a plain polled
+  // GET /api/team/agents, the same denormalized-registry pattern
+  // updateAgentSummary already uses for taskCount/scheduleSummary.
+  private async pushStage(stage: string | null): Promise<void> {
+    this.broadcast(JSON.stringify({ type: "stranded_agent_stage", stage }));
+    const teamId = this.name.split(":")[0];
+    const agentName = this.name.split(":")[1] ?? this.name;
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+    await team.updateAgentStage(agentName, stage);
+  }
+
+  async beforeToolCall(ctx: ToolCallContext): Promise<void> {
+    await this.pushStage(stageLabelForTool(ctx.toolName));
+  }
+
+  async afterToolCall(_ctx: ToolCallResultContext): Promise<void> {
+    // Back to a generic "thinking" label - the model resumes generating
+    // immediately after a tool result, and the chat UI's own "Thinking…"
+    // fallback already covers the plain (no tool call at all) case, so this
+    // only needs to clear whatever specific label beforeToolCall set.
+    await this.pushStage("Thinking…");
+  }
+
   async configureSession(session: Session) {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
@@ -1904,6 +1937,12 @@ export class StrandedAgent extends Think<Env> {
   // error turns (a failed digest belongs on the log too), memory extraction
   // stays gated to completed only, unchanged from before.
   async onChatResponse(result: ChatResponseResult) {
+    // Stage visibility feature: clear the live stage regardless of how the
+    // turn ended (completed, error, or aborted) - a stale "Updating memory…"
+    // left behind by whichever tool call happened to run last would be worse
+    // than no label at all on the next idle moment.
+    await this.pushStage(null);
+
     if (result.status === "aborted") return;
 
     const assistantText =
@@ -2511,6 +2550,7 @@ export default {
         status: "active" as const,
         task_count: 0,
         schedule_summary: null,
+        current_stage: null,
         created_by: identity.userId,
         created_at: new Date(0).toISOString(),
         updated_at: new Date(0).toISOString(),
@@ -2521,6 +2561,7 @@ export default {
         status: row.status,
         taskCount: row.task_count,
         scheduleSummary: row.schedule_summary,
+        currentStage: row.current_stage,
       }));
       return Response.json({ agents });
     }
@@ -2850,6 +2891,29 @@ export default {
     if (url.pathname === "/api/team/memory" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       return Response.json({ entries: await team.listKnowledgeEntries() });
+    }
+
+    // Memory build-out, delete UI task: the real, role-gated deletes - same
+    // owner/admin gate as /api/team/memory-conflicts/:id below (a member can
+    // read team memory but not prune it, same as they can't resolve a
+    // conflict). Distinct from /debug/team's DELETE (still there, unchanged) -
+    // that one is a debugging aid with no role gate at all.
+    if (url.pathname === "/api/team/memory" && request.method === "DELETE") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      return Response.json(await team.purgeAllKnowledgeEntries());
+    }
+
+    if (url.pathname.startsWith("/api/team/memory/") && request.method === "DELETE") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const key = decodeURIComponent(url.pathname.slice("/api/team/memory/".length));
+      if (!key) return Response.json({ error: "Not found" }, { status: 404 });
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      return Response.json(await team.purgeKnowledgeEntry(key));
     }
 
     if (url.pathname === "/api/team/activity" && request.method === "GET") {

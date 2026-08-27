@@ -366,11 +366,20 @@ export class TeamDO extends Agent<Env> {
         status           TEXT NOT NULL DEFAULT 'active',
         task_count       INTEGER NOT NULL DEFAULT 0,
         schedule_summary TEXT,
+        current_stage    TEXT,
         created_by       TEXT NOT NULL,
         created_at       TEXT NOT NULL,
         updated_at       TEXT NOT NULL
       )
     `;
+    // Stage visibility feature, added after team_agents already shipped -
+    // same idempotent-ALTER idiom as knowledge_meta.last_retrieved above, for
+    // a DO that created this table before the column existed.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN current_stage TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     this.ready = true;
   }
 
@@ -748,6 +757,22 @@ export class TeamDO extends Agent<Env> {
     return { purged: true };
   }
 
+  // The admin dashboard's "delete all" action (memory build-out, delete UI
+  // task) - same per-key delete as purgeKnowledgeEntry above, just looped
+  // over every current key, so it goes through the identical two-table
+  // search-index cleanup rather than a bulk DELETE that would leave
+  // cf_agents_search_fts/cf_agents_search_entries out of sync with
+  // knowledge_meta.
+  async purgeAllKnowledgeEntries(): Promise<{ purged: number }> {
+    this.ensureReady();
+    await this.knowledge.get();
+    const keys = this.sql<{ key: string }>`SELECT key FROM knowledge_meta`;
+    for (const { key } of keys) {
+      deleteKnowledgeEntry(this.sql.bind(this), key);
+    }
+    return { purged: keys.length };
+  }
+
   async logActivity(entry: ActivityEntry): Promise<void> {
     this.ensureReady();
     this.sql`
@@ -826,6 +851,11 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     teamAgents.updateAgentSummary(this.sql.bind(this), name, summary);
+  }
+
+  async updateAgentStage(name: string, stage: string | null): Promise<void> {
+    this.ensureReady();
+    teamAgents.updateAgentStage(this.sql.bind(this), name, stage);
   }
 
   async markAgentDestroying(name: string): Promise<void> {
