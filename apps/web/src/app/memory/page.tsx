@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { Card } from "@/components/ui/card";
-import { LinkButton } from "@/components/ui/button";
+import { Button, LinkButton } from "@/components/ui/button";
 
 type KnowledgeRow = {
   key: string;
@@ -18,24 +18,43 @@ type KnowledgeRow = {
   created_at: string;
 };
 
+async function fetchMemory(): Promise<KnowledgeRow[]> {
+  const res = await fetch("/api/team/memory");
+  const data = (await res.json()) as { error?: string; entries?: KnowledgeRow[] };
+  if (data.error) throw new Error(data.error);
+  return data.entries ?? [];
+}
+
 export default function MemoryPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
-  const [entries, setEntries] = useState<KnowledgeRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const members = useTeamMembers(!!org);
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    if (!org) return;
-    fetch("/api/team/memory")
-      .then((res) => res.json() as Promise<{ error?: string; entries?: KnowledgeRow[] }>)
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else setEntries(data.entries ?? []);
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }, [org]);
+  const {
+    data: entries,
+    isLoading,
+    error,
+  } = useQuery({
+    queryKey: ["team-memory"],
+    queryFn: fetchMemory,
+    enabled: !!org,
+  });
+
+  // Memory build-out, delete UI task: mutations invalidate the same
+  // ["team-memory"] key the query above reads, so a delete refreshes the
+  // list without a full page reload - react-query's own cache, not a manual
+  // refetch call.
+  const deleteOne = useMutation({
+    mutationFn: (key: string) =>
+      fetch(`/api/team/memory/${encodeURIComponent(key)}`, { method: "DELETE" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["team-memory"] }),
+  });
+  const deleteAll = useMutation({
+    mutationFn: () => fetch("/api/team/memory", { method: "DELETE" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["team-memory"] }),
+  });
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -47,9 +66,41 @@ export default function MemoryPage() {
     return null;
   }
 
+  // Same owner/admin check chat-client.tsx uses for canClearChat - purely to
+  // hide controls a member would just get a 403 from; the agent-side routes
+  // are the real gate.
+  const canManageMemory = org.members?.some(
+    (m) => m.userId === session.user.id && (m.role === "owner" || m.role === "admin"),
+  );
+
+  function onDeleteOne(key: string) {
+    if (!confirm(`Delete the fact "${key}"? This can't be undone.`)) return;
+    deleteOne.mutate(key);
+  }
+
+  function onDeleteAll() {
+    if (!confirm("Delete every memory fact for this team? This can't be undone.")) return;
+    deleteAll.mutate();
+  }
+
   return (
     <AppShell>
-      <PageHeader eyebrow="Team memory" title="Memory" />
+      <PageHeader
+        eyebrow="Team memory"
+        title="Memory"
+        action={
+          canManageMemory && entries && entries.length > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={deleteAll.isPending}
+              onClick={onDeleteAll}
+            >
+              {deleteAll.isPending ? "Deleting…" : "Delete all"}
+            </Button>
+          ) : undefined
+        }
+      />
       <p className="mb-6 font-mono text-xs text-gray-500">
         Facts are matched by exact key only — there is no similarity-based dedupe or
         usage-based decay yet.
@@ -57,10 +108,10 @@ export default function MemoryPage() {
 
       {error && (
         <p role="alert" className="font-mono text-xs text-red-700">
-          {error}
+          {error instanceof Error ? error.message : "Something went wrong — try again."}
         </p>
       )}
-      {!entries && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {isLoading && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
       {entries?.length === 0 && (
         <Card className="p-8 text-center">
           <p className="mb-4 font-mono text-sm text-gray-500">No memory yet.</p>
@@ -72,18 +123,30 @@ export default function MemoryPage() {
         <Card>
           <ul className="divide-y divide-black/10">
             {entries.map((e) => (
-              <li key={e.key} className="px-5 py-4">
-                <p className="font-mono text-sm">
-                  <span className="font-bold">{e.key}</span>: {e.content}
-                </p>
-                <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                  written by <ActorLabel actorId={e.written_by} members={members} /> ·{" "}
-                  {e.agent_name} · run {e.run_id} · {e.created_at}
-                </p>
-                {e.superseded_value && (
-                  <p className="mt-1 font-mono text-xs text-gray-400 line-through">
-                    {e.superseded_value}
+              <li key={e.key} className="flex items-start justify-between gap-4 px-5 py-4">
+                <div className="min-w-0">
+                  <p className="font-mono text-sm">
+                    <span className="font-bold">{e.key}</span>: {e.content}
                   </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                    written by <ActorLabel actorId={e.written_by} members={members} /> ·{" "}
+                    {e.agent_name} · run {e.run_id} · {e.created_at}
+                  </p>
+                  {e.superseded_value && (
+                    <p className="mt-1 font-mono text-xs text-gray-400 line-through">
+                      {e.superseded_value}
+                    </p>
+                  )}
+                </div>
+                {canManageMemory && (
+                  <button
+                    type="button"
+                    disabled={deleteOne.isPending && deleteOne.variables === e.key}
+                    onClick={() => onDeleteOne(e.key)}
+                    className="shrink-0 font-mono text-[11px] uppercase tracking-widest text-red-700 underline-offset-4 hover:underline disabled:opacity-50"
+                  >
+                    {deleteOne.isPending && deleteOne.variables === e.key ? "Deleting…" : "Delete"}
+                  </button>
                 )}
               </li>
             ))}
