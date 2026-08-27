@@ -53,6 +53,17 @@
 
 <fieldset>
   <legend>Connection</legend>
+  <label>Environment</label>
+  <select id="envSelect">
+    <option value="production">Production — stranded.stranded.workers.dev</option>
+    <!-- No preview deployment of the agent Worker exists yet - stranded.page
+         and preview.stranded.page are both Custom Domains on stranded-web
+         (the Next.js app), not this agent Worker, so neither is a valid
+         target for /admin/vendors. Picking this reveals the URL field below
+         for whatever preview origin you stand up later. -->
+    <option value="preview">Preview — not deployed yet, enter URL below</option>
+    <option value="custom">Custom URL</option>
+  </select>
   <label>Agent worker base URL</label>
   <input id="baseUrl" placeholder="https://stranded.stranded.workers.dev" />
   <label>Admin secret (PLATFORM_ADMIN_SECRET)</label>
@@ -128,7 +139,32 @@
     el.className = "msg " + (ok ? "ok" : "err");
   }
 
-  $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || "https://stranded.stranded.workers.dev";
+  const PRODUCTION_AGENT_URL = "https://stranded.stranded.workers.dev";
+
+  function applyEnvSelection() {
+    const env = $("envSelect").value;
+    if (env === "production") {
+      $("baseUrl").value = PRODUCTION_AGENT_URL;
+      $("baseUrl").readOnly = true;
+    } else {
+      // "preview" has no known URL yet (see the option's comment above);
+      // "custom" is just a free field - both leave the input editable.
+      $("baseUrl").readOnly = false;
+      if (env === "preview" && $("baseUrl").value === PRODUCTION_AGENT_URL) {
+        $("baseUrl").value = "";
+      }
+    }
+  }
+
+  const savedEnv = localStorage.getItem("adminEnv") || "production";
+  $("envSelect").value = savedEnv;
+  $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || PRODUCTION_AGENT_URL;
+  applyEnvSelection();
+  if (savedEnv !== "production" && localStorage.getItem("adminAgentBaseUrl")) {
+    // A saved custom/preview URL always wins over applyEnvSelection's blank-out.
+    $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl");
+  }
+  $("envSelect").addEventListener("change", applyEnvSelection);
   $("secret").value = sessionStorage.getItem("adminSecret") || "";
 
   $("connectBtn").addEventListener("click", async () => {
@@ -145,6 +181,7 @@
         return;
       }
       localStorage.setItem("adminAgentBaseUrl", baseUrl);
+      localStorage.setItem("adminEnv", $("envSelect").value);
       sessionStorage.setItem("adminSecret", secret);
       showMsg($("connectMsg"), "Connected.", true);
       $("listSection").style.display = "";
