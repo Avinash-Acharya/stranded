@@ -3831,7 +3831,20 @@ export default {
             label,
             isCustom,
             logoUrl,
-            connected: Boolean(server),
+            // Live-caught 2026-08-28 (third instance): this used to be
+            // `Boolean(server)` - true the moment a storage row exists at
+            // all, "authenticating"/"failed" included. getMcpServers()
+            // creates that row for every connect attempt regardless of
+            // outcome, so a vendor stuck mid-OAuth (or one whose connection
+            // later failed) was reported "connected" here and rendered in
+            // the Connections page's "Connected" section, which only offers
+            // Disconnect - never a way to retry. A human stuck on Sentry
+            // showing "authenticating" forever had no actual path forward
+            // from the UI. Only "connected"/"ready" count as connected now;
+            // anything else falls through to "Available vendors", whose
+            // plain Connect button already re-runs connectVendor (which
+            // clears the stale connection first - see its own comment).
+            connected: server?.state === "connected" || server?.state === "ready",
             state: server?.state ?? null,
             authUrl: server?.auth_url ?? null,
             // sanitizeErrorString (agents SDK) already strips control

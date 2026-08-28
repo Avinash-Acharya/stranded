@@ -831,7 +831,22 @@ export default function ConnectionsPage() {
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={v.logoUrl} alt="" className="h-6 w-6 object-contain" />
                       )}
-                      <p className="font-sans text-base font-bold">{v.label}</p>
+                      <div>
+                        <p className="font-sans text-base font-bold">{v.label}</p>
+                        {/* Live-caught 2026-08-28: a vendor stuck mid-OAuth
+                            (or one that failed outright) still has a storage
+                            row, so it lands here rather than "Connected" -
+                            same state/error info the connected card shows,
+                            so it's clear this isn't a first-time connect. */}
+                        {v.state && (
+                          <Badge tone={v.state === "failed" ? "err" : "wait"} className="mt-1">
+                            {v.state}
+                          </Badge>
+                        )}
+                        {v.error && (
+                          <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                        )}
+                      </div>
                     </div>
                     <div className="text-right">
                       <Button
@@ -839,7 +854,11 @@ export default function ConnectionsPage() {
                         disabled={connectingVendor === v.id}
                         onClick={() => connectBucketB(v.id)}
                       >
-                        {connectingVendor === v.id ? "Connecting…" : "Connect"}
+                        {connectingVendor === v.id
+                          ? "Connecting…"
+                          : v.state
+                            ? "Retry connect"
+                            : "Connect"}
                       </Button>
                       {vendorError[v.id] && (
                         <p role="alert" className="mt-2 font-mono text-xs text-red-700">
