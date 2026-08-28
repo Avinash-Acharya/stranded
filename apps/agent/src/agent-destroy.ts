@@ -145,8 +145,25 @@ export async function destroyRegisteredAgent(
   try {
     await agent.destroy();
   } catch (e) {
-    console.error("[destroy] destroy() failed", { name, error: errorText(e) });
-    return { ok: false, name, failedStep: "destroy", error: errorText(e) };
+    // Live-caught 2026-08-28, confirmed by reading node_modules/agents'
+    // own destroy() (Agent base class): it does every real teardown step
+    // synchronously (drop tables, delete alarm, storage.deleteAll(),
+    // dispose), THEN calls `this.ctx.abort("destroyed")` via a deferred
+    // `setTimeout(fn, 0)` - not inline. That abort can interrupt the RPC
+    // response back to this caller before it's fully delivered, so
+    // `await agent.destroy()` throws with message exactly "destroyed" even
+    // though the teardown already succeeded - a false failure signal, not a
+    // real one. Four straight retry-destroy attempts on one real stuck
+    // agent all hit exactly this, confirmed live: identical "destroyed"
+    // error every time, nothing else. Treated as success (falls through to
+    // remove()) rather than failure - the alternative is retry-destroy
+    // never converging for this case no matter how many times it's run,
+    // since the DO really is already gone.
+    const message = errorText(e);
+    if (message !== "destroyed") {
+      console.error("[destroy] destroy() failed", { name, error: message });
+      return { ok: false, name, failedStep: "destroy", error: message };
+    }
   }
 
   try {

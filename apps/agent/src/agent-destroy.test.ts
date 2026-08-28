@@ -78,6 +78,15 @@ class FakeAgentDo {
     this.rows = [];
     this.world.destroyedIds.push(this.id);
     this.world.instances.delete(this.id);
+    // Live-caught 2026-08-28: node_modules/agents' real destroy() completes
+    // every one of the steps above synchronously, THEN fires
+    // `this.ctx.abort("destroyed")` via a deferred setTimeout - not inline.
+    // That can interrupt the RPC response before it reaches the caller, so
+    // `await agent.destroy()` throws with message exactly "destroyed" even
+    // though teardown (modeled by everything above this line) genuinely
+    // succeeded. Models that specific false-failure, distinct from
+    // failDestroyFor's real failure (which must NOT reach the lines above).
+    if (this.world.abortRaceFor.has(this.id)) throw new Error("destroyed");
   }
 }
 
@@ -89,6 +98,7 @@ class FakeWorld {
   readonly events: FakeDoEvent[] = [];
   readonly failArchiveFor = new Set<string>();
   readonly failDestroyFor = new Set<string>();
+  readonly abortRaceFor = new Set<string>();
   resurrections = 0;
   clock = 1;
 
@@ -310,6 +320,26 @@ describe("destroyRegisteredAgent - the four-step sequence (Task 4)", () => {
     const rows = await h.team.listAgents();
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("destroying");
+  });
+
+  // 2026-08-28: real production symptom - four straight retry-destroy
+  // attempts on one real agent all returned the exact same error, "destroyed",
+  // with the row never leaving 'destroying' no matter how many times it was
+  // retried. Traced to node_modules/agents' own destroy() (see
+  // FakeAgentDo.destroy's comment above) - this is the regression test for
+  // treating that specific message as the success it actually is.
+  it("a destroy() that throws exactly \"destroyed\" (the SDK's own abort-race) is treated as success, not failure", async () => {
+    const h = makeHarness();
+    h.team.register("analytics-bot", "Analytics Bot", false);
+    h.world.create(h.doId("analytics-bot"));
+    h.world.abortRaceFor.add(h.doId("analytics-bot"));
+
+    const result = await h.destroyAgent("analytics-bot");
+
+    expect(result).toMatchObject({ ok: true, name: "analytics-bot" });
+    expect(h.world.destroyedIds).toEqual([h.doId("analytics-bot")]);
+    expect(h.world.peek(h.doId("analytics-bot"))).toBeNull();
+    expect(await h.team.listAgents()).toEqual([]);
   });
 
   it("a failed mark aborts before anything irreversible happens", async () => {
