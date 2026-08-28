@@ -9,6 +9,7 @@ import {
   getAgentProfileRow,
   getAgentTaskRows,
   mergeProfilePatch,
+  pauseTaskById,
   replaceAgentTasks,
   summarizeTasks,
   validateConfigPatch,
@@ -598,5 +599,59 @@ describe("read path must not resurrect a deliberately emptied task list", () => 
     // The registry summary computed at PATCH time must still match what's
     // actually in storage after the GET.
     expect(summarizeTasks(getAgentTaskRows(sql))).toEqual({ taskCount: 0, scheduleSummary: null });
+  });
+});
+
+describe("pauseTaskById - a scheduled task turning its own schedule off", () => {
+  it("disables the row and reconciles", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", name: "Check Sentry Errors", enabled: 1 })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await pauseTaskById({ sql, reconcile, now: () => "2026-02-01T00:00:00.000Z" }, "t1");
+
+    expect(result).toEqual({ ok: true, taskName: "Check Sentry Errors" });
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    const row = getAgentTaskRows(sql)[0];
+    expect(row.enabled).toBe(0);
+    expect(row.updated_at).toBe("2026-02-01T00:00:00.000Z");
+  });
+
+  it("is idempotent - pausing an already-paused task is a no-op, not an error, and skips reconcile", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", name: "Check Sentry Errors", enabled: 0 })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await pauseTaskById({ sql, reconcile, now: () => "now" }, "t1");
+
+    expect(result).toEqual({ ok: true, taskName: "Check Sentry Errors" });
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it("errors on an id that doesn't exist (e.g. a task deleted mid-run) without touching other rows", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", enabled: 1 })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await pauseTaskById({ sql, reconcile, now: () => "now" }, "missing");
+
+    expect(result).toEqual({ ok: false, error: "task not found" });
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(getAgentTaskRows(sql)[0].enabled).toBe(1);
+  });
+
+  it("only pauses the targeted row, leaving a second task's own schedule untouched", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [
+      taskRow({ id: "t1", name: "Task one", enabled: 1 }),
+      taskRow({ id: "t2", name: "Task two", enabled: 1 }),
+    ]);
+    const reconcile = vi.fn(async () => {});
+
+    await pauseTaskById({ sql, reconcile, now: () => "now" }, "t1");
+
+    const rows = getAgentTaskRows(sql);
+    expect(rows.find((r) => r.id === "t1")?.enabled).toBe(0);
+    expect(rows.find((r) => r.id === "t2")?.enabled).toBe(1);
   });
 });

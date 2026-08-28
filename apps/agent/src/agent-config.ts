@@ -335,6 +335,38 @@ export interface ConfigWriteDeps {
   genId: () => string;
 }
 
+export type PauseTaskResult = { ok: true; taskName: string } | { ok: false; error: string };
+
+/**
+ * "Let it turn its own schedule off" (KB open decision, closed Aug 2026):
+ * disables exactly one already-existing task row by id, then reconciles -
+ * same Global Constraint 6 as applyConfigPatch above, and for the same
+ * reason: disabling the row alone has zero effect on this DO's already-armed
+ * alarm until something tells Think to re-read getScheduledTasks(). Idempotent
+ * (pausing an already-paused task is a no-op, not an error) - a slow tool
+ * call racing a human's own disable from the edit UI shouldn't surface as a
+ * failure.
+ *
+ * Deliberately takes `taskId`, not a task name or a free-form argument the
+ * model supplies: tools/pause-task.ts's tool always resolves this to
+ * `this.currentTaskId` - the row a scheduled or manually-triggered run is
+ * executing right now - so nothing reachable from model output (including
+ * attacker-adjacent text a tool call fetched, KB §16) can pause a
+ * *different* task than the one actually running.
+ */
+export async function pauseTaskById(
+  deps: Pick<ConfigWriteDeps, "sql" | "reconcile" | "now">,
+  taskId: string,
+): Promise<PauseTaskResult> {
+  const rows = deps.sql<AgentTaskRow>`SELECT * FROM agent_tasks WHERE id = ${taskId}`;
+  const row = rows[0];
+  if (!row) return { ok: false, error: "task not found" };
+  if (!row.enabled) return { ok: true, taskName: row.name };
+  deps.sql`UPDATE agent_tasks SET enabled = 0, updated_at = ${deps.now()} WHERE id = ${taskId}`;
+  await deps.reconcile();
+  return { ok: true, taskName: row.name };
+}
+
 export type ApplyConfigPatchResult =
   | { ok: true; taskCount: number; scheduleSummary: string | null; changeSummary: string | null }
   | { ok: false; error: string };

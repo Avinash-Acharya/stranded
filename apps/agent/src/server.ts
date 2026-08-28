@@ -82,6 +82,7 @@ import {
   type VendorAuth,
   type VendorMcpServer,
 } from "./tools/mcp-servers";
+import { withPauseTaskIfRunningATask } from "./tools/pause-task";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
@@ -230,7 +231,15 @@ const BUILDER_MODE_INSTRUCTIONS =
   "access to the mailbox, not just what this tool uses; it works with most IMAP providers " +
   "(Gmail/Google Workspace, Zoho, Fastmail, self-hosted, ...) but not Outlook or Microsoft " +
   "365, which has disabled basic auth for IMAP. Only bring it up if the job is actually " +
-  "about email - never assume it.";
+  "about email - never assume it.\n\n" +
+  "If the job should stop running once some condition is met (\"check every minute, and once " +
+  "you find an error, stop until I ask again\") there is a real way to do that: a scheduled " +
+  "task has its own pause_task tool, callable only while that task is actually running, that " +
+  "turns its own schedule off immediately - a human turns it back on later from this agent's " +
+  "settings. Write the task's prompt to say so explicitly (e.g. \"...if you find a new " +
+  "error, summarize it, then call pause_task\") rather than inventing a memory-flag the task " +
+  "checks and no-ops on every future run - that still fires (and burns a turn) every single " +
+  "time; pause_task actually stops it from firing at all.";
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must
@@ -988,6 +997,12 @@ export class StrandedAgent extends Think<Env> {
   // currentRunKind does.
   currentTaskName?: string;
 
+  // Sibling to currentTaskName above, set and cleared alongside it at both
+  // sites - the pause_task tool (tools/pause-task.ts) needs the row's `id`,
+  // not its `name` (agent_tasks.name has no uniqueness constraint), to
+  // target exactly the task that's actually running.
+  currentTaskId?: string;
+
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
   // onConnect but read back as undefined in onChatResponse on real
@@ -1368,6 +1383,7 @@ export class StrandedAgent extends Think<Env> {
 
     this.currentRunKind = "scheduled";
     this.currentTaskName = row.name;
+    this.currentTaskId = row.id;
     // Row 13: same deterministic pre-search as getScheduledTasks()'s real
     // `submit` handler - a manual "Run now" click runs the exact same
     // prompt an unattended fire would, so it needs the same fix, not a
@@ -1770,10 +1786,18 @@ export class StrandedAgent extends Think<Env> {
     // unattended-run threat model above (KB §16 - untrusted *external*
     // content reaching a write-capable tool). A scheduled digest can use it
     // too, e.g. to compare against what a prior run already reported.
-    return withProposeConfigIfLive(
-      { ...toolSet, search_history: searchHistoryTool(this.session) },
-      this.currentRunKind,
-      this.hasApprovedRunKind() ? "approved" : undefined,
+    return withPauseTaskIfRunningATask(
+      withProposeConfigIfLive(
+        { ...toolSet, search_history: searchHistoryTool(this.session) },
+        this.currentRunKind,
+        this.hasApprovedRunKind() ? "approved" : undefined,
+      ),
+      {
+        sql: this.sql.bind(this),
+        reconcile: () => this.internal_reconcileScheduledTasks(),
+        now: () => new Date().toISOString(),
+      },
+      this.currentTaskId,
     );
   }
 
@@ -1826,6 +1850,7 @@ export class StrandedAgent extends Think<Env> {
         // itself, whenever it next fires.
         this.currentRunKind = "scheduled";
         this.currentTaskName = row.name;
+        this.currentTaskId = row.id;
         // Row 13: deterministic pre-search - see fetchDeterministicKnowledgeContext's
         // own comment for why this exists instead of trusting the model to
         // call search_context (KB §13's verification run: it didn't).
@@ -1952,6 +1977,7 @@ export class StrandedAgent extends Think<Env> {
     this.currentRunKind = undefined;
     const scheduledTaskName = this.currentTaskName;
     this.currentTaskName = undefined;
+    this.currentTaskId = undefined;
     const approvedRunKind = this.getAndClearCurrentRunKind();
     const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
