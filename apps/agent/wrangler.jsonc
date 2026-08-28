@@ -31,14 +31,6 @@
     // /admin/vendors/:id/logo and /platform-assets/:key.
     { "binding": "PLATFORM_ASSETS", "bucket_name": "stranded-platform-assets" }
   ],
-  // The fixed /mcp/callback route (server.ts) is unauthenticated by
-  // necessity (a vendor's OAuth redirect can't carry our capability token) -
-  // this holds a short-TTL state -> teamId mapping purely to route it to the
-  // right team's DO. KB §14a.1's stack table: "Session cache | KV,
-  // cautiously" - this is that case.
-  "kv_namespaces": [
-    { "binding": "OAUTH_CALLBACK_TEAMS", "id": "073d3024f15b45a7a6a6693b45406842" }
-  ],
   // Open decision #9 (KB §8.8): the credential vault's root key, in Secrets
   // Store rather than a plain Worker secret. store_id is the account's
   // single auto-provisioned `default_secrets_store` (Cloudflare caps

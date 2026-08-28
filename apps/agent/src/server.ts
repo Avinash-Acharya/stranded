@@ -922,7 +922,7 @@ async function connectVendor(
   // below) find its way back to this team's DO - see that route's comment.
   const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
   if (state) {
-    await env.OAUTH_CALLBACK_TEAMS.put(state, teamId, { expirationTtl: 1800 });
+    await getPlatformDO(env).putOAuthCallbackRoute(state, teamId);
   }
   // A human clicking Connect *is* the enable action (KB §8.7's permission
   // model: "The enabled-vendor list is set by a human in the UI"). Recorded
@@ -2260,11 +2260,6 @@ declare global {
     // since logos have a different lifecycle (edited/replaced ad hoc from
     // the admin page) than either.
     PLATFORM_ASSETS: R2Bucket;
-    // Session-cache KV (KB §14a.1's stack table) - the fixed /mcp/callback
-    // route's only job is routing an unauthenticated redirect to the right
-    // team's DO, so this holds a short-lived state -> teamId mapping, not
-    // real app state.
-    OAUTH_CALLBACK_TEAMS: KVNamespace;
   }
 }
 
@@ -2292,11 +2287,19 @@ export default {
     // reaching us, and the alternative (GitHub's opt-in "wildcard matching")
     // widens what redirect targets GitHub will accept - not a trade worth
     // making for a routing problem that's entirely ours. So this stores
-    // state -> teamId in KV at connect time (below) with a short TTL, purely
-    // to route the unauthenticated redirect to the right DO instance. A
-    // forged/expired state just misses the KV lookup and falls through to
-    // the normal 401 - no team-existence oracle, and the SDK's own state/
-    // PKCE check inside the DO is still the real authentication.
+    // state -> teamId at connect time (below) with a short TTL, purely to
+    // route the unauthenticated redirect to the right DO instance. A forged/
+    // expired state just misses the lookup and falls through to the normal
+    // 401 - no team-existence oracle, and the SDK's own state/PKCE check
+    // inside the DO is still the real authentication.
+    //
+    // Routed through PlatformDO rather than a KV binding (Aug 2026,
+    // live-caught): a real Sentry connect completed this whole round trip in
+    // well under a minute and still got "Unauthorized" - KV's eventual
+    // consistency (the write and this read landing on different edge colos)
+    // dropped a write that had already succeeded. PlatformDO is already a
+    // fixed-name singleton, so the write and the read of a given state
+    // always hit the same object - see platform.ts's own comment.
     if (
       url.pathname === "/mcp/callback" &&
       request.method === "GET" &&
@@ -2304,14 +2307,11 @@ export default {
       url.searchParams.has("state")
     ) {
       const state = url.searchParams.get("state")!;
-      const teamId = await env.OAUTH_CALLBACK_TEAMS.get(state);
+      // Get-and-delete in one call, so a retried/duplicate delivery of the
+      // same redirect (browser retry, vendor resend) can't race a legitimate
+      // one into a double-consume - see takeOAuthCallbackRoute's own comment.
+      const teamId = await getPlatformDO(env).takeOAuthCallbackRoute(state);
       if (teamId) {
-        // Consumed here regardless of what happens below - a retried/
-        // duplicate delivery of the same redirect (browser retry, vendor
-        // resend) would otherwise silently miss this lookup on its second
-        // try and fall through with nothing logged. Not a fix by itself,
-        // just accepted as this route's existing behavior.
-        await env.OAUTH_CALLBACK_TEAMS.delete(state);
         const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
         const response = await agent.fetch(request);
         // Live-caught 2026-08-28: a vendor connection stayed stuck
@@ -2328,7 +2328,7 @@ export default {
         return response;
       }
       console.warn(
-        "[mcp/callback] no teamId in KV for this state - expired (30min TTL), already consumed by an earlier delivery, or forged",
+        "[mcp/callback] no route found for this state - expired (30min TTL), already consumed by an earlier delivery, or forged",
         { state },
       );
     }
@@ -3928,7 +3928,7 @@ export default {
       // oauth-registered vendor's app - catalog or custom - must be
       // registered with. Not per-vendor: `/mcp/callback` is a single route
       // keyed by the OAuth `state` param back to a team (connectVendor's own
-      // OAUTH_CALLBACK_TEAMS write), so every vendor shares it.
+      // putOAuthCallbackRoute write, platform.ts), so every vendor shares it.
       const callbackUrl = `${env.AGENT_PUBLIC_URL.replace(/\/$/, "")}/mcp/callback`;
       return Response.json({ bucketA, bucketB, llm, callbackUrl });
     }

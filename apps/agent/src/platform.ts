@@ -208,6 +208,56 @@ export class PlatformDO extends Agent<Env> {
     this.sql`DELETE FROM platform_vendors WHERE vendor_id = ${vendorId}`;
     this.sql`DELETE FROM platform_secrets WHERE vendor_id = ${vendorId}`;
   }
+
+  private ensureCallbackRouteTable(): void {
+    this.sql`
+      CREATE TABLE IF NOT EXISTS oauth_callback_routes (
+        state      TEXT PRIMARY KEY,
+        team_id    TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    `;
+  }
+
+  // Replaces the old OAUTH_CALLBACK_TEAMS KV binding (Aug 2026): live-caught
+  // a real Sentry connect that completed the whole OAuth round trip - click
+  // Connect, approve on Sentry, land back on /mcp/callback - in well under a
+  // minute, and still got "Unauthorized" because the callback's KV .get()
+  // missed the .put() written moments earlier by connectVendor. KV is
+  // eventually consistent across Cloudflare's edge (its own docs put
+  // propagation at up to ~60s); a write and a read landing on different
+  // colos is exactly the "different request, different edge location" shape
+  // this route always has. This DO is already a fixed-name singleton
+  // (getPlatformDO), so routing the same state->teamId mapping through it
+  // instead gives read-after-write consistency for free - the write and the
+  // read of a given key always hit the same object, no propagation window.
+  async putOAuthCallbackRoute(state: string, teamId: string): Promise<void> {
+    this.ensureCallbackRouteTable();
+    this.sql`
+      INSERT INTO oauth_callback_routes (state, team_id, expires_at)
+      VALUES (${state}, ${teamId}, ${Date.now() + 30 * 60 * 1000})
+      ON CONFLICT(state) DO UPDATE SET team_id = excluded.team_id, expires_at = excluded.expires_at
+    `;
+  }
+
+  // Get-and-delete in one call (the KV version needed two separate calls -
+  // get() then delete() - which was its own small window for a duplicate
+  // callback delivery to race a legitimate one; a single RPC into one DO
+  // closes that too, not just the consistency gap above). Also sweeps
+  // expired rows on every call rather than on a schedule - traffic here is a
+  // handful of connects per team, ever, so there's no volume to justify
+  // anything more than piggybacking the cleanup on the next real read.
+  async takeOAuthCallbackRoute(state: string): Promise<string | null> {
+    this.ensureCallbackRouteTable();
+    this.sql`DELETE FROM oauth_callback_routes WHERE expires_at < ${Date.now()}`;
+    const rows = this.sql<{ team_id: string }>`
+      SELECT team_id FROM oauth_callback_routes WHERE state = ${state}
+    `;
+    const row = rows[0];
+    if (!row) return null;
+    this.sql`DELETE FROM oauth_callback_routes WHERE state = ${state}`;
+    return row.team_id;
+  }
 }
 
 const PLATFORM_DO_NAME = "platform";
