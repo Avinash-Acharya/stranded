@@ -118,6 +118,7 @@ export async function destroyRegisteredAgent(
   } catch (e) {
     // Nothing irreversible has happened yet - refuse to continue rather than
     // destroy a DO whose row still says 'active'.
+    console.error("[destroy] mark failed", { name, error: errorText(e) });
     return { ok: false, name, failedStep: "mark", error: errorText(e) };
   }
 
@@ -129,12 +130,22 @@ export async function destroyRegisteredAgent(
     agent = await deps.getAgentStub(name);
     archiveKey = await agent.archiveToR2();
   } catch (e) {
+    // Live-caught 2026-08-28: this whole function deliberately never throws
+    // (see the module comment above), which also meant a genuine failure
+    // here was completely silent - four straight retry-destroy attempts on
+    // one agent all 500'd with no way to tell why from Cloudflare's logs,
+    // since only the route's own generic "POST .../retry-destroy" access
+    // log line was captured. Logging the real error at each step doesn't
+    // change the return-not-throw contract, just makes a stuck row
+    // diagnosable instead of a guessing game.
+    console.error("[destroy] archive failed", { name, error: errorText(e) });
     return { ok: false, name, failedStep: "archive", error: errorText(e) };
   }
 
   try {
     await agent.destroy();
   } catch (e) {
+    console.error("[destroy] destroy() failed", { name, error: errorText(e) });
     return { ok: false, name, failedStep: "destroy", error: errorText(e) };
   }
 
@@ -144,6 +155,7 @@ export async function destroyRegisteredAgent(
     // The DO is gone but the row survives in 'destroying'. That is the safe
     // direction of failure (a visible, retriable record of something that no
     // longer exists) rather than the dangerous one, and a retry converges.
+    console.error("[destroy] remove failed (DO already gone)", { name, error: errorText(e) });
     return { ok: false, name, failedStep: "remove", error: errorText(e) };
   }
 
