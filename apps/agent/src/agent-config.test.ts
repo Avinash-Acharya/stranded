@@ -4,6 +4,7 @@ import {
   type AgentTaskInput,
   applyConfigPatch,
   buildReplacementTaskRows,
+  createFollowupTask,
   diffProfile,
   diffTasks,
   getAgentProfileRow,
@@ -11,6 +12,8 @@ import {
   mergeProfilePatch,
   pauseTaskById,
   replaceAgentTasks,
+  rescheduleTaskById,
+  resumeTaskById,
   summarizeTasks,
   validateConfigPatch,
   writeAgentProfile,
@@ -602,33 +605,33 @@ describe("read path must not resurrect a deliberately emptied task list", () => 
   });
 });
 
-describe("pauseTaskById - a scheduled task turning its own schedule off", () => {
-  it("disables the row and reconciles", async () => {
+describe("pauseTaskById / resumeTaskById - a scheduled task managing its own enabled flag", () => {
+  it("pauseTaskById disables the row and reconciles", async () => {
     const sql = fakeSql(makeDb());
     replaceAgentTasks(sql, [taskRow({ id: "t1", name: "Check Sentry Errors", enabled: 1 })]);
     const reconcile = vi.fn(async () => {});
 
     const result = await pauseTaskById({ sql, reconcile, now: () => "2026-02-01T00:00:00.000Z" }, "t1");
 
-    expect(result).toEqual({ ok: true, taskName: "Check Sentry Errors" });
+    expect(result).toEqual({ ok: true, taskId: "t1", taskName: "Check Sentry Errors" });
     expect(reconcile).toHaveBeenCalledTimes(1);
     const row = getAgentTaskRows(sql)[0];
     expect(row.enabled).toBe(0);
     expect(row.updated_at).toBe("2026-02-01T00:00:00.000Z");
   });
 
-  it("is idempotent - pausing an already-paused task is a no-op, not an error, and skips reconcile", async () => {
+  it("pauseTaskById is idempotent - pausing an already-paused task is a no-op, not an error, and skips reconcile", async () => {
     const sql = fakeSql(makeDb());
     replaceAgentTasks(sql, [taskRow({ id: "t1", name: "Check Sentry Errors", enabled: 0 })]);
     const reconcile = vi.fn(async () => {});
 
     const result = await pauseTaskById({ sql, reconcile, now: () => "now" }, "t1");
 
-    expect(result).toEqual({ ok: true, taskName: "Check Sentry Errors" });
+    expect(result).toEqual({ ok: true, taskId: "t1", taskName: "Check Sentry Errors" });
     expect(reconcile).not.toHaveBeenCalled();
   });
 
-  it("errors on an id that doesn't exist (e.g. a task deleted mid-run) without touching other rows", async () => {
+  it("pauseTaskById errors on an id that doesn't exist without touching other rows", async () => {
     const sql = fakeSql(makeDb());
     replaceAgentTasks(sql, [taskRow({ id: "t1", enabled: 1 })]);
     const reconcile = vi.fn(async () => {});
@@ -640,7 +643,7 @@ describe("pauseTaskById - a scheduled task turning its own schedule off", () => 
     expect(getAgentTaskRows(sql)[0].enabled).toBe(1);
   });
 
-  it("only pauses the targeted row, leaving a second task's own schedule untouched", async () => {
+  it("pauseTaskById only pauses the targeted row, leaving a second task's own schedule untouched", async () => {
     const sql = fakeSql(makeDb());
     replaceAgentTasks(sql, [
       taskRow({ id: "t1", name: "Task one", enabled: 1 }),
@@ -653,5 +656,126 @@ describe("pauseTaskById - a scheduled task turning its own schedule off", () => 
     const rows = getAgentTaskRows(sql);
     expect(rows.find((r) => r.id === "t1")?.enabled).toBe(0);
     expect(rows.find((r) => r.id === "t2")?.enabled).toBe(1);
+  });
+
+  it("resumeTaskById re-enables a paused row and reconciles", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", name: "Check Sentry Errors", enabled: 0 })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await resumeTaskById({ sql, reconcile, now: () => "now" }, "t1");
+
+    expect(result).toEqual({ ok: true, taskId: "t1", taskName: "Check Sentry Errors" });
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    expect(getAgentTaskRows(sql)[0].enabled).toBe(1);
+  });
+});
+
+describe("rescheduleTaskById", () => {
+  it("updates schedule and timezone, then reconciles", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", schedule: "every 1 minutes", timezone: "UTC" })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await rescheduleTaskById(
+      { sql, reconcile, now: () => "now" },
+      "t1",
+      "every 2 hours",
+      "America/New_York",
+    );
+
+    expect(result).toEqual({
+      ok: true,
+      taskId: "t1",
+      taskName: "Daily digest",
+      schedule: "every 2 hours",
+      timezone: "America/New_York",
+    });
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    const row = getAgentTaskRows(sql)[0];
+    expect(row.schedule).toBe("every 2 hours");
+    expect(row.timezone).toBe("America/New_York");
+  });
+
+  it("keeps the existing timezone when none is given", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", timezone: "America/New_York" })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await rescheduleTaskById({ sql, reconcile, now: () => "now" }, "t1", "every 2 hours");
+
+    expect(result).toEqual(
+      expect.objectContaining({ ok: true, timezone: "America/New_York" }),
+    );
+  });
+
+  it("rejects a malformed schedule and writes nothing", async () => {
+    const sql = fakeSql(makeDb());
+    replaceAgentTasks(sql, [taskRow({ id: "t1", schedule: "every 1 minutes" })]);
+    const reconcile = vi.fn(async () => {});
+
+    const result = await rescheduleTaskById({ sql, reconcile, now: () => "now" }, "t1", "whenever");
+
+    expect(result.ok).toBe(false);
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(getAgentTaskRows(sql)[0].schedule).toBe("every 1 minutes");
+  });
+});
+
+describe("createFollowupTask", () => {
+  it("inserts a new task with tools forced to NULL (inherits agent_profile.tools) and reconciles", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+
+    const result = await createFollowupTask(
+      { sql, reconcile, now: () => "2026-02-01T00:00:00.000Z", genId: () => "new-id" },
+      { name: "Resume monitoring", schedule: "every day at 09:00", prompt: "call resume_task on t1" },
+    );
+
+    expect(result).toEqual({ ok: true, taskId: "new-id", taskName: "Resume monitoring" });
+    expect(reconcile).toHaveBeenCalledTimes(1);
+    const row = getAgentTaskRows(sql)[0];
+    expect(row.tools).toBeNull();
+    expect(row.enabled).toBe(1);
+    expect(row.timezone).toBe("UTC");
+  });
+
+  it("defaults enabled to true, but honors an explicit false", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+
+    await createFollowupTask(
+      { sql, reconcile, now: () => "now", genId: () => "id" },
+      { name: "Later check", schedule: "every day at 09:00", prompt: "check again", enabled: false },
+    );
+
+    expect(getAgentTaskRows(sql)[0].enabled).toBe(0);
+  });
+
+  it("rejects a malformed schedule and writes nothing", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+
+    const result = await createFollowupTask(
+      { sql, reconcile, now: () => "now", genId: () => "id" },
+      { name: "Later check", schedule: "not-a-schedule", prompt: "check again" },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(reconcile).not.toHaveBeenCalled();
+    expect(getAgentTaskRows(sql)).toHaveLength(0);
+  });
+
+  it("rejects a missing name or prompt", async () => {
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+    const deps = { sql, reconcile, now: () => "now", genId: () => "id" };
+
+    expect(
+      (await createFollowupTask(deps, { name: "  ", schedule: "every day at 09:00", prompt: "x" })).ok,
+    ).toBe(false);
+    expect(
+      (await createFollowupTask(deps, { name: "x", schedule: "every day at 09:00", prompt: "  " })).ok,
+    ).toBe(false);
   });
 });

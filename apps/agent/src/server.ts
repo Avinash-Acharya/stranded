@@ -82,7 +82,7 @@ import {
   type VendorAuth,
   type VendorMcpServer,
 } from "./tools/mcp-servers";
-import { withPauseTaskIfRunningATask } from "./tools/pause-task";
+import { withTaskManagementIfRunningATask } from "./tools/manage-tasks";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 
@@ -232,14 +232,17 @@ const BUILDER_MODE_INSTRUCTIONS =
   "(Gmail/Google Workspace, Zoho, Fastmail, self-hosted, ...) but not Outlook or Microsoft " +
   "365, which has disabled basic auth for IMAP. Only bring it up if the job is actually " +
   "about email - never assume it.\n\n" +
-  "If the job should stop running once some condition is met (\"check every minute, and once " +
-  "you find an error, stop until I ask again\") there is a real way to do that: a scheduled " +
-  "task has its own pause_task tool, callable only while that task is actually running, that " +
-  "turns its own schedule off immediately - a human turns it back on later from this agent's " +
-  "settings. Write the task's prompt to say so explicitly (e.g. \"...if you find a new " +
-  "error, summarize it, then call pause_task\") rather than inventing a memory-flag the task " +
-  "checks and no-ops on every future run - that still fires (and burns a turn) every single " +
-  "time; pause_task actually stops it from firing at all.";
+  "A running task can manage its own schedule directly, no human confirmation needed: " +
+  "pause_task turns its own schedule off (\"alert once, then stop until asked again\"); " +
+  "resume_task turns it back on (e.g. from a follow-up task created for that purpose); " +
+  "reschedule_task changes how often it runs (\"check more often now\", \"back off after a " +
+  "quiet period\"); create_followup_task spins up a brand-new task on the same agent (a " +
+  "one-off \"check back in an hour\", or a new recurring watch). Write a task's prompt to say " +
+  "so explicitly (e.g. \"...if you find a new error, summarize it, then call pause_task\") " +
+  "rather than inventing a memory-flag the task checks and no-ops on every future run - that " +
+  "still fires (and burns a turn) every single time these tools actually prevent. None of " +
+  "these tools can change this agent's own instructions or its tools/connections, though - " +
+  "that always still needs propose_config, in chat, with a human confirming.";
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must
@@ -998,9 +1001,9 @@ export class StrandedAgent extends Think<Env> {
   currentTaskName?: string;
 
   // Sibling to currentTaskName above, set and cleared alongside it at both
-  // sites - the pause_task tool (tools/pause-task.ts) needs the row's `id`,
-  // not its `name` (agent_tasks.name has no uniqueness constraint), to
-  // target exactly the task that's actually running.
+  // sites - the self-management tools (tools/manage-tasks.ts) need the
+  // row's `id`, not its `name` (agent_tasks.name has no uniqueness
+  // constraint), to default to exactly the task that's actually running.
   currentTaskId?: string;
 
   private agentMetaReady = false;
@@ -1786,7 +1789,7 @@ export class StrandedAgent extends Think<Env> {
     // unattended-run threat model above (KB §16 - untrusted *external*
     // content reaching a write-capable tool). A scheduled digest can use it
     // too, e.g. to compare against what a prior run already reported.
-    return withPauseTaskIfRunningATask(
+    return withTaskManagementIfRunningATask(
       withProposeConfigIfLive(
         { ...toolSet, search_history: searchHistoryTool(this.session) },
         this.currentRunKind,
@@ -1796,6 +1799,7 @@ export class StrandedAgent extends Think<Env> {
         sql: this.sql.bind(this),
         reconcile: () => this.internal_reconcileScheduledTasks(),
         now: () => new Date().toISOString(),
+        genId: () => crypto.randomUUID(),
       },
       this.currentTaskId,
     );

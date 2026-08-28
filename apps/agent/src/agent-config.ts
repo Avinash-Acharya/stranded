@@ -335,36 +335,139 @@ export interface ConfigWriteDeps {
   genId: () => string;
 }
 
-export type PauseTaskResult = { ok: true; taskName: string } | { ok: false; error: string };
+// "A schedule should be able to do whatever a normal thinking agent can do"
+// (closed Aug 2026, loosened from the original pause-only cut after the
+// user pushed back on it): a scheduled/manually-triggered task run gets a
+// real self-management toolset - pause, resume, reschedule itself, and spin
+// up follow-up tasks - all auto-applied, no human confirmation, same as
+// propose_config would be in a live chat turn. The one boundary that stays
+// closed even here: none of this ever touches `agent_profile.instructions`
+// or `.tools`/`.enabled_vendors` - only propose_config (chat-only, human-
+// confirmed) can change what the agent believes or what it's allowed to
+// call. That split is the actual security line KB §16 cares about: an
+// attacker who gets content into whatever this task reads (a Sentry issue
+// body, an email) could, at worst, mess with this agent's *own* schedule -
+// pause it, reschedule it, add a spurious task - never grant itself a new
+// tool, a new vendor connection, or rewrite what it's told to do. All of it
+// is also hard-scoped to this one DO's own `agent_tasks` table by
+// construction - there is no cross-agent or cross-team row to reach even if
+// a `taskId` were manipulated, since `sql` never touches anything outside
+// this agent's own storage.
+
+export type TaskEnabledResult =
+  | { ok: true; taskId: string; taskName: string }
+  | { ok: false; error: string };
 
 /**
- * "Let it turn its own schedule off" (KB open decision, closed Aug 2026):
- * disables exactly one already-existing task row by id, then reconciles -
- * same Global Constraint 6 as applyConfigPatch above, and for the same
- * reason: disabling the row alone has zero effect on this DO's already-armed
- * alarm until something tells Think to re-read getScheduledTasks(). Idempotent
- * (pausing an already-paused task is a no-op, not an error) - a slow tool
- * call racing a human's own disable from the edit UI shouldn't surface as a
- * failure.
- *
- * Deliberately takes `taskId`, not a task name or a free-form argument the
- * model supplies: tools/pause-task.ts's tool always resolves this to
- * `this.currentTaskId` - the row a scheduled or manually-triggered run is
- * executing right now - so nothing reachable from model output (including
- * attacker-adjacent text a tool call fetched, KB §16) can pause a
- * *different* task than the one actually running.
+ * Sets exactly one already-existing task row's `enabled` flag, then
+ * reconciles - Global Constraint 6, same reasoning as applyConfigPatch
+ * above: the row alone has zero effect on this DO's already-armed alarm
+ * until something tells Think to re-read getScheduledTasks(). Idempotent
+ * (setting the flag to what it already was is a no-op, not an error) - a
+ * slow tool call racing a human's own toggle from the edit UI shouldn't
+ * surface as a failure.
  */
-export async function pauseTaskById(
+export async function setTaskEnabledById(
   deps: Pick<ConfigWriteDeps, "sql" | "reconcile" | "now">,
   taskId: string,
-): Promise<PauseTaskResult> {
+  enabled: boolean,
+): Promise<TaskEnabledResult> {
   const rows = deps.sql<AgentTaskRow>`SELECT * FROM agent_tasks WHERE id = ${taskId}`;
   const row = rows[0];
   if (!row) return { ok: false, error: "task not found" };
-  if (!row.enabled) return { ok: true, taskName: row.name };
-  deps.sql`UPDATE agent_tasks SET enabled = 0, updated_at = ${deps.now()} WHERE id = ${taskId}`;
+  if (!!row.enabled === enabled) return { ok: true, taskId, taskName: row.name };
+  deps.sql`UPDATE agent_tasks SET enabled = ${enabled ? 1 : 0}, updated_at = ${deps.now()} WHERE id = ${taskId}`;
   await deps.reconcile();
-  return { ok: true, taskName: row.name };
+  return { ok: true, taskId, taskName: row.name };
+}
+
+export function pauseTaskById(
+  deps: Pick<ConfigWriteDeps, "sql" | "reconcile" | "now">,
+  taskId: string,
+): Promise<TaskEnabledResult> {
+  return setTaskEnabledById(deps, taskId, false);
+}
+
+// The other direction - lets, e.g., a follow-up task created by
+// createFollowupTask below turn a since-paused task back on (a human can
+// always do the same from the edit UI; this just lets the agent do it for
+// itself on its own timeline, per the whole point of this loosening).
+export function resumeTaskById(
+  deps: Pick<ConfigWriteDeps, "sql" | "reconcile" | "now">,
+  taskId: string,
+): Promise<TaskEnabledResult> {
+  return setTaskEnabledById(deps, taskId, true);
+}
+
+export type RescheduleTaskResult =
+  | { ok: true; taskId: string; taskName: string; schedule: string; timezone: string }
+  | { ok: false; error: string };
+
+/** Changes one already-existing task's own schedule/timezone (e.g. "check
+ *  more often now" / "back off after a quiet period") - validated against
+ *  Think's DSL the same way a human's PATCH already is (validateSchedule),
+ *  then reconciled, same Global Constraint 6 reasoning as every other write
+ *  in this file. */
+export async function rescheduleTaskById(
+  deps: Pick<ConfigWriteDeps, "sql" | "reconcile" | "now">,
+  taskId: string,
+  schedule: string,
+  timezone?: string,
+): Promise<RescheduleTaskResult> {
+  const scheduleResult = validateSchedule(schedule);
+  if (!scheduleResult.ok) return { ok: false, error: scheduleResult.error };
+  const rows = deps.sql<AgentTaskRow>`SELECT * FROM agent_tasks WHERE id = ${taskId}`;
+  const row = rows[0];
+  if (!row) return { ok: false, error: "task not found" };
+  const nextTimezone = timezone?.trim() || row.timezone;
+  deps.sql`
+    UPDATE agent_tasks SET schedule = ${schedule}, timezone = ${nextTimezone}, updated_at = ${deps.now()}
+    WHERE id = ${taskId}
+  `;
+  await deps.reconcile();
+  return { ok: true, taskId, taskName: row.name, schedule, timezone: nextTimezone };
+}
+
+export interface FollowupTaskInput {
+  name: string;
+  schedule: string;
+  timezone?: string;
+  prompt: string;
+  /** Defaults to true - a follow-up task usually exists to actually run. */
+  enabled?: boolean;
+}
+
+export type CreateFollowupTaskResult =
+  | { ok: true; taskId: string; taskName: string }
+  | { ok: false; error: string };
+
+/** Creates one brand-new task row - e.g. a one-off "check back in an hour"
+ *  or a new recurring watch this run decided is needed. `tools` is always
+ *  NULL (inherits `agent_profile.tools` unchanged) - never settable here,
+ *  the one place this whole self-management surface still can't reach (see
+ *  this section's own header comment). */
+export async function createFollowupTask(
+  deps: ConfigWriteDeps,
+  input: FollowupTaskInput,
+): Promise<CreateFollowupTaskResult> {
+  const name = input.name?.trim();
+  if (!name) return { ok: false, error: "name is required" };
+  const prompt = input.prompt?.trim();
+  if (!prompt) return { ok: false, error: "prompt is required" };
+  const scheduleResult = validateSchedule(input.schedule);
+  if (!scheduleResult.ok) return { ok: false, error: scheduleResult.error };
+  const timezone = input.timezone?.trim() || "UTC";
+  const now = deps.now();
+  const id = deps.genId();
+  deps.sql`
+    INSERT INTO agent_tasks
+      (id, name, schedule, timezone, prompt, tools, enabled, last_run_at, last_run_status, created_at, updated_at)
+    VALUES
+      (${id}, ${name}, ${input.schedule}, ${timezone}, ${prompt}, NULL, ${input.enabled === false ? 0 : 1},
+       NULL, NULL, ${now}, ${now})
+  `;
+  await deps.reconcile();
+  return { ok: true, taskId: id, taskName: name };
 }
 
 export type ApplyConfigPatchResult =
