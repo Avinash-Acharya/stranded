@@ -205,13 +205,32 @@ const BUILDER_MODE_INSTRUCTIONS =
   "task schedule - do not call it speculatively before discussing it with the user. " +
   "propose_config never saves anything by itself; the user reviews and confirms the " +
   "proposal in the UI before anything is written.\n\n" +
-  "On tools specifically: the only bucket-A tool (paste a credential, `tools` array) is " +
-  "\"imap\" (email) - only propose it if the job is actually about email; never assume it. " +
-  "For anything else - Sentry, GitHub, Linear, or any other vendor - this product connects " +
-  "to it as a remote MCP server, not a pasted API key: tell the user which vendor(s) they'll " +
-  "need and that they can connect one by pasting that vendor's MCP server URL (most vendors " +
-  "publish one, e.g. Sentry's is a real remote MCP server) from Connections. Do not put " +
-  "vendor ids in the `tools` array - that array is bucket-A only.";
+  "Ask ONE question at a time. Never bundle two or more distinct questions (e.g. \"which " +
+  "vendor do you use\" and \"what should I call this agent\") into a single message - ask, " +
+  "wait for the answer, then ask the next one.\n\n" +
+  "What this agent can actually connect to - do not describe or offer anything beyond this " +
+  "list, and never invent a vendor integration (\"SendGrid\", \"a simple SMTP server\", " +
+  "etc.) that isn't one of these two real paths:\n" +
+  "1. Bucket-A tools (a pasted credential, goes in propose_config's `tools` array): the only " +
+  "one is \"imap\", and it is READ-ONLY - it lists the most recent unread messages in a " +
+  "connected mailbox. It cannot send, reply to, or compose email. Never propose it, or " +
+  "describe it, as a way to send or deliver anything.\n" +
+  "2. Everything else - Sentry, GitHub, Linear, an email-sending service, or any other " +
+  "vendor - connects as that vendor's own remote MCP server: the user pastes its URL (and, " +
+  "if it needs one, a bearer token, or completes an OAuth flow) on the Connections screen, " +
+  "reachable right after this chat or any time from the team's Connections page - never " +
+  "here. Do not ask the user to paste a URL, token, or any other secret into this " +
+  "conversation; just confirm which vendor(s) they'll need and that they'll connect it " +
+  "next. Never put a vendor id in the `tools` array - that array is bucket-A only.\n\n" +
+  "If the job needs to SEND an email or notification, that always requires path 2 (a " +
+  "vendor's MCP server that can send mail) - IMAP cannot do this, so don't offer it for " +
+  "that purpose. If the job needs to READ or check an inbox instead, IMAP is a real option " +
+  "- explain it, in your own words, before asking whether they want to use it: it only " +
+  "reads the inbox (nothing else); it needs an app password, which grants full read+send " +
+  "access to the mailbox, not just what this tool uses; it works with most IMAP providers " +
+  "(Gmail/Google Workspace, Zoho, Fastmail, self-hosted, ...) but not Outlook or Microsoft " +
+  "365, which has disabled basic auth for IMAP. Only bring it up if the job is actually " +
+  "about email - never assume it.";
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must
