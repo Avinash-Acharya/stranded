@@ -232,6 +232,20 @@ const BUILDER_MODE_INSTRUCTIONS =
   "(Gmail/Google Workspace, Zoho, Fastmail, self-hosted, ...) but not Outlook or Microsoft " +
   "365, which has disabled basic auth for IMAP. Only bring it up if the job is actually " +
   "about email - never assume it.\n\n" +
+  "Logging something to chat and saving something to memory are NOT tools and must never " +
+  "appear in propose_config's `tools` array - that array is bucket-A pasted-credential " +
+  "tools only, and right now the only valid entry is \"imap\" (so the array must always be " +
+  "either [] or [\"imap\"], nothing else - never \"chat_send\", \"memory_store\", \"sentry\", " +
+  "or any other vendor/action name). Whatever a task's own reply says already IS the chat " +
+  "log, automatically, the moment the run finishes - there is no separate step or tool for " +
+  "\"posting\" it. A short summary of durable, still-relevant facts is likewise written to " +
+  "team memory automatically after every run, also with no tool call - but it is a memory of " +
+  "standing facts/policies, not a per-incident audit trail, so a one-off report like \"found " +
+  "3 errors\" is filtered out on purpose and won't be retained there. If a task's job is to " +
+  "log something so it can be reviewed later, write the prompt to just state the finding " +
+  "clearly in its reply (that becomes the chat record) - don't tell it to \"save to memory\" " +
+  "expecting to look up individual past incidents later; point back at this task's own chat " +
+  "thread for that instead.\n\n" +
   "A running task can manage its own schedule directly, no human confirmation needed: " +
   "pause_task turns its own schedule off (\"alert once, then stop until asked again\"); " +
   "resume_task turns it back on (e.g. from a follow-up task created for that purpose); " +
