@@ -126,6 +126,35 @@ describe("isDurableFactCandidate", () => {
     }
   });
 
+  // 2026-08-28: a stuck SentryErrorMonitor task (its MCP connection was
+  // never completed) wrote these across several runs before this fix - each
+  // one is unmistakably "what this task/schedule/agent does or needs," not
+  // a team-wide fact, but none said "I"/"this agent" and each run's exact
+  // prompt wording kept individual overlap-with-prompt under the 60% cutoff.
+  // That pile then got re-injected into every later run's prompt, and by
+  // the time it was caught one run's request had grown to ~31k tokens
+  // against an 8k-token model limit. Kept here so the gate can't regress on
+  // this failure mode again, same convention as the row-14 regression above.
+  it("rejects the 11 entries a real stuck SentryErrorMonitor task actually produced (regression)", () => {
+    const observed = [
+      "The Sentry remote MCP server connection needs to be added to the agent's Connections.",
+      "The MCP server connection needs to be added to the agent's Connections before the Sentry query tool will appear.",
+      "The Sentry query tool will appear as a callable function once the MCP server connection is added.",
+      "The agent posts to the main channel a clear log of the error including project, error title, event ID, URL, and other identifying details Sentry provides when an error is found.",
+      "The agent saves the same error details to long-term memory so the team can review it later when an error is found.",
+      "The agent disables the every-1-minute schedule task itself so no further runs happen automatically until a human re-enables it when an error is found.",
+      "The monitoring schedule runs every 1 minute in UTC.",
+      "The schedule disables itself when an error is found.",
+      "The schedule can be manually re-enabled in the UI.",
+      "The schedule does not self-heal or use flags to resume.",
+      "The schedule queries Sentry for errors every 1 minute.",
+      "Paste your Sentry remote MCP server URL to fetch recent events.",
+    ];
+    for (const content of observed) {
+      expect(isDurableFactCandidate("some_key", content)).toBe(false);
+    }
+  });
+
   it("does not apply the prompt-restatement check to a chat turn (no promptText passed)", () => {
     // Same content as one of the rejected entries above, but without
     // scheduled-run context - isDurableFactCandidate must not reject purely

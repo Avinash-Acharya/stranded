@@ -69,6 +69,24 @@ const SELF_REFERENTIAL_PATTERN =
 // this same extraction path.
 const EVENT_COUNT_PATTERN = /\b\d+\s+(?:new\s+)?(?:issues?|errors?|alerts?|emails?|messages?|events?|incidents?)\b/i;
 
+// 2026-08-28, live-caught: a stuck SentryErrorMonitor task (its MCP
+// connection was never completed) wrote a dozen near-duplicate entries
+// across a handful of runs - "the schedule disables itself", "the agent
+// posts to the main channel", "needs to be added [to Connections] before
+// the tool will appear", "the schedule can be manually re-enabled" - none
+// said "I" or "this agent", so SELF_REFERENTIAL_PATTERN missed all of them,
+// and isRestatementOfPrompt's overlap check didn't catch them either (each
+// run phrased its own prompt slightly differently, so word overlap against
+// that one turn's exact prompt text stayed under the 60% cutoff even though
+// every one of these is unmistakably "what this task/schedule/agent does or
+// needs," never a team-wide fact). That pile of junk then got re-injected
+// into every subsequent run's prompt (existingSubjectsPromptBlock) - by the
+// time it was caught, one run's request had grown to ~31k tokens against an
+// 8k-token model limit. Same remediation as SELF_REFERENTIAL_PATTERN's own
+// history: the exact phrases that slipped through, added by name.
+const TASK_SELF_DESCRIPTION_PATTERN =
+  /\b(needs to be added|will appear (as a callable function|once)|the (?:\w+ )?(schedule|task) (runs?|disables?|queries?|can be)|the agent (posts|saves|disables) |sav(?:es?|ed) .*\bto (?:long-term )?memory|paste your .*\burl|does not self-heal|manually re-enabled|re-enables? it)\b/i;
+
 // 2026-08-26, live-caught via an Activity log spot-check: a candidate can be
 // a complete, non-question declarative sentence and still not be a team
 // fact - "let me know what criteria you're using (e.g., severity, impact)
@@ -135,6 +153,7 @@ export function isDurableFactCandidate(
   if (!key.trim() || text.length < MIN_FACT_LENGTH) return false;
   if (text.endsWith("?")) return false; // questions aren't facts
   if (SELF_REFERENTIAL_PATTERN.test(text)) return false; // "own config" failure mode
+  if (TASK_SELF_DESCRIPTION_PATTERN.test(text)) return false; // "own config", 2nd wave
   if (EVENT_COUNT_PATTERN.test(text)) return false; // "events" failure mode
   if (ASSISTANT_OFFER_PATTERN.test(text)) return false; // "let me know" failure mode
   if (context?.promptText && isRestatementOfPrompt(text, context.promptText)) return false;
