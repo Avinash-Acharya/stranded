@@ -725,6 +725,24 @@ async function connectVendor(
   const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
   const rpc = agent as unknown as VendorRpc;
 
+  // Live-caught 2026-08-28 (second instance): the SDK's own addMcpServer
+  // (node_modules/agents/dist/index.js) takes a completely different branch
+  // when this server id already has a *live in-memory* mcpConnections
+  // entry - it reuses that connection's original authProvider (built from
+  // whatever callbackHost/callbackPath, if any, were passed the first time
+  // it was ever registered on this Durable Object instance) and silently
+  // ignores every option passed to *this* call, callbackHost/callbackPath
+  // included. A server stuck AUTHENTICATING from before callbackHost/
+  // callbackPath were wired in (or from any earlier failed attempt) then
+  // stays stuck forever - every later "Connect" click just re-inits the same
+  // broken connection object instead of starting fresh, with no error
+  // surfaced anywhere. removeMcpServer() drops both the in-memory connection
+  // and the stored server row, so the addMcpServer call below always takes
+  // the fresh-registration path and actually uses the options given here.
+  // Safe to call even when nothing is registered yet (a first-ever connect)
+  // - removeServer() in the SDK is a no-op-safe close-if-present.
+  await rpc.removeMcpServer(server.id).catch(() => {});
+
   let result: { id: string; state: string; authUrl?: string };
   // Live-caught 2026-08-28: an SDK-level connect failure (addMcpServer /
   // connectOAuthRegisteredVendor throwing, not just returning a non-ok
