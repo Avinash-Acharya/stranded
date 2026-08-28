@@ -1692,9 +1692,17 @@ export class StrandedAgent extends Think<Env> {
       }
       const token = await team.getCredential(server.auth.credentialProvider);
       if (!token) continue;
+      // Same DCR fallthrough fix as connectVendor's "token" case (server.ts,
+      // ~line 750) and the "none" case just above - missed here originally.
+      // Without it, a token-auth vendor that turns out to need OAuth anyway
+      // throws on this background wake-time reconnect with nowhere to send
+      // the consent redirect, same as before that fix - just silently, since
+      // nothing here surfaces the error to a human either.
       await this.addMcpServer(server.id, server.url, {
         id: server.id,
         transport: { headers: { Authorization: `Bearer ${token}` } },
+        callbackHost: this.env.AGENT_PUBLIC_URL,
+        callbackPath: "/mcp/callback",
       });
     }
   }
