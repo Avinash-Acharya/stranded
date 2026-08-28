@@ -391,6 +391,22 @@ export default function ChatClient() {
     }
   }
 
+  // Two-assistant-bubble bug fix: `readUIMessageStream` sets `streamingMessage`
+  // the instant any chunk arrives, including a bare tool-call-start with no
+  // text yet - unconditionally including it below rendered a second, empty
+  // "assistant" bubble stacked right on top of the "Thinking…" indicator
+  // further down, both visible until real text (or a finished tool call)
+  // showed up. Only counts once there's actually something to show.
+  function hasVisibleContent(m: ChatMessage | null): boolean {
+    if (!m) return false;
+    return m.parts.some((raw) => {
+      const p = raw as { type: string; text?: string; state?: string };
+      if (p.type === "text") return (p.text ?? "").trim().length > 0;
+      return p.type.startsWith("tool-") && p.state === "output-available";
+    });
+  }
+  const streamingVisible = hasVisibleContent(streamingMessage);
+
   // The real transcript wins once the DO reports it; `pending` and
   // `streamingMessage` only fill the gap until the first `cf_agent_chat_messages`
   // update after send() lands (see the WS message handler above, which clears
@@ -398,7 +414,7 @@ export default function ChatClient() {
   const displayMessages = [
     ...messages,
     ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
-    ...(streamingMessage ? [streamingMessage] : []),
+    ...(streamingMessage && streamingVisible ? [streamingMessage] : []),
   ];
 
   // Chat load/scroll UX: only the tail is actually rendered - see
@@ -441,16 +457,13 @@ export default function ChatClient() {
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
 
-  // Visible text only, ignoring tool-call parts - a turn whose only content
-  // so far is a tool call (e.g. the framework's set_context) must still show
-  // the waiting indicator below, not hide it the instant that first chunk
-  // arrives with no text in it yet (the root cause of the "looks stalled"
-  // bug - see stage's own comment above).
-  const streamingText = (streamingMessage?.parts ?? [])
-    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-    .map((p) => p.text ?? "")
-    .join("");
-  const showWaitingIndicator = awaitingReply && !streamingText.trim();
+  // A turn whose only content so far is a tool call (e.g. the framework's
+  // set_context) must still show the waiting indicator, not hide it the
+  // instant that first chunk arrives with no text in it yet (the root cause
+  // of the "looks stalled" bug - see stage's own comment above) - and once
+  // `streamingMessage` itself has visible content, its own bubble (above)
+  // has taken over, so the indicator has to stop rendering a second one.
+  const showWaitingIndicator = awaitingReply && !streamingVisible;
 
   if (sessionPending || orgPending) return null;
   if (!session) {
