@@ -198,10 +198,38 @@ const NO_LLM_KEY_MESSAGE =
 // already has a job. Brief item 4: "do not build two different chat modes"
 // - this only changes the system-prompt framing text; the tool set and the
 // route the confirm-card calls are identical either way.
-const BUILDER_MODE_INSTRUCTIONS =
+// `isPrimaryAgent` gates the naming paragraph below - live-caught
+// 2026-08-28: "unconfigured" and "not-yet-created" got conflated here.
+// agent_default ALWAYS already exists (seeded at team creation, every
+// onboarding chat runs against it in builder mode) - it's simply
+// unconfigured until a human fills it in. But the old unconditional "ask
+// what to call it... include it in propose_config" line couldn't tell that
+// apart from a genuinely brand-new agent, so it fired every time regardless
+// - and propose_config's `name` field (propose-config-card.tsx's onConfirm)
+// unconditionally POSTs a *new* agent whenever it's present, before ever
+// reaching the PATCH. Every re-proposal after a fixable error (a bad tool
+// id, a failed save) kept the same name, so each retry created ANOTHER new
+// agent instead of fixing the one already sitting there - four duplicate
+// "SentryErrorMonitor" agents from one onboarding session, concretely. For
+// agent_default this instruction now says the opposite: never ask for or
+// include a name, since one always already exists and the human sets the
+// display name separately (onboarding's own naming step, or the agent edit
+// page) - only a genuinely new, separately-created agent (via the general
+// Chat page's "add agent" flow) still gets asked.
+function builderModeInstructions(isPrimaryAgent: boolean): string {
+  return (
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
   "out what job it should do: what should it watch or check, how often, and which tools it " +
-  "needs. If this is a brand-new, not-yet-named agent, also ask what to call it. Once you " +
+  "needs. " +
+  (isPrimaryAgent
+    ? "This is the team's own default agent, which already exists - never ask what to call " +
+      "it, and never include a `name` in propose_config for it. Doing so creates a brand-new, " +
+      "separate agent instead of configuring this one (the human names this agent separately, " +
+      "in the UI) - if a previous propose_config attempt failed and you're proposing again, " +
+      "omit `name` this time even if you asked for one earlier, or it creates yet another " +
+      "duplicate agent instead of fixing this one."
+    : "If this is a brand-new, not-yet-named agent, also ask what to call it.") +
+  " Once you " +
   "and the user agree, call propose_config with the full proposed instructions, tools, and " +
   "task schedule - do not call it speculatively before discussing it with the user. " +
   "propose_config never saves anything by itself; the user reviews and confirms the " +
@@ -256,7 +284,9 @@ const BUILDER_MODE_INSTRUCTIONS =
   "rather than inventing a memory-flag the task checks and no-ops on every future run - that " +
   "still fires (and burns a turn) every single time these tools actually prevent. None of " +
   "these tools can change this agent's own instructions or its tools/connections, though - " +
-  "that always still needs propose_config, in chat, with a human confirming.";
+  "that always still needs propose_config, in chat, with a human confirming."
+  );
+}
 
 // Block 9 / KB §11.1 ("Ship Phase 1 BYOK-only... Workers AI is how someone
 // tries us. BYOK is how someone uses us"): a team with no Anthropic key must
@@ -1578,7 +1608,7 @@ export class StrandedAgent extends Think<Env> {
         provider: {
           get: async () =>
             this.isAgentUnconfigured() && !this.isUnattendedRun()
-              ? BUILDER_MODE_INSTRUCTIONS
+              ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME)
               : this.getAgentInstructions(),
         },
       })

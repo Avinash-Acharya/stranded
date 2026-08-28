@@ -87,6 +87,15 @@ export function ProposeConfigCard({
   const [state, setState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
   const [savedName, setSavedName] = useState<string | null>(null);
+  // Live-caught 2026-08-28: onConfirm() re-ran its whole body - including
+  // the create-a-new-agent POST below - on every click, "Confirm" or
+  // "Retry" alike. A PATCH failure's Retry button therefore created ANOTHER
+  // new agent each time instead of re-saving to the one already created by
+  // the first click - four duplicate agents from one stuck proposal,
+  // concretely. Once a click actually creates one, its real (possibly
+  // uniqueness-suffixed) name is remembered here so any later click on
+  // *this same card* reuses it instead of creating again.
+  const [createdAgentName, setCreatedAgentName] = useState<string | null>(null);
 
   // Task 9 brief item 4: "a proposed task needing an unconnected tool shows
   // this inline" - checked against the same GET /api/team/connections the
@@ -119,13 +128,15 @@ export function ProposeConfigCard({
     setState("saving");
     setError(null);
     try {
-      let targetName = currentAgentName;
+      let targetName = createdAgentName ?? currentAgentName;
 
       // Brief item 3: a brand-new, not-yet-named agent is created first
       // (Task 3's POST route), then its returned slug is what gets PATCHed
       // below - never the proposed display name itself, which POST may have
-      // suffixed for uniqueness.
-      if (input.name) {
+      // suffixed for uniqueness. Skipped entirely once createdAgentName is
+      // set - a later click on this same card (Retry after a PATCH failure)
+      // re-saves to the agent this card already created, not a new one.
+      if (input.name && !createdAgentName) {
         const createRes = await fetch("/api/team/agent", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -143,6 +154,7 @@ export function ProposeConfigCard({
           return;
         }
         targetName = createData.name;
+        setCreatedAgentName(createData.name);
       }
 
       const patchRes = await fetch(`/api/team/agent/${encodeURIComponent(targetName)}/config`, {
