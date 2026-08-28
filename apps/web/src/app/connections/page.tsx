@@ -209,7 +209,12 @@ export default function ConnectionsPage() {
   }, [customUrl]);
 
   function load() {
-    fetch("/api/team/connections")
+    // Explicit no-store (Aug 2026): a vendor's real state changes from one
+    // wake of the same agent DO to the next (see server.ts's connectVendor),
+    // so a cached response here can show a state that was already true a
+    // moment ago and no longer is - cheap to rule out even though no actual
+    // cache hit was confirmed live.
+    fetch("/api/team/connections", { cache: "no-store" })
       .then((res) => res.json() as Promise<ConnectionsResponse>)
       .then((data) => {
         if (data.error) {
@@ -849,17 +854,36 @@ export default function ConnectionsPage() {
                       </div>
                     </div>
                     <div className="text-right">
-                      <Button
-                        size="sm"
-                        disabled={connectingVendor === v.id}
-                        onClick={() => connectBucketB(v.id)}
-                      >
-                        {connectingVendor === v.id
-                          ? "Connecting…"
-                          : v.state
-                            ? "Retry connect"
-                            : "Connect"}
-                      </Button>
+                      <div className="flex items-center justify-end gap-2">
+                        {/* Live-caught 2026-08-28: moving a stuck row out of
+                            "Connected" (above) into this section dropped its
+                            only way to clear the row entirely - Retry connect
+                            re-tries, it doesn't remove. Same disconnect call
+                            the connected card uses, so a stuck custom OAuth
+                            server can be wiped and re-added from scratch, not
+                            just re-attempted in place. */}
+                        {v.state && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={disconnecting === v.id}
+                            onClick={() => disconnectBucketB(v.id)}
+                          >
+                            {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          disabled={connectingVendor === v.id}
+                          onClick={() => connectBucketB(v.id)}
+                        >
+                          {connectingVendor === v.id
+                            ? "Connecting…"
+                            : v.state
+                              ? "Retry connect"
+                              : "Connect"}
+                        </Button>
+                      </div>
                       {vendorError[v.id] && (
                         <p role="alert" className="mt-2 font-mono text-xs text-red-700">
                           {vendorError[v.id]}

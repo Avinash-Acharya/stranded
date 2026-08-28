@@ -732,16 +732,30 @@ async function connectVendor(
   // whatever callbackHost/callbackPath, if any, were passed the first time
   // it was ever registered on this Durable Object instance) and silently
   // ignores every option passed to *this* call, callbackHost/callbackPath
-  // included. A server stuck AUTHENTICATING from before callbackHost/
-  // callbackPath were wired in (or from any earlier failed attempt) then
-  // stays stuck forever - every later "Connect" click just re-inits the same
-  // broken connection object instead of starting fresh, with no error
-  // surfaced anywhere. removeMcpServer() drops both the in-memory connection
-  // and the stored server row, so the addMcpServer call below always takes
-  // the fresh-registration path and actually uses the options given here.
-  // Safe to call even when nothing is registered yet (a first-ever connect)
-  // - removeServer() in the SDK is a no-op-safe close-if-present.
-  await rpc.removeMcpServer(server.id).catch(() => {});
+  // included. A server permanently stuck in "failed" (its addMcpServer
+  // branch just re-throws the same stored connectionError forever, same
+  // spirit as the pre-existing /debug/mcp/disconnect comment: "the SDK won't
+  // auto-retry a failed connection on its own") never recovers without this.
+  //
+  // Live-caught 2026-08-28 (third instance, the over-correction this
+  // replaced): wiping unconditionally on *every* connect call - including
+  // one for a server already "authenticating" with a real, still-pending,
+  // still-redeemable OAuth flow - destroys that flow out from under a human
+  // who has a Sentry/GitHub consent tab open right now. addMcpServer's own
+  // existing-server branch already redeems or safely re-drives a genuinely
+  // live "authenticating" connection (checks the stored state first, only
+  // reconnects if it's no longer redeemable) - now that every registration
+  // call site passes callbackHost/callbackPath consistently, there's no
+  // reason to preempt that by force. Only "failed" - a dead end the SDK
+  // itself will never retry - gets cleared here; "authenticating" is left
+  // alone so a pending consent screen the human is mid-flow on keeps working.
+  const mcpRpc = agent as unknown as {
+    getMcpServers(): Promise<{ servers: Record<string, { state: string }> }>;
+  };
+  const existingState = (await mcpRpc.getMcpServers()).servers[server.id]?.state;
+  if (existingState === "failed") {
+    await rpc.removeMcpServer(server.id).catch(() => {});
+  }
 
   let result: { id: string; state: string; authUrl?: string };
   // Live-caught 2026-08-28: an SDK-level connect failure (addMcpServer /
@@ -2262,10 +2276,31 @@ export default {
       const state = url.searchParams.get("state")!;
       const teamId = await env.OAUTH_CALLBACK_TEAMS.get(state);
       if (teamId) {
+        // Consumed here regardless of what happens below - a retried/
+        // duplicate delivery of the same redirect (browser retry, vendor
+        // resend) would otherwise silently miss this lookup on its second
+        // try and fall through with nothing logged. Not a fix by itself,
+        // just accepted as this route's existing behavior.
         await env.OAUTH_CALLBACK_TEAMS.delete(state);
         const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
-        return agent.fetch(request);
+        const response = await agent.fetch(request);
+        // Live-caught 2026-08-28: a vendor connection stayed stuck
+        // "authenticating" through several real, completed consent screens
+        // with nothing in the SDK's own console.warn/error output to explain
+        // why - this route was the one place in the whole flow with no
+        // logging of its own. Cheap to keep: confirms whether the callback
+        // even reached the DO with a real response, without re-reading SDK
+        // internals from scratch the next time this repros.
+        console.log("[mcp/callback] delivered to agent DO", {
+          teamId,
+          status: response.status,
+        });
+        return response;
       }
+      console.warn(
+        "[mcp/callback] no teamId in KV for this state - expired (30min TTL), already consumed by an earlier delivery, or forged",
+        { state },
+      );
     }
 
     // TEMPORARY — admin seed route for a platform secret (PlatformDO,
