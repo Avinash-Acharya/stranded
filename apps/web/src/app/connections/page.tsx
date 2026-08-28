@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
@@ -82,7 +82,6 @@ type ConnectionsResponse = {
 
 export default function ConnectionsPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
 
@@ -94,9 +93,15 @@ export default function ConnectionsPage() {
   // errorRedirect now carries `?error=<message>` (server.ts's
   // configureSession) - read once on mount, shown below, then stripped from
   // the URL so refreshing this page doesn't keep re-showing a stale error.
+  // Reads window.location.search directly rather than next/navigation's
+  // useSearchParams(): that hook forces this page into a <Suspense> boundary
+  // for static prerendering (confirmed live - the build failed with
+  // "useSearchParams() should be wrapped in a suspense boundary" the first
+  // time this was added) even though this page is already fully
+  // client-rendered (session/org-gated) with nothing to statically prerender.
   const [oauthCallbackError, setOauthCallbackError] = useState<string | null>(null);
   useEffect(() => {
-    const fromCallback = searchParams.get("error");
+    const fromCallback = new URLSearchParams(window.location.search).get("error");
     if (!fromCallback) return;
     setOauthCallbackError(fromCallback);
     router.replace("/connections");
