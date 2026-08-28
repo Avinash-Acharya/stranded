@@ -214,6 +214,7 @@ export class PlatformDO extends Agent<Env> {
       CREATE TABLE IF NOT EXISTS oauth_callback_routes (
         state      TEXT PRIMARY KEY,
         team_id    TEXT NOT NULL,
+        agent_name TEXT NOT NULL DEFAULT 'agent_default',
         expires_at INTEGER NOT NULL
       )
     `;
@@ -231,12 +232,12 @@ export class PlatformDO extends Agent<Env> {
   // (getPlatformDO), so routing the same state->teamId mapping through it
   // instead gives read-after-write consistency for free - the write and the
   // read of a given key always hit the same object, no propagation window.
-  async putOAuthCallbackRoute(state: string, teamId: string): Promise<void> {
+  async putOAuthCallbackRoute(state: string, teamId: string, agentName: string): Promise<void> {
     this.ensureCallbackRouteTable();
     this.sql`
-      INSERT INTO oauth_callback_routes (state, team_id, expires_at)
-      VALUES (${state}, ${teamId}, ${Date.now() + 30 * 60 * 1000})
-      ON CONFLICT(state) DO UPDATE SET team_id = excluded.team_id, expires_at = excluded.expires_at
+      INSERT INTO oauth_callback_routes (state, team_id, agent_name, expires_at)
+      VALUES (${state}, ${teamId}, ${agentName}, ${Date.now() + 30 * 60 * 1000})
+      ON CONFLICT(state) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name, expires_at = excluded.expires_at
     `;
   }
 
@@ -247,16 +248,16 @@ export class PlatformDO extends Agent<Env> {
   // expired rows on every call rather than on a schedule - traffic here is a
   // handful of connects per team, ever, so there's no volume to justify
   // anything more than piggybacking the cleanup on the next real read.
-  async takeOAuthCallbackRoute(state: string): Promise<string | null> {
+  async takeOAuthCallbackRoute(state: string): Promise<{ teamId: string; agentName: string } | null> {
     this.ensureCallbackRouteTable();
     this.sql`DELETE FROM oauth_callback_routes WHERE expires_at < ${Date.now()}`;
-    const rows = this.sql<{ team_id: string }>`
-      SELECT team_id FROM oauth_callback_routes WHERE state = ${state}
+    const rows = this.sql<{ team_id: string; agent_name: string }>`
+      SELECT team_id, agent_name FROM oauth_callback_routes WHERE state = ${state}
     `;
     const row = rows[0];
     if (!row) return null;
     this.sql`DELETE FROM oauth_callback_routes WHERE state = ${state}`;
-    return row.team_id;
+    return { teamId: row.team_id, agentName: row.agent_name };
   }
 }
 

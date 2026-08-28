@@ -712,10 +712,6 @@ type VendorRpc = {
 // `auth.type`. Replaces the old connectVendorMcpServer, which only ever
 // handled the oauth case (header-auth self-healed separately in
 // ensureVendorMcpServersConnected, below).
-//
-// Always addresses `agent_default` - vendor MCP connections are per-agent-DO
-// storage, and per-agent connection routing is explicitly out of this task's
-// scope, same as chat routing (unchanged from the function this replaces).
 async function connectVendor(
   env: Env,
   teamId: string,
@@ -930,7 +926,7 @@ async function connectVendor(
   // below) find its way back to this team's DO - see that route's comment.
   const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
   if (state) {
-    await getPlatformDO(env).putOAuthCallbackRoute(state, teamId);
+    await getPlatformDO(env).putOAuthCallbackRoute(state, teamId, agentName);
   }
   // A human clicking Connect *is* the enable action (KB §8.7's permission
   // model: "The enabled-vendor list is set by a human in the UI"). Recorded
@@ -2354,9 +2350,20 @@ export default {
       // Get-and-delete in one call, so a retried/duplicate delivery of the
       // same redirect (browser retry, vendor resend) can't race a legitimate
       // one into a double-consume - see takeOAuthCallbackRoute's own comment.
-      const teamId = await getPlatformDO(env).takeOAuthCallbackRoute(state);
-      if (teamId) {
-        const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
+      const route = await getPlatformDO(env).takeOAuthCallbackRoute(state);
+      if (route) {
+        // Live-caught 2026-08-29: this used to hardcode `agent_default`
+        // regardless of which agent actually initiated the connection - fine
+        // for the first agent (whose OAuth state happens to live in
+        // agent_default's own DO storage), but connecting a *second* agent to
+        // the same vendor registers its pending state in *that* agent's own
+        // DO instead. Routing the callback to agent_default then found no
+        // matching state there, fell through the SDK's OAuth-callback check
+        // entirely, and surfaced as a bare "Not implemented" - the one
+        // unhandled path in the whole flow. putOAuthCallbackRoute now stores
+        // the real target agent alongside teamId, so this always reaches the
+        // DO instance that's actually holding the pending state.
+        const agent = await getAgentByName(env.StrandedAgent, `${route.teamId}:${route.agentName}`);
         const response = await agent.fetch(request);
         // Live-caught 2026-08-28: a vendor connection stayed stuck
         // "authenticating" through several real, completed consent screens
@@ -2366,7 +2373,8 @@ export default {
         // even reached the DO with a real response, without re-reading SDK
         // internals from scratch the next time this repros.
         console.log("[mcp/callback] delivered to agent DO", {
-          teamId,
+          teamId: route.teamId,
+          agentName: route.agentName,
           status: response.status,
         });
         return response;
