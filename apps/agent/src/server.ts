@@ -1539,6 +1539,15 @@ export class StrandedAgent extends Think<Env> {
   }
 
   async configureSession(session: Session) {
+    // Live-caught 2026-08-28 (see WEB_PUBLIC_URL's own comment above): must
+    // run on every DO wake, same as this whole method - `this.mcp`'s config
+    // is an in-memory field, lost on eviction like everything else here, and
+    // has to be set before a vendor's OAuth redirect could possibly land on
+    // this DO instance.
+    this.mcp.configureOAuthCallback({
+      successRedirect: `${this.env.WEB_PUBLIC_URL}/connections`,
+      errorRedirect: `${this.env.WEB_PUBLIC_URL}/connections`,
+    });
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
     await this.ensureVendorMcpServersConnected(team);
@@ -2113,6 +2122,19 @@ declare global {
     // var. Vendor OAuth callback URLs must use this, never request.url's
     // origin (unsafe across the web->agent service binding).
     AGENT_PUBLIC_URL: string;
+    // The `web` Worker's own public origin - live-caught 2026-08-28: with no
+    // successRedirect/errorRedirect configured, the Agents SDK's default
+    // post-OAuth-callback response (handleOAuthCallbackResponse,
+    // node_modules/agents) redirects the browser to the *agent* Worker's own
+    // bare origin (AGENT_PUBLIC_URL) - a URL nothing in this app ever serves
+    // a UI at, so the browser landed on a plain "Unauthorized" (no capability
+    // token on that unauthenticated GET) instead of back in the product. Used
+    // by configureSession() below to send the browser back to the real
+    // Connections page instead, which already polls/shows each vendor's live
+    // connection state (including a failed one's real error) - no query-param
+    // signaling needed on top of that. Same "set via `wrangler secret put`
+    // in production, `.dev.vars` locally" story as AGENT_PUBLIC_URL.
+    WEB_PUBLIC_URL: string;
     // KB §9c.5: the offboarding path archives a team's (and its agents')
     // data here before permanently destroying the DOs.
     ARCHIVE: R2Bucket;

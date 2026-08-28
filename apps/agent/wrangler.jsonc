@@ -100,4 +100,15 @@
   // colliding key). Set for local dev via .dev.vars
   // (http://localhost:8787, matching the pinned port above) and for
   // production via `wrangler secret put AGENT_PUBLIC_URL`.
+  //
+  // WEB_PUBLIC_URL (the `web` Worker's own public origin - live-caught
+  // 2026-08-28): server.ts's configureSession() points the Agents SDK's
+  // post-vendor-OAuth redirect here (successRedirect/errorRedirect) instead
+  // of its default, which is AGENT_PUBLIC_URL itself - a URL this Worker
+  // serves no UI at, so a completed OAuth connect stranded the browser on a
+  // bare "Unauthorized" instead of landing back on the Connections page.
+  // Same reasoning/story as AGENT_PUBLIC_URL above: not a `vars` entry, set
+  // via .dev.vars locally (http://localhost:3000, apps/web's dev port) and
+  // via `wrangler secret put WEB_PUBLIC_URL` in production (the real
+  // apps/web deployment's origin, e.g. https://stranded.page).
 }
