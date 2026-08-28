@@ -753,140 +753,170 @@ async function connectVendor(
     getMcpServers(): Promise<{ servers: Record<string, { state: string }> }>;
   };
   const existingState = (await mcpRpc.getMcpServers()).servers[server.id]?.state;
-  if (existingState === "failed") {
+  let clearedFirst = existingState === "failed";
+  if (clearedFirst) {
     await rpc.removeMcpServer(server.id).catch(() => {});
   }
 
-  let result: { id: string; state: string; authUrl?: string };
-  // Live-caught 2026-08-28: an SDK-level connect failure (addMcpServer /
-  // connectOAuthRegisteredVendor throwing, not just returning a non-ok
-  // result - e.g. the "OAuth configuration incomplete: missing authUrl"
-  // case above) was previously unhandled here, propagating out of the route
-  // handler as a raw, opaque 500 from the Worker - visible in Cloudflare's
-  // logs but not as anything the Connections page could show the user.
-  // Every case below only ever *returns* early on an error it can name
-  // (missing credential, missing platform secret, ...); an exception
-  // getting this far means the vendor's own server misbehaved, so this
-  // reports it the same clean way instead of letting the proxy route's own
-  // `res.json()` fail too.
-  try {
-  switch (server.auth.type) {
-    case "none": {
-      // DCR fallthrough fix (Aug 2026): "none" means "no credential to
-      // offer up front," not "definitely no auth" - for a catalog entry we
-      // control that's the same thing, but for a custom server it isn't:
-      // nothing here actually knows whether the vendor turns out to demand
-      // OAuth until the SDK tries to connect. Without callbackHost/
-      // callbackPath, the SDK's own addMcpServer throws ("OAuth
-      // configuration incomplete: missing authUrl" - reproduced live
-      // against a real DCR-capable server, not assumed) the moment a
-      // connection attempt lands in AUTHENTICATING with nowhere to send a
-      // consent redirect. Passing them unconditionally, same as "dcr"
-      // below, costs nothing when the server really is open (they're simply
-      // unused) and is the only way an OAuth-protected custom server can
-      // ever return a real authUrl instead of a 500.
-      result = await rpc.addMcpServer(server.id, server.url, {
-        id: server.id,
-        callbackHost: callbackOrigin,
-        callbackPath: "/mcp/callback",
-      });
-      break;
-    }
-    case "token": {
-      const team = await getAgentByName(env.TeamDO, teamId);
-      const token = await team.getCredential(server.auth.credentialProvider);
-      if (!token) {
-        return {
-          status: 400,
-          body: { error: `No credential stored for "${server.auth.credentialProvider}" yet - add it on the Connections page first.` },
-        };
+  type ConnectOutcome =
+    | { early: true; status: number; body: unknown }
+    | { early: false; result: { id: string; state: string; authUrl?: string } };
+
+  // Pulled out of the old inline try/switch so it can be re-run once, below,
+  // after a forced clear - every branch's own early `return`s (missing
+  // credential, missing platform secret, ...) become `early: true` instead,
+  // so they still short-circuit connectVendor exactly as before without
+  // ever being subject to the retry.
+  async function attemptConnect(): Promise<ConnectOutcome> {
+    switch (server.auth.type) {
+      case "none": {
+        // DCR fallthrough fix (Aug 2026): "none" means "no credential to
+        // offer up front," not "definitely no auth" - for a catalog entry we
+        // control that's the same thing, but for a custom server it isn't:
+        // nothing here actually knows whether the vendor turns out to demand
+        // OAuth until the SDK tries to connect. Without callbackHost/
+        // callbackPath, the SDK's own addMcpServer throws ("OAuth
+        // configuration incomplete: missing authUrl" - reproduced live
+        // against a real DCR-capable server, not assumed) the moment a
+        // connection attempt lands in AUTHENTICATING with nowhere to send a
+        // consent redirect. Passing them unconditionally, same as "dcr"
+        // below, costs nothing when the server really is open (they're simply
+        // unused) and is the only way an OAuth-protected custom server can
+        // ever return a real authUrl instead of a 500.
+        const result = await rpc.addMcpServer(server.id, server.url, {
+          id: server.id,
+          callbackHost: callbackOrigin,
+          callbackPath: "/mcp/callback",
+        });
+        return { early: false, result };
       }
-      // Same DCR fallthrough fix as the "none" case above, live-caught
-      // 2026-08-28 against a real vendor (mcp.sentry.dev): a pasted bearer
-      // token is what *we* offer up front, not a guarantee the vendor
-      // accepts token auth at all - Sentry's own remote MCP server ignores
-      // it and demands OAuth regardless. Without callbackHost/callbackPath
-      // here too, the SDK's addMcpServer has nowhere to send the consent
-      // redirect and throws ("OAuth configuration incomplete: missing
-      // authUrl") instead of returning a real authUrl - a raw 500 for a
-      // vendor that turns out to be OAuth-only even though a token was
-      // supplied. Costs nothing when the vendor really does take the token.
-      result = await rpc.addMcpServer(server.id, server.url, {
-        id: server.id,
-        transport: { headers: { Authorization: `Bearer ${token}` } },
-        callbackHost: callbackOrigin,
-        callbackPath: "/mcp/callback",
-      });
-      break;
-    }
-    case "dcr": {
-      result = await rpc.addMcpServer(server.id, server.url, {
-        id: server.id,
-        callbackHost: callbackOrigin,
-        callbackPath: "/mcp/callback",
-      });
-      break;
-    }
-    case "oauth-registered": {
-      // Bucket-C/bucket-B split (Aug 2026): both branches end at the same
-      // connectOAuthRegisteredVendor RPC, just sourcing clientId/clientSecret
-      // from a different place - see mcp-servers.ts's `secretSource` doc
-      // comment. Either way this fetch must happen *before*
-      // connectOAuthRegisteredVendor, not inside it: the SDK calls
-      // StrandedAgent.createMcpOAuthProvider() synchronously from inside
-      // addMcpServer (no `await` available there), so there is no point past
-      // this one where an async read could still happen.
-      let clientId: string | undefined;
-      let clientSecret: string | undefined;
-      let scopes: string[] | undefined;
-      if (server.auth.secretSource === "platform") {
-        // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
-        // A static catalog entry (github) names a Worker var; an admin-
-        // dashboard-added entry carries the id as a literal instead (see
-        // mcp-servers.ts's VendorAuth comment) - exactly one is ever set.
-        clientId = server.auth.clientId
-          ?? (server.auth.clientIdEnvVar
-            ? (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
-            : undefined);
-        if (!clientId) {
-          return { status: 500, body: { error: `${server.auth.clientIdEnvVar ?? server.id} client id is not configured` } };
-        }
-        // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
-        // not D1 - see platform.ts's own comment for why.
-        const platformSecret = await getPlatformSecret(env, server.id);
-        if (!platformSecret) {
-          return { status: 400, body: { error: `No platform secret registered for "${server.id}" yet - seed it via /debug/platform-secret first.` } };
-        }
-        clientSecret = platformSecret;
-      } else {
-        // Bucket B: the team's own registered app, pasted via
-        // /api/team/mcp/oauth-app and stored in this team's own vault
-        // (team.ts's setOAuthAppCredential).
+      case "token": {
         const team = await getAgentByName(env.TeamDO, teamId);
-        const app = await team.getOAuthAppCredential(server.id);
-        if (!app) {
-          return { status: 400, body: { error: `No OAuth app registered for "${server.id}" yet - add your client ID and secret on the Connections page first.` } };
+        const token = await team.getCredential(server.auth.credentialProvider);
+        if (!token) {
+          return {
+            early: true,
+            status: 400,
+            body: { error: `No credential stored for "${server.auth.credentialProvider}" yet - add it on the Connections page first.` },
+          };
         }
-        clientId = app.clientId;
-        clientSecret = app.clientSecret;
-        scopes = app.scopes;
+        // Same DCR fallthrough fix as the "none" case above, live-caught
+        // 2026-08-28 against a real vendor (mcp.sentry.dev): a pasted bearer
+        // token is what *we* offer up front, not a guarantee the vendor
+        // accepts token auth at all - Sentry's own remote MCP server ignores
+        // it and demands OAuth regardless. Without callbackHost/callbackPath
+        // here too, the SDK's addMcpServer has nowhere to send the consent
+        // redirect and throws ("OAuth configuration incomplete: missing
+        // authUrl") instead of returning a real authUrl - a raw 500 for a
+        // vendor that turns out to be OAuth-only even though a token was
+        // supplied. Costs nothing when the vendor really does take the token.
+        const result = await rpc.addMcpServer(server.id, server.url, {
+          id: server.id,
+          transport: { headers: { Authorization: `Bearer ${token}` } },
+          callbackHost: callbackOrigin,
+          callbackPath: "/mcp/callback",
+        });
+        return { early: false, result };
       }
-      result = await rpc.connectOAuthRegisteredVendor(
-        server.id,
-        server.url,
-        clientId,
-        clientSecret,
-        callbackOrigin,
-        "/mcp/callback",
-        scopes,
-      );
-      break;
+      case "dcr": {
+        const result = await rpc.addMcpServer(server.id, server.url, {
+          id: server.id,
+          callbackHost: callbackOrigin,
+          callbackPath: "/mcp/callback",
+        });
+        return { early: false, result };
+      }
+      case "oauth-registered": {
+        // Bucket-C/bucket-B split (Aug 2026): both branches end at the same
+        // connectOAuthRegisteredVendor RPC, just sourcing clientId/clientSecret
+        // from a different place - see mcp-servers.ts's `secretSource` doc
+        // comment. Either way this fetch must happen *before*
+        // connectOAuthRegisteredVendor, not inside it: the SDK calls
+        // StrandedAgent.createMcpOAuthProvider() synchronously from inside
+        // addMcpServer (no `await` available there), so there is no point past
+        // this one where an async read could still happen.
+        let clientId: string | undefined;
+        let clientSecret: string | undefined;
+        let scopes: string[] | undefined;
+        if (server.auth.secretSource === "platform") {
+          // Public config (KB §8.7) - safe as a Worker var, unlike the secret.
+          // A static catalog entry (github) names a Worker var; an admin-
+          // dashboard-added entry carries the id as a literal instead (see
+          // mcp-servers.ts's VendorAuth comment) - exactly one is ever set.
+          clientId = server.auth.clientId
+            ?? (server.auth.clientIdEnvVar
+              ? (env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
+              : undefined);
+          if (!clientId) {
+            return { early: true, status: 500, body: { error: `${server.auth.clientIdEnvVar ?? server.id} client id is not configured` } };
+          }
+          // Corrected topology (Aug 2026): platform secrets live in PlatformDO,
+          // not D1 - see platform.ts's own comment for why.
+          const platformSecret = await getPlatformSecret(env, server.id);
+          if (!platformSecret) {
+            return { early: true, status: 400, body: { error: `No platform secret registered for "${server.id}" yet - seed it via /debug/platform-secret first.` } };
+          }
+          clientSecret = platformSecret;
+        } else {
+          // Bucket B: the team's own registered app, pasted via
+          // /api/team/mcp/oauth-app and stored in this team's own vault
+          // (team.ts's setOAuthAppCredential).
+          const team = await getAgentByName(env.TeamDO, teamId);
+          const app = await team.getOAuthAppCredential(server.id);
+          if (!app) {
+            return { early: true, status: 400, body: { error: `No OAuth app registered for "${server.id}" yet - add your client ID and secret on the Connections page first.` } };
+          }
+          clientId = app.clientId;
+          clientSecret = app.clientSecret;
+          scopes = app.scopes;
+        }
+        const result = await rpc.connectOAuthRegisteredVendor(
+          server.id,
+          server.url,
+          clientId,
+          clientSecret,
+          callbackOrigin,
+          "/mcp/callback",
+          scopes,
+        );
+        return { early: false, result };
+      }
     }
   }
+
+  let outcome: ConnectOutcome;
+  // Live-caught 2026-08-28 (fourth instance): a connection already
+  // "authenticating" but whose earlier auth attempt is no longer redeemable
+  // (state consumed, expired, or simply abandoned) hits addMcpServer's own
+  // reconnect-with-the-reused-authProvider branch, which throws exactly
+  // "OAuth configuration incomplete: missing authUrl" when that reused
+  // authProvider comes back with nothing to redirect to - confirmed live
+  // against a real stuck Sentry row. That's the SDK itself conclusively
+  // giving up on the gentle path (not a guess on this route's part), so only
+  // *now* is it safe to force a clean slate and retry exactly once - unlike
+  // clearing preemptively (the third-instance bug above), nothing redeemable
+  // is being destroyed here since the SDK just proved there wasn't any.
+  try {
+    outcome = await attemptConnect();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message}` } };
+    if (!clearedFirst && /OAuth configuration incomplete/.test(message)) {
+      clearedFirst = true;
+      await rpc.removeMcpServer(server.id).catch(() => {});
+      try {
+        outcome = await attemptConnect();
+      } catch (err2) {
+        const message2 = err2 instanceof Error ? err2.message : String(err2);
+        return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message2}` } };
+      }
+    } else {
+      return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message}` } };
+    }
   }
+  if (outcome.early) {
+    return { status: outcome.status, body: outcome.body };
+  }
+  const result = outcome.result;
 
   // Lets the fixed, unauthenticated /mcp/callback route (default export,
   // below) find its way back to this team's DO - see that route's comment.
