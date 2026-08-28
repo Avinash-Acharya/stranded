@@ -308,9 +308,12 @@ export default function ChatClient() {
     };
   }, [org, agentName]);
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
+  // Self-fix loop: pulled out of send() so ProposeConfigCard can also push a
+  // message onto the wire (the PATCH failure text, e.g. "profile.tools
+  // contains unknown tool id(s): sentry") without duplicating the socket
+  // send/stream-reader wiring below. Same request shape either way - the
+  // agent can't tell a config-error report from something the human typed.
+  async function sendText(text: string) {
     if (!text) return;
     // Idle-reconnect fix: previously bailed out silently here whenever
     // `status` wasn't "open" (the Send button was disabled the rest of the
@@ -364,7 +367,14 @@ export default function ChatClient() {
     setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
     setAwaitingReply(true);
     setStage(null);
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text) return;
     setInput("");
+    await sendText(text);
   }
 
   // Wipes the one shared transcript every team member sees in this agent's
@@ -612,6 +622,7 @@ export default function ChatClient() {
                         key={p.toolCallId ?? i}
                         input={(p.output ?? p.input) as ProposedConfig}
                         currentAgentName={agentName}
+                        onError={sendText}
                       />
                     );
                   }

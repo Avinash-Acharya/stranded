@@ -244,9 +244,11 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
     if (el) el.scrollTop = el.scrollHeight;
   }, [displayMessages.length, streamingMessage]);
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
+  // Self-fix loop: pulled out of send() so ProposeConfigCard can also push a
+  // message onto the wire (the PATCH failure text) without duplicating the
+  // socket send/stream-reader wiring below - see chat-client.tsx's own
+  // sendText for the identical reasoning.
+  async function sendText(text: string) {
     if (!text) return;
     // Idle-reconnect fix: an idle-closed or never-yet-opened socket
     // reconnects first instead of Send silently doing nothing.
@@ -298,7 +300,14 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
     setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
     setAwaitingReply(true);
     setStage(null);
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    const text = input.trim();
+    if (!text) return;
     setInput("");
+    await sendText(text);
   }
 
   // A turn whose only content so far is a tool call must still show the
@@ -348,6 +357,7 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
                         input={(p.output ?? p.input) as ProposedConfig}
                         currentAgentName={PRIMARY_AGENT_NAME}
                         onSaved={onConfigSaved}
+                        onError={sendText}
                       />
                     );
                   }

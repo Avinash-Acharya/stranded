@@ -62,6 +62,7 @@ export function ProposeConfigCard({
   input,
   currentAgentName,
   onSaved,
+  onError,
 }: {
   input: ProposedConfig;
   /** The agent DO this chat is currently talking to - used as the PATCH
@@ -72,6 +73,16 @@ export function ProposeConfigCard({
    *  to notice the "Saved" badge and find their own way forward - the
    *  general chat page never passes this and behaves exactly as before. */
   onSaved?: (agentName: string) => void;
+  /** Self-fix loop: when the PATCH (or the create POST, for a brand-new
+   *  agent) rejects the proposal - a bad tool id, an invalid schedule string
+   *  - this sends the rejection straight back into the chat as a normal
+   *  message, the same text a human would otherwise have had to copy off
+   *  this card and paste back themselves. The model sees it on its next
+   *  turn and can call propose_config again with a corrected proposal.
+   *  Both call sites pass their own `sendText` (chat-client.tsx /
+   *  onboarding/page.tsx) - optional so a caller that can't send (there is
+   *  none today) still degrades to the plain on-card error message below. */
+  onError?: (message: string) => void;
 }) {
   const [state, setState] = useState<SaveState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -122,8 +133,13 @@ export function ProposeConfigCard({
         });
         const createData = (await createRes.json()) as { name?: string; error?: string };
         if (!createRes.ok || createData.error || !createData.name) {
+          const message = createData.error ?? "Could not create the agent — try again.";
           setState("error");
-          setError(createData.error ?? "Could not create the agent — try again.");
+          setError(message);
+          onError?.(
+            `Creating the agent failed: ${message} — please fix the proposal and call ` +
+              `propose_config again.`,
+          );
           return;
         }
         targetName = createData.name;
@@ -138,13 +154,20 @@ export function ProposeConfigCard({
         }),
       });
       const patchData = (await patchRes.json()) as { error?: string };
-      // Task 6's validator (schedule-validation.ts) can reject this at PATCH
-      // time even though the tool call itself succeeded - surfaced plainly
-      // here, not silently swallowed and not a crash. The user re-prompts
-      // the chat to fix it rather than this card retrying on its own.
+      // Task 6's validator (schedule-validation.ts, agent-config.ts's own
+      // unknown-tool-id check) can reject this at PATCH time even though the
+      // tool call itself succeeded - surfaced plainly here, not silently
+      // swallowed and not a crash. Also fed straight back into the chat
+      // (onError) so the model gets a shot at fixing it itself on its next
+      // turn, rather than requiring the human to copy the error back in.
       if (!patchRes.ok || patchData.error) {
+        const message = patchData.error ?? "Could not save this configuration — try again.";
         setState("error");
-        setError(patchData.error ?? "Could not save this configuration — try again.");
+        setError(message);
+        onError?.(
+          `Saving that configuration failed: ${message} — please fix the proposal and call ` +
+            `propose_config again.`,
+        );
         return;
       }
 
