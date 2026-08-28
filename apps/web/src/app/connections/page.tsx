@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
@@ -82,8 +82,26 @@ type ConnectionsResponse = {
 
 export default function ConnectionsPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+
+  // Live-caught 2026-08-28: a vendor OAuth callback that actually failed
+  // server-side (expired code, state/PKCE mismatch, the vendor rejecting it)
+  // used to look identical to success - both landed here with nothing to
+  // tell them apart, so a real failure just showed as a connection stuck in
+  // "authenticating" forever with zero explanation. The agent Worker's
+  // errorRedirect now carries `?error=<message>` (server.ts's
+  // configureSession) - read once on mount, shown below, then stripped from
+  // the URL so refreshing this page doesn't keep re-showing a stale error.
+  const [oauthCallbackError, setOauthCallbackError] = useState<string | null>(null);
+  useEffect(() => {
+    const fromCallback = searchParams.get("error");
+    if (!fromCallback) return;
+    setOauthCallbackError(fromCallback);
+    router.replace("/connections");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
   const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
@@ -440,6 +458,11 @@ export default function ConnectionsPage() {
         }
       />
 
+      {oauthCallbackError && (
+        <p role="alert" className="mb-4 border border-red-700 bg-red-50 px-3 py-2 font-mono text-xs text-red-700">
+          Connecting failed: {oauthCallbackError}
+        </p>
+      )}
       {error && (
         <p role="alert" className="mb-4 font-mono text-xs text-red-700">
           {error}

@@ -1544,8 +1544,15 @@ export class StrandedAgent extends Think<Env> {
     // is an in-memory field, lost on eviction like everything else here, and
     // has to be set before a vendor's OAuth redirect could possibly land on
     // this DO instance.
+    // successRedirect/errorRedirect must be *distinct* URLs, not the same
+    // one twice (2026-08-28 mistake, caught live: a real code-exchange
+    // failure - expired code, state/PKCE mismatch, vendor rejects it -
+    // looked indistinguishable from success, since both landed on a bare
+    // /connections with nothing to tell them apart). The SDK appends
+    // `?error=<message>` to errorRedirect itself (handleOAuthCallbackResponse,
+    // node_modules/agents) - no manual query-building needed here.
     this.mcp.configureOAuthCallback({
-      successRedirect: `${this.env.WEB_PUBLIC_URL}/connections`,
+      successRedirect: `${this.env.WEB_PUBLIC_URL}/connections?connected=1`,
       errorRedirect: `${this.env.WEB_PUBLIC_URL}/connections`,
     });
     const teamId = this.name.split(":")[0];
