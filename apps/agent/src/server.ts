@@ -696,6 +696,18 @@ async function connectVendor(
   const rpc = agent as unknown as VendorRpc;
 
   let result: { id: string; state: string; authUrl?: string };
+  // Live-caught 2026-08-28: an SDK-level connect failure (addMcpServer /
+  // connectOAuthRegisteredVendor throwing, not just returning a non-ok
+  // result - e.g. the "OAuth configuration incomplete: missing authUrl"
+  // case above) was previously unhandled here, propagating out of the route
+  // handler as a raw, opaque 500 from the Worker - visible in Cloudflare's
+  // logs but not as anything the Connections page could show the user.
+  // Every case below only ever *returns* early on an error it can name
+  // (missing credential, missing platform secret, ...); an exception
+  // getting this far means the vendor's own server misbehaved, so this
+  // reports it the same clean way instead of letting the proxy route's own
+  // `res.json()` fail too.
+  try {
   switch (server.auth.type) {
     case "none": {
       // DCR fallthrough fix (Aug 2026): "none" means "no credential to
@@ -727,9 +739,21 @@ async function connectVendor(
           body: { error: `No credential stored for "${server.auth.credentialProvider}" yet - add it on the Connections page first.` },
         };
       }
+      // Same DCR fallthrough fix as the "none" case above, live-caught
+      // 2026-08-28 against a real vendor (mcp.sentry.dev): a pasted bearer
+      // token is what *we* offer up front, not a guarantee the vendor
+      // accepts token auth at all - Sentry's own remote MCP server ignores
+      // it and demands OAuth regardless. Without callbackHost/callbackPath
+      // here too, the SDK's addMcpServer has nowhere to send the consent
+      // redirect and throws ("OAuth configuration incomplete: missing
+      // authUrl") instead of returning a real authUrl - a raw 500 for a
+      // vendor that turns out to be OAuth-only even though a token was
+      // supplied. Costs nothing when the vendor really does take the token.
       result = await rpc.addMcpServer(server.id, server.url, {
         id: server.id,
         transport: { headers: { Authorization: `Bearer ${token}` } },
+        callbackHost: callbackOrigin,
+        callbackPath: "/mcp/callback",
       });
       break;
     }
@@ -796,6 +820,10 @@ async function connectVendor(
       );
       break;
     }
+  }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message}` } };
   }
 
   // Lets the fixed, unauthenticated /mcp/callback route (default export,
