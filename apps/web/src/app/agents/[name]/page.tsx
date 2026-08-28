@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { VendorConnections } from "@/components/app/vendor-connections";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -290,7 +291,8 @@ export default function AgentEditPage() {
       )}
 
       {!loading && !loadError && (
-        <form onSubmit={onSubmit} className="max-w-2xl space-y-6">
+        <div className="max-w-2xl space-y-6">
+        <form onSubmit={onSubmit} className="space-y-6">
           <Card className="space-y-5 p-6">
             <Field label="Name (permanent)">
               <Input value={name} disabled />
@@ -314,9 +316,11 @@ export default function AgentEditPage() {
                 {/* Task 9 brief item 4: reachable from an agent's own tools
                     section, not just onboarding - doesn't need to know per-tool
                     connection state itself, just get the user to where they can
-                    connect one. */}
+                    connect one. Points at bucket-A credential entry only now -
+                    bucket-B vendor connections live in this agent's own
+                    "Vendor connections" card below, not on /connections. */}
                 <LinkButton href="/connections" variant="ghost" size="sm">
-                  Manage connections
+                  Manage credentials
                 </LinkButton>
               </div>
               <div className="space-y-2">
@@ -496,6 +500,22 @@ export default function AgentEditPage() {
             </Card>
           )}
         </form>
+
+        {/* Per-agent vendor connections (Aug 2026): moved here from the
+            team-wide Connections page, since a vendor MCP connection is
+            always this agent's own DO state, not something a human should
+            have to guess is "shared" or not. A sibling of the form above,
+            not nested inside it - this card renders its own <form> elements
+            (custom-server registration, paste-your-OAuth-app), and nested
+            <form> tags are invalid HTML. Registering a brand-new custom
+            server here still writes team-wide metadata/credentials, so any
+            other agent's own card can connect the same one with a single
+            click - see vendor-connections.tsx's own comment. */}
+        <Card className="p-6">
+          <h2 className="mb-4 font-sans text-lg font-bold">Vendor connections</h2>
+          <VendorConnections agentName={name} />
+        </Card>
+        </div>
       )}
     </AppShell>
   );

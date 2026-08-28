@@ -11,7 +11,13 @@ export async function GET(request: Request) {
     return Response.json({ error: minted.error }, { status: minted.status });
   }
 
-  const res = await env.AGENT.fetch("https://agent/api/team/connections", {
+  // Per-agent vendor connections (Aug 2026): forward `?agent=` straight
+  // through - apps/agent's route validates it against the real registry
+  // itself, this proxy has nothing useful to add by inspecting it first.
+  const agent = new URL(request.url).searchParams.get("agent");
+  const target = new URL("https://agent/api/team/connections");
+  if (agent) target.searchParams.set("agent", agent);
+  const res = await env.AGENT.fetch(target, {
     headers: { Authorization: `Bearer ${minted.token}` },
   });
   const data = await res.json();

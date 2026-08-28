@@ -1,0 +1,558 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Input } from "@/components/ui/input";
+
+// Per-agent vendor connections (Aug 2026): extracted whole out of what was
+// the Connections page's bucket-B section (Connected/Available vendors +
+// the custom-server paste-a-URL form), parameterized by `agentName` instead
+// of hardcoding the primary agent. Bucket-B (vendor MCP servers) has always
+// been per-agent-DO state architecturally - each agent DO owns its own live
+// `this.mcp` connections and its own `enabled_vendors` list - this component
+// is what finally lets the UI address a specific one instead of always
+// reaching agent_default. Mounted on each agent's own edit page
+// (/agents/[name]); the team-wide Connections page keeps only bucket-A
+// (paste-a-key credentials, team-shared by design) and LLM keys.
+//
+// Registering a *new* custom (paste-a-URL) server from here writes team-wide
+// metadata/credentials (server.ts's `team.addCustomMcpServer`/
+// `setOAuthAppCredential`) but only ever connects it to *this* agent - once
+// registered, any other agent's own page lists that same server under
+// "Available vendors" with a plain Connect button, no credentials to
+// re-enter. That's the whole point of moving this here: connecting vendor V
+// to agent A doesn't just enable A, it makes connecting V to agent B a
+// single click instead of a repeat of the whole paste-a-key/OAuth-app dance.
+
+type BucketBEntry = {
+  id: string;
+  label: string;
+  connected: boolean;
+  state: string | null;
+  authUrl: string | null;
+  error?: string | null;
+  isCustom?: boolean;
+  logoUrl?: string | null;
+  needsOAuthApp?: boolean;
+  hasOAuthApp?: boolean;
+};
+
+type ConnectionsResponse = {
+  bucketB?: BucketBEntry[];
+  callbackUrl?: string;
+  error?: string;
+};
+
+export function VendorConnections({ agentName }: { agentName: string }) {
+  const router = useRouter();
+
+  // Same "read once on mount, then strip the param" shape connections/page.tsx
+  // used before this section moved - now reads `connected`/`error` off
+  // *this* agent's own page URL, since server.ts's configureSession() now
+  // redirects a vendor's OAuth callback back to /agents/:name instead of the
+  // team-wide /connections. window.location.search directly, not
+  // next/navigation's useSearchParams() - that hook forces a Suspense
+  // boundary at build time for a page that's otherwise fully client-rendered
+  // (confirmed live on the old /connections page, same reasoning applies
+  // here unchanged).
+  const [oauthConnected, setOauthConnected] = useState(false);
+  const [oauthCallbackError, setOauthCallbackError] = useState<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fromCallback = params.get("error");
+    const connected = params.get("connected");
+    if (!fromCallback && !connected) return;
+    if (fromCallback) setOauthCallbackError(fromCallback);
+    if (connected) setOauthConnected(true);
+    router.replace(`/agents/${encodeURIComponent(agentName)}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [bucketB, setBucketB] = useState<BucketBEntry[] | null>(null);
+  const [callbackUrl, setCallbackUrl] = useState<string>("");
+  const [error, setError] = useState<string | null>(null);
+
+  const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  const [connectingVendor, setConnectingVendor] = useState<string | null>(null);
+  const [vendorError, setVendorError] = useState<Record<string, string>>({});
+
+  const [oauthAppValues, setOauthAppValues] = useState<Record<string, { clientId: string; clientSecret: string }>>({});
+  const [oauthAppSubmitting, setOauthAppSubmitting] = useState<string | null>(null);
+  const [oauthAppError, setOauthAppError] = useState<Record<string, string>>({});
+
+  const [customName, setCustomName] = useState("");
+  const [customUrl, setCustomUrl] = useState("");
+  const [customToken, setCustomToken] = useState("");
+  const [customAuthMode, setCustomAuthMode] = useState<"none" | "token" | "oauth">("none");
+  const [customClientId, setCustomClientId] = useState("");
+  const [customClientSecret, setCustomClientSecret] = useState("");
+  const [customScopes, setCustomScopes] = useState("");
+  const [customSubmitting, setCustomSubmitting] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [callbackCopied, setCallbackCopied] = useState(false);
+
+  const [probedScopes, setProbedScopes] = useState<string[] | null | undefined>(undefined);
+  const [probingScopes, setProbingScopes] = useState(false);
+
+  useEffect(() => {
+    setProbedScopes(undefined);
+    const trimmed = customUrl.trim();
+    let valid = false;
+    try {
+      valid = new URL(trimmed).protocol === "https:";
+    } catch {
+      valid = false;
+    }
+    if (!valid) return;
+    setProbingScopes(true);
+    const handle = setTimeout(() => {
+      fetch("/api/team/mcp/probe-scopes", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ url: trimmed }),
+      })
+        .then((res) => res.json() as Promise<{ scopesSupported?: string[] | null }>)
+        .then((data) => setProbedScopes(data.scopesSupported ?? null))
+        .catch(() => setProbedScopes(null))
+        .finally(() => setProbingScopes(false));
+    }, 500);
+    return () => {
+      clearTimeout(handle);
+      setProbingScopes(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customUrl]);
+
+  function load() {
+    fetch(`/api/team/connections?agent=${encodeURIComponent(agentName)}`, { cache: "no-store" })
+      .then((res) => res.json() as Promise<ConnectionsResponse>)
+      .then((data) => {
+        if (data.error) {
+          setError(data.error);
+          return;
+        }
+        setBucketB(data.bucketB ?? []);
+        setCallbackUrl(data.callbackUrl ?? "");
+      })
+      .catch(() => setError("Something went wrong — try again."));
+  }
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentName]);
+
+  async function connectBucketB(vendorId: string) {
+    setConnectingVendor(vendorId);
+    setVendorError((prev) => ({ ...prev, [vendorId]: "" }));
+    const res = await fetch("/api/team/mcp/connect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId, agentName }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setConnectingVendor(null);
+    if (!res.ok || data.error) {
+      setVendorError((prev) => ({ ...prev, [vendorId]: data.error ?? "request failed" }));
+      return;
+    }
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function connectOAuthApp(vendorId: string, e: React.FormEvent) {
+    e.preventDefault();
+    setOauthAppSubmitting(vendorId);
+    setOauthAppError((prev) => ({ ...prev, [vendorId]: "" }));
+    const values = oauthAppValues[vendorId] ?? { clientId: "", clientSecret: "" };
+    const res = await fetch("/api/team/mcp/oauth-app", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId, clientId: values.clientId, clientSecret: values.clientSecret, agentName }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setOauthAppSubmitting(null);
+    if (!res.ok || data.error) {
+      setOauthAppError((prev) => ({ ...prev, [vendorId]: data.error ?? "request failed" }));
+      return;
+    }
+    setOauthAppValues((prev) => ({ ...prev, [vendorId]: { clientId: "", clientSecret: "" } }));
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function connectCustomServer(e: React.FormEvent) {
+    e.preventDefault();
+    setCustomSubmitting(true);
+    setCustomError(null);
+    const scopesFieldApplies = customAuthMode === "oauth" && !(probedScopes && probedScopes.length > 0);
+    const res = await fetch("/api/team/mcp/custom", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: customName,
+        url: customUrl,
+        token: customAuthMode === "token" ? customToken || undefined : undefined,
+        clientId: customAuthMode === "oauth" ? customClientId || undefined : undefined,
+        clientSecret: customAuthMode === "oauth" ? customClientSecret || undefined : undefined,
+        scopes: scopesFieldApplies ? customScopes || undefined : undefined,
+        agentName,
+      }),
+    });
+    const data = (await res.json()) as { authUrl?: string; error?: string };
+    setCustomSubmitting(false);
+    if (!res.ok || data.error) {
+      setCustomError(data.error ?? "request failed");
+      return;
+    }
+    setCustomName("");
+    setCustomUrl("");
+    setCustomToken("");
+    setCustomClientId("");
+    setCustomClientSecret("");
+    setCustomScopes("");
+    setCustomAuthMode("none");
+    setProbedScopes(undefined);
+    if (data.authUrl) {
+      window.location.href = data.authUrl;
+      return;
+    }
+    load();
+  }
+
+  async function disconnectBucketB(vendorId: string) {
+    if (!confirm(`Disconnect ${vendorId} from this agent?`)) return;
+    setDisconnecting(vendorId);
+    await fetch("/api/team/mcp/disconnect", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId, agentName }),
+    });
+    setDisconnecting(null);
+    load();
+  }
+
+  const connectedB = bucketB?.filter((v) => v.connected) ?? [];
+  const availableB = bucketB?.filter((v) => !v.connected) ?? [];
+  const loaded = bucketB !== null;
+
+  return (
+    <div className="space-y-6">
+      {oauthConnected && (
+        <p className="border border-green-700 bg-green-50 px-3 py-2 font-mono text-xs text-green-700">
+          Connected.
+        </p>
+      )}
+      {oauthCallbackError && (
+        <p role="alert" className="border border-red-700 bg-red-50 px-3 py-2 font-mono text-xs text-red-700">
+          Connecting failed: {oauthCallbackError}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="font-mono text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      {!loaded && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+
+      {loaded && (
+        <>
+          <div>
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Connected
+            </h3>
+            {connectedB.length === 0 && (
+              <p className="font-mono text-xs text-gray-500">Nothing connected yet.</p>
+            )}
+            <div className="space-y-3">
+              {connectedB.map((v) => (
+                <Card key={v.id} className="flex items-center justify-between p-4">
+                  <div className="flex items-start gap-3">
+                    {v.logoUrl && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={v.logoUrl} alt="" className="mt-0.5 h-6 w-6 object-contain" />
+                    )}
+                    <div>
+                      <p className="font-sans text-base font-bold">{v.label}</p>
+                      <div className="mt-1 flex items-center gap-2">
+                        <Badge tone={v.state === "connected" || v.state === "ready" ? "ok" : v.state === "failed" ? "err" : "wait"}>
+                          {v.state ?? "connected"}
+                        </Badge>
+                        {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
+                      </div>
+                      {v.error && (
+                        <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                      )}
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={disconnecting === v.id}
+                    onClick={() => disconnectBucketB(v.id)}
+                  >
+                    {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                  </Button>
+                </Card>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Available vendors
+            </h3>
+            {availableB.length === 0 && (
+              <p className="font-mono text-xs text-gray-500">No more vendors available.</p>
+            )}
+            <div className="space-y-3">
+              {availableB.map((v) =>
+                v.needsOAuthApp && !v.hasOAuthApp ? (
+                  <Card key={v.id} className="p-5">
+                    <p className="mb-1 font-sans text-base font-bold">{v.label}</p>
+                    <p className="mb-3 font-mono text-xs text-gray-500">
+                      Requires your own OAuth app for {v.label} - paste its client ID and secret.
+                    </p>
+                    <form onSubmit={(e) => connectOAuthApp(v.id, e)} className="space-y-3">
+                      <Field label="client id">
+                        <Input
+                          value={oauthAppValues[v.id]?.clientId ?? ""}
+                          onChange={(e) =>
+                            setOauthAppValues((prev) => ({
+                              ...prev,
+                              [v.id]: { clientId: e.target.value, clientSecret: prev[v.id]?.clientSecret ?? "" },
+                            }))
+                          }
+                          required
+                        />
+                      </Field>
+                      <Field label="client secret">
+                        <Input
+                          type="password"
+                          value={oauthAppValues[v.id]?.clientSecret ?? ""}
+                          onChange={(e) =>
+                            setOauthAppValues((prev) => ({
+                              ...prev,
+                              [v.id]: { clientId: prev[v.id]?.clientId ?? "", clientSecret: e.target.value },
+                            }))
+                          }
+                          required
+                        />
+                      </Field>
+                      {oauthAppError[v.id] && (
+                        <p role="alert" className="font-mono text-xs text-red-700">
+                          {oauthAppError[v.id]}
+                        </p>
+                      )}
+                      <Button type="submit" size="sm" disabled={oauthAppSubmitting === v.id}>
+                        {oauthAppSubmitting === v.id ? "Connecting…" : "Save and connect"}
+                      </Button>
+                    </form>
+                  </Card>
+                ) : (
+                  <Card key={v.id} className="flex items-center justify-between p-4">
+                    <div className="flex items-center gap-3">
+                      {v.logoUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={v.logoUrl} alt="" className="h-6 w-6 object-contain" />
+                      )}
+                      <div>
+                        <p className="font-sans text-base font-bold">{v.label}</p>
+                        {v.state && (
+                          <Badge tone={v.state === "failed" ? "err" : "wait"} className="mt-1">
+                            {v.state}
+                          </Badge>
+                        )}
+                        {v.error && (
+                          <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="flex items-center justify-end gap-2">
+                        {v.state && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={disconnecting === v.id}
+                            onClick={() => disconnectBucketB(v.id)}
+                          >
+                            {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          disabled={connectingVendor === v.id}
+                          onClick={() => connectBucketB(v.id)}
+                        >
+                          {connectingVendor === v.id
+                            ? "Connecting…"
+                            : v.state
+                              ? "Retry connect"
+                              : "Connect"}
+                        </Button>
+                      </div>
+                      {vendorError[v.id] && (
+                        <p role="alert" className="mt-2 font-mono text-xs text-red-700">
+                          {vendorError[v.id]}
+                        </p>
+                      )}
+                    </div>
+                  </Card>
+                ),
+              )}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              Custom MCP server
+            </h3>
+            <Card className="p-5">
+              <p className="mb-3 font-mono text-xs text-gray-500">
+                Works with any MCP server — paste its URL. Registering it here also connects it to
+                this agent; any other agent can then connect the same server in one click, no
+                re-entering credentials.
+              </p>
+              <form onSubmit={connectCustomServer} className="space-y-3">
+                <Field label="name">
+                  <Input value={customName} onChange={(e) => setCustomName(e.target.value)} required />
+                </Field>
+                <Field label="url">
+                  <Input
+                    type="text"
+                    placeholder="https://example.com/mcp"
+                    value={customUrl}
+                    onChange={(e) => setCustomUrl(e.target.value)}
+                    required
+                  />
+                </Field>
+
+                <div>
+                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                    auth
+                  </p>
+                  <div className="flex gap-2">
+                    {(["none", "token", "oauth"] as const).map((mode) => (
+                      <Button
+                        key={mode}
+                        type="button"
+                        size="sm"
+                        variant={customAuthMode === mode ? "default" : "outline"}
+                        onClick={() => setCustomAuthMode(mode)}
+                      >
+                        {mode === "none" ? "None" : mode === "token" ? "Bearer token" : "OAuth app"}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+
+                {customAuthMode === "token" && (
+                  <Field label="token">
+                    <Input
+                      type="password"
+                      value={customToken}
+                      onChange={(e) => setCustomToken(e.target.value)}
+                      required
+                    />
+                  </Field>
+                )}
+
+                {customAuthMode === "oauth" && (
+                  <div className="space-y-3 border border-black/10 bg-black/[0.02] p-3">
+                    {callbackUrl && (
+                      <div>
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                          redirect uri
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <code className="flex-1 break-all border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                            {callbackUrl}
+                          </code>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(callbackUrl);
+                                setCallbackCopied(true);
+                                setTimeout(() => setCallbackCopied(false), 2000);
+                              } catch {
+                                // Clipboard access can be denied by the
+                                // browser - the URL is still selectable text
+                                // right above this button either way.
+                              }
+                            }}
+                          >
+                            {callbackCopied ? "Copied" : "Copy"}
+                          </Button>
+                        </div>
+                        <p className="mt-1 font-mono text-[11px] leading-relaxed text-gray-500">
+                          Paste this into your OAuth app&apos;s redirect URI field before connecting.
+                        </p>
+                      </div>
+                    )}
+                    <Field label="client id">
+                      <Input
+                        value={customClientId}
+                        onChange={(e) => setCustomClientId(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="client secret">
+                      <Input
+                        type="password"
+                        value={customClientSecret}
+                        onChange={(e) => setCustomClientSecret(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    {probingScopes ? (
+                      <p className="font-mono text-xs text-gray-500">Checking supported scopes…</p>
+                    ) : probedScopes && probedScopes.length > 0 ? (
+                      <div>
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                          scopes (set by this server)
+                        </p>
+                        <p className="border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                          {probedScopes.join(", ")}
+                        </p>
+                      </div>
+                    ) : (
+                      <Field label="scopes (optional, comma-separated)">
+                        <Input
+                          placeholder="repo, read:org"
+                          value={customScopes}
+                          onChange={(e) => setCustomScopes(e.target.value)}
+                        />
+                      </Field>
+                    )}
+                  </div>
+                )}
+
+                {customError && (
+                  <p role="alert" className="font-mono text-xs text-red-700">
+                    {customError}
+                  </p>
+                )}
+                <Button type="submit" size="sm" disabled={customSubmitting}>
+                  {customSubmitting ? "Connecting…" : "Connect"}
+                </Button>
+              </form>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

@@ -15,14 +15,20 @@ import { cn } from "@/lib/utils";
 // nothing here is user-repositionable, which is what keeps a handful of
 // agents reading as a diagram instead of a mess.
 //
-// The Team -> connected-vendor relationship (bucket B / MCP) is
-// deliberately rendered as a chip list *inside* the Team node, not as its
-// own node column with per-agent edges: KB §9b.3 rule 1 makes vendor
-// credentials team-scoped, never per-agent, and `enabled_vendors` (the
-// only per-agent gate on them) isn't returned by getAgentEditConfig() today
-// - drawing an edge from every agent to every vendor would overstate what
-// the data actually shows. Bucket-A tools (`agent_profile.tools`) *are*
-// real per-agent data, so those get real nodes and real edges.
+// The Team -> connected-vendor relationship (bucket B / MCP) is rendered as
+// a chip list *inside* the Team node, not as its own node column with
+// per-agent edges - unchanged in shape since vendor connect/disconnect
+// became genuinely per-agent-DO-routed (Aug 2026, server.ts's connectVendor
+// - the KB's own §8.7 update calls the old agent_default-only routing "real
+// further work, deliberately out of this pass," now done). The fetch below
+// still has no `?agent=` param, so it reads specifically the *primary*
+// agent's connection state, same single agent this chip list already always
+// reflected before that change (every connect request was hardcoded to
+// agent_default regardless of which agent initiated it) - not a regression,
+// just no longer literally "team-scoped" as the old wording claimed. Drawing
+// this as real per-agent edges, the way bucket-A tools already get
+// (`agent_profile.tools` is genuinely per-agent data), is a reasonable
+// follow-up but out of scope for the connection-routing fix itself.
 
 type AgentRow = {
   name: string;

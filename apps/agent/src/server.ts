@@ -721,8 +721,16 @@ async function connectVendor(
   teamId: string,
   server: VendorMcpServer,
   callbackOrigin: string,
+  // Per-agent vendor connections (Aug 2026): vendor MCP connections have
+  // always been per-agent-DO storage/state architecturally (each agent DO
+  // owns its own `this.mcp` and its own `enabled_vendors` list in its
+  // agent_profile row) - this function was just the one place that never
+  // took advantage of it, hardcoding `agent_default` regardless of which
+  // agent a human was actually trying to connect. Every call site now
+  // threads the real target through instead.
+  agentName: string,
 ): Promise<{ status: number; body: unknown }> {
-  const agent = await getAgentByName(env.StrandedAgent, `${teamId}:agent_default`);
+  const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
   const rpc = agent as unknown as VendorRpc;
 
   // Live-caught 2026-08-28 (second instance): the SDK's own addMcpServer
@@ -997,6 +1005,31 @@ function customServerToVendor(row: CustomMcpServerRow): VendorMcpServer {
   return { id: row.id, label: row.label, url: row.url, auth };
 }
 
+// Per-agent vendor connections (Aug 2026): every bucket-B route below takes
+// an optional `agentName` from the request and resolves it through here -
+// same "optional, defaults to the primary agent, validated against the real
+// registry before ever addressing a DO" shape /api/team/approvals/ already
+// established, so an unrecognized or stale name can't spin up an arbitrary
+// live, scheduled, billing agent DO as a side effect of a connect attempt.
+async function resolveTargetAgentName(
+  env: Env,
+  teamId: string,
+  requested: string | undefined,
+): Promise<{ ok: true; agentName: string } | { ok: false; status: number; body: unknown }> {
+  const targetAgentName =
+    typeof requested === "string" && requested.trim() ? requested.trim() : PRIMARY_AGENT_NAME;
+  const team = await getAgentByName(env.TeamDO, teamId);
+  const validNames = agentNamesForFanout(await team.listAgents());
+  if (!validNames.includes(targetAgentName)) {
+    return {
+      ok: false,
+      status: 404,
+      body: { error: `No agent named '${targetAgentName}' in this team.` },
+    };
+  }
+  return { ok: true, agentName: targetAgentName };
+}
+
 // Resolves a vendor id against the static catalog first, then this team's
 // own custom (paste-a-URL) servers - "Same connect function. Zero extra
 // code" (Final verdict Part 2). Used by every route below that takes a bare
@@ -1006,15 +1039,16 @@ async function connectVendorMcpServer(
   teamId: string,
   vendorId: string,
   callbackOrigin: string,
+  agentName: string,
 ): Promise<{ status: number; body: unknown }> {
   const catalogEntry = findVendorMcpServer(vendorId);
-  if (catalogEntry) return connectVendor(env, teamId, catalogEntry, callbackOrigin);
+  if (catalogEntry) return connectVendor(env, teamId, catalogEntry, callbackOrigin, agentName);
   const team = await getAgentByName(env.TeamDO, teamId);
   const custom = await team.getCustomMcpServer(vendorId);
   if (!custom) {
     return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
   }
-  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin);
+  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin, agentName);
 }
 
 // Row 21 of the memory build-out ("cross-session session_search"). Think
@@ -1643,9 +1677,19 @@ export class StrandedAgent extends Think<Env> {
     // /connections with nothing to tell them apart). The SDK appends
     // `?error=<message>` to errorRedirect itself (handleOAuthCallbackResponse,
     // node_modules/agents) - no manual query-building needed here.
+    //
+    // Per-agent vendor connections (Aug 2026): both used to point at the
+    // team-wide /connections page, back when every connect was hardcoded to
+    // agent_default. Now that any agent can connect a vendor from its own
+    // page, the redirect has to land back on *that* agent's page specifically
+    // - `this.name` is always `${teamId}:${agentName}` (confirmed by every
+    // other split(":")[1]/[0] use in this file), so this DO already knows
+    // which agent it's answering as without threading anything extra through
+    // the OAuth round trip itself.
+    const agentName = this.name.split(":")[1];
     this.mcp.configureOAuthCallback({
-      successRedirect: `${this.env.WEB_PUBLIC_URL}/connections?connected=1`,
-      errorRedirect: `${this.env.WEB_PUBLIC_URL}/connections`,
+      successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,
+      errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}`,
     });
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
@@ -2574,8 +2618,10 @@ export default {
     // human has to open in a real browser and approve - it can't be
     // automated from here.
     if (url.pathname === "/debug/mcp/connect" && request.method === "POST") {
-      const { id } = await request.json<{ id: string }>();
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agentName);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -3607,14 +3653,19 @@ export default {
 
     // Task 9: promotes /debug/mcp/connect's logic (still present above, same
     // "low risk, occasionally useful" escape-hatch spirit as /debug/
-    // credential) to a real, role-gated product route - the Connections
-    // screen's one-click bucket-B "Connect" button.
+    // credential) to a real, role-gated product route - each agent page's
+    // one-click bucket-B "Connect" button (Aug 2026: moved off the
+    // team-wide Connections screen onto each agent - see resolveTargetAgentName's
+    // own comment for why `agentName` is optional/validated rather than
+    // required).
     if (url.pathname === "/api/team/mcp/connect" && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { id } = await request.json<{ id: string }>();
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agentName);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -3639,14 +3690,17 @@ export default {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { name, url: rawUrl, token, clientId, clientSecret, scopes } = await request.json<{
+      const { name, url: rawUrl, token, clientId, clientSecret, scopes, agentName } = await request.json<{
         name: string;
         url: string;
         token?: string;
         clientId?: string;
         clientSecret?: string;
         scopes?: string;
+        agentName?: string;
       }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agentName);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
       if (!name?.trim() || !rawUrl?.trim()) {
         return Response.json({ error: "name and url are both required" }, { status: 400 });
       }
@@ -3693,7 +3747,7 @@ export default {
         // catalog one.
         await team.setOAuthAppCredential(id, clientId!.trim(), clientSecret!.trim(), scopeList);
       }
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
     }
 
@@ -3745,11 +3799,14 @@ export default {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { id, clientId, clientSecret } = await request.json<{
+      const { id, clientId, clientSecret, agentName } = await request.json<{
         id: string;
         clientId: string;
         clientSecret: string;
+        agentName?: string;
       }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agentName);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
       const server = findVendorMcpServer(id);
       if (!server || server.auth.type !== "oauth-registered" || server.auth.secretSource !== "team") {
         return Response.json(
@@ -3762,54 +3819,61 @@ export default {
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       await team.setOAuthAppCredential(id, clientId.trim(), clientSecret.trim());
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
       return Response.json(result.body, { status: result.status });
     }
 
     // Task 9: the Connections screen's disconnect action for a vendor -
     // same underlying call /debug/mcp/disconnect already made (below), now
-    // role-gated and under the product route namespace. Handles both a
-    // catalog vendor and a custom (paste-a-URL) one: a custom server also
-    // gets its connection record and any stored token removed, not just its
-    // live MCP connection, since nothing else would ever clean those up.
+    // role-gated and under the product route namespace.
+    //
+    // Per-agent vendor connections (Aug 2026): this used to also delete the
+    // custom server's team-wide registration row and stored credentials
+    // unconditionally, on the assumption there was only ever one agent
+    // (agent_default) that could possibly be using them. Now that any agent
+    // can independently connect the same custom server, that assumption is
+    // false - disconnecting agent A must not rip the credentials out from
+    // under agent B, who might still be connected. Scoped to just this
+    // agent's live connection and its own enabled_vendors flag; the
+    // team-wide registration/credentials are left alone (a future "forget
+    // this custom server" action, checking no agent still has it enabled, is
+    // separate work, not folded into every disconnect click by default).
     if (url.pathname === "/api/team/mcp/disconnect" && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { id } = await request.json<{ id: string }>();
+      const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agentName);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
       const agent = await getAgentByName(
         env.StrandedAgent,
-        `${identity.teamId}:agent_default`,
+        `${identity.teamId}:${target.agentName}`,
       );
       const rpc = agent as unknown as VendorRpc;
       await rpc.removeMcpServer(id);
       await rpc.setVendorEnabled(id, false);
-      if (!findVendorMcpServer(id)) {
-        const team = await getAgentByName(env.TeamDO, identity.teamId);
-        await team.removeCustomMcpServer(id);
-        // Both calls, unconditionally: whichever credential shape this row
-        // actually used (token → `credentials[id]`, oauth →
-        // `credentials[oauth-app:id]`), the other delete is just a no-op on
-        // a row that was never written. Cheaper than reading auth_type back
-        // first to pick one.
-        await team.deleteCredential(id);
-        await team.deleteOAuthAppCredential(id);
-      }
       return Response.json({ ok: true });
     }
 
     // Task 9: the Connections screen's single read - what's connected
-    // (bucket-A credentials this team has stored, bucket-B vendor MCP
-    // servers this team's primary agent has an active/pending connection
-    // for) and the bucket-A catalog needed to render a paste-a-key form for
-    // whatever isn't connected yet. Always reads the primary agent's MCP
-    // state - same per-agent-DO scoping note as connectVendorMcpServer
-    // above.
+    // (bucket-A credentials this team has stored - always team-wide - and
+    // bucket-B vendor MCP servers, whose live connection state is per-agent
+    // per-agent-DO storage: an optional `?agent=` query param picks which
+    // agent's state to read, defaulting to the primary agent, same
+    // validated-against-the-real-registry shape resolveTargetAgentName
+    // establishes for the write routes above) and the bucket-A catalog
+    // needed to render a paste-a-key form for whatever isn't connected yet.
     if (url.pathname === "/api/team/connections" && request.method === "GET") {
+      const target = await resolveTargetAgentName(
+        env,
+        identity.teamId,
+        url.searchParams.get("agent") ?? undefined,
+      );
+      if (!target.ok) return Response.json(target.body, { status: target.status });
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       const agent = await getAgentByName(
         env.StrandedAgent,
-        `${identity.teamId}:agent_default`,
+        `${identity.teamId}:${target.agentName}`,
       );
       // Cast: same DO-stub RPC typing issue as addMcpServer/submitMessages
       // elsewhere in this file - getMcpServers()'s return type collapses
@@ -3930,7 +3994,7 @@ export default {
       // keyed by the OAuth `state` param back to a team (connectVendor's own
       // putOAuthCallbackRoute write, platform.ts), so every vendor shares it.
       const callbackUrl = `${env.AGENT_PUBLIC_URL.replace(/\/$/, "")}/mcp/callback`;
-      return Response.json({ bucketA, bucketB, llm, callbackUrl });
+      return Response.json({ bucketA, bucketB, llm, callbackUrl, agentName: target.agentName });
     }
 
     // KB §14 item 6: the inbound MCP endpoint. `identity` is already
