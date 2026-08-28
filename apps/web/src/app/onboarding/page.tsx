@@ -537,6 +537,19 @@ export default function OnboardingPage() {
     setStep("meet");
     setMeetLoading(true);
     setMeetError(null);
+    // Onboarding's own back-and-forth (builder-mode Q&A, any failed
+    // propose_config attempts) was never meant to be this agent's first real
+    // conversation - this is the one point every path through the wizard
+    // funnels through before "meet" (chat skipped, named or not, tools
+    // connected or skipped), so it's the right single place to wipe it.
+    // clearMessages() (Think's own base-class method, same one the chat
+    // page's "Clear chat" toolbar button calls) only clears the transcript -
+    // the agent_default DO itself, and the config just saved to it, are
+    // untouched. Best-effort and fire-and-forget: a failure here (e.g. the
+    // onboarding user somehow isn't owner/admin) shouldn't block "meet".
+    void fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/messages`, {
+      method: "DELETE",
+    }).catch(() => {});
     try {
       const configRes = await fetch(
         `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
