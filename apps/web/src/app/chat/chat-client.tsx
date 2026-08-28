@@ -144,6 +144,15 @@ export default function ChatClient() {
   // layout effect that follows can hold the viewport on the same messages
   // instead of jumping to the top of the newly-taller scroll area.
   const prevScrollHeightRef = useRef<number | null>(null);
+  // Idle-reconnect fix: connect() (below) needs the current agent even when
+  // called from send() long after the mount effect that captured it in a
+  // closure - refreshed every render (see the assignment right after
+  // `agentName` is computed below), read only from event handlers.
+  const agentNameRef = useRef<string | null>(null);
+  // Dedupes concurrent connect() callers (e.g. the mount effect and a fast
+  // Send click racing each other) onto one in-flight attempt instead of
+  // opening two sockets.
+  const connectingRef = useRef<Promise<WebSocket> | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
   // the WS connect below, which always proceeds on the raw `agentName` and
@@ -178,6 +187,7 @@ export default function ChatClient() {
   const agentName: string | null =
     explicitAgentParam ??
     (!agentsLoaded ? null : selectableAgents.length === 1 ? selectableAgents[0].name : null);
+  agentNameRef.current = agentName;
 
   const agentDisplayName = agents.find((a) => a.name === agentName)?.displayName ?? null;
 
@@ -190,14 +200,96 @@ export default function ChatClient() {
     router.push(`/chat?agent=${encodeURIComponent(name)}`);
   }
 
+  // Shared by the mount/agent-switch effect below and by connect() (used
+  // both there and from send()'s idle-reconnect path) - one listener wiring
+  // for every socket this tab ever opens, rather than two copies that could
+  // quietly drift apart.
+  function wireSocket(ws: WebSocket) {
+    ws.addEventListener("open", () => setStatus("open"));
+    ws.addEventListener("close", () => setStatus("closed"));
+    ws.addEventListener("error", () => setStatus("error"));
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "cf_agent_chat_messages") {
+        setMessages(msg.messages);
+        setPending(null);
+        setAwaitingReply(false);
+        setStreamingMessage(null);
+        setStage(null);
+        activeStreamRef.current = null;
+        return;
+      }
+      if (msg.type === "stranded_agent_stage") {
+        setStage(msg.stage ?? null);
+        return;
+      }
+      if (msg.type === "cf_agent_use_chat_response") {
+        const active = activeStreamRef.current;
+        if (!active || msg.id !== active.requestId) return;
+        if (msg.error) {
+          try {
+            active.controller.error(new Error(msg.body || "Stream error"));
+          } catch {}
+          activeStreamRef.current = null;
+          return;
+        }
+        if (typeof msg.body === "string" && msg.body.trim()) {
+          try {
+            active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
+          } catch {}
+        }
+        if (msg.done) {
+          try {
+            active.controller.close();
+          } catch {}
+          activeStreamRef.current = null;
+        }
+      }
+    });
+  }
+
+  // Idle-reconnect fix: the DO's WebSocket can drop after the tab sits idle
+  // - previously the only way back was a full page reload, since send()
+  // just silently refused once `status` left "open". Reuses an already-open
+  // socket, piggybacks onto an in-flight attempt (connectingRef), or opens a
+  // fresh one and resolves only once it's actually open - one path for both
+  // the initial connect and every later reconnect.
+  function connect(): Promise<WebSocket> {
+    const name = agentNameRef.current;
+    if (!name) return Promise.reject(new Error("no agent selected"));
+    if (wsRef.current?.readyState === WebSocket.OPEN) return Promise.resolve(wsRef.current);
+    if (connectingRef.current) return connectingRef.current;
+    setStatus("connecting");
+    const attempt = (async () => {
+      const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(name)}`);
+      if (!res.ok) {
+        setStatus("error");
+        throw new Error("Could not fetch a connection token");
+      }
+      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
+      const ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
+      wsRef.current = ws;
+      wireSocket(ws);
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => resolve(), { once: true });
+        ws.addEventListener("error", () => reject(new Error("WebSocket failed to connect")), {
+          once: true,
+        });
+      });
+      return ws;
+    })();
+    connectingRef.current = attempt;
+    attempt.catch(() => {}).finally(() => {
+      if (connectingRef.current === attempt) connectingRef.current = null;
+    });
+    return attempt;
+  }
+
   useEffect(() => {
     // No connection at all until there's a real agent to talk to - either
     // resolution is still pending or the picker needs to be shown instead
     // (both are agentName === null, see its resolution above).
     if (!org || agentName === null) return;
-    let cancelled = false;
-    let ws: WebSocket | null = null;
-    setStatus("connecting");
     setMessages([]);
     setPending(null);
     setAwaitingReply(false);
@@ -206,70 +298,32 @@ export default function ChatClient() {
     setVisibleCount(VISIBLE_MESSAGE_WINDOW);
     stickToBottomRef.current = true;
     activeStreamRef.current = null;
-
-    (async () => {
-      const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(agentName)}`);
-      if (!res.ok) {
-        if (!cancelled) setStatus("error");
-        return;
-      }
-      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
-      if (cancelled) return;
-      ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
-      wsRef.current = ws;
-      ws.addEventListener("open", () => setStatus("open"));
-      ws.addEventListener("close", () => setStatus("closed"));
-      ws.addEventListener("error", () => setStatus("error"));
-      ws.addEventListener("message", (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "cf_agent_chat_messages") {
-          setMessages(msg.messages);
-          setPending(null);
-          setAwaitingReply(false);
-          setStreamingMessage(null);
-          setStage(null);
-          activeStreamRef.current = null;
-          return;
-        }
-        if (msg.type === "stranded_agent_stage") {
-          setStage(msg.stage ?? null);
-          return;
-        }
-        if (msg.type === "cf_agent_use_chat_response") {
-          const active = activeStreamRef.current;
-          if (!active || msg.id !== active.requestId) return;
-          if (msg.error) {
-            try {
-              active.controller.error(new Error(msg.body || "Stream error"));
-            } catch {}
-            activeStreamRef.current = null;
-            return;
-          }
-          if (typeof msg.body === "string" && msg.body.trim()) {
-            try {
-              active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
-            } catch {}
-          }
-          if (msg.done) {
-            try {
-              active.controller.close();
-            } catch {}
-            activeStreamRef.current = null;
-          }
-        }
-      });
-    })();
+    wsRef.current?.close();
+    wsRef.current = null;
+    connect().catch(() => {});
 
     return () => {
-      cancelled = true;
-      ws?.close();
+      wsRef.current?.close();
+      wsRef.current = null;
     };
   }, [org, agentName]);
 
-  function send(e: React.FormEvent) {
+  async function send(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    if (!text) return;
+    // Idle-reconnect fix: previously bailed out silently here whenever
+    // `status` wasn't "open" (the Send button was disabled the rest of the
+    // time, so this branch was unreachable anyway). Now Send always works -
+    // an idle-closed or never-yet-opened socket just reconnects first.
+    let ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      try {
+        ws = await connect();
+      } catch {
+        return; // connect() already moved `status` to "error" - the typed text stays put to retry
+      }
+    }
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
 
@@ -295,7 +349,7 @@ export default function ChatClient() {
       }
     })();
 
-    wsRef.current.send(
+    ws.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
         id: requestId,
@@ -598,9 +652,11 @@ export default function ChatClient() {
           }
           className="flex-1"
         />
+        {/* Idle-reconnect fix: no longer gated on `status === "open"` - send()
+            now reconnects an idle-closed socket itself before sending, so
+            disabling here would just be a dead end requiring a page reload. */}
         <button
           type="submit"
-          disabled={status !== "open"}
           className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send

@@ -123,65 +123,97 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
     controller: ReadableStreamDefaultController<UIMessageChunk>;
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Dedupes concurrent connect() callers (the mount effect and a fast Send
+  // click racing each other) onto one in-flight attempt instead of opening
+  // two sockets.
+  const connectingRef = useRef<Promise<WebSocket> | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    let ws: WebSocket | null = null;
-    (async () => {
-      const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(PRIMARY_AGENT_NAME)}`);
-      if (!res.ok) {
-        if (!cancelled) setStatus("error");
+  // Shared by the mount effect below and by connect() (also used from
+  // send()'s idle-reconnect path) - one listener wiring for every socket
+  // this pane ever opens.
+  function wireSocket(ws: WebSocket) {
+    ws.addEventListener("open", () => setStatus("open"));
+    ws.addEventListener("close", () => setStatus("closed"));
+    ws.addEventListener("error", () => setStatus("error"));
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === "cf_agent_chat_messages") {
+        setMessages(msg.messages);
+        setPending(null);
+        setAwaitingReply(false);
+        setStreamingMessage(null);
+        setStage(null);
+        activeStreamRef.current = null;
         return;
       }
-      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
-      if (cancelled) return;
-      ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
-      wsRef.current = ws;
-      ws.addEventListener("open", () => setStatus("open"));
-      ws.addEventListener("close", () => setStatus("closed"));
-      ws.addEventListener("error", () => setStatus("error"));
-      ws.addEventListener("message", (event) => {
-        const msg = JSON.parse(event.data);
-        if (msg.type === "cf_agent_chat_messages") {
-          setMessages(msg.messages);
-          setPending(null);
-          setAwaitingReply(false);
-          setStreamingMessage(null);
-          setStage(null);
+      if (msg.type === "stranded_agent_stage") {
+        setStage(msg.stage ?? null);
+        return;
+      }
+      if (msg.type === "cf_agent_use_chat_response") {
+        const active = activeStreamRef.current;
+        if (!active || msg.id !== active.requestId) return;
+        if (msg.error) {
+          try {
+            active.controller.error(new Error(msg.body || "Stream error"));
+          } catch {}
           activeStreamRef.current = null;
           return;
         }
-        if (msg.type === "stranded_agent_stage") {
-          setStage(msg.stage ?? null);
-          return;
+        if (typeof msg.body === "string" && msg.body.trim()) {
+          try {
+            active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
+          } catch {}
         }
-        if (msg.type === "cf_agent_use_chat_response") {
-          const active = activeStreamRef.current;
-          if (!active || msg.id !== active.requestId) return;
-          if (msg.error) {
-            try {
-              active.controller.error(new Error(msg.body || "Stream error"));
-            } catch {}
-            activeStreamRef.current = null;
-            return;
-          }
-          if (typeof msg.body === "string" && msg.body.trim()) {
-            try {
-              active.controller.enqueue(JSON.parse(msg.body) as UIMessageChunk);
-            } catch {}
-          }
-          if (msg.done) {
-            try {
-              active.controller.close();
-            } catch {}
-            activeStreamRef.current = null;
-          }
+        if (msg.done) {
+          try {
+            active.controller.close();
+          } catch {}
+          activeStreamRef.current = null;
         }
+      }
+    });
+  }
+
+  // Idle-reconnect fix: the DO's WebSocket can drop after the pane sits idle
+  // - previously the only way back was a full page reload, since send()
+  // just silently refused once `status` left "open". Reuses an already-open
+  // socket, piggybacks onto an in-flight attempt (connectingRef), or opens a
+  // fresh one and resolves only once it's actually open.
+  function connect(): Promise<WebSocket> {
+    if (wsRef.current?.readyState === WebSocket.OPEN) return Promise.resolve(wsRef.current);
+    if (connectingRef.current) return connectingRef.current;
+    setStatus("connecting");
+    const attempt = (async () => {
+      const res = await fetch(`/api/agent-token?agent=${encodeURIComponent(PRIMARY_AGENT_NAME)}`);
+      if (!res.ok) {
+        setStatus("error");
+        throw new Error("Could not fetch a connection token");
+      }
+      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
+      const ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
+      wsRef.current = ws;
+      wireSocket(ws);
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => resolve(), { once: true });
+        ws.addEventListener("error", () => reject(new Error("WebSocket failed to connect")), {
+          once: true,
+        });
       });
+      return ws;
     })();
+    connectingRef.current = attempt;
+    attempt.catch(() => {}).finally(() => {
+      if (connectingRef.current === attempt) connectingRef.current = null;
+    });
+    return attempt;
+  }
+
+  useEffect(() => {
+    connect().catch(() => {});
     return () => {
-      cancelled = true;
-      ws?.close();
+      wsRef.current?.close();
+      wsRef.current = null;
     };
   }, []);
 
@@ -196,10 +228,20 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
     if (el) el.scrollTop = el.scrollHeight;
   }, [displayMessages.length, streamingMessage]);
 
-  function send(e: React.FormEvent) {
+  async function send(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
-    if (!text || wsRef.current?.readyState !== WebSocket.OPEN) return;
+    if (!text) return;
+    // Idle-reconnect fix: an idle-closed or never-yet-opened socket
+    // reconnects first instead of Send silently doing nothing.
+    let ws = wsRef.current;
+    if (ws?.readyState !== WebSocket.OPEN) {
+      try {
+        ws = await connect();
+      } catch {
+        return; // connect() already moved `status` to "error" - the typed text stays put to retry
+      }
+    }
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
 
@@ -225,7 +267,7 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
       }
     })();
 
-    wsRef.current.send(
+    ws.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
         id: requestId,
@@ -259,8 +301,10 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
               follow-ups if it needs them.
             </p>
           )}
-          {status === "error" && (
-            <p className="p-6 font-mono text-sm text-red-700">Couldn't connect — try reloading.</p>
+          {status === "error" && displayMessages.length === 0 && (
+            <p className="p-6 font-mono text-sm text-red-700">
+              Couldn't connect — sending a message will retry.
+            </p>
           )}
           <div className="divide-y divide-black/10">
             {displayMessages.map((m) => (
@@ -318,9 +362,12 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
           }
           className="flex-1"
         />
+        {/* Idle-reconnect fix: no longer gated on `status === "open"` -
+            send() now reconnects an idle-closed socket itself before
+            sending, so disabling here would just be a dead end requiring a
+            page reload. */}
         <button
           type="submit"
-          disabled={status !== "open"}
           className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
