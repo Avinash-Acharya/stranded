@@ -62,6 +62,29 @@ dated correction already inline in this doc) — the prebuilt-agent strategy is 
    ability to retry) untouched — the actual point of the archive/destroy split (§9c.5, §14c
    row 14b corrected).
 
+**Amended in place, Aug 2026 (post-v7.8, no version bump) — three live-caught bugs from a real
+custom-vendor OAuth connect, plus one grounding fix:**
+
+1. **§8.4a's OAuth callback routing description was stale — rewritten to match the code, which
+   had already moved off the KV namespace it still described.** The mapping now lives on
+   `PlatformDO` (read-after-write consistent, unlike KV's eventual consistency) and carries
+   `agentName` alongside `teamId`, not just `teamId` — the old `teamId`-only shape silently
+   only worked for the first agent connected to a given vendor.
+2. **A `CREATE TABLE IF NOT EXISTS` does not retroactively add a column to a table that
+   already shipped to production.** `oauth_callback_routes`' `agentName` column (above) never
+   actually landed on the live `PlatformDO` singleton until an explicit `ALTER TABLE ... ADD
+   COLUMN` backfill was added — a general rule for every DO-SQLite table in this codebase, not
+   specific to this one table. §8.4a.
+3. **A pasted OAuth client id/secret (`secretSource: "team"`, §8.7) must be durably persisted
+   at connect time, not just stashed in memory for the initiating request.** The OAuth
+   callback is a separate request that can land on a freshly-woken DO instance — an in-memory-
+   only stash left it with no way to recover which client id/secret to use, a 100%-reproducing
+   failure on every custom "OAuth app" vendor connect, not a rare race. §8.4a.
+4. **A new always-on guardrail against presenting unverified vendor-search results as
+   identity fact.** Live-caught: an agent asked to confirm "is this my GitHub account" ran a
+   name search instead of an authenticated identity call and presented a stranger's profile as
+   the user's own. §16.
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for
@@ -644,14 +667,55 @@ redirect targets GitHub accepts (subdirectory wildcarding was part of what GitHu
 2022 callback-security hardening reined in) — not a trade worth making for a routing problem
 that's entirely ours to solve.
 
-**Decision: the callback path and host stay exactly what's registered with the vendor.** A
-new KV namespace (`OAUTH_CALLBACK_TEAMS` — this is the "Session cache | KV, cautiously" row
-in §14a.1's stack table, not a new storage layer) holds a short-TTL (`state` → `teamId`)
-mapping, written at connect time (`/debug/mcp/connect`) and consumed once by the now-fixed
-`/mcp/callback` route before `resolveIdentity()`'s gate. A forged or expired `state` simply
-misses the KV lookup and falls through to the ordinary 401 — no team-existence oracle, and the
-SDK's own state/PKCE check inside the DO remains the actual authentication; KV only answers
-"which DO instance should even get a chance to check."
+**Decision: the callback path and host stay exactly what's registered with the vendor.** The
+routing table (`state` → `teamId` + `agentName`, short-TTL) is written at connect time and
+consumed once by `/mcp/callback` before `resolveIdentity()`'s gate. A forged or expired
+`state` simply misses the lookup and falls through to the ordinary 401 — no team-existence
+oracle, and the SDK's own state/PKCE check inside the DO remains the actual authentication;
+this table only answers "which DO instance should even get a chance to check."
+
+**Correction (Aug 2026): the routing table moved off KV, onto `PlatformDO`, and picked up
+`agentName`.** The original KV namespace (`OAUTH_CALLBACK_TEAMS`) is retired — live-caught
+against a real Sentry connect that completed the whole round trip (consent → callback) in
+well under a minute and still got "Unauthorized," because the callback's KV `.get()` missed
+the `.put()` written moments earlier. KV is eventually consistent across Cloudflare's edge (up
+to ~60s propagation, per Cloudflare's own docs); a write and a read landing on different colos
+is exactly that shape. `PlatformDO` was already a fixed-name singleton (§8.4/§8.8), so routing
+the same mapping through it (`oauth_callback_routes`, a table on that DO) gives read-after-
+write consistency for free — the write and the read of a given `state` always hit the same
+object. Separately, the mapping used to carry only `teamId`, which was silently correct for
+the *first* agent connected to a vendor (its OAuth state happens to live in `agent_default`'s
+own DO storage) and silently wrong for any other agent — the callback still routed to
+`agent_default`, found no matching state there, and fell through the SDK's own OAuth-callback
+check entirely, surfacing as a bare "Not implemented" with nothing pointing at the real cause.
+`agentName` is now stored alongside `teamId` so the callback always reaches the DO instance
+actually holding the pending state.
+
+**Two more live-caught bugs in this same path, both from the same real custom-vendor OAuth
+test (Aug 2026):**
+
+- **A `CREATE TABLE IF NOT EXISTS` does not add a column to a table that already exists.**
+  `oauth_callback_routes` predates the `agentName` column above — the live `PlatformDO`
+  singleton already had the table from before per-agent routing existed, so the migration
+  silently never landed in production and every callback started throwing `SqlError: ... has
+  no column named agent_name`. Fixed with the same `try { ALTER TABLE ... ADD COLUMN ... }
+  catch {}` backfill idiom `team.ts` already uses elsewhere for this exact situation — a
+  general rule for this codebase's DO-SQLite tables, not specific to this one: a new column on
+  an existing table needs an explicit backfill, `IF NOT EXISTS` alone will not do it once a
+  table has shipped to production once.
+- **A pasted client id/secret (the "team" `secretSource` path, §8.7) has to survive past the
+  DO instance that received it.** `connectOAuthRegisteredVendor` stashed the pasted
+  `clientId`/`clientSecret` only in an in-memory field, needed synchronously (no `await`
+  available) for the *initial* connect's PKCE step. But the callback is a separate request
+  that can land on a freshly-woken instance of the same DO with that field empty — and unlike
+  a normal DCR flow, the base OAuth provider's own durable-storage fallback couldn't help
+  either, since that lookup is keyed by `clientId`, and nothing had ever durably recorded
+  *which* `clientId` a given vendor resolved to. Symptom: the SDK's own `auth()` throwing
+  "Existing OAuth client information is required when exchanging an authorization code," a
+  100% reproduction on any custom "OAuth app" vendor connect, not an intermittent race. Fixed
+  by durably persisting `serverId → {clientId, clientSecret, scopes}` at connect time (the one
+  point in this flow with `await` available), read back by `clientInformation()` whenever the
+  in-memory stash is empty (`apps/agent/src/mcp-oauth-provider.ts`'s `saveStaticOAuthClient`).
 
 Verified end to end with a real GitHub account, twice: once for the connect flow itself (full
 consent → callback → token-saved round trip, the first time this had ever completed), and once
@@ -3014,6 +3078,17 @@ tool layer accordingly, and never let fetched text widen what an agent is permit
 
 We hold the credentials ourselves (§8.8). A prompt injection that widens tool permissions
 reaches a vault we own.
+
+**A related but distinct failure, live-caught (Aug 2026): unverified search results presented
+as verified identity.** A user connected a custom GitHub MCP server with their own token, then
+asked "is this my account" — the agent ran a plain name/keyword search instead of the vendor's
+own authenticated "who am I" call, and presented a different real person's public profile as
+"your account." Nothing leaked (the token only ever reached the vendor's own API) — this is a
+grounding failure, not an injection: the model asserted a search hit as fact with no actual
+identity verification behind it. Fixed with a new always-on `guardrails` context block
+(`apps/agent/src/server.ts`, separate from the per-agent `instructions` block a team can edit
+or clear) instructing every agent to prefer an authenticated identity call over a name/keyword
+search before asserting something is the user's own account, repo, or identity.
 
 ---
 
