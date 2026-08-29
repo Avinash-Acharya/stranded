@@ -2118,6 +2118,104 @@ export class StrandedAgent extends Think<Env> {
     };
   }
 
+  // Live-caught (Aug 2026): a brand-new chat with no memory and no history
+  // still blew a BYOK provider's 8,000 TPM cap on "hi". Session's own token
+  // accounting (node_modules/agents' _estimateTokenCount) only ever counts
+  // the rendered context-block text (soul/instructions/memory/knowledge/
+  // skills) plus message history - it never counts tool schemas at all,
+  // even though every connected MCP vendor's full tool schema is sent on
+  // *every* turn regardless of message content. That gap is exactly what
+  // was invisible here: nobody could see where "hi" was actually spending
+  // 25k tokens. This computes the same estimate the SDK uses for context
+  // blocks (estimateTokens, same formula as its estimateStringTokens per
+  // that function's own comment) plus, additionally, the tool-schema cost
+  // the SDK's own accounting omits - so the two numbers together explain
+  // the whole request, not just the part Think already tracks.
+  //
+  // Deliberately mirrors configureSession's own block construction (soul /
+  // instructions / knowledge / skills) rather than sharing code with it -
+  // configureSession returns a live Session tied to a real Think turn;
+  // this runs standalone off a plain GET, with no turn in flight.
+  async getPromptFootprint(): Promise<{
+    contextBlocks: Array<{ label: string; tokens: number; note?: string }>;
+    vendors: Array<{ id: string; label: string; toolCount: number; tokens: number }>;
+    bucketATools: Array<{ id: string; tokens: number }>;
+    totals: { contextTokens: number; toolTokens: number; grandTotal: number };
+  }> {
+    const teamId = this.name.split(":")[0];
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+
+    const [soul, knowledge, skills] = await Promise.all([
+      team.getSoul(),
+      team.getKnowledgeSummary(),
+      new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` }).get(),
+    ]);
+    const instructions =
+      this.isAgentUnconfigured() && !this.isUnattendedRun()
+        ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME)
+        : this.getAgentInstructions();
+
+    const contextBlocks = [
+      { label: "soul", tokens: estimateTokens(soul ?? "") },
+      { label: "instructions", tokens: estimateTokens(instructions ?? "") },
+      // Session-managed, self-updating block (no provider of our own) -
+      // genuinely empty on a brand-new chat, since nothing has been written
+      // to it yet. Reported as a static note, not queried live: its content
+      // only exists inside an in-flight Session, which this standalone GET
+      // deliberately doesn't spin up.
+      { label: "memory", tokens: 0, note: "empty until the model writes a fact; capped at 1100 tokens" },
+      { label: "knowledge", tokens: estimateTokens(knowledge ?? "") },
+      { label: "skills", tokens: estimateTokens(skills ?? "") },
+    ];
+
+    // this.mcp.listTools() returns every tool from every currently-connected
+    // MCP server, namespaced with the serverId that owns it - the exact set
+    // (and exact schema) getAITools() would hand the model, just without
+    // the AI-SDK `tool()` wrapper. JSON.stringify of name+description+
+    // inputSchema is what actually crosses the wire to the model, so it's
+    // the right thing to measure, not just tool count.
+    const mcpTools = this.mcp.listTools() as Array<{
+      serverId: string;
+      name: string;
+      description?: string;
+      inputSchema?: unknown;
+    }>;
+    const byServer = new Map<string, { toolCount: number; tokens: number }>();
+    for (const t of mcpTools) {
+      const entry = byServer.get(t.serverId) ?? { toolCount: 0, tokens: 0 };
+      entry.toolCount += 1;
+      entry.tokens += estimateTokens(
+        JSON.stringify({ name: t.name, description: t.description, inputSchema: t.inputSchema }),
+      );
+      byServer.set(t.serverId, entry);
+    }
+    const vendors = [...byServer.entries()]
+      .map(([serverId, v]) => ({ id: serverId, label: findVendorMcpServer(serverId)?.label ?? serverId, ...v }))
+      .sort((a, b) => b.tokens - a.tokens);
+
+    // Bucket-A tools carry a Zod schema, not a plain JSON one - no
+    // zod-to-json-schema dependency in this app to serialize it exactly, so
+    // this estimates off name+description only. Undercounts a bit versus
+    // the real wire schema; harmless here since agent_default has never had
+    // more than one bucket-A tool enabled and it isn't the driver this was
+    // built to find.
+    const bucketATools = resolveTools(this.getProfileToolIds()).map((t) => ({
+      id: t.name,
+      tokens: estimateTokens(`${t.name} ${t.description}`),
+    }));
+
+    const contextTokens = contextBlocks.reduce((sum, b) => sum + b.tokens, 0);
+    const toolTokens =
+      vendors.reduce((sum, v) => sum + v.tokens, 0) + bucketATools.reduce((sum, t) => sum + t.tokens, 0);
+
+    return {
+      contextBlocks,
+      vendors,
+      bucketATools,
+      totals: { contextTokens, toolTokens, grandTotal: contextTokens + toolTokens },
+    };
+  }
+
   // Task 6: the write path - validates every task's schedule against
   // Think's DSL grammar (schedule-validation.ts) before writing anything,
   // writes `agent_profile`/`agent_tasks` via `this.sql`, then reconciles.
@@ -2933,6 +3031,33 @@ export default {
         });
       }
       return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
+    }
+
+    // Live-caught bloat investigation (Aug 2026): read-only diagnostic for
+    // an agent's own edit page, showing the per-turn token cost breakdown
+    // getPromptFootprint() computes (StrandedAgent, above) - soul/
+    // instructions/knowledge/skills text plus every connected vendor's MCP
+    // tool schema, the part nothing else in this app previously measured.
+    // No role gate, same as the /config GET just above: any team member can
+    // already see this agent's instructions/tools/vendors individually, so
+    // seeing their token cost adds no new exposure.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/prompt-footprint") &&
+      request.method === "GET"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "prompt-footprint") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      return Response.json(await agent.getPromptFootprint());
     }
 
     // Task 8 of the onboarding redesign: creates the primary agent

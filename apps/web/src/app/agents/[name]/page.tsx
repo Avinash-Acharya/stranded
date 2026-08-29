@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { VendorConnections } from "@/components/app/vendor-connections";
+import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -514,6 +515,11 @@ export default function AgentEditPage() {
         <Card className="p-6">
           <h2 className="mb-4 font-sans text-lg font-bold">Vendor connections</h2>
           <VendorConnections agentName={name} />
+        </Card>
+
+        <Card className="p-6">
+          <h2 className="mb-4 font-sans text-lg font-bold">Prompt footprint</h2>
+          <PromptFootprint agentName={name} />
         </Card>
         </div>
       )}
