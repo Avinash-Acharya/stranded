@@ -86,6 +86,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
   const [customName, setCustomName] = useState("");
   const [customUrl, setCustomUrl] = useState("");
   const [customToken, setCustomToken] = useState("");
+  const [customAuthHeaderPrefix, setCustomAuthHeaderPrefix] = useState("");
   const [customAuthMode, setCustomAuthMode] = useState<"none" | "token" | "oauth">("none");
   const [customClientId, setCustomClientId] = useState("");
   const [customClientSecret, setCustomClientSecret] = useState("");
@@ -202,6 +203,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
         name: customName,
         url: customUrl,
         token: customAuthMode === "token" ? customToken || undefined : undefined,
+        authHeaderPrefix: customAuthMode === "token" ? customAuthHeaderPrefix.trim() || undefined : undefined,
         clientId: customAuthMode === "oauth" ? customClientId || undefined : undefined,
         clientSecret: customAuthMode === "oauth" ? customClientSecret || undefined : undefined,
         scopes: scopesFieldApplies ? customScopes || undefined : undefined,
@@ -217,6 +219,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
     setCustomName("");
     setCustomUrl("");
     setCustomToken("");
+    setCustomAuthHeaderPrefix("");
     setCustomClientId("");
     setCustomClientSecret("");
     setCustomScopes("");
@@ -457,14 +460,29 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                 </div>
 
                 {customAuthMode === "token" && (
-                  <Field label="token">
-                    <Input
-                      type="password"
-                      value={customToken}
-                      onChange={(e) => setCustomToken(e.target.value)}
-                      required
-                    />
-                  </Field>
+                  <>
+                    <Field label="token">
+                      <Input
+                        type="password"
+                        value={customToken}
+                        onChange={(e) => setCustomToken(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="authorization scheme (optional, defaults to Bearer)">
+                      <Input
+                        placeholder="Bearer"
+                        value={customAuthHeaderPrefix}
+                        onChange={(e) => setCustomAuthHeaderPrefix(e.target.value)}
+                      />
+                    </Field>
+                    <p className="-mt-2 font-mono text-[11px] leading-relaxed text-gray-500">
+                      Most servers send this as <code>Authorization: Bearer &lt;token&gt;</code>. A few
+                      reserve &quot;Bearer&quot; for their own OAuth tokens and expect something else —
+                      e.g. Sentry&apos;s remote MCP server (mcp.sentry.dev) wants{" "}
+                      <code>Sentry-Bearer</code>.
+                    </p>
+                  </>
                 )}
 
                 {customAuthMode === "oauth" && (

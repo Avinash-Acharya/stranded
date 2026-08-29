@@ -52,7 +52,14 @@ import { getPlatformDO, type PlatformVendorRow } from "../platform";
 // the two is ever set; see resolvePlatformClientId in server.ts/team.ts.
 export type VendorAuth =
   | { type: "none" }
-  | { type: "token"; credentialProvider: string }
+  // headerPrefix (Aug 2026, live-caught against mcp.sentry.dev): most
+  // token-auth vendors take a plain `Bearer <token>`, but some reserve
+  // `Bearer` for their own OAuth access tokens and require a pasted
+  // personal token under a different scheme instead (Sentry's remote MCP
+  // server: `Sentry-Bearer <token>`, per getsentry/sentry-mcp's own
+  // README). Undefined means the default "Bearer" - every entry that
+  // predates this field keeps working unchanged.
+  | { type: "token"; credentialProvider: string; headerPrefix?: string }
   | { type: "dcr" }
   | { type: "oauth-registered"; secretSource: "platform"; clientIdEnvVar?: string; clientId?: string; scopes?: string[] }
   | { type: "oauth-registered"; secretSource: "team"; scopes?: string[] };

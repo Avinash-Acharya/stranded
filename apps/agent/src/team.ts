@@ -52,6 +52,16 @@ export interface CustomMcpServerRow {
   // secretSource: "team" shape mcp-servers.ts's catalog would use, just
   // reached from the paste-a-URL form instead of a catalog row.
   auth_type: "none" | "token" | "oauth";
+  // Header scheme for auth_type = 'token' (Aug 2026, live-caught against a
+  // real vendor): most token-auth MCP servers take a plain `Bearer <token>`,
+  // but Sentry's own remote MCP server (mcp.sentry.dev) reserves `Bearer`
+  // for its OAuth access tokens and requires a pasted personal token to be
+  // sent as `Sentry-Bearer <token>` instead (confirmed against getsentry/
+  // sentry-mcp's own README) - silently rejecting/ignoring a plain Bearer
+  // token rather than erroring, which is why it looked "stuck" rather than
+  // clearly wrong. NULL means the default "Bearer", same as every row
+  // written before this column existed.
+  auth_header_prefix: string | null;
   created_at: string;
 }
 
@@ -307,6 +317,14 @@ export class TeamDO extends Agent<Env> {
         SELECT id, label, url, auth_type, created_at FROM custom_mcp_servers_pre_oauth
       `;
       this.sql`DROP TABLE custom_mcp_servers_pre_oauth`;
+    }
+    // Migration (Aug 2026, live-caught against mcp.sentry.dev): a plain
+    // nullable column, so a simple idempotent ADD COLUMN is enough - no
+    // rebuild needed like the CHECK-constraint widening above. Guarded the
+    // same way (read the compiled DDL back) so this only ever runs once per
+    // DO instance.
+    if (currentDdl && !currentDdl.sql.includes("auth_header_prefix")) {
+      this.sql`ALTER TABLE custom_mcp_servers ADD COLUMN auth_header_prefix TEXT`;
     }
     // Block 8 (KB §9d.1): the customer-facing activity log Cloudflare's own
     // traces don't give us - that's our internal debugging surface, not
@@ -975,11 +993,12 @@ export class TeamDO extends Agent<Env> {
     label: string,
     url: string,
     authType: "none" | "token" | "oauth",
+    authHeaderPrefix?: string | null,
   ): Promise<void> {
     this.ensureReady();
     this.sql`
-      INSERT INTO custom_mcp_servers (id, label, url, auth_type)
-      VALUES (${id}, ${label}, ${url}, ${authType})
+      INSERT INTO custom_mcp_servers (id, label, url, auth_type, auth_header_prefix)
+      VALUES (${id}, ${label}, ${url}, ${authType}, ${authHeaderPrefix ?? null})
     `;
   }
 

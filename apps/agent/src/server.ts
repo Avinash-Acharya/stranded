@@ -807,16 +807,24 @@ async function connectVendor(
         // Same DCR fallthrough fix as the "none" case above, live-caught
         // 2026-08-28 against a real vendor (mcp.sentry.dev): a pasted bearer
         // token is what *we* offer up front, not a guarantee the vendor
-        // accepts token auth at all - Sentry's own remote MCP server ignores
-        // it and demands OAuth regardless. Without callbackHost/callbackPath
-        // here too, the SDK's addMcpServer has nowhere to send the consent
-        // redirect and throws ("OAuth configuration incomplete: missing
-        // authUrl") instead of returning a real authUrl - a raw 500 for a
-        // vendor that turns out to be OAuth-only even though a token was
-        // supplied. Costs nothing when the vendor really does take the token.
+        // accepts it under a plain "Bearer" scheme - some vendors reserve
+        // that word for their own OAuth access tokens and expect a pasted
+        // personal token under a different scheme instead (confirmed
+        // 2026-08-29: Sentry's remote MCP server specifically wants
+        // "Sentry-Bearer <token>", per getsentry/sentry-mcp's own README -
+        // it silently rejects a plain Bearer token rather than erroring,
+        // which is what made this look "stuck" rather than clearly wrong).
+        // `headerPrefix` lets a server's own registration say which scheme
+        // it needs (mcp-servers.ts) rather than hardcoding a vendor check
+        // here. Without callbackHost/callbackPath here too, the SDK's
+        // addMcpServer has nowhere to send a consent redirect and throws
+        // ("OAuth configuration incomplete: missing authUrl") instead of
+        // returning a real authUrl - a raw 500 for a vendor that turns out
+        // to be OAuth-only even though a token was supplied. Costs nothing
+        // when the vendor really does take the token.
         const result = await rpc.addMcpServer(server.id, server.url, {
           id: server.id,
-          transport: { headers: { Authorization: `Bearer ${token}` } },
+          transport: { headers: { Authorization: `${server.auth.headerPrefix ?? "Bearer"} ${token}` } },
           callbackHost: callbackOrigin,
           callbackPath: "/mcp/callback",
         });
@@ -994,7 +1002,7 @@ function customServerToVendor(row: CustomMcpServerRow): VendorMcpServer {
     // keys the team vault by `server.id`, and this row's id is that key.
     auth = { type: "oauth-registered", secretSource: "team" };
   } else if (row.auth_type === "token") {
-    auth = { type: "token", credentialProvider: row.id };
+    auth = { type: "token", credentialProvider: row.id, headerPrefix: row.auth_header_prefix ?? undefined };
   } else {
     auth = { type: "none" };
   }
@@ -3698,10 +3706,11 @@ export default {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { name, url: rawUrl, token, clientId, clientSecret, scopes, agentName } = await request.json<{
+      const { name, url: rawUrl, token, authHeaderPrefix, clientId, clientSecret, scopes, agentName } = await request.json<{
         name: string;
         url: string;
         token?: string;
+        authHeaderPrefix?: string;
         clientId?: string;
         clientSecret?: string;
         scopes?: string;
@@ -3722,6 +3731,21 @@ export default {
       if (wantsOAuth && (!clientId?.trim() || !clientSecret?.trim())) {
         return Response.json({ error: "client ID and client secret are both required for an OAuth app" }, { status: 400 });
       }
+      const trimmedHeaderPrefix = authHeaderPrefix?.trim() || null;
+      if (trimmedHeaderPrefix && !wantsOAuth && !token?.trim()) {
+        return Response.json({ error: "authorization scheme only applies to a bearer token" }, { status: 400 });
+      }
+      // Goes straight into an outgoing `Authorization: <prefix> <token>`
+      // header (connectVendor's "token" branch) - restricted to a plain
+      // scheme-name charset so a stray CR/LF or other control character in
+      // this field can never reach a raw header value, rather than relying
+      // solely on the Fetch API's own Headers validation to catch it.
+      if (trimmedHeaderPrefix && !/^[A-Za-z0-9_-]{1,40}$/.test(trimmedHeaderPrefix)) {
+        return Response.json(
+          { error: "authorization scheme must be 1-40 characters of letters, digits, - or _" },
+          { status: 400 },
+        );
+      }
       const id = slugifyVendorName(name);
       if (!id) {
         return Response.json({ error: "name must contain at least one letter or digit" }, { status: 400 });
@@ -3739,7 +3763,7 @@ export default {
         return Response.json({ error: `A custom server named "${id}" already exists` }, { status: 400 });
       }
       const authType = wantsOAuth ? "oauth" : token?.trim() ? "token" : "none";
-      await team.addCustomMcpServer(id, name.trim(), rawUrl.trim(), authType);
+      await team.addCustomMcpServer(id, name.trim(), rawUrl.trim(), authType, authType === "token" ? trimmedHeaderPrefix : null);
       if (authType === "token") {
         await team.setCredential(id, token!.trim());
       } else if (authType === "oauth") {
