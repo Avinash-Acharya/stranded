@@ -3,6 +3,7 @@ import {
   type AgentTaskRow,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
+  disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
@@ -72,6 +73,7 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
       enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
     };
     const toolIds = profileToolIdsFromRow(profileRow);
     expect(toolIds).toEqual(["imap"]);
@@ -102,6 +104,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
     };
     expect(enabledVendorIdsFromRow(row)).toEqual([]);
   });
@@ -115,6 +118,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       enabled_vendors: JSON.stringify(["github"]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
     };
     expect(enabledVendorIdsFromRow(row)).toEqual(["github"]);
     expect(parseToolIds("{}", ["sentry"])).toEqual(["sentry"]);
@@ -122,6 +126,68 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
 
   it("drops unknown tool ids instead of throwing", () => {
     expect(resolveTools(["imap", "not-a-real-tool"])).toEqual([imapTool]);
+  });
+});
+
+describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", () => {
+  it("defaults to an empty map when no agent_profile row exists yet", () => {
+    expect(disabledMcpToolsFromRow(null)).toEqual({});
+  });
+
+  it("defaults to an empty map for a row whose column is empty", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify(["github"]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
+    };
+    expect(disabledMcpToolsFromRow(row)).toEqual({});
+  });
+
+  it("reads a stored per-vendor denylist back", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: JSON.stringify(["sentry"]),
+      enabled_vendors: JSON.stringify(["github"]),
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: JSON.stringify({ github: ["delete_repo", "create_gist"] }),
+    };
+    expect(disabledMcpToolsFromRow(row)).toEqual({ github: ["delete_repo", "create_gist"] });
+  });
+
+  it("falls back to an empty map on malformed JSON rather than throwing", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: "[]",
+      enabled_vendors: "[]",
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "not json",
+    };
+    expect(disabledMcpToolsFromRow(row)).toEqual({});
+  });
+
+  it("falls back to an empty map on well-formed JSON of the wrong shape (e.g. an array)", () => {
+    const row = {
+      id: 1,
+      name: "agent_default",
+      instructions: "",
+      tools: "[]",
+      enabled_vendors: "[]",
+      model_override: null,
+      updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: JSON.stringify(["github"]),
+    };
+    expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
 });
 
@@ -139,6 +205,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       enabled_vendors: JSON.stringify([]),
       model_override: null,
       updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm");
   });
@@ -152,6 +219,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       enabled_vendors: JSON.stringify([]),
       model_override: "llm:groq-fast",
       updated_at: "2026-08-20T00:00:00.000Z",
+      disabled_mcp_tools: "{}",
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm:groq-fast");
   });

@@ -43,6 +43,18 @@ export interface AgentProfileRow {
   // save calls (KB §16 - nothing the model reads may pick its own model).
   model_override: string | null;
   updated_at: string;
+  // Live-caught bloat investigation (Aug 2026): JSON Record<string,
+  // string[]> mapping a connected vendor's id to the bare tool names
+  // disabled on this agent - the write side of the "Prompt footprint"
+  // panel's per-tool toggle. A vendor missing from the map, or an empty
+  // array, means every one of its tools stays active - the default
+  // preserves whatever capability was already there; a human opts a
+  // specific tool OUT rather than having to opt every tool IN, so a vendor
+  // that adds tools later doesn't silently go quiet. Same security posture
+  // as `enabled_vendors`/`model_override`: never patchable via
+  // applyConfigPatch/propose_config, only through the dedicated
+  // setVendorToolDenylist RPC a human's UI toggle calls.
+  disabled_mcp_tools: string;
 }
 
 export interface AgentTaskRow {
@@ -135,6 +147,31 @@ export const DEFAULT_ENABLED_VENDOR_IDS: string[] = [];
 export function enabledVendorIdsFromRow(row: AgentProfileRow | null): string[] {
   if (!row) return DEFAULT_ENABLED_VENDOR_IDS;
   return parseToolIds(row.enabled_vendors, DEFAULT_ENABLED_VENDOR_IDS);
+}
+
+// Same "malformed JSON falls back rather than throwing" idiom as
+// parseToolIds above, shaped for a keyed map instead of a flat array -
+// disabled_mcp_tools' own doc comment on AgentProfileRow has the full
+// reasoning for why "missing/empty = every tool active" is the right
+// default here.
+export function disabledMcpToolsFromRow(row: AgentProfileRow | null): Record<string, string[]> {
+  if (!row?.disabled_mcp_tools) return {};
+  try {
+    const parsed: unknown = JSON.parse(row.disabled_mcp_tools);
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      Object.values(parsed as Record<string, unknown>).every(
+        (v) => Array.isArray(v) && v.every((x) => typeof x === "string"),
+      )
+    ) {
+      return parsed as Record<string, string[]>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
 }
 
 // The team's always-present default LLM credential's vault id (TeamDO's

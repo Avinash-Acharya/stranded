@@ -9,12 +9,17 @@ import { Button } from "@/components/ui/button";
 // The SDK's own token accounting never counted connected vendors' MCP tool
 // schemas at all (server.ts's getPromptFootprint doc comment has the full
 // story) - this panel is the visibility that was missing: exactly what's
-// injected into every turn's request, broken down by source, so a human can
-// see which vendor is actually worth its token cost and disable the rest
-// without guessing.
+// injected into every turn's request, broken down by source. The per-tool
+// toggle below is the action that visibility was for: a vendor's tool list
+// is fixed by what it exposes, not by what this agent's job actually needs,
+// so most of a heavy vendor's cost is usually tools nothing here calls -
+// disabling those cuts tokens without touching the ones that matter
+// (beforeTurn's activeTools filter, server.ts, is what actually drops them
+// from the request; this just edits the list it reads).
 
 type FootprintBlock = { label: string; tokens: number; note?: string };
-type FootprintVendor = { id: string; label: string; toolCount: number; tokens: number };
+type VendorTool = { name: string; tokens: number; disabled: boolean };
+type FootprintVendor = { id: string; label: string; toolCount: number; tokens: number; tools: VendorTool[] };
 type FootprintTool = { id: string; tokens: number };
 type Footprint = {
   contextBlocks: FootprintBlock[];
@@ -24,10 +29,12 @@ type Footprint = {
   error?: string;
 };
 
-// Groq's on-demand tier's own documented ceiling (the wall this was built
-// to explain) - used only to color the total, not as a universal constant;
-// a team on a different provider/tier may never hit it at all.
-const KNOWN_TPM_WALL = 8000;
+// Thresholds only used to color the total - no single number is a "limit"
+// for every team, since providers/tiers vary. Kept well below what even a
+// conservative BYOK tier tends to allow, so "err" reliably means "worth
+// looking at," not "definitely broken."
+const HEAVY_THRESHOLD = 8000;
+const MODERATE_THRESHOLD = 4000;
 
 function Row({ label, tokens, sub }: { label: string; tokens: number; sub?: string }) {
   return (
@@ -37,6 +44,113 @@ function Row({ label, tokens, sub }: { label: string; tokens: number; sub?: stri
         {sub && <p className="font-mono text-[10px] text-gray-500">{sub}</p>}
       </div>
       <p className="font-mono text-xs font-bold tabular-nums">~{tokens.toLocaleString()}</p>
+    </div>
+  );
+}
+
+function VendorRow({
+  agentName,
+  vendor,
+  onSaved,
+}: {
+  agentName: string;
+  vendor: FootprintVendor;
+  onSaved: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [disabled, setDisabled] = useState<Set<string>>(
+    () => new Set(vendor.tools.filter((t) => t.disabled).map((t) => t.name)),
+  );
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const dirty =
+    disabled.size !== vendor.tools.filter((t) => t.disabled).length ||
+    vendor.tools.some((t) => t.disabled !== disabled.has(t.name));
+
+  function toggle(name: string) {
+    setDisabled((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  }
+
+  async function save() {
+    setSaving(true);
+    setSaveError(null);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/mcp-tools`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ vendorId: vendor.id, disabledTools: [...disabled] }),
+    });
+    const data = (await res.json()) as { error?: string };
+    setSaving(false);
+    if (!res.ok || data.error) {
+      setSaveError(data.error ?? "Something went wrong — try again.");
+      return;
+    }
+    onSaved();
+  }
+
+  return (
+    <div className="border-b border-black/10 py-2 last:border-0">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between text-left"
+      >
+        <div>
+          <p className="font-mono text-xs">{vendor.label}</p>
+          <p className="font-mono text-[10px] text-gray-500">
+            {vendor.toolCount} tool{vendor.toolCount === 1 ? "" : "s"} · sent whether used or not
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <p className="font-mono text-xs font-bold tabular-nums">~{vendor.tokens.toLocaleString()}</p>
+          <span className="font-mono text-[10px] text-gray-500">{expanded ? "▲" : "▼"}</span>
+        </div>
+      </button>
+
+      {expanded && (
+        <div className="mt-3 border border-black/10 p-3">
+          <p className="mb-2 font-mono text-[10px] leading-relaxed text-gray-500">
+            Uncheck tools this agent doesn&apos;t need. A disabled tool stops being sent to the model
+            entirely — its schema costs nothing until it&apos;s checked again.
+          </p>
+          <div className="max-h-64 space-y-1 overflow-y-auto">
+            {vendor.tools
+              .slice()
+              .sort((a, b) => b.tokens - a.tokens)
+              .map((t) => (
+                <label key={t.name} className="flex items-center justify-between gap-2 font-mono text-xs">
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 accent-black"
+                      checked={!disabled.has(t.name)}
+                      onChange={() => toggle(t.name)}
+                    />
+                    {t.name}
+                  </span>
+                  <span className="tabular-nums text-gray-500">~{t.tokens.toLocaleString()}</span>
+                </label>
+              ))}
+          </div>
+          {saveError && (
+            <p role="alert" className="mt-2 font-mono text-[10px] text-red-700">
+              {saveError}
+            </p>
+          )}
+          <div className="mt-3 flex items-center gap-3">
+            <Button size="sm" onClick={save} disabled={!dirty || saving}>
+              {saving ? "Saving…" : "Save"}
+            </Button>
+            {!dirty && <span className="font-mono text-[10px] text-gray-500">No changes</span>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -67,7 +181,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
   }, [load]);
 
   const total = data?.totals.grandTotal ?? 0;
-  const totalTone = total >= KNOWN_TPM_WALL ? "err" : total >= KNOWN_TPM_WALL / 2 ? "wait" : "ok";
+  const totalTone = total >= HEAVY_THRESHOLD ? "err" : total >= MODERATE_THRESHOLD ? "wait" : "ok";
 
   return (
     <div>
@@ -98,11 +212,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
               <p className="font-sans text-2xl font-bold tabular-nums">~{total.toLocaleString()} tokens</p>
             </div>
             <Badge tone={totalTone}>
-              {totalTone === "err"
-                ? `Over ${KNOWN_TPM_WALL.toLocaleString()} TPM`
-                : totalTone === "wait"
-                  ? "Getting heavy"
-                  : "Light"}
+              {totalTone === "err" ? "Heavy" : totalTone === "wait" ? "Getting heavy" : "Light"}
             </Badge>
           </div>
 
@@ -129,12 +239,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
             ) : (
               <div className="border border-black/10 px-3">
                 {data.vendors.map((v) => (
-                  <Row
-                    key={v.id}
-                    label={v.label}
-                    tokens={v.tokens}
-                    sub={`${v.toolCount} tool${v.toolCount === 1 ? "" : "s"} · sent whether used or not`}
-                  />
+                  <VendorRow key={v.id} agentName={agentName} vendor={v} onSaved={load} />
                 ))}
               </div>
             )}

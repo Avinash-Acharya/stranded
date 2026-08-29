@@ -33,6 +33,7 @@ import {
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
+  disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
@@ -128,6 +129,17 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
   return {
     get: () => team.getSoul(),
   };
+}
+
+// The exact key MCPClientManager.getAITools() (node_modules/agents) gives
+// each vendor tool in the merged ToolSet Think's beforeTurn sees as
+// ctx.tools - replicated here, not imported, since the SDK doesn't export
+// it as a standalone function. Has to match byte-for-byte or activeTools
+// filtering (beforeTurn, below) silently no-ops instead of disabling
+// anything - confirmed against the SDK's own source
+// (node_modules/agents/dist/client-zqKcsyFa.js, getAITools).
+function mcpToolKey(serverId: string, toolName: string): string {
+  return `tool_${serverId.replace(/-/g, "")}_${toolName}`;
 }
 
 // Row 13 of the memory build-out - the DO-dependent half of deterministic
@@ -1214,13 +1226,14 @@ export class StrandedAgent extends Think<Env> {
     if (this.agentProfileReady) return;
     this.sql`
       CREATE TABLE IF NOT EXISTS agent_profile (
-        id              INTEGER PRIMARY KEY CHECK (id = 1),
-        name            TEXT NOT NULL,
-        instructions    TEXT NOT NULL DEFAULT '',
-        tools           TEXT NOT NULL DEFAULT '[]',
-        enabled_vendors TEXT NOT NULL DEFAULT '[]',
-        model_override  TEXT,
-        updated_at      TEXT NOT NULL
+        id                 INTEGER PRIMARY KEY CHECK (id = 1),
+        name               TEXT NOT NULL,
+        instructions       TEXT NOT NULL DEFAULT '',
+        tools              TEXT NOT NULL DEFAULT '[]',
+        enabled_vendors    TEXT NOT NULL DEFAULT '[]',
+        model_override     TEXT,
+        updated_at         TEXT NOT NULL,
+        disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'
       )
     `;
     // Pre-launch dev data only (same call made for the Secrets Store root-key
@@ -1231,6 +1244,11 @@ export class StrandedAgent extends Think<Env> {
     // name" error is the simplest possible signal that this already ran.
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN enabled_vendors TEXT NOT NULL DEFAULT '[]'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1635,8 +1653,28 @@ export class StrandedAgent extends Think<Env> {
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const credential = await this.resolveLlmCredential(team);
     const resolvedLlm = resolveBYOKModel(credential);
-    if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen() };
-    return { model: resolvedLlm, stopWhen: loopPolicyStopWhen() };
+    // Live-caught bloat investigation (Aug 2026): activeTools is the AI
+    // SDK's own mechanism for shrinking what's actually sent to the model
+    // (filterActiveTools, node_modules/ai) - it drops entries from `tools`
+    // before the request is built, not just from what the model is allowed
+    // to call. `ctx.tools` here is Think's already-merged set (workspace +
+    // getTools + session + every connected vendor's MCP tools), so this is
+    // the one place this agent can turn specific vendor tools off without
+    // touching the connection itself. Only computed when a denylist is
+    // actually set - an empty map is the common case and must produce
+    // exactly the old undefined-activeTools behavior (every tool active),
+    // not an equivalent-but-different explicit list.
+    const denylist = this.getDisabledMcpTools();
+    let activeTools: string[] | undefined;
+    if (Object.keys(denylist).length > 0) {
+      const disabledKeys = new Set<string>();
+      for (const [vendorId, toolNames] of Object.entries(denylist)) {
+        for (const toolName of toolNames) disabledKeys.add(mcpToolKey(vendorId, toolName));
+      }
+      activeTools = Object.keys(ctx.tools).filter((key) => !disabledKeys.has(key));
+    }
+    if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen(), activeTools };
+    return { model: resolvedLlm, stopWhen: loopPolicyStopWhen(), activeTools };
   }
 
   // Stage visibility feature (see stageLabelForTool's own comment above for
@@ -1872,6 +1910,7 @@ export class StrandedAgent extends Think<Env> {
       enabled_vendors: JSON.stringify([...ids]),
       model_override: current?.model_override ?? null,
       updated_at: new Date().toISOString(),
+      disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
     });
   }
 
@@ -1911,6 +1950,36 @@ export class StrandedAgent extends Think<Env> {
       enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
       model_override: id,
       updated_at: new Date().toISOString(),
+      disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
+    });
+  }
+
+  private getDisabledMcpTools(): Record<string, string[]> {
+    return disabledMcpToolsFromRow(this.getAgentProfileRow());
+  }
+
+  // The write half of the "Prompt footprint" panel's per-tool toggle -
+  // replaces one vendor's disabled-tool list wholesale (empty array clears
+  // it back to "every tool active"), leaving every other vendor's entry
+  // untouched. Human-only, same reasoning as setVendorEnabled/
+  // setLlmCredentialId above - never reachable from a tool or a
+  // propose_config patch (disabled_mcp_tools' own doc comment on
+  // AgentProfileRow, KB §16's security line).
+  async setVendorToolDenylist(vendorId: string, disabledToolNames: string[]): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    const denylist = { ...disabledMcpToolsFromRow(current) };
+    if (disabledToolNames.length > 0) denylist[vendorId] = disabledToolNames;
+    else delete denylist[vendorId];
+    writeAgentProfile(this.sql.bind(this), {
+      id: 1,
+      name: current?.name ?? this.name.split(":")[1],
+      instructions: current?.instructions ?? "",
+      tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+      enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+      model_override: current?.model_override ?? null,
+      updated_at: new Date().toISOString(),
+      disabled_mcp_tools: JSON.stringify(denylist),
     });
   }
 
@@ -2138,7 +2207,13 @@ export class StrandedAgent extends Think<Env> {
   // this runs standalone off a plain GET, with no turn in flight.
   async getPromptFootprint(): Promise<{
     contextBlocks: Array<{ label: string; tokens: number; note?: string }>;
-    vendors: Array<{ id: string; label: string; toolCount: number; tokens: number }>;
+    vendors: Array<{
+      id: string;
+      label: string;
+      toolCount: number;
+      tokens: number;
+      tools: Array<{ name: string; tokens: number; disabled: boolean }>;
+    }>;
     bucketATools: Array<{ id: string; tokens: number }>;
     totals: { contextTokens: number; toolTokens: number; grandTotal: number };
   }> {
@@ -2180,13 +2255,23 @@ export class StrandedAgent extends Think<Env> {
       description?: string;
       inputSchema?: unknown;
     }>;
-    const byServer = new Map<string, { toolCount: number; tokens: number }>();
+    const denylist = this.getDisabledMcpTools();
+    const byServer = new Map<
+      string,
+      { toolCount: number; tokens: number; tools: Array<{ name: string; tokens: number; disabled: boolean }> }
+    >();
     for (const t of mcpTools) {
-      const entry = byServer.get(t.serverId) ?? { toolCount: 0, tokens: 0 };
-      entry.toolCount += 1;
-      entry.tokens += estimateTokens(
+      const entry = byServer.get(t.serverId) ?? { toolCount: 0, tokens: 0, tools: [] };
+      const tokens = estimateTokens(
         JSON.stringify({ name: t.name, description: t.description, inputSchema: t.inputSchema }),
       );
+      const disabled = (denylist[t.serverId] ?? []).includes(t.name);
+      entry.toolCount += 1;
+      // Only active tools count toward the totals below - a disabled tool
+      // still shows up in the per-tool list (so it can be re-enabled) but
+      // costs nothing once beforeTurn's activeTools filter drops it.
+      if (!disabled) entry.tokens += tokens;
+      entry.tools.push({ name: t.name, tokens, disabled });
       byServer.set(t.serverId, entry);
     }
     const vendors = [...byServer.entries()]
@@ -3058,6 +3143,43 @@ export default {
       }
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
       return Response.json(await agent.getPromptFootprint());
+    }
+
+    // Write side of the "Prompt footprint" panel's per-tool toggle - owner/
+    // admin only, same gate as the /config PATCH above, since this changes
+    // what the agent can actually do (setVendorToolDenylist's own comment).
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/mcp-tools") &&
+      request.method === "PATCH"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "mcp-tools") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const { vendorId, disabledTools } = await request.json<{
+        vendorId?: string;
+        disabledTools?: string[];
+      }>();
+      if (
+        !vendorId ||
+        !Array.isArray(disabledTools) ||
+        !disabledTools.every((t) => typeof t === "string")
+      ) {
+        return Response.json({ error: "vendorId and disabledTools[] are required" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      await agent.setVendorToolDenylist(vendorId, disabledTools);
+      return Response.json({ ok: true });
     }
 
     // Task 8 of the onboarding redesign: creates the primary agent

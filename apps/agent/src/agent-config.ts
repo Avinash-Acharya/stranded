@@ -149,15 +149,16 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
 
 export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
   sql`
-    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at)
-    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at})
+    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools)
+    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools})
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       instructions = excluded.instructions,
       tools = excluded.tools,
       enabled_vendors = excluded.enabled_vendors,
       model_override = excluded.model_override,
-      updated_at = excluded.updated_at
+      updated_at = excluded.updated_at,
+      disabled_mcp_tools = excluded.disabled_mcp_tools
   `;
 }
 
@@ -185,6 +186,7 @@ export function mergeProfilePatch(
     enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
     model_override: current?.model_override ?? null,
     updated_at: now,
+    disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
   };
 }
 
