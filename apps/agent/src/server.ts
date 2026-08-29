@@ -388,7 +388,21 @@ const LLM_PROVIDERS: Record<
     // Distinct from modelsUrl - OpenRouter's own documented key-status
     // endpoint, returns quota info on success too, not just pass/fail.
     validateUrl: "https://openrouter.ai/api/v1/key",
-    validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
+    // HTTP-Referer/X-Title are documented as optional (app attribution for
+    // OpenRouter's rankings, not auth - confirmed against their own docs
+    // while chasing a live-caught "works for Load models, 401s on Save"
+    // report), so this alone isn't expected to change a 401 - but they're
+    // free to send and OpenRouter's own recommended practice, so send them
+    // rather than rely on undocumented anti-abuse heuristics being absent.
+    validateHeaders: (apiKey) => ({
+      Authorization: `Bearer ${apiKey}`,
+      // KB §17: the product's real domain is still an open decision, so this
+      // uses the one URL that's actually live today (apps/web's own
+      // AGENT_PUBLIC_URL, wrangler.jsonc) rather than guessing a domain that
+      // may not exist.
+      "HTTP-Referer": "https://stranded.stranded.workers.dev",
+      "X-Title": "Stranded",
+    }),
   },
   groq: {
     defaultModel: "openai/gpt-oss-20b",
