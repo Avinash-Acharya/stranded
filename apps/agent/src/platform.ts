@@ -218,6 +218,19 @@ export class PlatformDO extends Agent<Env> {
         expires_at INTEGER NOT NULL
       )
     `;
+    // Live-caught (Aug 2026): this table predates `agent_name` (it originally
+    // just routed state->teamId, back when every OAuth connect was hardcoded
+    // to agent_default) - `CREATE TABLE IF NOT EXISTS` above is a no-op
+    // against the table that already exists in the deployed PlatformDO
+    // singleton, so the new column never actually landed there and every
+    // `putOAuthCallbackRoute` call started throwing "no column named
+    // agent_name". Same backfill idiom team.ts's knowledge_meta table already
+    // uses for this exact situation (new column on a table that predates it).
+    try {
+      this.sql`ALTER TABLE oauth_callback_routes ADD COLUMN agent_name TEXT NOT NULL DEFAULT 'agent_default'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
   }
 
   // Replaces the old OAUTH_CALLBACK_TEAMS KV binding (Aug 2026): live-caught
