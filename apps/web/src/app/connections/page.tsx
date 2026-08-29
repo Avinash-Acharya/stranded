@@ -286,6 +286,7 @@ export default function ConnectionsPage() {
                         submitLabel="Save new key"
                         endpoint={`/api/team/llm-configs/${encodeURIComponent(config.id)}`}
                         method="PATCH"
+                        providerLocked
                         onSaved={() => {
                           setEditingLlmKey(null);
                           loadLlmConfigs();

@@ -44,6 +44,7 @@ export function LlmKeyForm({
   method = "POST",
   showNameField = false,
   initialName = "",
+  providerLocked = false,
 }: {
   initialProvider?: LlmProvider;
   initialBaseURL?: string;
@@ -53,6 +54,19 @@ export function LlmKeyForm({
   method?: "POST" | "PATCH";
   showNameField?: boolean;
   initialName?: string;
+  // Live-caught (Aug 2026): PATCH /api/team/llm-configs/:id (rotating an
+  // existing config's key) re-validates against the credential's own
+  // *stored* provider (server.ts's own comment: "against the credential's
+  // own (unchangeable) provider") - it never reads a `provider` field off
+  // the PATCH body at all. Before this, the provider buttons below stayed
+  // clickable in that mode anyway: "Load models" would validate against
+  // whatever the user just clicked (client-side, no such restriction), Save
+  // would then silently re-validate the same key against the *original*
+  // provider instead and fail with a confusing generic 401 - a live user
+  // hit exactly this switching a Groq config toward an OpenRouter key. Set
+  // by the one call site that PATCHes an existing config (Connections'
+  // "Change key").
+  providerLocked?: boolean;
 }) {
   const [provider, setProvider] = useState<LlmProvider>(initialProvider);
   const [name, setName] = useState(initialName);
@@ -154,16 +168,25 @@ export function LlmKeyForm({
             <button
               key={p}
               type="button"
+              disabled={providerLocked}
               onClick={() => onProviderChange(p)}
               className={cn(
                 "border-2 border-black px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
                 provider === p ? "bg-black text-white" : "bg-white text-black hover:bg-black/5",
+                providerLocked && provider !== p && "cursor-not-allowed opacity-40",
               )}
             >
               {p}
             </button>
           ))}
         </div>
+        {providerLocked && (
+          <p className="mt-1 font-mono text-[10px] text-gray-500">
+            This key belongs to a {provider} config and can&apos;t switch providers here - add a
+            separate key for a different provider instead (a named one, if this is your default -
+            it can&apos;t be removed, but any agent can point its Model setting at a different key).
+          </p>
+        )}
       </div>
 
       <Field label="API key">
