@@ -63,6 +63,7 @@ const TEAM_NODE = "team";
 const ADD_NODE = "add-agent";
 const agentNode = (name: string) => `agent:${name}`;
 const toolNode = (id: string) => `tool:${id}`;
+const vendorNode = (id: string) => `vendor:${id}`;
 
 function elbow(x1: number, y1: number, x2: number, y2: number): string {
   const dx = Math.max(Math.abs(x2 - x1) * 0.5, 48);
@@ -92,8 +93,24 @@ export function FleetGraph({
   const nodeRefs = useRef(new Map<string, HTMLDivElement>());
   const [paths, setPaths] = useState<EdgePath[]>([]);
 
+  // Team-level snapshot, still unscoped - just the shared "llm" default and
+  // bucket-A (paste-a-key) catalog, both genuinely team-wide by design.
   const [connections, setConnections] = useState<ConnectionsResponse | null>(null);
   const [configs, setConfigs] = useState<Record<string, AgentConfig | "loading" | "error">>({});
+  // Live-caught (Aug 2026): bucket-B (vendor MCP servers) has been
+  // per-agent-DO state architecturally for a while (each agent DO owns its
+  // own live `this.mcp` connections and `enabled_vendors` list - see
+  // vendor-connections.tsx's own header comment), but this graph kept
+  // fetching one unscoped `/api/team/connections` call and bunching whatever
+  // it returned (really just the primary agent's connections) into the Team
+  // node as if every agent shared it. A user correctly noticed a
+  // non-primary agent's real vendor connections never showed up anywhere in
+  // the graph. Fetches per agent now, same shape configs (above) already
+  // does for tools/tasks, and threads through to real per-agent edges below
+  // instead of one shared, misleading chip list.
+  const [vendorsByAgent, setVendorsByAgent] = useState<
+    Record<string, ConnectionsResponse | "loading" | "error">
+  >({});
 
   useEffect(() => {
     fetch("/api/team/connections")
@@ -101,6 +118,24 @@ export function FleetGraph({
       .then(setConnections)
       .catch(() => setConnections({ error: "Something went wrong — try again." }));
   }, []);
+
+  useEffect(() => {
+    const live = agents.filter((a) => a.status !== "destroying");
+    setVendorsByAgent((prev) => {
+      const next = { ...prev };
+      for (const a of live) if (!(a.name in next)) next[a.name] = "loading";
+      return next;
+    });
+    live.forEach((a) => {
+      fetch(`/api/team/connections?agent=${encodeURIComponent(a.name)}`, { cache: "no-store" })
+        .then((res) => res.json() as Promise<ConnectionsResponse>)
+        .then((data) => {
+          setVendorsByAgent((prev) => ({ ...prev, [a.name]: data.error ? "error" : data }));
+        })
+        .catch(() => setVendorsByAgent((prev) => ({ ...prev, [a.name]: "error" })));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agents.map((a) => a.name).join(",")]);
 
   useEffect(() => {
     const live = agents.filter((a) => a.status !== "destroying");
@@ -154,7 +189,35 @@ export function FleetGraph({
     [usedToolIds, toolConnected, toolLabel],
   );
 
-  const connectedVendors = connections?.bucketB?.filter((v) => v.connected) ?? [];
+  // Real per-agent vendor connections, replacing the old single team-wide
+  // chip list: each agent's own `vendorsByAgent[a.name].bucketB` already
+  // carries that specific agent's `connected` state directly (per-agent MCP
+  // state, not a shared flag) - no separate lookup/indirection needed the
+  // way bucket-A's `toolConnected` requires (that one's genuinely team-wide,
+  // this one already carries its own answer per agent).
+  const agentVendors = useCallback(
+    (name: string) => {
+      const v = vendorsByAgent[name];
+      if (v === "loading" || v === "error" || !v) return [];
+      return v.bucketB?.filter((b) => b.connected) ?? [];
+    },
+    [vendorsByAgent],
+  );
+
+  // Only a vendor actually connected on at least one agent earns a node -
+  // same "what's really wired up, not the full catalog" reasoning
+  // sortedToolIds (above) already follows for bucket-A.
+  const vendorLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const a of agents) {
+      for (const v of agentVendors(a.name)) if (!labels.has(v.id)) labels.set(v.id, v.label);
+    }
+    return labels;
+  }, [agents, agentVendors]);
+  const sortedVendorIds = useMemo(
+    () => [...vendorLabels.keys()].sort((a, b) => (vendorLabels.get(a) ?? a).localeCompare(vendorLabels.get(b) ?? b)),
+    [vendorLabels],
+  );
 
   const edgeSpecs = useMemo<EdgeSpec[]>(() => {
     const specs: EdgeSpec[] = [];
@@ -168,10 +231,13 @@ export function FleetGraph({
           specs.push({ from: agentNode(a.name), to: toolNode(toolId), dashed: !toolConnected(toolId) });
         }
       }
+      for (const v of agentVendors(a.name)) {
+        specs.push({ from: agentNode(a.name), to: vendorNode(v.id), dashed: false });
+      }
     }
     specs.push({ from: TEAM_NODE, to: ADD_NODE, dashed: true });
     return specs;
-  }, [agents, configs, sortedToolIds, toolConnected]);
+  }, [agents, configs, sortedToolIds, toolConnected, agentVendors]);
 
   const registerNode = useCallback(
     (id: string) => (el: HTMLDivElement | null) => {
@@ -280,16 +346,6 @@ export function FleetGraph({
                 )}
               </div>
 
-              {connectedVendors.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 border-t border-black/10 pt-3">
-                  {connectedVendors.map((v) => (
-                    <Badge key={v.id} tone="ok" className="normal-case tracking-normal">
-                      {v.label}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-
               <button
                 onClick={() => router.push("/connections")}
                 className="mt-3 block w-full text-left font-mono text-[11px] uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
@@ -378,7 +434,7 @@ export function FleetGraph({
             </div>
           </div>
 
-          {/* Column 3: bucket-A tools in use */}
+          {/* Column 3: bucket-A tools (paste-a-key, team-shared) in use */}
           <div className="flex w-56 shrink-0 flex-col justify-center gap-6">
             {sortedToolIds.length === 0 && (
               <p className="font-mono text-xs text-gray-400">No tools enabled on any agent yet.</p>
@@ -399,6 +455,32 @@ export function FleetGraph({
                 </button>
               </div>
             ))}
+          </div>
+
+          {/* Column 4: bucket-B vendor MCP servers, real per-agent edges -
+              a vendor can be connected on more than one agent, so unlike a
+              tool node this one has no single agent page to link to; it's
+              informational only (label + which agents use it). */}
+          <div className="flex w-56 shrink-0 flex-col justify-center gap-6">
+            {sortedVendorIds.length === 0 && (
+              <p className="font-mono text-xs text-gray-400">No vendors connected on any agent yet.</p>
+            )}
+            {sortedVendorIds.map((id) => {
+              const usedBy = agents.filter((a) => agentVendors(a.name).some((v) => v.id === id));
+              return (
+                <div key={id} ref={registerNode(vendorNode(id))}>
+                  <div className="w-full border-2 border-black bg-white p-4 text-left shadow-[4px_4px_0px_0px_black]">
+                    <div className="mb-2 flex items-center gap-3">
+                      <IconChip icon={Cable} />
+                      <p className="truncate font-sans text-sm font-bold">{vendorLabels.get(id) ?? id}</p>
+                    </div>
+                    <Badge tone="ok">
+                      {usedBy.length === 1 ? `Connected on ${usedBy[0].displayName}` : `Connected on ${usedBy.length} agents`}
+                    </Badge>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
