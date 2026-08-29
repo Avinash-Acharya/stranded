@@ -532,11 +532,22 @@ function resolveCustomProviderConfig(rawBaseUrl: unknown):
 // a validate call fires on every Load-models click *and* every Save
 // attempt) from "the provider's having an outage" (5xx). Surfacing the real
 // status turns a dead end back into something actionable.
-function keyCheckErrorMessage(status: number): string {
-  if (status === 429) return "that key hit a rate limit (HTTP 429) - wait a bit and try again";
-  if (status === 401 || status === 403) return `that key didn't work (HTTP ${status} - looks invalid or revoked)`;
-  if (status >= 500) return `the provider's API is having trouble right now (HTTP ${status}) - try again shortly`;
-  return `that key didn't work (HTTP ${status})`;
+// `bodySnippet` (Aug 2026, same investigation, round 3): a real report -
+// curl with the identical key succeeded (real account data back) while this
+// Worker's own fetch to the identical validateUrl got a 401 - ruling out the
+// key/account itself and pointing at something specific to *this Worker's*
+// outbound request. The provider's own response body usually says why
+// (their real error text, not our guess) - surfacing it directly is faster
+// than adding another blind guess and redeploying to find out it was wrong
+// too. Truncated - this is user-facing UI text, not a log.
+function keyCheckErrorMessage(status: number, bodySnippet?: string): string {
+  const suffix = bodySnippet ? ` - provider said: "${bodySnippet.slice(0, 200)}"` : "";
+  if (status === 429) return `that key hit a rate limit (HTTP 429) - wait a bit and try again${suffix}`;
+  if (status === 401 || status === 403) {
+    return `that key didn't work (HTTP ${status} - looks invalid or revoked)${suffix}`;
+  }
+  if (status >= 500) return `the provider's API is having trouble right now (HTTP ${status}) - try again shortly${suffix}`;
+  return `that key didn't work (HTTP ${status})${suffix}`;
 }
 
 // Per-agent model selection: the "field-shape check -> live validate call ->
@@ -581,7 +592,9 @@ async function validateLlmCredential(
     headers: config.validateHeaders(apiKey),
     signal: AbortSignal.timeout(10000),
   });
-  if (!check.ok) return { ok: false, status: 400, error: keyCheckErrorMessage(check.status) };
+  if (!check.ok) {
+    return { ok: false, status: 400, error: keyCheckErrorMessage(check.status, await check.text()) };
+  }
   // "custom" has no LLM_PROVIDERS.defaultModel to fall back to - there is no
   // sensible default across arbitrary OpenAI-compatible servers, so a model
   // is required for it (every caller's form always sends one, picked from
@@ -3821,7 +3834,10 @@ export default {
         signal: AbortSignal.timeout(10000),
       });
       if (!authCheck.ok) {
-        return Response.json({ error: keyCheckErrorMessage(authCheck.status) }, { status: 400 });
+        return Response.json(
+          { error: keyCheckErrorMessage(authCheck.status, await authCheck.text()) },
+          { status: 400 },
+        );
       }
       const res =
         config.modelsUrl === config.validateUrl
@@ -4061,7 +4077,10 @@ export default {
       const headers = config.validateHeaders(apiKey);
       const authCheck = await fetch(config.validateUrl, { headers, signal: AbortSignal.timeout(10000) });
       if (!authCheck.ok) {
-        return Response.json({ error: keyCheckErrorMessage(authCheck.status) }, { status: 400 });
+        return Response.json(
+          { error: keyCheckErrorMessage(authCheck.status, await authCheck.text()) },
+          { status: 400 },
+        );
       }
       const res =
         config.modelsUrl === config.validateUrl
