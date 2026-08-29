@@ -17,6 +17,146 @@ import { Button } from "@/components/ui/button";
 // (beforeTurn's activeTools filter, server.ts, is what actually drops them
 // from the request; this just edits the list it reads).
 
+// Round 2 (Aug 2026): three real production mismatches between this panel's
+// estimate and Groq's own "Requested N tokens" rejection proved the estimate
+// alone isn't trustworthy - it can't see everything Think actually merges in
+// (search_history, propose_config, task-management tools, Think's own
+// capability-block addition). LastRequestDebug below is the ground-truth
+// answer: the literal system prompt and per-tool wire size Think used on the
+// most recent real turn (server.ts's beforeTurn captures it, `asSchema(...)
+// .jsonSchema` sizes each tool exactly as the `ai` package itself would).
+type LastTurnDebug = {
+  capturedAt: string;
+  system: string;
+  systemTokens: number;
+  messageCount: number;
+  allTools: Array<{ key: string; tokens: number; active: boolean }>;
+  totalToolTokens: number;
+  grandTotal: number;
+  error?: string;
+};
+
+function LastRequestDebug({ agentName }: { agentName: string }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<LastTurnDebug | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [systemExpanded, setSystemExpanded] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    fetch(`/api/team/agent/${encodeURIComponent(agentName)}/last-request-debug`, { cache: "no-store" })
+      .then((res) => res.json() as Promise<LastTurnDebug>)
+      .then((d) => {
+        if (d.error) {
+          setError(d.error);
+          setData(null);
+          return;
+        }
+        setData(d);
+      })
+      .catch(() => setError("Something went wrong — try again."))
+      .finally(() => setLoading(false));
+  }, [agentName]);
+
+  return (
+    <div className="border-2 border-black p-4">
+      <button
+        type="button"
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next) load();
+        }}
+        className="flex w-full items-center justify-between text-left"
+      >
+        <div>
+          <p className="font-mono text-xs font-bold">Ground truth: last real request</p>
+          <p className="font-mono text-[10px] text-gray-500">
+            The literal system prompt and tool list Think sent on this agent&apos;s most recent
+            turn — not an estimate.
+          </p>
+        </div>
+        <span className="font-mono text-[10px] text-gray-500">{open ? "▲" : "▼"}</span>
+      </button>
+
+      {open && (
+        <div className="mt-4">
+          {loading && <p className="font-mono text-xs text-gray-500">Loading…</p>}
+          {error && (
+            <p role="alert" className="font-mono text-xs text-red-700">
+              {error}
+            </p>
+          )}
+          {data && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="font-mono text-[10px] text-gray-500">
+                  Captured {new Date(data.capturedAt).toLocaleString()} · {data.messageCount} message
+                  {data.messageCount === 1 ? "" : "s"} in history (content not shown)
+                </p>
+                <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+                  Refresh
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between border border-black/10 p-3">
+                <p className="font-mono text-xs">Real total (system + active tools)</p>
+                <p className="font-mono text-xs font-bold tabular-nums">
+                  ~{data.grandTotal.toLocaleString()} tokens
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setSystemExpanded((v) => !v)}
+                  className="flex w-full items-center justify-between text-left"
+                >
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                    System prompt — ~{data.systemTokens.toLocaleString()} tokens
+                  </p>
+                  <span className="font-mono text-[10px] text-gray-500">
+                    {systemExpanded ? "▲ hide" : "▼ show"}
+                  </span>
+                </button>
+                {systemExpanded && (
+                  <pre className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap border border-black/10 p-3 font-mono text-[10px] leading-relaxed">
+                    {data.system}
+                  </pre>
+                )}
+              </div>
+
+              <div>
+                <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  Every tool Think merged in — ~{data.totalToolTokens.toLocaleString()} active tokens
+                </p>
+                <div className="max-h-80 overflow-y-auto border border-black/10 px-3">
+                  {data.allTools.map((t) => (
+                    <div
+                      key={t.key}
+                      className={`flex items-center justify-between border-b border-black/10 py-1.5 last:border-0 ${
+                        t.active ? "" : "opacity-40"
+                      }`}
+                    >
+                      <p className="font-mono text-[11px]">
+                        {t.key}
+                        {!t.active && <span className="ml-2 text-[10px]">(disabled — not sent)</span>}
+                      </p>
+                      <p className="font-mono text-[11px] tabular-nums">~{t.tokens.toLocaleString()}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 type FootprintBlock = { label: string; tokens: number; note?: string };
 type VendorTool = { name: string; tokens: number; disabled: boolean };
 type FootprintVendor = { id: string; label: string; toolCount: number; tokens: number; tools: VendorTool[] };
@@ -257,6 +397,8 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
               </div>
             </div>
           )}
+
+          <LastRequestDebug agentName={agentName} />
         </div>
       )}
     </div>

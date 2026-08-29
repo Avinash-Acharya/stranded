@@ -13,7 +13,7 @@ import type {
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createWorkersAI } from "workers-ai-provider";
-import { generateText, tool, type LanguageModel } from "ai";
+import { asSchema, generateText, tool, type LanguageModel } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
 import { getAgentByName } from "agents";
@@ -1155,6 +1155,40 @@ function searchHistoryTool(session: Session) {
   });
 }
 
+// beforeTurn's real-request snapshot (see `_lastTurnDebug`'s doc comment).
+// Deliberately excludes message content - only composition (system prompt
+// text, which is operator/agent-authored config, and per-tool schema sizes,
+// which are structural) - so this stays outside KB §9d.3's "third-party PII
+// in traces" concern even though it's more detail than getPromptFootprint.
+interface LastTurnDebug {
+  capturedAt: string;
+  system: string;
+  systemTokens: number;
+  messageCount: number;
+  allTools: Array<{ key: string; tokens: number; active: boolean }>;
+  totalToolTokens: number;
+  grandTotal: number;
+}
+
+// Real wire-format tool-schema size, using the exact conversion
+// (`asSchema(tool.inputSchema).jsonSchema`) the `ai` package itself runs
+// right before building the provider request (confirmed in ai/dist/index.js
+// - every call site that builds a real request's `tools` payload calls
+// this same function). Falls back to name+description only if a tool's
+// schema can't be converted (e.g. a non-Zod, non-JSON-Schema `Schema`) -
+// better an undercount on one odd tool than a thrown error killing the
+// whole snapshot.
+function estimateRealToolTokens(key: string, t: { description?: string; inputSchema?: unknown }): number {
+  try {
+    const jsonSchema = t.inputSchema
+      ? asSchema(t.inputSchema as Parameters<typeof asSchema>[0]).jsonSchema
+      : undefined;
+    return estimateTokens(JSON.stringify({ name: key, description: t.description, inputSchema: jsonSchema }));
+  } catch {
+    return estimateTokens(`${key} ${t.description ?? ""}`);
+  }
+}
+
 export class StrandedAgent extends Think<Env> {
   // Defensive against a cold DO wake: without this, a turn could race ahead
   // of `restoreConnectionsFromStorage` and run inference before a
@@ -1190,6 +1224,28 @@ export class StrandedAgent extends Think<Env> {
   // row's `id`, not its `name` (agent_tasks.name has no uniqueness
   // constraint), to default to exactly the task that's actually running.
   currentTaskId?: string;
+
+  // Live-caught bloat investigation, round 2 (Aug 2026): getPromptFootprint()
+  // hand-reconstructs context blocks + MCP tool schemas, but that's a guess
+  // at what Think will actually send - it doesn't (and structurally can't,
+  // without duplicating _prepareInferenceInvocation's whole merge) include
+  // getTools()'s own extras (search_history, propose_config when live,
+  // task-management tools when a task is running), workspace tools, or
+  // Think's own capability-block system-prompt addition. Three real
+  // production mismatches between the footprint's estimate and Groq's actual
+  // "Requested N tokens" (25216 vs ~18781, 9518 vs ~5452, 8544 vs ~3915 -
+  // all short) confirmed the gap is real, not just estimator noise. Rather
+  // than keep chasing every category by hand, beforeTurn (below) - which
+  // Think already calls with the exact, fully-merged `ctx.tools` and the
+  // exact `ctx.system` it's about to send - stashes a snapshot of that real
+  // data here. In-memory only, overwritten every turn, never written to
+  // `this.sql`/D1/R2: deliberately NOT the same thing as flipping on
+  // Think's storeMessages/storeTools (KB §9d.3, closed - third-party PII in
+  // durable traces), since this never persists past the DO's current
+  // lifetime and deliberately omits message content (see LastTurnDebug
+  // below) - only system-prompt/tool-schema composition, which is
+  // operator/agent-authored, not user data.
+  private _lastTurnDebug: LastTurnDebug | undefined;
 
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
@@ -1673,8 +1729,37 @@ export class StrandedAgent extends Think<Env> {
       }
       activeTools = Object.keys(ctx.tools).filter((key) => !disabledKeys.has(key));
     }
+    const activeKeySet = activeTools ? new Set(activeTools) : undefined;
+    const allTools = Object.entries(ctx.tools).map(([key, t]) => ({
+      key,
+      tokens: estimateRealToolTokens(key, t as { description?: string; inputSchema?: unknown }),
+      active: activeKeySet ? activeKeySet.has(key) : true,
+    }));
+    const totalToolTokens = allTools.filter((t) => t.active).reduce((sum, t) => sum + t.tokens, 0);
+    const systemTokens = estimateTokens(ctx.system ?? "");
+    this._lastTurnDebug = {
+      capturedAt: new Date().toISOString(),
+      system: ctx.system ?? "",
+      systemTokens,
+      messageCount: ctx.messages.length,
+      allTools: allTools.sort((a, b) => b.tokens - a.tokens),
+      totalToolTokens,
+      grandTotal: systemTokens + totalToolTokens,
+    };
     if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen(), activeTools };
     return { model: resolvedLlm, stopWhen: loopPolicyStopWhen(), activeTools };
+  }
+
+  // Read-side for `_lastTurnDebug` above - the actual answer to "show me the
+  // final prompt": real system-prompt text and real (asSchema-converted,
+  // not hand-estimated) per-tool wire size for every tool Think merged in
+  // for the most recent turn, whether or not this agent's own denylist then
+  // filtered it out. Returns undefined until at least one turn has run since
+  // this DO instance woke - there is no turn to report on yet, and this
+  // deliberately doesn't reach into SQL/storage to find a stale one, since
+  // the whole point is "what did the *live* merge actually look like."
+  getLastTurnDebug(): LastTurnDebug | undefined {
+    return this._lastTurnDebug;
   }
 
   // Stage visibility feature (see stageLabelForTool's own comment above for
@@ -3143,6 +3228,41 @@ export default {
       }
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
       return Response.json(await agent.getPromptFootprint());
+    }
+
+    // Live-caught bloat investigation, round 2 (Aug 2026): getPromptFootprint
+    // is a hand-reconstructed *estimate* and three real production mismatches
+    // against Groq's own "Requested N tokens" error proved it undercounts -
+    // it can't see getTools()'s own extras (search_history, propose_config
+    // when live, task-management tools mid-task) or Think's capability-block
+    // system-prompt addition. This route instead reads back beforeTurn's
+    // `_lastTurnDebug` snapshot - the exact `ctx.system` and `ctx.tools` Think
+    // itself merged for the most recent real turn, with every tool's size
+    // computed via `asSchema(...).jsonSchema`, the same conversion the `ai`
+    // package runs right before building the actual provider request. Ground
+    // truth, not a guess. Same no-role-gate reasoning as /prompt-footprint;
+    // deliberately excludes message content, see LastTurnDebug's own comment.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/last-request-debug") &&
+      request.method === "GET"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "last-request-debug") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      const debug = await agent.getLastTurnDebug();
+      if (!debug) {
+        return Response.json({ error: "No turn has run on this agent yet since it last woke - send it a message, then refresh." }, { status: 404 });
+      }
+      return Response.json(debug);
     }
 
     // Write side of the "Prompt footprint" panel's per-tool toggle - owner/
