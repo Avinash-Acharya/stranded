@@ -3,9 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
-import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 
 // Split out of /agents (Aug 2026): the graph used to live behind a toggle on
@@ -67,6 +66,10 @@ export default function OverviewPage() {
     ? [...agents].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
     : null;
 
+  const activeCount = sorted?.filter((a) => a.status === "active").length ?? 0;
+  const taskCount = sorted?.reduce((sum, a) => sum + a.taskCount, 0) ?? 0;
+  const runningCount = sorted?.filter((a) => a.currentStage).length ?? 0;
+
   return (
     <AppShell>
       <PageHeader
@@ -79,25 +82,50 @@ export default function OverviewPage() {
         }
       />
 
-      {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
-          {error}
-        </p>
-      )}
-      {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
-      {sorted?.length === 0 && (
-        <Card className="p-8 text-center">
-          <p className="mb-4 font-mono text-sm text-gray-500">No agents yet.</p>
-          <LinkButton href="/onboarding">Add your keys</LinkButton>
-        </Card>
-      )}
+      <PageBody>
+        {error && (
+          <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+            {error}
+          </p>
+        )}
+        {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+        {sorted?.length === 0 && (
+          <EmptyState
+            message="No agents yet."
+            action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+          />
+        )}
 
-      {/* Creating an agent is /agents' job, not this page's - the graph's own
-          "add agent" node just sends you there rather than duplicating that
-          form inline. */}
-      {sorted && sorted.length > 0 && (
-        <FleetGraph agents={sorted} orgName={org.name} onAddAgent={() => router.push("/agents")} />
-      )}
+        {/* A stat rail gives this page a focal point of its own instead of
+            a header sitting directly on top of the graph - three numbers
+            that only ever need data this page already fetched, no extra
+            round trip. */}
+        {sorted && sorted.length > 0 && (
+          <>
+            <div className="mb-8 grid grid-cols-3 divide-x divide-black border-2 border-black">
+              <StatTile label="Agents" value={activeCount} />
+              <StatTile label="Scheduled tasks" value={taskCount} />
+              <StatTile label="Running now" value={runningCount} />
+            </div>
+
+            {/* Creating an agent is /agents' job, not this page's - the
+                graph's own "add agent" node just sends you there rather than
+                duplicating that form inline. */}
+            <FleetGraph agents={sorted} orgName={org.name} onAddAgent={() => router.push("/agents")} />
+          </>
+        )}
+      </PageBody>
     </AppShell>
+  );
+}
+
+function StatTile({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="bg-white px-6 py-5">
+      <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-gray-500">
+        {label}
+      </p>
+      <p className="font-sans text-3xl font-bold tabular-nums leading-none">{value}</p>
+    </div>
   );
 }

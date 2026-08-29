@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { actorDisplayName, ActorLabel, useTeamMembers } from "@/components/app/actor-label";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -217,7 +217,8 @@ export default function ActivityPage() {
         }
       />
 
-      <Card className="mb-6 p-4">
+      <PageBody>
+      <Card className="mb-6 p-6">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           <Field label="Search" className="col-span-2 lg:col-span-2">
             <Input
@@ -320,23 +321,23 @@ export default function ActivityPage() {
       )}
       {activityQuery.isPending && <p className="font-mono text-sm text-gray-500">Loading…</p>}
       {!activityQuery.isPending && entries.length === 0 && (
-        <Card className="p-8 text-center">
-          <p className="mb-4 font-mono text-sm text-gray-500">
-            {hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}
-          </p>
-          {hasActiveFilters ? (
-            <Button variant="outline" size="sm" onClick={clearFilters}>
-              Clear filters
-            </Button>
-          ) : (
-            <LinkButton href="/onboarding">Add your keys</LinkButton>
-          )}
-        </Card>
+        <EmptyState
+          message={hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}
+          action={
+            hasActiveFilters ? (
+              <Button variant="outline" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            ) : (
+              <LinkButton href="/onboarding">Add your keys</LinkButton>
+            )
+          }
+        />
       )}
 
       <div className="space-y-3">
         {entries.map((e) => (
-          <Card key={e.id} className="border-l-4 border-l-black p-4">
+          <Card key={e.id} className="border-l-4 border-l-black p-5">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <Badge tone={statusTone(e.status)}>{e.status}</Badge>
               <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
@@ -373,6 +374,7 @@ export default function ActivityPage() {
           )}
         </div>
       )}
+      </PageBody>
     </AppShell>
   );
 }

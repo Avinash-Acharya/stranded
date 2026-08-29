@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
@@ -282,7 +282,7 @@ export default function AgentEditPage() {
       )}
 
       {!loading && !loadError && !isPrimary && !instructions && tasks.length === 0 && (
-        <p className="mb-4 max-w-2xl font-mono text-xs leading-relaxed text-gray-500">
+        <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
           Use the form below, or{" "}
           <Link href={`/chat?agent=${encodeURIComponent(name)}`} className="text-black underline-offset-4 hover:underline">
             open chat
@@ -292,7 +292,8 @@ export default function AgentEditPage() {
       )}
 
       {!loading && !loadError && (
-        <div className="max-w-2xl space-y-6">
+        <PageBody width="narrow">
+        <div className="space-y-6">
         <form onSubmit={onSubmit} className="space-y-6">
           <Card className="space-y-5 p-6">
             <Field label="Name (permanent)">
@@ -310,20 +311,21 @@ export default function AgentEditPage() {
               />
             </Field>
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="block font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                  Tools
-                </span>
-                {/* Task 9 brief item 4: reachable from an agent's own tools
-                    section, not just onboarding - doesn't need to know per-tool
-                    connection state itself, just get the user to where they can
-                    connect one. Points at bucket-A credential entry only now -
-                    bucket-B vendor connections live in this agent's own
-                    "Vendor connections" card below, not on /connections. */}
-                <LinkButton href="/connections" variant="ghost" size="sm">
-                  Manage credentials
-                </LinkButton>
-              </div>
+              <SectionHeader
+                label="Tools"
+                action={
+                  // Task 9 brief item 4: reachable from an agent's own tools
+                  // section, not just onboarding - doesn't need to know
+                  // per-tool connection state itself, just get the user to
+                  // where they can connect one. Points at bucket-A credential
+                  // entry only now - bucket-B vendor connections live in this
+                  // agent's own "Vendor connections" card below, not on
+                  // /connections.
+                  <LinkButton href="/connections" variant="ghost" size="sm">
+                    Manage credentials
+                  </LinkButton>
+                }
+              />
               <div className="space-y-2">
                 {toolCatalog.map((t) => (
                   <label key={t.id} className="flex items-start gap-2 font-mono text-xs">
@@ -345,14 +347,14 @@ export default function AgentEditPage() {
               </div>
             </div>
             <div>
-              <div className="mb-2 flex items-center justify-between">
-                <span className="block font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                  Model
-                </span>
-                <LinkButton href="/connections" variant="ghost" size="sm">
-                  Manage keys
-                </LinkButton>
-              </div>
+              <SectionHeader
+                label="Model"
+                action={
+                  <LinkButton href="/connections" variant="ghost" size="sm">
+                    Manage keys
+                  </LinkButton>
+                }
+              />
               {llmConfigs.length === 0 ? (
                 <p className="font-mono text-xs text-gray-500">
                   No LLM key connected yet - add one from Connections.
@@ -370,14 +372,14 @@ export default function AgentEditPage() {
           </Card>
 
           <Card className="p-6">
-            <div className="mb-4 flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
-                Scheduled tasks
-              </span>
-              <Button type="button" variant="outline" size="sm" onClick={() => setTasks((p) => [...p, newTask()])}>
-                Add task
-              </Button>
-            </div>
+            <SectionHeader
+              label="Scheduled tasks"
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={() => setTasks((p) => [...p, newTask()])}>
+                  Add task
+                </Button>
+              }
+            />
             <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
               Schedule accepts one of: &ldquo;every N minutes&rdquo;, &ldquo;every N hours&rdquo;,
               &ldquo;every day at HH:mm&rdquo;, &ldquo;every weekday at HH:mm&rdquo;, or &ldquo;every week
@@ -513,15 +515,16 @@ export default function AgentEditPage() {
             other agent's own card can connect the same one with a single
             click - see vendor-connections.tsx's own comment. */}
         <Card className="p-6">
-          <h2 className="mb-4 font-sans text-lg font-bold">Vendor connections</h2>
+          <SectionHeader label="Vendor connections" />
           <VendorConnections agentName={name} />
         </Card>
 
         <Card className="p-6">
-          <h2 className="mb-4 font-sans text-lg font-bold">Prompt footprint</h2>
+          <SectionHeader label="Prompt footprint" />
           <PromptFootprint agentName={name} />
         </Card>
         </div>
+        </PageBody>
       )}
     </AppShell>
   );

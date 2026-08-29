@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -141,8 +141,9 @@ export default function AgentsPage() {
         }
       />
 
+      <PageBody>
       {showNewAgent && (
-        <Card className="mb-6 max-w-md p-5">
+        <Card className="mb-6 max-w-md p-6">
           <form onSubmit={createAgent} className="space-y-4">
             <Field label="Name">
               <Input
@@ -163,7 +164,7 @@ export default function AgentsPage() {
               </Button>
             </div>
           </form>
-          <p className="mt-4 font-mono text-[11px] leading-relaxed text-gray-500">
+          <p className="mt-4 border-t border-black/10 pt-4 font-mono text-[11px] leading-relaxed text-gray-500">
             Prefer to talk it through instead? Start a new conversation in{" "}
             <button
               type="button"
@@ -185,21 +186,21 @@ export default function AgentsPage() {
       )}
       {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
       {sorted?.length === 0 && (
-        <Card className="p-8 text-center">
-          <p className="mb-4 font-mono text-sm text-gray-500">No agents yet.</p>
-          <LinkButton href="/onboarding">Add your keys</LinkButton>
-        </Card>
+        <EmptyState
+          message="No agents yet."
+          action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+        />
       )}
 
       {sorted && sorted.length > 0 && (
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {sorted?.map((a) => {
           // Task 6 step 6: a row mid-teardown gets a "Retry cleanup" action
           // instead of its normal card body - it isn't safe to link into
           // /agents/:name for a row this state (its DO may not exist).
           if (a.status === "destroying") {
             return (
-              <Card key={a.name} className="border-amber-600 p-5">
+              <Card key={a.name} className="border-amber-600 p-6">
                 <p className="font-sans text-lg font-bold">{a.displayName}</p>
                 <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
                   {a.name}
@@ -224,7 +225,7 @@ export default function AgentsPage() {
           }
 
           return (
-            <Card key={a.name} hover className="p-5">
+            <Card key={a.name} hover className="p-6">
               {/* Chat entry point moved to /chat itself (its own agent-picker
                   cards, same shape as this one) - this card's only action is
                   now editing the agent's config, not also starting a chat. */}
@@ -254,6 +255,7 @@ export default function AgentsPage() {
         })}
       </div>
       )}
+      </PageBody>
     </AppShell>
   );
 }

@@ -506,9 +506,10 @@ export default function ChatClient() {
     return (
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
+        <div className="mx-auto max-w-4xl">
         {!agentsLoaded && <p className="font-mono text-sm text-gray-500">Loading…</p>}
         {agentsLoaded && selectableAgents.length === 0 && (
-          <Card className="p-8 text-center">
+          <Card className="p-10 text-center">
             <p className="mb-4 font-mono text-sm text-gray-500">
               No agents yet — set one up before starting a chat.
             </p>
@@ -518,7 +519,7 @@ export default function ChatClient() {
         {agentsLoaded && selectableAgents.length > 0 && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {selectableAgents.map((a) => (
-              <Card key={a.name} hover className="p-4">
+              <Card key={a.name} hover className="p-5">
                 <button onClick={() => switchAgent(a.name)} className="w-full text-left">
                   <div className="mb-1 flex flex-wrap items-center gap-2">
                     <p className="font-sans text-sm font-bold">{a.displayName}</p>
@@ -536,6 +537,7 @@ export default function ChatClient() {
             ))}
           </div>
         )}
+        </div>
       </AppShell>
     );
   }
@@ -562,7 +564,8 @@ export default function ChatClient() {
         }
       />
 
-      <Card className="mb-4 flex h-[65vh] flex-col overflow-hidden">
+      <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-4xl flex-col">
+      <Card className="mb-4 flex flex-1 flex-col overflow-hidden">
         {status === "open" && displayMessages.length === 0 && (
           <p className="p-6 font-mono text-sm text-gray-500">
             No messages yet — if you haven&apos;t connected an LLM key,{" "}
@@ -686,6 +689,7 @@ export default function ChatClient() {
           Send
         </button>
       </form>
+      </div>
     </AppShell>
   );
 }

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 
@@ -101,6 +101,7 @@ export default function MemoryPage() {
           ) : undefined
         }
       />
+      <PageBody>
       <p className="mb-6 font-mono text-xs text-gray-500">
         Facts are matched by exact key only — there is no similarity-based dedupe or
         usage-based decay yet.
@@ -113,17 +114,17 @@ export default function MemoryPage() {
       )}
       {isLoading && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
       {entries?.length === 0 && (
-        <Card className="p-8 text-center">
-          <p className="mb-4 font-mono text-sm text-gray-500">No memory yet.</p>
-          <LinkButton href="/onboarding">Add your keys</LinkButton>
-        </Card>
+        <EmptyState
+          message="No memory yet."
+          action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+        />
       )}
 
       {entries && entries.length > 0 && (
         <Card>
           <ul className="divide-y divide-black/10">
             {entries.map((e) => (
-              <li key={e.key} className="flex items-start justify-between gap-4 px-5 py-4">
+              <li key={e.key} className="flex items-start justify-between gap-4 px-6 py-4">
                 <div className="min-w-0">
                   <p className="font-mono text-sm">
                     <span className="font-bold">{e.key}</span>: {e.content}
@@ -153,6 +154,7 @@ export default function MemoryPage() {
           </ul>
         </Card>
       )}
+      </PageBody>
     </AppShell>
   );
 }

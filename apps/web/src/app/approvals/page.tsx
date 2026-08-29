@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -124,8 +124,9 @@ export default function ApprovalsPage() {
         }
       />
 
+      <PageBody>
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
           {error}
         </p>
       )}
@@ -133,19 +134,13 @@ export default function ApprovalsPage() {
 
       {approvals && (
         <section className="mb-10">
-          <h2 className="mb-3 font-sans text-xl font-bold uppercase tracking-tight">
-            Run requests
-          </h2>
-          {approvals.length === 0 && (
-            <Card className="p-8 text-center">
-              <p className="font-mono text-sm text-gray-500">Nothing pending.</p>
-            </Card>
-          )}
+          <SectionHeader label="Run requests" count={approvals.length} />
+          {approvals.length === 0 && <EmptyState message="Nothing pending." />}
           <div className="space-y-4">
             {approvals.map((a) => {
               const input = JSON.parse(a.input_json) as { text: string };
               return (
-                <Card key={a.workflow_id} hover className="p-5">
+                <Card key={a.workflow_id} hover className="p-6">
                   <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
                     {a.agent_name} · requested by{" "}
                     <ActorLabel actorId={a.requested_by} members={members} /> at {a.created_at}
@@ -179,17 +174,11 @@ export default function ApprovalsPage() {
           dropped, same as memory_conflicts' own comment (team.ts). */}
       {memoryConflicts && (
         <section>
-          <h2 className="mb-3 font-sans text-xl font-bold uppercase tracking-tight">
-            Memory conflicts
-          </h2>
-          {memoryConflicts.length === 0 && (
-            <Card className="p-8 text-center">
-              <p className="font-mono text-sm text-gray-500">Nothing pending.</p>
-            </Card>
-          )}
+          <SectionHeader label="Memory conflicts" count={memoryConflicts.length} />
+          {memoryConflicts.length === 0 && <EmptyState message="Nothing pending." />}
           <div className="space-y-4">
             {memoryConflicts.map((c) => (
-              <Card key={c.id} hover className="p-5">
+              <Card key={c.id} hover className="p-6">
                 <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
                   <span className="font-bold text-black">{c.subject_key}</span> · an unattended
                   run wants to change a fact you wrote at {c.created_at}
@@ -226,6 +215,7 @@ export default function ApprovalsPage() {
           </div>
         </section>
       )}
+      </PageBody>
     </AppShell>
   );
 }

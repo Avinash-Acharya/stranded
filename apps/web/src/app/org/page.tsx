@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -173,14 +173,14 @@ export default function OrgPage() {
     <AppShell>
       <PageHeader eyebrow="Team" title={org.name} />
 
-      <section className="mb-10">
-        <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
-          Members
-        </h2>
+      <PageBody width="narrow">
+      <div className="space-y-10">
+      <section>
+        <SectionHeader label="Members" count={org.members?.length ?? 0} />
         <Card>
           <ul className="divide-y divide-black/10">
             {org.members?.map((m) => (
-              <li key={m.id} className="flex items-center justify-between gap-4 px-5 py-3">
+              <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
                 <Badge>{m.role}</Badge>
               </li>
@@ -190,14 +190,12 @@ export default function OrgPage() {
       </section>
 
       {pendingInvitations.length > 0 && (
-        <section className="mb-10">
-          <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
-            Pending invitations
-          </h2>
+        <section>
+          <SectionHeader label="Pending invitations" count={pendingInvitations.length} />
           <Card>
             <ul className="divide-y divide-black/10">
               {pendingInvitations.map((i) => (
-                <li key={i.id} className="flex items-center justify-between gap-4 px-5 py-3">
+                <li key={i.id} className="flex items-center justify-between gap-4 px-6 py-3">
                   <span className="font-mono text-sm">{i.email}</span>
                   <Badge tone="wait">{i.role ?? "member"}</Badge>
                 </li>
@@ -208,10 +206,8 @@ export default function OrgPage() {
       )}
 
       <section>
-        <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-gray-500">
-          Invite a member
-        </h2>
-        <Card className="max-w-lg p-6">
+        <SectionHeader label="Invite a member" />
+        <Card className="p-6">
           <form onSubmit={onInvite} className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row">
               <div className="flex-1">
@@ -252,11 +248,9 @@ export default function OrgPage() {
       </section>
 
       {isOwner && (
-        <section className="mt-14 border-t-2 border-red-700/30 pt-10">
-          <h2 className="mb-3 font-mono text-xs font-bold uppercase tracking-widest text-red-700">
-            Danger zone
-          </h2>
-          <Card className="max-w-lg border-red-700 p-6">
+        <section className="border-t-2 border-red-700/30 pt-10">
+          <SectionHeader label={<span className="text-red-700">Danger zone</span>} />
+          <Card className="border-red-700 p-6">
             <p className="mb-4 font-mono text-xs text-gray-600">
               Permanently deletes this team: archives its data, removes every member, and
               destroys its agents. This cannot be undone.
@@ -283,6 +277,8 @@ export default function OrgPage() {
           </Card>
         </section>
       )}
+      </div>
+      </PageBody>
     </AppShell>
   );
 }

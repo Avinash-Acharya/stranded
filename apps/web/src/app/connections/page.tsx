@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
-import { AppShell, PageHeader } from "@/components/app/app-shell";
+import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -237,14 +237,13 @@ export default function ConnectionsPage() {
           {error}
         </p>
       )}
+      <PageBody width="narrow">
       {!loaded && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
 
       {loaded && (
-        <div className="max-w-2xl space-y-8">
+        <div className="space-y-10">
           <section>
-            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-              LLM keys
-            </h2>
+            <SectionHeader label="LLM keys" />
             <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
               Every agent uses the default key unless its own edit page points it at a
               different one - a different model off the same key, or a different key
@@ -252,7 +251,7 @@ export default function ConnectionsPage() {
             </p>
 
             {llmConfigs.length === 0 && editingLlmKey !== "new-default" && (
-              <Card className="p-5">
+              <Card className="p-6">
                 <div className="flex items-center justify-between">
                   <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
                   <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
@@ -262,7 +261,7 @@ export default function ConnectionsPage() {
               </Card>
             )}
             {llmConfigs.length === 0 && editingLlmKey === "new-default" && (
-              <Card className="p-5">
+              <Card className="p-6">
                 <LlmKeyForm
                   submitLabel="Save key"
                   onSaved={() => {
@@ -275,7 +274,7 @@ export default function ConnectionsPage() {
 
             <div className="space-y-4">
               {llmConfigs.map((config) => (
-                <Card key={config.id} className="p-5">
+                <Card key={config.id} className="p-6">
                   {editingLlmKey === config.id ? (
                     <>
                       <p className="mb-3 font-sans text-base font-bold">{config.name}</p>
@@ -385,7 +384,7 @@ export default function ConnectionsPage() {
 
               {llmConfigs.length > 0 &&
                 (editingLlmKey === "new-named" ? (
-                  <Card className="p-5">
+                  <Card className="p-6">
                     <LlmKeyForm
                       submitLabel="Save"
                       endpoint="/api/team/llm-configs"
@@ -413,9 +412,7 @@ export default function ConnectionsPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-              Connected
-            </h2>
+            <SectionHeader label="Connected" count={connectedA.length} />
             {connectedA.length === 0 && (
               <p className="font-mono text-xs text-gray-500">Nothing connected yet.</p>
             )}
@@ -454,9 +451,7 @@ export default function ConnectionsPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-              Available tools
-            </h2>
+            <SectionHeader label="Available tools" />
             {availableA.length === 0 && (
               <p className="mb-4 font-mono text-xs text-gray-500">
                 No more bucket-A tools available.
@@ -464,7 +459,7 @@ export default function ConnectionsPage() {
             )}
             <div className="space-y-4">
               {availableA.map((p) => (
-                <Card key={p.id} className="p-5">
+                <Card key={p.id} className="p-6">
                   <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
                   {p.warning && (
                     <p className="mb-3 border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
@@ -498,9 +493,7 @@ export default function ConnectionsPage() {
           </section>
 
           <section>
-            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-              Vendor connections (GitHub, Sentry, custom MCP servers)
-            </h2>
+            <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
             <p className="mb-3 font-mono text-xs leading-relaxed text-gray-500">
               These connect per agent now, from that agent&apos;s own page - open an agent and use
               its &ldquo;Vendor connections&rdquo; card. Once a vendor or custom server is
@@ -513,6 +506,7 @@ export default function ConnectionsPage() {
           </section>
         </div>
       )}
+      </PageBody>
     </AppShell>
   );
 }

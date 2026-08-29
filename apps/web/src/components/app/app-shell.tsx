@@ -250,13 +250,83 @@ export function AppShell({
   );
 }
 
+// Denser than the old font-thin 4xl/5xl hero treatment: that size/weight
+// reads as a landing-page hero dropped into a tool, and eats the same
+// vertical space on every single page regardless of how data-dense the page
+// below it is. Weight (bold, not thin) plus a hairline rule carries the
+// hierarchy instead of raw size - same brutalist family (uppercase Lato,
+// tight tracking), just scaled to "software chrome," not "marketing moment."
 export function PageHeader({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-black pb-5">
       <div>
-        <p className="mb-1 font-mono text-[11px] uppercase tracking-[0.2em] text-gray-500">{eyebrow}</p>
-        <h1 className="font-sans text-4xl font-thin uppercase tracking-tight sm:text-5xl">{title}</h1>
+        <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-gray-500">
+          {eyebrow}
+        </p>
+        <h1 className="font-sans text-[26px] font-bold uppercase leading-none tracking-tight sm:text-[30px]">
+          {title}
+        </h1>
       </div>
+      {action}
+    </div>
+  );
+}
+
+// Every page below wraps its body in one of these two widths instead of
+// picking its own max-w-* ad hoc (the previous inconsistency: connections
+// used max-w-2xl, org's forms used max-w-lg, agents/activity used no
+// constraint at all and stretched edge-to-edge under the fixed 240px
+// sidebar). "wide" is for grids/lists/graphs that want the room; "narrow" is
+// for stacked settings forms that get harder to scan past ~65 characters.
+export function PageBody({
+  width = "wide",
+  children,
+}: {
+  width?: "wide" | "narrow";
+  children: ReactNode;
+}) {
+  return <div className={cn("mx-auto", width === "wide" ? "max-w-6xl" : "max-w-2xl")}>{children}</div>;
+}
+
+// Replaces five different ad hoc h2 treatments that had accumulated across
+// pages (font-sans text-xl bold on Approvals, font-mono text-xs bold on Org,
+// font-mono text-[10px] on Connections, a bare span on the agent edit form,
+// font-sans text-lg bold on that same page's vendor/prompt-footprint cards)
+// for the exact same job: labeling a subsection under a page that already
+// has its own PageHeader.
+export function SectionHeader({
+  label,
+  action,
+  count,
+}: {
+  label: ReactNode;
+  action?: ReactNode;
+  count?: number;
+}) {
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-gray-500">
+        {label}
+        {count !== undefined && (
+          <span className="flex h-4 min-w-4 items-center justify-center bg-black px-1 font-mono text-[10px] font-bold text-white">
+            {count}
+          </span>
+        )}
+      </h2>
+      {action}
+    </div>
+  );
+}
+
+// Replaces the plain `<Card className="p-8 text-center">` every page
+// hand-rolled for its own "nothing here" case. A dashed border reads as
+// "intentionally empty" rather than as a solid card that's just missing its
+// content, and the taller py gives an empty section enough presence to not
+// look broken next to a page that has real data.
+export function EmptyState({ message, action }: { message: string; action?: ReactNode }) {
+  return (
+    <div className="flex flex-col items-center gap-4 border border-dashed border-black/25 bg-black/[0.015] px-6 py-14 text-center">
+      <p className="font-mono text-sm text-gray-500">{message}</p>
       {action}
     </div>
   );
