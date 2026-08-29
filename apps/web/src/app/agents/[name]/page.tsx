@@ -274,17 +274,17 @@ export default function AgentEditPage() {
         }
       />
 
-      {loading && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {loading && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
       {loadError && (
-        <p role="alert" className="font-mono text-xs text-red-700">
+        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
           {loadError}
         </p>
       )}
 
       {!loading && !loadError && !isPrimary && !instructions && tasks.length === 0 && (
-        <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
+        <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
           Use the form below, or{" "}
-          <Link href={`/chat?agent=${encodeURIComponent(name)}`} className="text-black underline-offset-4 hover:underline">
+          <Link href={`/chat?agent=${encodeURIComponent(name)}`} className="text-foreground underline-offset-4 hover:underline">
             open chat
           </Link>{" "}
           and describe the job you want this agent to do.
@@ -331,18 +331,18 @@ export default function AgentEditPage() {
                   <label key={t.id} className="flex items-start gap-2 font-mono text-xs">
                     <input
                       type="checkbox"
-                      className="mt-0.5 h-4 w-4 accent-black"
+                      className="mt-0.5 h-4 w-4 accent-black dark:accent-white"
                       checked={selectedTools.has(t.id)}
                       onChange={() => toggleTool(t.id)}
                     />
                     <span>
                       <span className="font-bold uppercase tracking-widest">{t.label}</span>
-                      <span className="block text-gray-500">{t.description}</span>
+                      <span className="block text-muted-foreground">{t.description}</span>
                     </span>
                   </label>
                 ))}
                 {toolCatalog.length === 0 && (
-                  <p className="font-mono text-xs text-gray-500">No tools available yet.</p>
+                  <p className="font-mono text-xs text-muted-foreground">No tools available yet.</p>
                 )}
               </div>
             </div>
@@ -356,7 +356,7 @@ export default function AgentEditPage() {
                 }
               />
               {llmConfigs.length === 0 ? (
-                <p className="font-mono text-xs text-gray-500">
+                <p className="font-mono text-xs text-muted-foreground">
                   No LLM key connected yet - add one from Connections.
                 </p>
               ) : (
@@ -380,15 +380,15 @@ export default function AgentEditPage() {
                 </Button>
               }
             />
-            <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
+            <p className="mb-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
               Schedule accepts one of: &ldquo;every N minutes&rdquo;, &ldquo;every N hours&rdquo;,
               &ldquo;every day at HH:mm&rdquo;, &ldquo;every weekday at HH:mm&rdquo;, or &ldquo;every week
               on &lt;day[,day...]&gt; at HH:mm&rdquo;.
             </p>
-            {tasks.length === 0 && <p className="font-mono text-xs text-gray-500">No tasks configured.</p>}
+            {tasks.length === 0 && <p className="font-mono text-xs text-muted-foreground">No tasks configured.</p>}
             <div className="space-y-4">
               {tasks.map((t) => (
-                <div key={t._key} className="border border-black/10 p-4">
+                <div key={t._key} className="border border-foreground/10 p-4">
                   <div className="mb-3 grid gap-3 sm:grid-cols-2">
                     <Field label="Task name">
                       <Input
@@ -424,7 +424,7 @@ export default function AgentEditPage() {
                     <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest">
                       <input
                         type="checkbox"
-                        className="h-4 w-4 accent-black"
+                        className="h-4 w-4 accent-black dark:accent-white"
                         checked={t.enabled}
                         onChange={(e) => updateTask(t._key, { enabled: e.target.checked })}
                       />
@@ -433,7 +433,7 @@ export default function AgentEditPage() {
                     <button
                       type="button"
                       onClick={() => setTasks((p) => p.filter((x) => x._key !== t._key))}
-                      className="font-mono text-xs uppercase tracking-widest text-red-700 underline-offset-4 hover:underline"
+                      className="font-mono text-xs uppercase tracking-widest text-red-700 dark:text-red-400 underline-offset-4 hover:underline"
                     >
                       Remove
                     </button>
@@ -444,11 +444,11 @@ export default function AgentEditPage() {
           </Card>
 
           {saveError && (
-            <p role="alert" className="font-mono text-xs text-red-700">
+            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
               {saveError}
             </p>
           )}
-          {saved && <p className="font-mono text-xs text-green-700">Saved.</p>}
+          {saved && <p className="font-mono text-xs text-green-700 dark:text-green-400">Saved.</p>}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={saving}>
               {saving ? "Saving…" : "Save changes"}
@@ -459,21 +459,21 @@ export default function AgentEditPage() {
           </div>
 
           {!isPrimary && (
-            <Card className="border-red-700 p-6">
+            <Card className="border-red-700 dark:border-red-400 p-6">
               <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
-              <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
+              <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
                 Permanently tears this agent down: its data is archived to storage, then its
                 Durable Object is destroyed. This can&apos;t be undone.
               </p>
               {archiveError && (
-                <p role="alert" className="mb-3 font-mono text-xs text-red-700">
+                <p role="alert" className="mb-3 font-mono text-xs text-red-700 dark:text-red-400">
                   {archiveError}
                 </p>
               )}
               <Button
                 type="button"
                 variant="outline"
-                className="border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+                className="border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
                 disabled={archiving}
                 onClick={onArchive}
               >
@@ -490,9 +490,9 @@ export default function AgentEditPage() {
               puzzle out - the only way to remove this agent is offboarding
               the whole team. */}
           {isPrimary && (
-            <Card className="border-black/10 bg-black/[0.02] p-6">
+            <Card className="border-foreground/10 bg-foreground/[0.02] p-6">
               <p className="mb-1 font-sans text-lg font-bold">Can&apos;t be deleted on its own</p>
-              <p className="mb-4 font-mono text-xs leading-relaxed text-gray-500">
+              <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
                 This is the team&apos;s primary agent - chat, approvals, and scheduled tasks all
                 run through it, so it can&apos;t be archived individually. Removing it means
                 offboarding the whole team, from your team&apos;s Danger zone.

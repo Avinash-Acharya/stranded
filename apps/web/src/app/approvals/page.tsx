@@ -126,11 +126,11 @@ export default function ApprovalsPage() {
 
       <PageBody>
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
-      {!approvals && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {!approvals && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
       {approvals && (
         <section className="mb-10">
@@ -141,11 +141,11 @@ export default function ApprovalsPage() {
               const input = JSON.parse(a.input_json) as { text: string };
               return (
                 <Card key={a.workflow_id} hover className="p-6">
-                  <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+                  <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                     {a.agent_name} · requested by{" "}
                     <ActorLabel actorId={a.requested_by} members={members} /> at {a.created_at}
                   </p>
-                  <blockquote className="mb-4 border-l-2 border-black bg-black/[0.03] px-4 py-3 font-serif italic leading-snug">
+                  <blockquote className="mb-4 border-l-2 border-foreground bg-foreground/[0.03] px-4 py-3 font-serif italic leading-snug">
                     &ldquo;{input.text}&rdquo;
                   </blockquote>
                   <div className="flex gap-3">
@@ -154,7 +154,7 @@ export default function ApprovalsPage() {
                     </Button>
                     <Button
                       variant="outline"
-                      className="border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+                      className="border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
                       onClick={() => decide(a.workflow_id, a.agent_name, "rejected")}
                     >
                       Reject
@@ -179,20 +179,20 @@ export default function ApprovalsPage() {
           <div className="space-y-4">
             {memoryConflicts.map((c) => (
               <Card key={c.id} hover className="p-6">
-                <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
-                  <span className="font-bold text-black">{c.subject_key}</span> · an unattended
+                <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  <span className="font-bold text-foreground">{c.subject_key}</span> · an unattended
                   run wants to change a fact you wrote at {c.created_at}
                 </p>
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
-                  <div className="border-l-2 border-black bg-black/[0.03] px-4 py-3">
-                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  <div className="border-l-2 border-foreground bg-foreground/[0.03] px-4 py-3">
+                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                       Currently — written by{" "}
                       <ActorLabel actorId={c.existing_written_by} members={members} />
                     </p>
                     <p className="font-serif italic leading-snug">{c.existing_content}</p>
                   </div>
-                  <div className="border-l-2 border-amber-600 bg-amber-600/[0.06] px-4 py-3">
-                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  <div className="border-l-2 border-amber-600 dark:border-amber-400 bg-amber-600/[0.06] dark:bg-amber-400/10 px-4 py-3">
+                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                       Proposed — {c.proposed_agent_name} ·{" "}
                       <ActorLabel actorId={c.proposed_written_by} members={members} />
                     </p>

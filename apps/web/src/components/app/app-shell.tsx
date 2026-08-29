@@ -6,6 +6,7 @@ import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { ThemeToggle } from "@/components/app/theme-toggle";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -51,8 +52,8 @@ function NavLinks({
             className={cn(
               "flex items-center justify-between border-l-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors",
               active
-                ? "border-black bg-black text-white"
-                : "border-transparent text-black hover:bg-black/5",
+                ? "border-foreground bg-foreground text-background"
+                : "border-transparent text-foreground hover:bg-foreground/5",
             )}
           >
             <span>{item.label}</span>
@@ -60,7 +61,7 @@ function NavLinks({
               <span
                 className={cn(
                   "ml-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold normal-case tracking-normal",
-                  active ? "bg-white text-black" : "bg-black text-white",
+                  active ? "bg-card text-foreground" : "bg-foreground text-background",
                 )}
                 aria-label={`${badge} pending approval${badge === 1 ? "" : "s"}`}
               >
@@ -131,15 +132,15 @@ export function AppShell({
 
   if (hideNav) {
     return (
-      <div className="min-h-screen bg-[#f4f4f4] text-black">
-        <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-black bg-white px-4 py-3 sm:px-10">
+      <div className="min-h-screen bg-[#f4f4f4] dark:bg-[#0a0a0a] text-foreground">
+        <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-foreground bg-card px-4 py-3 sm:px-10">
           <div className="flex items-center gap-2">
             <Image src="/logo.svg" alt="Stranded" width={22} height={22} />
             <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
           </div>
           <button
             onClick={onSignOut}
-            className="border-2 border-black px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-black hover:text-white"
+            className="border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
           >
             Sign out
           </button>
@@ -150,15 +151,15 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f4f4] text-black md:flex">
+    <div className="min-h-screen bg-[#f4f4f4] dark:bg-[#0a0a0a] text-foreground md:flex">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-black bg-white md:flex">
-        <Link href="/org" className="flex items-center gap-3 border-b border-black/10 px-5 py-5">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex">
+        <Link href="/org" className="flex items-center gap-3 border-b border-foreground/10 px-5 py-5">
           <Image src="/logo.svg" alt="Stranded" width={24} height={24} />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
         {org && (
-          <p className="border-b border-black/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+          <p className="border-b border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
             {org.name}
           </p>
         )}
@@ -167,33 +168,34 @@ export function AppShell({
           <NavLinks pathname={pathname} pendingApprovals={pendingApprovals} />
         </nav>
 
-        <div className="border-t border-black/10 p-5">
-          <p className="mb-3 truncate font-mono text-[10px] uppercase tracking-widest text-gray-500">
+        <div className="border-t border-foreground/10 p-5">
+          <p className="mb-3 truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
             {session?.user?.email}
           </p>
+          <ThemeToggle className="mb-2" />
           <button
             onClick={onSignOut}
-            className="w-full border-2 border-black px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-black hover:text-white"
+            className="w-full border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
           >
             Sign out
           </button>
         </div>
 
-        <div className="flex items-center justify-center gap-4 border-t border-black/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-          <Link href="/contact" className="hover:text-black">
+        <div className="flex items-center justify-center gap-4 border-t border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <Link href="/contact" className="hover:text-foreground">
             Contact
           </Link>
-          <Link href="/terms" className="hover:text-black">
+          <Link href="/terms" className="hover:text-foreground">
             Terms
           </Link>
-          <Link href="/privacy" className="hover:text-black">
+          <Link href="/privacy" className="hover:text-foreground">
             Privacy
           </Link>
         </div>
       </aside>
 
       {/* Mobile top bar */}
-      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-black bg-white px-4 py-3 md:hidden">
+      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-foreground bg-card px-4 py-3 md:hidden">
         <Link href="/org" className="flex items-center gap-2">
           <Image src="/logo.svg" alt="Stranded" width={22} height={22} />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
@@ -206,14 +208,14 @@ export function AppShell({
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           {!mobileOpen && pendingApprovals > 0 && (
             <span
-              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-black"
+              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-foreground"
               aria-label={`${pendingApprovals} pending approval${pendingApprovals === 1 ? "" : "s"}`}
             />
           )}
         </button>
       </div>
       {mobileOpen && (
-        <div className="fixed inset-x-0 top-[49px] z-30 border-b border-black bg-white md:hidden">
+        <div className="fixed inset-x-0 top-[49px] z-30 border-b border-foreground bg-card md:hidden">
           <nav className="py-2">
             <NavLinks
               pathname={pathname}
@@ -221,22 +223,23 @@ export function AppShell({
               pendingApprovals={pendingApprovals}
             />
           </nav>
-          <div className="border-t border-black/10 p-4">
+          <div className="border-t border-foreground/10 p-4">
+            <ThemeToggle className="mb-2" />
             <button
               onClick={onSignOut}
-              className="w-full border-2 border-black px-3 py-2 font-mono text-[11px] uppercase tracking-widest hover:bg-black hover:text-white"
+              className="w-full border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest hover:bg-foreground hover:text-background"
             >
               Sign out
             </button>
           </div>
-          <div className="flex items-center justify-center gap-4 border-t border-black/10 py-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
-            <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-black">
+          <div className="flex items-center justify-center gap-4 border-t border-foreground/10 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
               Contact
             </Link>
-            <Link href="/terms" onClick={() => setMobileOpen(false)} className="hover:text-black">
+            <Link href="/terms" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
               Terms
             </Link>
-            <Link href="/privacy" onClick={() => setMobileOpen(false)} className="hover:text-black">
+            <Link href="/privacy" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
               Privacy
             </Link>
           </div>
@@ -258,9 +261,9 @@ export function AppShell({
 // tight tracking), just scaled to "software chrome," not "marketing moment."
 export function PageHeader({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-black pb-5">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-foreground pb-5">
       <div>
-        <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-gray-500">
+        <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
           {eyebrow}
         </p>
         <h1 className="font-sans text-[26px] font-bold uppercase leading-none tracking-tight sm:text-[30px]">
@@ -305,10 +308,10 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-gray-500">
+      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
         {label}
         {count !== undefined && (
-          <span className="flex h-4 min-w-4 items-center justify-center bg-black px-1 font-mono text-[10px] font-bold text-white">
+          <span className="flex h-4 min-w-4 items-center justify-center bg-foreground px-1 font-mono text-[10px] font-bold text-background">
             {count}
           </span>
         )}
@@ -325,8 +328,8 @@ export function SectionHeader({
 // look broken next to a page that has real data.
 export function EmptyState({ message, action }: { message: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-4 border border-dashed border-black/25 bg-black/[0.015] px-6 py-14 text-center">
-      <p className="font-mono text-sm text-gray-500">{message}</p>
+    <div className="flex flex-col items-center gap-4 border border-dashed border-foreground/25 bg-foreground/[0.015] px-6 py-14 text-center">
+      <p className="font-mono text-sm text-muted-foreground">{message}</p>
       {action}
     </div>
   );

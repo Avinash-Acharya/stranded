@@ -233,18 +233,18 @@ export default function ConnectionsPage() {
       />
 
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
       <PageBody width="narrow">
-      {!loaded && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
       {loaded && (
         <div className="space-y-10">
           <section>
             <SectionHeader label="LLM keys" />
-            <p className="mb-4 font-mono text-[11px] leading-relaxed text-gray-500">
+            <p className="mb-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
               Every agent uses the default key unless its own edit page points it at a
               different one - a different model off the same key, or a different key
               entirely.
@@ -253,7 +253,7 @@ export default function ConnectionsPage() {
             {llmConfigs.length === 0 && editingLlmKey !== "new-default" && (
               <Card className="p-6">
                 <div className="flex items-center justify-between">
-                  <p className="font-mono text-sm text-gray-500">No LLM key connected yet.</p>
+                  <p className="font-mono text-sm text-muted-foreground">No LLM key connected yet.</p>
                   <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
                     Add key
                   </Button>
@@ -294,7 +294,7 @@ export default function ConnectionsPage() {
                       <button
                         type="button"
                         onClick={() => setEditingLlmKey(null)}
-                        className="mt-3 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                        className="mt-3 font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
                       >
                         Cancel
                       </button>
@@ -303,7 +303,7 @@ export default function ConnectionsPage() {
                     <>
                       <p className="mb-3 font-sans text-base font-bold">{config.name}</p>
                       {modelChoiceLoading === config.id && (
-                        <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+                        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
                           Loading models…
                         </p>
                       )}
@@ -324,7 +324,7 @@ export default function ConnectionsPage() {
                             </Select>
                           </Field>
                           {modelChoiceError[config.id] && (
-                            <p role="alert" className="font-mono text-xs text-red-700">
+                            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                               {modelChoiceError[config.id]}
                             </p>
                           )}
@@ -335,7 +335,7 @@ export default function ConnectionsPage() {
                             <button
                               type="button"
                               onClick={() => setEditingLlmModelId(null)}
-                              className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                              className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
                             >
                               Cancel
                             </button>
@@ -343,7 +343,7 @@ export default function ConnectionsPage() {
                         </form>
                       )}
                       {!modelChoiceLoading && !modelChoices[config.id] && modelChoiceError[config.id] && (
-                        <p role="alert" className="font-mono text-xs text-red-700">
+                        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                           {modelChoiceError[config.id]}
                         </p>
                       )}
@@ -352,11 +352,11 @@ export default function ConnectionsPage() {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-sans text-base font-bold">{config.name}</p>
-                        <p className="mt-1 font-mono text-xs text-gray-500">
+                        <p className="mt-1 font-mono text-xs text-muted-foreground">
                           {config.provider} · {config.model}
                         </p>
                         {config.baseURL && (
-                          <p className="mt-1 font-mono text-xs text-gray-400">{config.baseURL}</p>
+                          <p className="mt-1 font-mono text-xs text-muted-foreground/70">{config.baseURL}</p>
                         )}
                       </div>
                       <div className="flex items-center gap-2">
@@ -371,7 +371,7 @@ export default function ConnectionsPage() {
                             type="button"
                             disabled={llmDeleting === config.id}
                             onClick={() => deleteLlmConfig(config.id)}
-                            className="font-mono text-xs uppercase tracking-widest text-red-700 underline-offset-4 hover:underline"
+                            className="font-mono text-xs uppercase tracking-widest text-red-700 dark:text-red-400 underline-offset-4 hover:underline"
                           >
                             {llmDeleting === config.id ? "Removing…" : "Remove"}
                           </button>
@@ -398,7 +398,7 @@ export default function ConnectionsPage() {
                     <button
                       type="button"
                       onClick={() => setEditingLlmKey(null)}
-                      className="mt-3 font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                      className="mt-3 font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
                     >
                       Cancel
                     </button>
@@ -414,7 +414,7 @@ export default function ConnectionsPage() {
           <section>
             <SectionHeader label="Connected" count={connectedA.length} />
             {connectedA.length === 0 && (
-              <p className="font-mono text-xs text-gray-500">Nothing connected yet.</p>
+              <p className="font-mono text-xs text-muted-foreground">Nothing connected yet.</p>
             )}
             <div className="space-y-3">
               {connectedA.map((p) => (
@@ -430,7 +430,7 @@ export default function ConnectionsPage() {
                         wrong project) is visible here instead of only
                         showing "Connected" either way. */}
                     {p.details && (
-                      <p className="mt-1 font-mono text-xs text-gray-500">
+                      <p className="mt-1 font-mono text-xs text-muted-foreground">
                         {Object.entries(p.details)
                           .map(([key, value]) => `${key}: ${value}`)
                           .join(" · ")}
@@ -453,7 +453,7 @@ export default function ConnectionsPage() {
           <section>
             <SectionHeader label="Available tools" />
             {availableA.length === 0 && (
-              <p className="mb-4 font-mono text-xs text-gray-500">
+              <p className="mb-4 font-mono text-xs text-muted-foreground">
                 No more bucket-A tools available.
               </p>
             )}
@@ -462,7 +462,7 @@ export default function ConnectionsPage() {
                 <Card key={p.id} className="p-6">
                   <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
                   {p.warning && (
-                    <p className="mb-3 border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+                    <p className="mb-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       {p.warning}
                     </p>
                   )}
@@ -479,7 +479,7 @@ export default function ConnectionsPage() {
                       </Field>
                     ))}
                     {submitError[p.id] && (
-                      <p role="alert" className="font-mono text-xs text-red-700">
+                      <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                         {submitError[p.id]}
                       </p>
                     )}
@@ -494,7 +494,7 @@ export default function ConnectionsPage() {
 
           <section>
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
-            <p className="mb-3 font-mono text-xs leading-relaxed text-gray-500">
+            <p className="mb-3 font-mono text-xs leading-relaxed text-muted-foreground">
               These connect per agent now, from that agent&apos;s own page - open an agent and use
               its &ldquo;Vendor connections&rdquo; card. Once a vendor or custom server is
               registered for one agent, connecting the same one to another agent is a single

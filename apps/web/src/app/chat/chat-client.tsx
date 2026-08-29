@@ -507,10 +507,10 @@ export default function ChatClient() {
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
         <div className="mx-auto max-w-4xl">
-        {!agentsLoaded && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+        {!agentsLoaded && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
         {agentsLoaded && selectableAgents.length === 0 && (
           <Card className="p-10 text-center">
-            <p className="mb-4 font-mono text-sm text-gray-500">
+            <p className="mb-4 font-mono text-sm text-muted-foreground">
               No agents yet — set one up before starting a chat.
             </p>
             <Button onClick={() => router.push("/onboarding")}>Get started</Button>
@@ -525,10 +525,10 @@ export default function ChatClient() {
                     <p className="font-sans text-sm font-bold">{a.displayName}</p>
                     {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                   </div>
-                  <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                     {a.name}
                   </p>
-                  <p className="font-mono text-xs text-gray-600">
+                  <p className="font-mono text-xs text-foreground/70">
                     {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
                     {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
                   </p>
@@ -567,7 +567,7 @@ export default function ChatClient() {
       <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-4xl flex-col">
       <Card className="mb-4 flex flex-1 flex-col overflow-hidden">
         {status === "open" && displayMessages.length === 0 && (
-          <p className="p-6 font-mono text-sm text-gray-500">
+          <p className="p-6 font-mono text-sm text-muted-foreground">
             No messages yet — if you haven&apos;t connected an LLM key,{" "}
             <a href="/onboarding" className="underline">
               add one
@@ -576,7 +576,7 @@ export default function ChatClient() {
           </p>
         )}
         {status === "error" && (
-          <p className="p-6 font-mono text-sm text-red-700">
+          <p className="p-6 font-mono text-sm text-red-700 dark:text-red-400">
             Couldn&apos;t connect — this agent may no longer exist. Go back to{" "}
             <Link href="/agents" className="underline">
               Agents
@@ -591,23 +591,23 @@ export default function ChatClient() {
             use, rather than the whole page growing forever). */}
         <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
           {hasEarlierMessages && (
-            <div className="border-b border-black/10 p-3 text-center">
+            <div className="border-b border-foreground/10 p-3 text-center">
               <button
                 type="button"
                 onClick={loadEarlier}
-                className="font-mono text-[11px] uppercase tracking-widest text-gray-500 underline-offset-4 hover:text-black hover:underline"
+                className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
                 Load earlier messages
               </button>
             </div>
           )}
-          <div className="divide-y divide-black/10">
+          <div className="divide-y divide-foreground/10">
             {windowedMessages.map((m) => (
               <div
                 key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
               >
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
@@ -644,7 +644,7 @@ export default function ChatClient() {
                 {m.parts.some(
                   (p) => p.type === "tool-set_context" && p.state === "output-available",
                 ) && (
-                  <p className="mt-2 block w-fit border border-black/20 bg-black/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-gray-600">
+                  <p className="mt-2 block w-fit border border-foreground/20 bg-foreground/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-foreground/70">
                     Updated memory
                   </p>
                 )}
@@ -652,10 +652,10 @@ export default function ChatClient() {
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   assistant
                 </p>
-                <p className="font-mono text-sm text-gray-400">{stage ?? "Thinking…"}</p>
+                <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
               </div>
             )}
           </div>
@@ -684,7 +684,7 @@ export default function ChatClient() {
             disabling here would just be a dead end requiring a page reload. */}
         <button
           type="submit"
-          className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className="border-2 border-foreground bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>

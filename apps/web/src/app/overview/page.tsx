@@ -84,11 +84,11 @@ export default function OverviewPage() {
 
       <PageBody>
         {error && (
-          <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+          <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
             {error}
           </p>
         )}
-        {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+        {!sorted && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
         {sorted?.length === 0 && (
           <EmptyState
             message="No agents yet."
@@ -102,7 +102,7 @@ export default function OverviewPage() {
             round trip. */}
         {sorted && sorted.length > 0 && (
           <>
-            <div className="mb-8 grid grid-cols-3 divide-x divide-black border-2 border-black">
+            <div className="mb-8 grid grid-cols-3 divide-x divide-foreground border-2 border-foreground">
               <StatTile label="Agents" value={activeCount} />
               <StatTile label="Scheduled tasks" value={taskCount} />
               <StatTile label="Running now" value={runningCount} />
@@ -121,8 +121,8 @@ export default function OverviewPage() {
 
 function StatTile({ label, value }: { label: string; value: number }) {
   return (
-    <div className="bg-white px-6 py-5">
-      <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-gray-500">
+    <div className="bg-card px-6 py-5">
+      <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
         {label}
       </p>
       <p className="font-sans text-3xl font-bold tabular-nums leading-none">{value}</p>

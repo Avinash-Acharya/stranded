@@ -154,7 +154,7 @@ export default function AgentsPage() {
               />
             </Field>
             {createError && (
-              <p role="alert" className="font-mono text-xs text-red-700">
+              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                 {createError}
               </p>
             )}
@@ -164,12 +164,12 @@ export default function AgentsPage() {
               </Button>
             </div>
           </form>
-          <p className="mt-4 border-t border-black/10 pt-4 font-mono text-[11px] leading-relaxed text-gray-500">
+          <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
             Prefer to talk it through instead? Start a new conversation in{" "}
             <button
               type="button"
               onClick={() => router.push("/chat")}
-              className="text-black underline-offset-4 hover:underline"
+              className="text-foreground underline-offset-4 hover:underline"
             >
               Chat
             </button>{" "}
@@ -180,11 +180,11 @@ export default function AgentsPage() {
       )}
 
       {(error || actionError) && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {actionError ?? error}
         </p>
       )}
-      {!sorted && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {!sorted && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
       {sorted?.length === 0 && (
         <EmptyState
           message="No agents yet."
@@ -200,15 +200,15 @@ export default function AgentsPage() {
           // /agents/:name for a row this state (its DO may not exist).
           if (a.status === "destroying") {
             return (
-              <Card key={a.name} className="border-amber-600 p-6">
+              <Card key={a.name} className="border-amber-600 dark:border-amber-400 p-6">
                 <p className="font-sans text-lg font-bold">{a.displayName}</p>
-                <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+                <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                   {a.name}
                 </p>
                 <Badge tone="wait" className="mb-4">
                   Cleanup stuck
                 </Badge>
-                <p className="mb-4 font-mono text-xs leading-relaxed text-gray-600">
+                <p className="mb-4 font-mono text-xs leading-relaxed text-foreground/70">
                   This agent didn&apos;t finish being archived. Its record is safe, but the
                   teardown needs to be retried.
                 </p>
@@ -237,10 +237,10 @@ export default function AgentsPage() {
                   <p className="font-sans text-lg font-bold">{a.displayName}</p>
                   {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                 </div>
-                <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+                <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                   {a.name}
                 </p>
-                <p className="font-mono text-xs text-gray-600">
+                <p className="font-mono text-xs text-foreground/70">
                   {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
                   {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
                 </p>

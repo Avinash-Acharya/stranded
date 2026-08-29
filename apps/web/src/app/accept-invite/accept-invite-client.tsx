@@ -71,7 +71,7 @@ export default function AcceptInviteClient() {
       <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">Invitation</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}

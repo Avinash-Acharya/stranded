@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Explicit toggle, not prefers-color-scheme: dark is the default (see
+   ThemeScript in layout.tsx, which sets this class before first paint), and
+   a person can still opt into light from the sidebar toggle regardless of
+   their OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: var(--font-lato);
   --font-mono: var(--font-geist-mono);
@@ -26,6 +32,7 @@
 }
 
 :root {
+  --page-bg: #f4f4f4;
   --background: oklch(1 0 0);
   --foreground: oklch(0.147 0.004 49.25);
   --card: oklch(1 0 0);
@@ -44,8 +51,35 @@
   --ring: oklch(0.216 0.006 56.043);
 }
 
+/* Dark is the default theme (see ThemeScript) - this is not a dimmed
+   version of the light palette, it's the same OKLCH scale walked the other
+   direction: page canvas darkest, card surfaces one step up, foreground/
+   background inverted so every "invert to system color" component (Button,
+   IconChip, the active nav pill) flips correctly for free. Hard borders and
+   the card-hover-effect shadow go from solid black to solid white below -
+   the brutalist signature stays exactly as loud, just recolored. */
+.dark {
+  --page-bg: #0a0a0a;
+  --background: oklch(0.16 0.005 49.25);
+  --foreground: oklch(0.95 0.002 106.423);
+  --card: oklch(0.2 0.005 49.25);
+  --card-foreground: oklch(0.95 0.002 106.423);
+  --primary: oklch(0.95 0.002 106.423);
+  --primary-foreground: oklch(0.16 0.005 49.25);
+  --secondary: oklch(0.27 0.005 49.25);
+  --secondary-foreground: oklch(0.95 0.002 106.423);
+  --muted: oklch(0.24 0.005 49.25);
+  --muted-foreground: oklch(0.64 0.014 58.071);
+  --accent: hsl(346.8 70% 58%);
+  --accent-foreground: oklch(0.16 0.005 49.25);
+  --destructive: oklch(0.65 0.22 27.325);
+  --border: oklch(0.95 0.002 106.423 / 88%);
+  --input: oklch(0.95 0.002 106.423 / 88%);
+  --ring: oklch(0.95 0.002 106.423);
+}
+
 body {
-  background-color: #f4f4f4;
+  background-color: var(--page-bg);
   color: var(--color-foreground);
   font-family: var(--font-sans), sans-serif;
 }
@@ -84,7 +118,11 @@ h6 {
   scrollbar-color: var(--color-foreground) var(--color-background);
 }
 
-/* Hard offset shadow that grows + lifts on hover — the signature brutalist tell. */
+/* Hard offset shadow that grows + lifts on hover — the signature brutalist
+   tell. Recolored, not softened, in dark mode: shadows are usually weak on
+   dark surfaces (nothing to cast onto), but this one is a flat graphic
+   offset, not a real light-source shadow, so it stays fully opaque and just
+   swaps to white. */
 .card-hover-effect {
   border-width: 3px;
   border-color: black;
@@ -94,6 +132,13 @@ h6 {
 .card-hover-effect:hover {
   box-shadow: 8px 8px 0px 0px rgb(0 0 0 / 100%);
   transform: translate(-4px, -4px);
+}
+.dark .card-hover-effect {
+  border-color: white;
+  box-shadow: 4px 4px 0px 0px rgb(255 255 255 / 100%);
+}
+.dark .card-hover-effect:hover {
+  box-shadow: 8px 8px 0px 0px rgb(255 255 255 / 100%);
 }
 
 /* Long-form legal/contact copy — same tokens as the rest of the product,

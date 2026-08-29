@@ -114,7 +114,7 @@ export default function OrgPage() {
   if (orgPending || (!org && orgsPending) || (org && canOnboard && !onboardingChecked) || needsOnboarding) {
     return (
       <AppShell>
-        <p className="font-mono text-sm text-gray-500">Loading…</p>
+        <p className="font-mono text-sm text-muted-foreground">Loading…</p>
       </AppShell>
     );
   }
@@ -128,7 +128,7 @@ export default function OrgPage() {
     if (orgs && orgs.length > 1) {
       return (
         <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
             Multiple teams
           </p>
           <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -142,7 +142,7 @@ export default function OrgPage() {
                   await authClient.organization.setActive({ organizationId: o.id });
                   void refetch();
                 }}
-                className="block w-full border-2 border-black bg-white px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-black hover:text-white"
+                className="block w-full border-2 border-foreground bg-card px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
               >
                 {o.name}
               </button>
@@ -153,7 +153,7 @@ export default function OrgPage() {
     }
     return (
       <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
           Almost there
         </p>
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -178,7 +178,7 @@ export default function OrgPage() {
       <section>
         <SectionHeader label="Members" count={org.members?.length ?? 0} />
         <Card>
-          <ul className="divide-y divide-black/10">
+          <ul className="divide-y divide-foreground/10">
             {org.members?.map((m) => (
               <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
@@ -193,7 +193,7 @@ export default function OrgPage() {
         <section>
           <SectionHeader label="Pending invitations" count={pendingInvitations.length} />
           <Card>
-            <ul className="divide-y divide-black/10">
+            <ul className="divide-y divide-foreground/10">
               {pendingInvitations.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-4 px-6 py-3">
                   <span className="font-mono text-sm">{i.email}</span>
@@ -233,14 +233,14 @@ export default function OrgPage() {
               </div>
             </div>
             {error && (
-              <p role="alert" className="font-mono text-xs text-red-700">
+              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                 {error}
               </p>
             )}
             <Button type="submit">Invite</Button>
           </form>
           {inviteResult && (
-            <p className="mt-4 border-t border-black/10 pt-4 font-mono text-xs text-gray-500">
+            <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-xs text-muted-foreground">
               Invite link (dev only — real send is logged server-side too): {inviteResult}
             </p>
           )}
@@ -248,10 +248,10 @@ export default function OrgPage() {
       </section>
 
       {isOwner && (
-        <section className="border-t-2 border-red-700/30 pt-10">
-          <SectionHeader label={<span className="text-red-700">Danger zone</span>} />
-          <Card className="border-red-700 p-6">
-            <p className="mb-4 font-mono text-xs text-gray-600">
+        <section className="border-t-2 border-red-700 dark:border-red-400/30 pt-10">
+          <SectionHeader label={<span className="text-red-700 dark:text-red-400">Danger zone</span>} />
+          <Card className="border-red-700 dark:border-red-400 p-6">
+            <p className="mb-4 font-mono text-xs text-foreground/70">
               Permanently deletes this team: archives its data, removes every member, and
               destroys its agents. This cannot be undone.
             </p>
@@ -262,13 +262,13 @@ export default function OrgPage() {
               />
             </Field>
             {offboardError && (
-              <p role="alert" className="mt-3 font-mono text-xs text-red-700">
+              <p role="alert" className="mt-3 font-mono text-xs text-red-700 dark:text-red-400">
                 {offboardError}
               </p>
             )}
             <Button
               variant="outline"
-              className="mt-4 border-red-700 text-red-700 hover:bg-red-700 hover:text-white"
+              className="mt-4 border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
               disabled={offboardConfirm !== org.name || offboarding}
               onClick={onOffboard}
             >

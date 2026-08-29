@@ -83,18 +83,18 @@ function Stepper({ current }: { current: StepperKey }) {
           <div className="flex flex-col items-center gap-2">
             <div
               className={cn(
-                "flex h-9 w-9 items-center justify-center border-2 border-black font-mono text-xs font-bold",
-                i <= currentIndex ? "bg-black text-white" : "bg-white text-black",
+                "flex h-9 w-9 items-center justify-center border-2 border-foreground font-mono text-xs font-bold",
+                i <= currentIndex ? "bg-foreground text-background" : "bg-card text-foreground",
               )}
             >
               {String(i + 1).padStart(2, "0")}
             </div>
-            <span className="hidden font-mono text-[10px] uppercase tracking-widest text-gray-500 sm:block">
+            <span className="hidden font-mono text-[10px] uppercase tracking-widest text-muted-foreground sm:block">
               {s.label}
             </span>
           </div>
           {i < STEPS.length - 1 && (
-            <div className={cn("h-px w-8 sm:w-16", i < currentIndex ? "bg-black" : "bg-black/20")} />
+            <div className={cn("h-px w-8 sm:w-16", i < currentIndex ? "bg-foreground" : "bg-foreground/20")} />
           )}
         </div>
       ))}
@@ -322,23 +322,23 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
       <Card className="mb-4 flex h-[55vh] flex-col overflow-hidden">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {status === "open" && displayMessages.length === 0 && (
-            <p className="p-6 font-mono text-sm text-gray-500">
+            <p className="p-6 font-mono text-sm text-muted-foreground">
               Say what you want this agent to do — how often, what to watch or check. It'll ask
               follow-ups if it needs them.
             </p>
           )}
           {status === "error" && displayMessages.length === 0 && (
-            <p className="p-6 font-mono text-sm text-red-700">
+            <p className="p-6 font-mono text-sm text-red-700 dark:text-red-400">
               Couldn't connect — sending a message will retry.
             </p>
           )}
-          <div className="divide-y divide-black/10">
+          <div className="divide-y divide-foreground/10">
             {displayMessages.map((m) => (
               <div
                 key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-black/[0.02]")}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
               >
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
@@ -367,10 +367,10 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   assistant
                 </p>
-                <p className="font-mono text-sm text-gray-400">{stage ?? "Thinking…"}</p>
+                <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
               </div>
             )}
           </div>
@@ -395,7 +395,7 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
             page reload. */}
         <button
           type="submit"
-          className="border-2 border-black bg-black px-6 font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50"
+          className="border-2 border-foreground bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>
@@ -601,7 +601,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Add your LLM key
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
               This is an early build — your key is encrypted at rest, but on a stopgap scheme
               we haven&apos;t hardened yet. Fine for trying this out, not yet something
               we&apos;d ask a paying customer to trust.
@@ -615,7 +615,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               What should it do?
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
               Tell it what you want, in your own words. Once you agree on a job, it&apos;ll show
               you a proposed configuration to confirm before anything is saved.
             </p>
@@ -623,7 +623,7 @@ export default function OnboardingPage() {
             <div className="mt-4 text-center">
               <button
                 onClick={() => setStep("connect")}
-                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
               >
                 Skip for now
               </button>
@@ -636,7 +636,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Name your agent <span className="italic">(optional)</span>
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
               Defaults to &quot;Default Agent&quot; — you can always rename it later from its
               settings.
             </p>
@@ -649,7 +649,7 @@ export default function OnboardingPage() {
                 />
               </Field>
               {nameError && (
-                <p role="alert" className="font-mono text-xs text-red-700">
+                <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                   {nameError}
                 </p>
               )}
@@ -665,7 +665,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Connect what it needs <span className="italic">(optional)</span>
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-gray-500">
+            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
               {connectLoading
                 ? "Checking what's needed…"
                 : neededTools.length > 0
@@ -675,10 +675,10 @@ export default function OnboardingPage() {
 
             <div className="space-y-5">
               {neededTools.map((provider) => (
-                <div key={provider.id} className="border border-black/10 p-4">
+                <div key={provider.id} className="border border-foreground/10 p-4">
                   <p className="mb-3 font-sans text-base font-bold">{provider.label}</p>
                   {provider.warning && (
-                    <p className="mb-3 border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+                    <p className="mb-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       {provider.warning}
                     </p>
                   )}
@@ -695,7 +695,7 @@ export default function OnboardingPage() {
                       </Field>
                     ))}
                     {toolError[provider.id] && (
-                      <p role="alert" className="font-mono text-xs text-red-700">
+                      <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                         {toolError[provider.id]}
                       </p>
                     )}
@@ -714,7 +714,7 @@ export default function OnboardingPage() {
             <div className="mt-4 flex items-center justify-between">
               <button
                 onClick={() => void enterMeetStep()}
-                className="font-mono text-xs uppercase tracking-widest text-gray-500 underline-offset-4 hover:underline"
+                className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
               >
                 {neededTools.length > 0 ? "Skip for now" : "Continue"}
               </button>
@@ -732,19 +732,19 @@ export default function OnboardingPage() {
             </h2>
 
             {meetLoading && (
-              <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+              <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 Loading…
               </p>
             )}
             {meetError && (
-              <p role="alert" className="font-mono text-xs text-red-700">
+              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                 {meetError}
               </p>
             )}
 
             {!meetLoading && !meetError && task && (
-              <div className="mb-6 border border-black/10 bg-black/[0.03] p-4 text-left">
-                <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              <div className="mb-6 border border-foreground/10 bg-foreground/[0.03] p-4 text-left">
+                <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                   Scheduled
                 </p>
                 <p className="mb-4 font-sans text-lg">
@@ -755,22 +755,22 @@ export default function OnboardingPage() {
                 </Button>
 
                 {runState === "no_credentials" && (
-                  <p className="mt-4 font-mono text-xs text-gray-500">
+                  <p className="mt-4 font-mono text-xs text-muted-foreground">
                     This task needs a tool that isn&apos;t connected yet — connect it from
                     Connections, or try the chat below instead.
                   </p>
                 )}
                 {runState === "error" && (
-                  <p role="alert" className="mt-4 font-mono text-xs text-red-700">
+                  <p role="alert" className="mt-4 font-mono text-xs text-red-700 dark:text-red-400">
                     Something went wrong — try again.
                   </p>
                 )}
                 {runState === "done" && (
                   <>
-                    <p className="mb-2 mt-4 font-mono text-xs uppercase tracking-widest text-gray-500">
+                    <p className="mb-2 mt-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">
                       It works. The agent replied:
                     </p>
-                    <blockquote className="border-l-2 border-black bg-white px-4 py-3 font-serif text-lg italic leading-snug">
+                    <blockquote className="border-l-2 border-foreground bg-card px-4 py-3 font-serif text-lg italic leading-snug">
                       &ldquo;{runReply}&rdquo;
                     </blockquote>
                   </>
@@ -779,14 +779,14 @@ export default function OnboardingPage() {
             )}
 
             {!meetLoading && !meetError && !task && (
-              <p className="mb-6 font-mono text-xs text-gray-500">
+              <p className="mb-6 font-mono text-xs text-muted-foreground">
                 No scheduled tasks yet — describe one in chat, or add it from this agent&apos;s
                 settings.
               </p>
             )}
 
-            <div className="border-t border-black/10 pt-6">
-              <p className="mb-3 font-mono text-xs uppercase tracking-widest text-gray-500">
+            <div className="border-t border-foreground/10 pt-6">
+              <p className="mb-3 font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 Want to change what it does, or add another job?
               </p>
               <div className="flex flex-wrap justify-center gap-3">

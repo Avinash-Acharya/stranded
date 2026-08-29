@@ -11,8 +11,8 @@ export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElem
   return (
     <input
       className={cn(
-        "w-full border-2 border-black bg-white px-3 py-2 font-mono text-sm outline-none",
-        "focus-visible:ring-2 focus-visible:ring-black/60 focus-visible:ring-offset-2",
+        "w-full border-2 border-input bg-card px-3 py-2 font-mono text-sm text-foreground outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
@@ -29,8 +29,8 @@ export function Textarea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   return (
     <textarea
       className={cn(
-        "w-full border-2 border-black bg-white px-3 py-2 font-mono text-sm outline-none",
-        "focus-visible:ring-2 focus-visible:ring-black/60 focus-visible:ring-offset-2",
+        "w-full border-2 border-input bg-card px-3 py-2 font-mono text-sm text-foreground outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
@@ -43,8 +43,8 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
   return (
     <select
       className={cn(
-        "w-full border-2 border-black bg-white px-3 py-2 font-mono text-sm outline-none",
-        "focus-visible:ring-2 focus-visible:ring-black/60 focus-visible:ring-offset-2",
+        "w-full border-2 border-input bg-card px-3 py-2 font-mono text-sm text-foreground outline-none",
+        "focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2",
         className,
       )}
       {...props}
@@ -60,7 +60,7 @@ export function Field({
 }: LabelHTMLAttributes<HTMLLabelElement> & { label: ReactNode; children: ReactNode }) {
   return (
     <label className={cn("block", className)} {...props}>
-      <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
+      <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
         {label}
       </span>
       {children}

@@ -4,10 +4,10 @@ import { cn } from "@/lib/utils";
 type Tone = "ok" | "wait" | "err" | "neutral";
 
 const tones: Record<Tone, string> = {
-  ok: "border-green-700 text-green-700",
-  wait: "border-amber-600 text-amber-600",
-  err: "border-red-700 text-red-700",
-  neutral: "border-black text-black",
+  ok: "border-green-700 text-green-700 dark:border-green-400 dark:text-green-400",
+  wait: "border-amber-600 text-amber-600 dark:border-amber-400 dark:text-amber-400",
+  err: "border-red-700 text-red-700 dark:border-red-400 dark:text-red-400",
+  neutral: "border-foreground text-foreground",
 };
 
 export function Badge({

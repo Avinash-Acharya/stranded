@@ -302,8 +302,8 @@ export default function ActivityPage() {
           </Field>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-black/10 pt-3">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10 pt-3">
+          <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
             {facets ? `Kept for ${facets.retentionDays} days, then deleted automatically.` : ""}
           </p>
           {hasActiveFilters && (
@@ -315,11 +315,11 @@ export default function ActivityPage() {
       </Card>
 
       {activityQuery.isError && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {(activityQuery.error as Error).message}
         </p>
       )}
-      {activityQuery.isPending && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {activityQuery.isPending && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
       {!activityQuery.isPending && entries.length === 0 && (
         <EmptyState
           message={hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}
@@ -337,21 +337,21 @@ export default function ActivityPage() {
 
       <div className="space-y-3">
         {entries.map((e) => (
-          <Card key={e.id} className="border-l-4 border-l-black p-5">
+          <Card key={e.id} className="border-l-4 border-l-foreground p-5">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <Badge tone={statusTone(e.status)}>{e.status}</Badge>
-              <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+              <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 [{e.kind}
                 {e.task_name ? `:${e.task_name}` : ""}] {e.agent_name} triggered by{" "}
                 <ActorLabel actorId={e.triggered_by} members={members} /> at {e.created_at}
               </span>
             </div>
-            <p className="font-mono text-xs text-gray-700">
-              <span className="font-bold uppercase tracking-widest text-gray-500">user </span>
+            <p className="font-mono text-xs text-foreground/80">
+              <span className="font-bold uppercase tracking-widest text-muted-foreground">user </span>
               {e.user_text}
             </p>
-            <p className="mt-1 font-mono text-xs text-gray-700">
-              <span className="font-bold uppercase tracking-widest text-gray-500">
+            <p className="mt-1 font-mono text-xs text-foreground/80">
+              <span className="font-bold uppercase tracking-widest text-muted-foreground">
                 assistant{" "}
               </span>
               {e.assistant_text}
@@ -363,12 +363,12 @@ export default function ActivityPage() {
       {entries.length > 0 && (
         <div ref={sentinelRef} className="flex justify-center py-6">
           {activityQuery.isFetchingNextPage && (
-            <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
+            <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
               Loading more…
             </p>
           )}
           {!activityQuery.hasNextPage && !activityQuery.isFetchingNextPage && (
-            <p className="font-mono text-xs uppercase tracking-widest text-gray-400">
+            <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground/70">
               End of activity
             </p>
           )}

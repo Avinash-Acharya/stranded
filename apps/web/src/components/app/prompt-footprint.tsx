@@ -61,7 +61,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
   }, [agentName]);
 
   return (
-    <div className="border-2 border-black p-4">
+    <div className="border-2 border-foreground p-4">
       <button
         type="button"
         onClick={() => {
@@ -73,26 +73,26 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
       >
         <div>
           <p className="font-mono text-xs font-bold">Ground truth: last real request</p>
-          <p className="font-mono text-[10px] text-gray-500">
+          <p className="font-mono text-[10px] text-muted-foreground">
             The literal system prompt and tool list Think sent on this agent&apos;s most recent
             turn — not an estimate.
           </p>
         </div>
-        <span className="font-mono text-[10px] text-gray-500">{open ? "▲" : "▼"}</span>
+        <span className="font-mono text-[10px] text-muted-foreground">{open ? "▲" : "▼"}</span>
       </button>
 
       {open && (
         <div className="mt-4">
-          {loading && <p className="font-mono text-xs text-gray-500">Loading…</p>}
+          {loading && <p className="font-mono text-xs text-muted-foreground">Loading…</p>}
           {error && (
-            <p role="alert" className="font-mono text-xs text-red-700">
+            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
               {error}
             </p>
           )}
           {data && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="font-mono text-[10px] text-gray-500">
+                <p className="font-mono text-[10px] text-muted-foreground">
                   Captured {new Date(data.capturedAt).toLocaleString()} · {data.messageCount} message
                   {data.messageCount === 1 ? "" : "s"} in history (content not shown)
                 </p>
@@ -101,7 +101,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
                 </Button>
               </div>
 
-              <div className="flex items-center justify-between border border-black/10 p-3">
+              <div className="flex items-center justify-between border border-foreground/10 p-3">
                 <p className="font-mono text-xs">Real total (system + active tools)</p>
                 <p className="font-mono text-xs font-bold tabular-nums">
                   ~{data.grandTotal.toLocaleString()} tokens
@@ -114,29 +114,29 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
                   onClick={() => setSystemExpanded((v) => !v)}
                   className="flex w-full items-center justify-between text-left"
                 >
-                  <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                     System prompt — ~{data.systemTokens.toLocaleString()} tokens
                   </p>
-                  <span className="font-mono text-[10px] text-gray-500">
+                  <span className="font-mono text-[10px] text-muted-foreground">
                     {systemExpanded ? "▲ hide" : "▼ show"}
                   </span>
                 </button>
                 {systemExpanded && (
-                  <pre className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap border border-black/10 p-3 font-mono text-[10px] leading-relaxed">
+                  <pre className="mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap border border-foreground/10 p-3 font-mono text-[10px] leading-relaxed">
                     {data.system}
                   </pre>
                 )}
               </div>
 
               <div>
-                <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                   Every tool Think merged in — ~{data.totalToolTokens.toLocaleString()} active tokens
                 </p>
-                <div className="max-h-80 overflow-y-auto border border-black/10 px-3">
+                <div className="max-h-80 overflow-y-auto border border-foreground/10 px-3">
                   {data.allTools.map((t) => (
                     <div
                       key={t.key}
-                      className={`flex items-center justify-between border-b border-black/10 py-1.5 last:border-0 ${
+                      className={`flex items-center justify-between border-b border-foreground/10 py-1.5 last:border-0 ${
                         t.active ? "" : "opacity-40"
                       }`}
                     >
@@ -178,10 +178,10 @@ const MODERATE_THRESHOLD = 4000;
 
 function Row({ label, tokens, sub }: { label: string; tokens: number; sub?: string }) {
   return (
-    <div className="flex items-center justify-between border-b border-black/10 py-2 last:border-0">
+    <div className="flex items-center justify-between border-b border-foreground/10 py-2 last:border-0">
       <div>
         <p className="font-mono text-xs">{label}</p>
-        {sub && <p className="font-mono text-[10px] text-gray-500">{sub}</p>}
+        {sub && <p className="font-mono text-[10px] text-muted-foreground">{sub}</p>}
       </div>
       <p className="font-mono text-xs font-bold tabular-nums">~{tokens.toLocaleString()}</p>
     </div>
@@ -235,7 +235,7 @@ function VendorRow({
   }
 
   return (
-    <div className="border-b border-black/10 py-2 last:border-0">
+    <div className="border-b border-foreground/10 py-2 last:border-0">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
@@ -243,19 +243,19 @@ function VendorRow({
       >
         <div>
           <p className="font-mono text-xs">{vendor.label}</p>
-          <p className="font-mono text-[10px] text-gray-500">
+          <p className="font-mono text-[10px] text-muted-foreground">
             {vendor.toolCount} tool{vendor.toolCount === 1 ? "" : "s"} · sent whether used or not
           </p>
         </div>
         <div className="flex items-center gap-3">
           <p className="font-mono text-xs font-bold tabular-nums">~{vendor.tokens.toLocaleString()}</p>
-          <span className="font-mono text-[10px] text-gray-500">{expanded ? "▲" : "▼"}</span>
+          <span className="font-mono text-[10px] text-muted-foreground">{expanded ? "▲" : "▼"}</span>
         </div>
       </button>
 
       {expanded && (
-        <div className="mt-3 border border-black/10 p-3">
-          <p className="mb-2 font-mono text-[10px] leading-relaxed text-gray-500">
+        <div className="mt-3 border border-foreground/10 p-3">
+          <p className="mb-2 font-mono text-[10px] leading-relaxed text-muted-foreground">
             Uncheck tools this agent doesn&apos;t need. A disabled tool stops being sent to the model
             entirely — its schema costs nothing until it&apos;s checked again.
           </p>
@@ -268,18 +268,18 @@ function VendorRow({
                   <span className="flex items-center gap-2">
                     <input
                       type="checkbox"
-                      className="h-3.5 w-3.5 accent-black"
+                      className="h-3.5 w-3.5 accent-black dark:accent-white"
                       checked={!disabled.has(t.name)}
                       onChange={() => toggle(t.name)}
                     />
                     {t.name}
                   </span>
-                  <span className="tabular-nums text-gray-500">~{t.tokens.toLocaleString()}</span>
+                  <span className="tabular-nums text-muted-foreground">~{t.tokens.toLocaleString()}</span>
                 </label>
               ))}
           </div>
           {saveError && (
-            <p role="alert" className="mt-2 font-mono text-[10px] text-red-700">
+            <p role="alert" className="mt-2 font-mono text-[10px] text-red-700 dark:text-red-400">
               {saveError}
             </p>
           )}
@@ -287,7 +287,7 @@ function VendorRow({
             <Button size="sm" onClick={save} disabled={!dirty || saving}>
               {saving ? "Saving…" : "Save"}
             </Button>
-            {!dirty && <span className="font-mono text-[10px] text-gray-500">No changes</span>}
+            {!dirty && <span className="font-mono text-[10px] text-muted-foreground">No changes</span>}
           </div>
         </div>
       )}
@@ -326,7 +326,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
   return (
     <div>
       <div className="mb-4 flex items-start justify-between gap-4">
-        <p className="font-mono text-[11px] leading-relaxed text-gray-500">
+        <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
           Everything below is injected into every turn on this agent — even a blank &ldquo;hi&rdquo;
           with no memory or history — because tool schemas and context blocks are sent regardless
           of what the message says. Estimated, not exact.
@@ -337,16 +337,16 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
       </div>
 
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
 
       {data && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between border-2 border-black p-4">
+          <div className="flex items-center justify-between border-2 border-foreground p-4">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                 Estimated total, every turn
               </p>
               <p className="font-sans text-2xl font-bold tabular-nums">~{total.toLocaleString()} tokens</p>
@@ -357,10 +357,10 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Context blocks — {data.totals.contextTokens.toLocaleString()} tokens
             </p>
-            <div className="border border-black/10 px-3">
+            <div className="border border-foreground/10 px-3">
               {data.contextBlocks.map((b) => (
                 <Row key={b.label} label={b.label} tokens={b.tokens} sub={b.note} />
               ))}
@@ -368,16 +368,16 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Connected vendors&apos; tool schemas — {data.vendors
                 .reduce((s, v) => s + v.tokens, 0)
                 .toLocaleString()}{" "}
               tokens
             </p>
             {data.vendors.length === 0 ? (
-              <p className="font-mono text-xs text-gray-500">No vendors connected on this agent.</p>
+              <p className="font-mono text-xs text-muted-foreground">No vendors connected on this agent.</p>
             ) : (
-              <div className="border border-black/10 px-3">
+              <div className="border border-foreground/10 px-3">
                 {data.vendors.map((v) => (
                   <VendorRow key={v.id} agentName={agentName} vendor={v} onSaved={load} />
                 ))}
@@ -387,10 +387,10 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
 
           {data.bucketATools.length > 0 && (
             <div>
-              <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+              <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                 Built-in tools
               </p>
-              <div className="border border-black/10 px-3">
+              <div className="border border-foreground/10 px-3">
                 {data.bucketATools.map((t) => (
                   <Row key={t.id} label={t.id} tokens={t.tokens} />
                 ))}

@@ -33,7 +33,7 @@ export default function SignupPage() {
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Sign up</h1>
 
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700">
+        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}

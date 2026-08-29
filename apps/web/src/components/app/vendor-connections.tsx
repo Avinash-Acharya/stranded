@@ -270,30 +270,30 @@ export function VendorConnections({ agentName }: { agentName: string }) {
   return (
     <div className="space-y-6">
       {oauthConnected && (
-        <p className="border border-green-700 bg-green-50 px-3 py-2 font-mono text-xs text-green-700">
+        <p className="border border-green-700 dark:border-green-400 bg-green-50 dark:bg-green-950/40 px-3 py-2 font-mono text-xs text-green-700 dark:text-green-400">
           Connected.
         </p>
       )}
       {oauthCallbackError && (
-        <p role="alert" className="border border-red-700 bg-red-50 px-3 py-2 font-mono text-xs text-red-700">
+        <p role="alert" className="border border-red-700 dark:border-red-400 bg-red-50 dark:bg-red-950/40 px-3 py-2 font-mono text-xs text-red-700 dark:text-red-400">
           Connecting failed: {oauthCallbackError}
         </p>
       )}
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700">
+        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
-      {!loaded && !error && <p className="font-mono text-sm text-gray-500">Loading…</p>}
+      {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
       {loaded && (
         <>
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Connected
             </h3>
             {connectedB.length === 0 && (
-              <p className="font-mono text-xs text-gray-500">Nothing connected yet.</p>
+              <p className="font-mono text-xs text-muted-foreground">Nothing connected yet.</p>
             )}
             <div className="space-y-3">
               {connectedB.map((v) => (
@@ -312,7 +312,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                         {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
                       </div>
                       {v.error && (
-                        <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                        <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">{v.error}</p>
                       )}
                     </div>
                   </div>
@@ -330,18 +330,18 @@ export function VendorConnections({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Available vendors
             </h3>
             {availableB.length === 0 && (
-              <p className="font-mono text-xs text-gray-500">No more vendors available.</p>
+              <p className="font-mono text-xs text-muted-foreground">No more vendors available.</p>
             )}
             <div className="space-y-3">
               {availableB.map((v) =>
                 v.needsOAuthApp && !v.hasOAuthApp ? (
                   <Card key={v.id} className="p-5">
                     <p className="mb-1 font-sans text-base font-bold">{v.label}</p>
-                    <p className="mb-3 font-mono text-xs text-gray-500">
+                    <p className="mb-3 font-mono text-xs text-muted-foreground">
                       Requires your own OAuth app for {v.label} - paste its client ID and secret.
                     </p>
                     <form onSubmit={(e) => connectOAuthApp(v.id, e)} className="space-y-3">
@@ -371,7 +371,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                         />
                       </Field>
                       {oauthAppError[v.id] && (
-                        <p role="alert" className="font-mono text-xs text-red-700">
+                        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                           {oauthAppError[v.id]}
                         </p>
                       )}
@@ -395,7 +395,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                           </Badge>
                         )}
                         {v.error && (
-                          <p className="mt-1 max-w-md font-mono text-xs text-red-700">{v.error}</p>
+                          <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">{v.error}</p>
                         )}
                       </div>
                     </div>
@@ -434,7 +434,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                         </Button>
                       </div>
                       {vendorError[v.id] && (
-                        <p role="alert" className="mt-2 font-mono text-xs text-red-700">
+                        <p role="alert" className="mt-2 font-mono text-xs text-red-700 dark:text-red-400">
                           {vendorError[v.id]}
                         </p>
                       )}
@@ -446,11 +446,11 @@ export function VendorConnections({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Custom MCP server
             </h3>
             <Card className="p-5">
-              <p className="mb-3 font-mono text-xs text-gray-500">
+              <p className="mb-3 font-mono text-xs text-muted-foreground">
                 Works with any MCP server — paste its URL. Registering it here also connects it to
                 this agent; any other agent can then connect the same server in one click, no
                 re-entering credentials.
@@ -470,7 +470,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                 </Field>
 
                 <div>
-                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                     auth
                   </p>
                   <div className="flex gap-2">
@@ -505,7 +505,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                         onChange={(e) => setCustomAuthHeaderPrefix(e.target.value)}
                       />
                     </Field>
-                    <p className="-mt-2 font-mono text-[11px] leading-relaxed text-gray-500">
+                    <p className="-mt-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
                       Most servers send this as <code>Authorization: Bearer &lt;token&gt;</code>. A few
                       reserve &quot;Bearer&quot; for their own OAuth tokens and expect something else —
                       e.g. Sentry&apos;s remote MCP server (mcp.sentry.dev) wants{" "}
@@ -515,14 +515,14 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                 )}
 
                 {customAuthMode === "oauth" && (
-                  <div className="space-y-3 border border-black/10 bg-black/[0.02] p-3">
+                  <div className="space-y-3 border border-foreground/10 bg-foreground/[0.02] p-3">
                     {callbackUrl && (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                           redirect uri
                         </p>
                         <div className="flex items-center gap-2">
-                          <code className="flex-1 break-all border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                          <code className="flex-1 break-all border border-foreground/20 bg-card px-2 py-1.5 font-mono text-xs">
                             {callbackUrl}
                           </code>
                           <Button
@@ -544,7 +544,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                             {callbackCopied ? "Copied" : "Copy"}
                           </Button>
                         </div>
-                        <p className="mt-1 font-mono text-[11px] leading-relaxed text-gray-500">
+                        <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
                           Paste this into your OAuth app&apos;s redirect URI field before connecting.
                         </p>
                       </div>
@@ -565,13 +565,13 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                       />
                     </Field>
                     {probingScopes ? (
-                      <p className="font-mono text-xs text-gray-500">Checking supported scopes…</p>
+                      <p className="font-mono text-xs text-muted-foreground">Checking supported scopes…</p>
                     ) : probedScopes && probedScopes.length > 0 ? (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-gray-500">
+                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                           scopes (set by this server)
                         </p>
-                        <p className="border border-black/20 bg-white px-2 py-1.5 font-mono text-xs">
+                        <p className="border border-foreground/20 bg-card px-2 py-1.5 font-mono text-xs">
                           {probedScopes.join(", ")}
                         </p>
                       </div>
@@ -588,7 +588,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                 )}
 
                 {customError && (
-                  <p role="alert" className="font-mono text-xs text-red-700">
+                  <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
                     {customError}
                   </p>
                 )}

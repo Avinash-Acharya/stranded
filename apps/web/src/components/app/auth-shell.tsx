@@ -12,8 +12,8 @@ export function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[#f4f4f4] px-6 py-16 text-black">
-      <div className="pointer-events-none fixed inset-0 z-0 m-3 border border-black" />
+    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[#f4f4f4] dark:bg-[#0a0a0a] px-6 py-16 text-foreground">
+      <div className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
 
       <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
         <Link href="/" className="flex items-center gap-3">
@@ -25,7 +25,7 @@ export function AuthShell({
       <div className="fixed right-6 top-6 z-10 md:right-10 md:top-10">
         <Link
           href={crossLinkHref}
-          className="font-mono text-xs uppercase tracking-widest text-black transition-opacity hover:opacity-60"
+          className="font-mono text-xs uppercase tracking-widest text-foreground transition-opacity hover:opacity-60"
         >
           {crossLinkLabel}
         </Link>
@@ -33,7 +33,7 @@ export function AuthShell({
 
       <div className="relative z-10 w-full max-w-sm">{children}</div>
 
-      <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 font-mono text-[11px] uppercase tracking-widest text-gray-500">
+      <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
         <Link href="/contact" className="transition-opacity hover:opacity-60">
           Contact
         </Link>

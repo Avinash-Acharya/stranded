@@ -9,7 +9,7 @@ export function Card({
   return (
     <div
       className={cn(
-        "border border-black bg-white",
+        "border border-border bg-card text-card-foreground",
         hover && "card-hover-effect",
         className,
       )}

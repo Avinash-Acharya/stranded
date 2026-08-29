@@ -160,7 +160,7 @@ export function LlmKeyForm({
         </Field>
       )}
       <div>
-        <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-gray-500">
+        <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
           Provider
         </span>
         <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
@@ -171,8 +171,8 @@ export function LlmKeyForm({
               disabled={providerLocked}
               onClick={() => onProviderChange(p)}
               className={cn(
-                "border-2 border-black px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
-                provider === p ? "bg-black text-white" : "bg-white text-black hover:bg-black/5",
+                "border-2 border-foreground px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                provider === p ? "bg-foreground text-background" : "bg-card text-foreground hover:bg-foreground/5",
                 providerLocked && provider !== p && "cursor-not-allowed opacity-40",
               )}
             >
@@ -181,7 +181,7 @@ export function LlmKeyForm({
           ))}
         </div>
         {providerLocked && (
-          <p className="mt-1 font-mono text-[10px] text-gray-500">
+          <p className="mt-1 font-mono text-[10px] text-muted-foreground">
             This key belongs to a {provider} config and can&apos;t switch providers here - add a
             separate key for a different provider instead (a named one, if this is your default -
             it can&apos;t be removed, but any agent can point its Model setting at a different key).
@@ -204,18 +204,18 @@ export function LlmKeyForm({
               required
             />
           </Field>
-          <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+          <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
             Any OpenAI-compatible endpoint (Together, Fireworks, DeepSeek, Mistral, xAI, ...) - the
             base URL your provider&apos;s own docs give for their Chat Completions API, e.g.{" "}
-            <code className="bg-black/5 px-1">https://api.provider.com/v1</code>. A local server
+            <code className="bg-foreground/5 px-1">https://api.provider.com/v1</code>. A local server
             (Ollama, LM Studio) only works while running this app locally too - Cloudflare&apos;s
-            production edge can&apos;t reach your machine&apos;s <code className="bg-black/5 px-1">localhost</code>.
+            production edge can&apos;t reach your machine&apos;s <code className="bg-foreground/5 px-1">localhost</code>.
           </p>
         </>
       )}
 
       {provider === "openrouter" && (
-        <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+        <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
           Free to test, no card needed — a no-card OpenRouter key is capped at 50 requests/day,
           so you may see a 429 if you run a lot of turns in one sitting. Some free models don&apos;t
           support tool calls: if the agent doesn&apos;t use a connected tool, or a chat
@@ -224,11 +224,11 @@ export function LlmKeyForm({
       )}
 
       {provider === "groq" && (
-        <p className="border border-black/10 bg-black/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-gray-600">
+        <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
           Free Groq keys are capped per-model on tokens-per-minute, not just requests/day — a
           turn that pulls back a lot of tool data (e.g. a long issue list) can trip a
           smaller model&apos;s limit outright (&quot;Request too large&quot;). Limits vary by
-          model — check <code className="bg-black/5 px-1">console.groq.com/settings/limits</code>{" "}
+          model — check <code className="bg-foreground/5 px-1">console.groq.com/settings/limits</code>{" "}
           for your key, or try a different model from the list if you hit this.
         </p>
       )}
@@ -262,24 +262,24 @@ export function LlmKeyForm({
       </Field>
 
       {provider === "openrouter" && models && (
-        <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-gray-600">
+        <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-foreground/70">
           <input
             type="checkbox"
             checked={showAllOpenRouterModels}
             onChange={(e) => setShowAllOpenRouterModels(e.target.checked)}
-            className="h-4 w-4 accent-black"
+            className="h-4 w-4 accent-black dark:accent-white"
           />
           Show all models
         </label>
       )}
 
       {modelsError && (
-        <p role="alert" className="font-mono text-xs text-red-700">
+        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
           {modelsError}
         </p>
       )}
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700">
+        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
           {error}
         </p>
       )}
