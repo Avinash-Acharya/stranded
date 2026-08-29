@@ -545,7 +545,18 @@ async function validateLlmCredential(
   if (!isLlmProvider(provider)) {
     return { ok: false, status: 400, error: `Unknown provider: ${provider}` };
   }
-  const { apiKey, model, baseURL: rawBaseUrl } = rest;
+  const { model, baseURL: rawBaseUrl } = rest;
+  // Live-caught (Aug 2026, same investigation as keyCheckErrorMessage above):
+  // a key that worked seconds earlier via "Load models" (X-Llm-Api-Key
+  // *header*) failed here with a 401 on the identical string sent via this
+  // route's JSON *body*. The Fetch spec requires header values to be
+  // trimmed of leading/trailing HTTP whitespace before transport - so a
+  // stray trailing space or \n picked up from a copy-paste is silently
+  // dropped for the header path but survives intact through a JSON body,
+  // straight into the `Bearer ${apiKey}` this function builds and then into
+  // whatever gets stored. Trim once, here, so both paths - and whatever's
+  // saved - behave the same regardless of that transport-level asymmetry.
+  const apiKey = typeof rest.apiKey === "string" ? rest.apiKey.trim() : rest.apiKey;
   if (typeof apiKey !== "string" || apiKey.length < 10) {
     return { ok: false, status: 400, error: "apiKey is required" };
   }
