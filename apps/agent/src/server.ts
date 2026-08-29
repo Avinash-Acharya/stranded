@@ -507,6 +507,24 @@ function resolveCustomProviderConfig(rawBaseUrl: unknown):
   };
 }
 
+// Live-caught (Aug 2026): a user reported "that key didn't work" on Save
+// right after the same key had just succeeded on "Load models" seconds
+// earlier - same code path, same apiKey string (LlmKeyForm's onLoadModels
+// and onSubmit both read one shared `apiKey` state field, no client-side
+// staleness possible). The one static string this used to return regardless
+// of the provider's actual response status couldn't distinguish "the key is
+// really invalid" (401/403) from "rate-limited" (429 - notably, a no-card
+// OpenRouter key is capped at 50 requests/day per LlmKeyForm's own copy, and
+// a validate call fires on every Load-models click *and* every Save
+// attempt) from "the provider's having an outage" (5xx). Surfacing the real
+// status turns a dead end back into something actionable.
+function keyCheckErrorMessage(status: number): string {
+  if (status === 429) return "that key hit a rate limit (HTTP 429) - wait a bit and try again";
+  if (status === 401 || status === 403) return `that key didn't work (HTTP ${status} - looks invalid or revoked)`;
+  if (status >= 500) return `the provider's API is having trouble right now (HTTP ${status}) - try again shortly`;
+  return `that key didn't work (HTTP ${status})`;
+}
+
 // Per-agent model selection: the "field-shape check -> live validate call ->
 // build what to store" sequence POST /api/team/credential's LLM branch
 // always did inline, pulled out so POST/PATCH /api/team/llm-configs (named
@@ -538,7 +556,7 @@ async function validateLlmCredential(
     headers: config.validateHeaders(apiKey),
     signal: AbortSignal.timeout(10000),
   });
-  if (!check.ok) return { ok: false, status: 400, error: "that key didn't work" };
+  if (!check.ok) return { ok: false, status: 400, error: keyCheckErrorMessage(check.status) };
   // "custom" has no LLM_PROVIDERS.defaultModel to fall back to - there is no
   // sensible default across arbitrary OpenAI-compatible servers, so a model
   // is required for it (every caller's form always sends one, picked from
@@ -3777,7 +3795,9 @@ export default {
         headers,
         signal: AbortSignal.timeout(10000),
       });
-      if (!authCheck.ok) return Response.json({ error: "that key didn't work" }, { status: 400 });
+      if (!authCheck.ok) {
+        return Response.json({ error: keyCheckErrorMessage(authCheck.status) }, { status: 400 });
+      }
       const res =
         config.modelsUrl === config.validateUrl
           ? authCheck
@@ -4015,7 +4035,9 @@ export default {
       if ("error" in config) return Response.json({ error: config.error }, { status: 400 });
       const headers = config.validateHeaders(apiKey);
       const authCheck = await fetch(config.validateUrl, { headers, signal: AbortSignal.timeout(10000) });
-      if (!authCheck.ok) return Response.json({ error: "that key didn't work" }, { status: 400 });
+      if (!authCheck.ok) {
+        return Response.json({ error: keyCheckErrorMessage(authCheck.status) }, { status: 400 });
+      }
       const res =
         config.modelsUrl === config.validateUrl
           ? authCheck
