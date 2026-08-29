@@ -3090,6 +3090,18 @@ identity verification behind it. Fixed with a new always-on `guardrails` context
 or clear) instructing every agent to prefer an authenticated identity call over a name/keyword
 search before asserting something is the user's own account, repo, or identity.
 
+**Same day, same failure shape, different question: self-described tool capabilities.** Asked
+"what can you do with GitHub," the same session's agent answered correctly once (read-only:
+issues/PRs/commits, no write) and then, a few turns later with no new tool connected in
+between, claimed the opposite — full write access, "create issues, PRs, branches... manage
+projects." Not a permissions bug (nothing was actually written) — a generic, ungrounded
+vendor-capability description overriding its own earlier, correctly tool-list-grounded answer.
+Folded into the same `guardrails` block (now `AGENT_GUARDRAILS`, not `IDENTITY_GUARDRAIL` —
+the constant's name generalized along with its content): answer a "what can you do" question
+only from the connected tool's actual, currently available tool list, never from general
+vendor-API knowledge, and don't silently contradict a narrower/more accurate answer already
+given earlier in the same conversation.
+
 ---
 
 ## 17. Open decisions

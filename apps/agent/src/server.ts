@@ -142,12 +142,26 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 // specifically so every agent keeps this rule regardless of what a team
 // writes in its own instructions - short on purpose, this session's own
 // token-budget incidents (KB §13) are why it isn't a paragraph.
-const IDENTITY_GUARDRAIL =
+//
+// Second rule added same day, same underlying failure mode: asked "what can
+// you do with GitHub", the same session's agent answered correctly once
+// (read-only: issues/PRs/commits, no write) and then, a few turns later,
+// claimed the opposite ("create issues, PRs, branches... manage projects")
+// with no new tool having connected in between - a generic, ungrounded
+// vendor-capability description overriding its own earlier, correct,
+// tool-list-grounded answer. Same fix shape as the identity rule above:
+// name what "grounded" means (the actual connected tool list) rather than
+// leaving "don't guess" implicit.
+const AGENT_GUARDRAILS =
   "When a connected tool could reveal whose account you're using, prefer its authenticated " +
   '"who am I" / current-user call over a name or keyword search. Never present a search result ' +
   '(by name, username guess, or similarity) as "your" account, repo, email, or identity unless ' +
   "an authenticated call on that same connection actually confirmed it - if you can't verify " +
-  "whose data it is, say so instead of guessing.";
+  "whose data it is, say so instead of guessing. " +
+  "When asked what you can do with a connected tool, answer only from that tool's actual, " +
+  "currently available tool list - never from general knowledge of what that vendor's API " +
+  "usually offers. If you already gave a narrower or more accurate answer earlier in this same " +
+  "conversation, don't silently contradict it with a broader one later.";
 
 // The exact key MCPClientManager.getAITools() (node_modules/agents) gives
 // each vendor tool in the merged ToolSet Think's beforeTurn sees as
@@ -1922,7 +1936,7 @@ export class StrandedAgent extends Think<Env> {
       })
       .withContext("guardrails", {
         description: "Fixed operating rules that apply regardless of this agent's own instructions",
-        provider: { get: async () => IDENTITY_GUARDRAIL },
+        provider: { get: async () => AGENT_GUARDRAILS },
       })
       .withContext("memory", {
         description: "Learned facts and short-term notes",
