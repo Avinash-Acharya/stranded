@@ -704,6 +704,7 @@ type VendorRpc = {
   ): Promise<{ id: string; state: string; authUrl?: string }>;
   setVendorEnabled(vendorId: string, enabled: boolean): Promise<void>;
   removeMcpServer(id: string): Promise<void>;
+  isVendorInUse(vendorId: string): Promise<boolean>;
 };
 
 // Final verdict on tool connectivity (Aug 2026), Part 2: "One code path.
@@ -1872,6 +1873,20 @@ export class StrandedAgent extends Think<Env> {
       model_override: current?.model_override ?? null,
       updated_at: new Date().toISOString(),
     });
+  }
+
+  // "Forget this custom server" (Aug 2026): the read this agent's own DO can
+  // answer authoritatively about itself, so the team-wide removal route
+  // (below) can fan this out across every agent before deleting a custom
+  // server's shared registration/credentials out from under one that's still
+  // using it. Checks both signals, not just one - `enabled_vendors` alone
+  // would miss a connection a human never explicitly enabled (rare, but
+  // possible via /debug/mcp/connect), and a live server alone would miss a
+  // vendor that's enabled but whose connection attempt is still pending/
+  // failed, both of which should still block deletion.
+  isVendorInUse(vendorId: string): boolean {
+    if (this.getEnabledVendorIds().includes(vendorId)) return true;
+    return vendorId in this.getMcpServers().servers;
   }
 
   // Per-agent model selection, the write half: the only place
@@ -3884,6 +3899,53 @@ export default {
       const rpc = agent as unknown as VendorRpc;
       await rpc.removeMcpServer(id);
       await rpc.setVendorEnabled(id, false);
+      return Response.json({ ok: true });
+    }
+
+    // "Forget this custom server" (Aug 2026) - the action the disconnect
+    // route's own comment above deferred: fully deletes a custom (paste-a-
+    // URL) server's team-wide registration and stored credentials, not just
+    // one agent's live connection. Only ever targets a *custom* server - a
+    // catalog/dynamic vendor (admin dashboard) isn't this team's to delete,
+    // same reasoning the custom-server registration route's own
+    // collides-with-a-built-in-vendor-id check already relies on. Blocked
+    // (not silently scoped down) whenever any agent still has it enabled or
+    // still holds a live connection to it - deleting credentials out from
+    // under a connection that's still using them would turn "remove" into a
+    // surprise break for a different agent than the one the human is looking
+    // at right now.
+    if (url.pathname === "/api/team/mcp/custom/remove" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const { id } = await request.json<{ id: string }>();
+      if (!id?.trim()) {
+        return Response.json({ error: "id is required" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const existing = await team.getCustomMcpServer(id);
+      if (!existing) {
+        return Response.json({ error: `No custom server named "${id}" is registered` }, { status: 404 });
+      }
+      const agentRows = await team.listAgents();
+      const inUseBy: string[] = [];
+      for (const agentName of agentNamesForFanout(agentRows)) {
+        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${agentName}`);
+        const rpc = agent as unknown as VendorRpc;
+        if (await rpc.isVendorInUse(id)) inUseBy.push(agentName);
+      }
+      if (inUseBy.length > 0) {
+        return Response.json(
+          { error: `Still connected on: ${inUseBy.join(", ")} - disconnect it there first` },
+          { status: 409 },
+        );
+      }
+      await team.removeCustomMcpServer(id);
+      if (existing.auth_type === "token") {
+        await team.deleteCredential(id);
+      } else if (existing.auth_type === "oauth") {
+        await team.deleteOAuthAppCredential(id);
+      }
       return Response.json({ ok: true });
     }
 

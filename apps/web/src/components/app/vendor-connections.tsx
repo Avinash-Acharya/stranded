@@ -78,6 +78,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [connectingVendor, setConnectingVendor] = useState<string | null>(null);
   const [vendorError, setVendorError] = useState<Record<string, string>>({});
+  const [removing, setRemoving] = useState<string | null>(null);
 
   const [oauthAppValues, setOauthAppValues] = useState<Record<string, { clientId: string; clientSecret: string }>>({});
   const [oauthAppSubmitting, setOauthAppSubmitting] = useState<string | null>(null);
@@ -244,6 +245,24 @@ export function VendorConnections({ agentName }: { agentName: string }) {
     load();
   }
 
+  async function removeCustomServer(vendorId: string) {
+    if (!confirm(`Permanently remove "${vendorId}" and its stored credentials for the whole team?`)) return;
+    setRemoving(vendorId);
+    setVendorError((prev) => ({ ...prev, [vendorId]: "" }));
+    const res = await fetch("/api/team/mcp/custom/remove", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ id: vendorId }),
+    });
+    const data = (await res.json()) as { error?: string };
+    setRemoving(null);
+    if (!res.ok || data.error) {
+      setVendorError((prev) => ({ ...prev, [vendorId]: data.error ?? "request failed" }));
+      return;
+    }
+    load();
+  }
+
   const connectedB = bucketB?.filter((v) => v.connected) ?? [];
   const availableB = bucketB?.filter((v) => !v.connected) ?? [];
   const loaded = bucketB !== null;
@@ -382,6 +401,16 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                     </div>
                     <div className="text-right">
                       <div className="flex items-center justify-end gap-2">
+                        {v.isCustom && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={removing === v.id}
+                            onClick={() => removeCustomServer(v.id)}
+                          >
+                            {removing === v.id ? "Removing…" : "Remove"}
+                          </Button>
+                        )}
                         {v.state && (
                           <Button
                             variant="outline"
