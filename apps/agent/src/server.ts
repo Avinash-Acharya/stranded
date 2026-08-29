@@ -66,7 +66,7 @@ import { resolveIdentity } from "./identity";
 import { stageLabelForTool } from "./agent-stage";
 import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
-import { createTeamMcpOAuthStorage, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import { createTeamMcpOAuthStorage, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import { SCHEDULER_ATTRIBUTION, TeamDO, type CustomMcpServerRow } from "./team";
 import {
@@ -2155,6 +2155,16 @@ export class StrandedAgent extends Think<Env> {
   // sequence that makes that timing work: both statements run inside one DO
   // method invocation, so there's no hibernation gap between them for the
   // stashed value to go stale across.
+  //
+  // Live-caught (Aug 2026): the in-memory stash alone left the OAuth
+  // *callback* - a genuinely separate request, routed here after a human
+  // clicks through the vendor's consent screen, possibly minutes later on a
+  // freshly-woken instance - with nothing to recover the client id/secret
+  // from, throwing the SDK's own "Existing OAuth client information is
+  // required when exchanging an authorization code". This `await` (available
+  // here, unlike inside addMcpServer) durably persists the same pair to the
+  // team's OAuth storage before starting the flow, so any later instance can
+  // read it back - see mcp-oauth-provider.ts's saveStaticOAuthClient.
   async connectOAuthRegisteredVendor(
     vendorId: string,
     url: string,
@@ -2165,6 +2175,9 @@ export class StrandedAgent extends Think<Env> {
     scopes?: string[],
   ): Promise<{ id: string; state: string; authUrl?: string }> {
     this.pendingOAuthClients.set(vendorId, { clientId, clientSecret, scopes });
+    const teamId = this.name.split(":")[0];
+    const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
+    await saveStaticOAuthClient(createTeamMcpOAuthStorage(team), vendorId, { clientId, clientSecret, scopes });
     return this.addMcpServer(vendorId, url, { id: vendorId, callbackHost, callbackPath });
   }
 

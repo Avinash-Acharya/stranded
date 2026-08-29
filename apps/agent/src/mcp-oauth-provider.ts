@@ -30,6 +30,33 @@ interface StaticOAuthClient {
 // not a real domain").
 export const UNUSED_CALLBACK_URL = "https://unused.invalid/proactive-refresh";
 
+// Live-caught (Aug 2026): "Existing OAuth client information is required
+// when exchanging an authorization code". The OAuth callback is a genuinely
+// separate request from the one that started the flow - it can land on a
+// freshly-woken DO instance whose `pendingOAuthClients` (server.ts) is empty,
+// since that's a plain in-memory Map that doesn't survive eviction/
+// hibernation. Before this fix, `staticClients` was the *only* source
+// `clientInformation()`/`serverId`'s setter ever consulted, so a fresh
+// instance had no way to recover the client id/secret at all - not even via
+// the base class's own durable storage, since that lookup is keyed by
+// `clientId`, and this class never durably records *which* clientId a given
+// serverId (vendor) resolved to in the first place. This key does that:
+// serverId -> {clientId, clientSecret, scopes}, written once at connect time
+// (saveStaticOAuthClient, called from server.ts's connectOAuthRegisteredVendor,
+// which has an `await` available there unlike the synchronous addMcpServer
+// path `pendingOAuthClients` exists for) and read back by any later instance.
+function staticClientKey(serverId: string): string {
+  return `/static-client/${serverId}`;
+}
+
+export async function saveStaticOAuthClient(
+  storage: DurableObjectStorage,
+  serverId: string,
+  client: StaticOAuthClient,
+): Promise<void> {
+  await storage.put(staticClientKey(serverId), client);
+}
+
 export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
   constructor(
     storage: DurableObjectStorage,
@@ -76,8 +103,21 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
   }
 
   async clientInformation() {
-    const client = this.serverId ? this.staticClients[this.serverId] : undefined;
+    const serverId = this.serverId;
+    let client = serverId ? this.staticClients[serverId] : undefined;
+    // Fallback for exactly the "fresh instance, empty pendingOAuthClients"
+    // case this class's own top comment now documents - the in-memory map
+    // above only ever has this vendor's entry on the same DO instance that
+    // initiated the connect.
+    if (!client && serverId) {
+      client = (await this.storage.get(staticClientKey(serverId))) as StaticOAuthClient | undefined;
+    }
     if (client) {
+      // The base class's own storage-backed lookup (super.clientInformation())
+      // is keyed by clientId, which nothing sets it to on a fresh instance
+      // unless this runs first - matches what the synchronous `set serverId`
+      // setter below already does for the in-memory-hit case.
+      this.clientId = client.clientId;
       return {
         client_id: client.clientId,
         client_secret: client.clientSecret,
