@@ -131,6 +131,24 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
   };
 }
 
+// Live-caught (Aug 2026): a user connected a custom GitHub MCP server with
+// their own token, then asked "is this my account" - the model had no
+// authenticated-identity tool call it was steered toward, so it ran a plain
+// name-based search instead and presented the top public hit as "your
+// account" (a different real person's profile). Nothing leaked - the token
+// only ever went to GitHub's own API - but it's a grounding failure: search
+// results by name/similarity got asserted as verified fact. This is a fixed
+// block (not part of `instructions`, which a team can edit/clear per agent)
+// specifically so every agent keeps this rule regardless of what a team
+// writes in its own instructions - short on purpose, this session's own
+// token-budget incidents (KB §13) are why it isn't a paragraph.
+const IDENTITY_GUARDRAIL =
+  "When a connected tool could reveal whose account you're using, prefer its authenticated " +
+  '"who am I" / current-user call over a name or keyword search. Never present a search result ' +
+  '(by name, username guess, or similarity) as "your" account, repo, email, or identity unless ' +
+  "an authenticated call on that same connection actually confirmed it - if you can't verify " +
+  "whose data it is, say so instead of guessing.";
+
 // The exact key MCPClientManager.getAITools() (node_modules/agents) gives
 // each vendor tool in the merged ToolSet Think's beforeTurn sees as
 // ctx.tools - replicated here, not imported, since the SDK doesn't export
@@ -1901,6 +1919,10 @@ export class StrandedAgent extends Think<Env> {
               ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME)
               : this.getAgentInstructions(),
         },
+      })
+      .withContext("guardrails", {
+        description: "Fixed operating rules that apply regardless of this agent's own instructions",
+        provider: { get: async () => IDENTITY_GUARDRAIL },
       })
       .withContext("memory", {
         description: "Learned facts and short-term notes",
