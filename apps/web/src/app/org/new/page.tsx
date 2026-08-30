@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AuthShell } from "@/components/app/auth-shell";
-import { Button } from "@/components/ui/button";
+import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 
 function slugify(name: string) {
@@ -19,6 +19,29 @@ export default function NewOrgPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // The switcher already hides "New team" from anyone who has used their one
+  // create, but this page is a plain URL - so it asks the same question
+  // itself rather than letting someone fill in a form that can only be
+  // refused on submit. null = not answered yet; the form stays hidden until
+  // it is, since flashing a form and then replacing it reads as a glitch.
+  const [canCreate, setCanCreate] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/team/can-create")
+      .then((res) => res.json() as Promise<{ canCreate?: boolean }>)
+      .then((data) => {
+        if (!cancelled) setCanCreate(data.canCreate ?? false);
+      })
+      .catch(() => {
+        // Fail open here, unlike the switcher: this page was navigated to
+        // deliberately, and the create hook is the real enforcement - a
+        // network hiccup shouldn't strand someone who is entitled to create.
+        if (!cancelled) setCanCreate(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -44,6 +67,28 @@ export default function NewOrgPage() {
       body: JSON.stringify({ kind: "signup" }),
     });
     router.push("/onboarding");
+  }
+
+  if (canCreate === null) return null;
+
+  if (canCreate === false) {
+    return (
+      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+          One team per person
+        </p>
+        <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
+          You already have a team
+        </h1>
+        <p className="mb-8 font-mono text-sm text-muted-foreground">
+          Each account creates one team. You can still be invited into as many others as you
+          like — ask an owner to send you an invite.
+        </p>
+        <LinkButton href="/org" className="w-full justify-center">
+          Back to your team
+        </LinkButton>
+      </AuthShell>
+    );
   }
 
   return (

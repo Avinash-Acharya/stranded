@@ -195,7 +195,7 @@ export function AppShell({
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
         {org && (
-          <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} userId={session?.user?.id} />
+          <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} />
         )}
 
         <nav className="flex-1 py-4">
@@ -254,7 +254,6 @@ export function AppShell({
             <TeamSwitcher
               activeOrgId={org.id}
               activeOrgName={org.name}
-              userId={session?.user?.id}
               onNavigate={() => setMobileOpen(false)}
             />
           )}

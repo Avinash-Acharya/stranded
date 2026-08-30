@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
@@ -23,12 +23,10 @@ import { cn } from "@/lib/utils";
 export function TeamSwitcher({
   activeOrgId,
   activeOrgName,
-  userId,
   onNavigate,
 }: {
   activeOrgId: string;
   activeOrgName: string;
-  userId?: string;
   onNavigate?: () => void;
 }) {
   const { data: orgs } = authClient.useListOrganizations();
@@ -36,15 +34,37 @@ export function TeamSwitcher({
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // `createdBy` is an additionalField (auth.ts) so the client's inferred
-  // Organization type doesn't know about it - the row carries it regardless.
-  const hasCreatedTeam = orgs?.some(
-    (o) => (o as { createdBy?: string | null }).createdBy === userId,
-  );
+  // Asked of the server rather than derived from the organization list here.
+  // The first attempt at this compared each listed org's `createdBy` to the
+  // current user, which showed "New team" to every owner in existence:
+  // `created_by` is NULL on every organization created before that column
+  // shipped (confirmed against production D1). /api/team/can-create runs the
+  // exact predicate the create hook enforces, so the button and the server
+  // agree by construction.
+  //
+  // null = not answered yet. Both unknown and failed resolve to "don't
+  // offer" - hiding a create the user is entitled to is a smaller harm than
+  // offering one the server will refuse, and /org/new is still reachable
+  // directly for the former.
+  const [canCreate, setCanCreate] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/team/can-create")
+      .then((res) => res.json() as Promise<{ canCreate?: boolean }>)
+      .then((data) => {
+        if (!cancelled) setCanCreate(data.canCreate ?? false);
+      })
+      .catch(() => {
+        if (!cancelled) setCanCreate(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Nothing to switch between and nothing to create: keep the plain label
   // the sidebar had before rather than a control that does nothing.
-  if (orgs && orgs.length < 2 && hasCreatedTeam) {
+  if (orgs && orgs.length < 2 && canCreate === false) {
     return (
       <p className="border-b border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
         {activeOrgName}
@@ -107,7 +127,7 @@ export function TeamSwitcher({
               anyway, but offering the button and then refusing it is worse
               than never offering it. Being invited into more teams is
               unaffected; that's the other rows above. */}
-          {orgs && !hasCreatedTeam && (
+          {canCreate === true && (
             <Link
               href="/org/new"
               onClick={onNavigate}

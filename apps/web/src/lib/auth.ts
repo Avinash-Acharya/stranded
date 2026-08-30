@@ -4,6 +4,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
+import { userAlreadyOwnsATeam } from "./team-creation";
 
 /**
  * KB §14a.3 trap 2: a module-level `export const auth = betterAuth({...})`
@@ -92,12 +93,12 @@ export function createAuth(env: CloudflareEnv) {
         },
         organizationHooks: {
           beforeCreateOrganization: async ({ user }) => {
-            const existing = await db
-              .select({ id: schema.organization.id })
-              .from(schema.organization)
-              .where(eq(schema.organization.createdBy, user.id))
-              .limit(1);
-            if (existing.length > 0) {
+            // The rule itself lives in team-creation.ts, shared with the UI
+            // that decides whether to offer "New team" at all, so the button
+            // and this check can't disagree. It deliberately checks an owner
+            // membership as well as `createdBy` - see that file for why
+            // `createdBy` alone bound nobody.
+            if (await userAlreadyOwnsATeam(env.DB, user.id)) {
               throw new APIError("FORBIDDEN", {
                 message:
                   "You've already created a team. Ask an existing owner to invite you into another one instead.",

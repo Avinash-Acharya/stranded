@@ -109,8 +109,8 @@ custom-vendor OAuth connect, plus one grounding fix:**
    built-in `organizationLimit` counts total
    memberships, which is the wrong axis for this rule, so it's tracked as its own thing instead:
    `organization.createdBy`, set once by a new `beforeCreateOrganization` hook and never
-   reassigned. Existing pre-migration organizations have no recorded creator, so
-   the cap only binds going forward, not retroactively.
+   reassigned. ~~Existing pre-migration organizations have no recorded creator, so the cap
+   only binds going forward, not retroactively.~~ **That hedge was the bug — see item 13.**
 9. **Invite-link redirect bug, live-caught: an unauthenticated visitor following an invite link
    to a *second* team lost the invite and landed back on their existing team instead.**
    `/accept-invite` correctly sends them to `/login?next=/accept-invite?id=...` (or the
@@ -227,6 +227,36 @@ custom-vendor OAuth connect, plus one grounding fix:**
     `GET /api/team/agent/:name/applied-proposals`; a failed read degrades to the old behaviour
     rather than to a worse one. Onboarding's copy of the card is wired the same way and matters
     more, since its proposals are the ones that create agents.
+
+13. **The one-team-per-user cap (item 8) bound nobody, and "New team" kept showing to owners
+    who had already used their create. A migration hedge written as a footnote turned out to
+    be the whole behaviour.** Item 8 recorded that pre-migration organizations have no
+    recorded creator "so the cap only binds going forward" — true, and worth much more
+    attention than a closing sentence. Confirmed by querying production D1 rather than
+    reasoning about it: `created_by` is **NULL on every organization that exists**, so the
+    `beforeCreateOrganization` check matched nothing and every owner could create a second
+    team. One test account (`orga-owner@stranded-test.dev`) had already done exactly that —
+    "Org A Team" *and* "Org A Second Team" — which is the proof the rule was never live.
+
+    The fix is a second signal rather than a data migration: **an `owner` membership
+    anywhere** counts as "already created a team", checked alongside `createdBy`. That is
+    true for pre-migration rows too, since a creator has always been written in as `owner`.
+    It is only sound because item 11 made owner non-grantable — nobody can be made an owner
+    of a team they didn't create, so an owner membership cannot be a false positive. **If
+    ownership transfer is ever built, this must be revisited:** the two signals would
+    diverge and `createdBy` becomes the truthful one again. Both are kept, so new
+    organizations keep recording an exact creator.
+
+    Two process notes worth keeping, because this failure had nothing to do with the logic
+    being wrong:
+    - The check was correct code against columns that were empty. **A rule that reads
+      existing data needs to be run against that data before it is called done** — the query
+      that found this took one command.
+    - The UI half derived its answer from `organization.createdBy` on the client, which made
+      the button silently inherit the same empty column. It now asks
+      `GET /api/team/can-create`, which runs the *same predicate the hook enforces*
+      (`lib/team-creation.ts`), so the button and the server cannot disagree by
+      construction. `/org/new` asks it too, so typing the URL isn't a way around it.
 
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
