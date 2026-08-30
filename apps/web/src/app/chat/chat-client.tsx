@@ -32,7 +32,22 @@ type ChatMessagePart =
       input?: unknown;
       output?: unknown;
     };
-type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
+type ChatMessage = {
+  id: string;
+  role: string;
+  parts: ChatMessagePart[];
+  /** Stamped server-side on every user message (apps/agent's onChatResponse)
+   *  with the better-auth userId of whoever actually sent it, or the literal
+   *  scheduler attribution for a scheduled turn's synthetic prompt. Absent on
+   *  messages stored before that shipped. */
+  metadata?: { senderId?: string };
+};
+
+// team.ts's SCHEDULER_ATTRIBUTION, as a literal rather than an import: the
+// two Workers deliberately share no code (CLAUDE.md), the same way
+// CURRENT_AGENT_NAME and agent-token.ts's "agent_default" default are
+// literals here too.
+const SCHEDULER_SENDER_ID = "scheduler";
 // Same shape /agents' own card list uses (GET /api/team/agents) - the
 // picker below is deliberately the same card, not a slimmer lookup type,
 // since it now replaces that page's per-row "Chat ->" link entirely.
@@ -398,7 +413,16 @@ export default function ChatClient() {
         },
       }),
     );
-    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    // Stamped optimistically with the sender's own id so the bubble carries
+    // the right name in the gap before the agent's end-of-turn broadcast
+    // replaces it with the server's copy - which stamps the same value, from
+    // the capability token rather than from here.
+    setPending({
+      id: messageId,
+      role: "user",
+      parts: [{ type: "text", text }],
+      metadata: { senderId: session?.user?.id },
+    });
     setAwaitingReply(true);
     setStage(null);
   }
@@ -526,13 +550,26 @@ export default function ChatClient() {
     (m) => m.userId === session.user.id && (m.role === "owner" || m.role === "admin"),
   );
 
-  // Every "user"-role message in this transcript is this viewer's own -
-  // there's no per-message sender id on ChatMessage (§4.4's multiplayer
-  // transport doesn't tag who sent what yet, only what role a message
-  // played) - so the label below is the current viewer's own per-team
-  // handle, not a lookup keyed off the message itself.
-  const myUserLabel =
-    teamMembers.find((m) => m.userId === session.user.id)?.username || session.user.email;
+  // Was: one label for every "user" bubble, always the current viewer's own
+  // handle - which on a team of more than one read as though the reader had
+  // sent everybody's messages. Each message now carries the sender the agent
+  // stamped on it server-side (see onChatResponse), so this is a real lookup.
+  function senderLabel(m: ChatMessage): string {
+    const senderId = m.metadata?.senderId;
+    if (senderId === SCHEDULER_SENDER_ID) return "scheduler";
+    if (senderId) {
+      const member = teamMembers.find((tm) => tm.userId === senderId);
+      if (member) return member.username || member.email;
+      // In the team but not in the members list (removed since), or a stale
+      // id: better a plain "user" than confidently the wrong name.
+      return "user";
+    }
+    // No stamp at all - a message stored before attribution shipped. On a
+    // one-person team there is only one possible sender, so naming them is
+    // safe; with more members, guessing is exactly the bug being fixed.
+    if (teamMembers.length === 1) return teamMembers[0].username || teamMembers[0].email;
+    return "user";
+  }
 
   // No chat interface and no connection at all until an agent is actually
   // chosen - replaces /agents' own per-row "Chat ->" link (KB open decision
@@ -650,7 +687,7 @@ export default function ChatClient() {
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
               >
                 <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                  {m.role === "user" ? myUserLabel : m.role}
+                  {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
                   <ChatMarkdown

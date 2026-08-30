@@ -11,6 +11,14 @@ export async function POST(request: Request) {
   if (!minted.ok) {
     return Response.json({ error: minted.error }, { status: minted.status });
   }
+  // Same cheap defense-in-depth check every other mutating api/team/* route
+  // carries; the agent-side route re-derives role from the verified JWT and
+  // is the real enforcement point. Storing a key over the team's existing
+  // one is the same power as deleting it, and that DELETE was gated from the
+  // start - this one wasn't.
+  if (minted.role === "member") {
+    return Response.json({ error: "owner or admin required" }, { status: 403 });
+  }
 
   const body = await request.text();
   const res = await env.AGENT.fetch("https://agent/api/team/credential", {

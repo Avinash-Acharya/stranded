@@ -109,6 +109,11 @@ export default function AgentEditPage() {
     refetchInterval: STAGE_POLL_MS,
   });
   const currentStage = agentSummaries?.find((a) => a.name === name)?.currentStage ?? null;
+  // Same role lookup /org, /connections and the app shell use. Everything
+  // this page writes is owner/admin only server-side already; this stops it
+  // rendering those controls to a member at all.
+  const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
+  const canManage = role === "owner" || role === "admin";
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -294,6 +299,12 @@ export default function AgentEditPage() {
       {!loading && !loadError && (
         <PageBody width="narrow">
         <div className="space-y-6">
+        {!canManage && (
+          <p className="border border-foreground/20 bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+            You can see how this agent is set up. Changing its configuration, model, or
+            connections is owner/admin only.
+          </p>
+        )}
         <form onSubmit={onSubmit} className="space-y-6">
           <Card className="space-y-5 p-6">
             <Field label="Name (permanent)">
@@ -450,15 +461,22 @@ export default function AgentEditPage() {
           )}
           {saved && <p className="font-mono text-xs text-green-700 dark:text-green-400">Saved.</p>}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
+            {/* PATCH /api/team/agent/:name/config and DELETE
+                /api/team/agent/:name are both owner/admin gated server-side
+                (the agent Worker re-derives role from the capability token),
+                so for a member these were buttons that could only 403. The
+                notice above the form explains the absence. */}
+            {canManage && (
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Save changes"}
+              </Button>
+            )}
             <LinkButton href="/agents" variant="outline">
               Back
             </LinkButton>
           </div>
 
-          {!isPrimary && (
+          {canManage && !isPrimary && (
             <Card className="border-red-700 dark:border-red-400 p-6">
               <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
               <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
@@ -516,7 +534,7 @@ export default function AgentEditPage() {
             click - see vendor-connections.tsx's own comment. */}
         <Card className="p-6">
           <SectionHeader label="Vendor connections" />
-          <VendorConnections agentName={name} />
+          <VendorConnections agentName={name} canManage={canManage} />
         </Card>
 
         <Card className="p-6">

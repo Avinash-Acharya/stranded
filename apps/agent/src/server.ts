@@ -2642,6 +2642,40 @@ export class StrandedAgent extends Think<Env> {
     const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
 
+    // Live-caught (Aug 2026): every "user" bubble in the chat transcript was
+    // labelled with the *viewing* member's own handle, so on a team with more
+    // than one person everyone's messages read as if the reader had sent them
+    // - a shared transcript that misattributes half of itself. The transport
+    // carries only a role ("user"/"assistant"), never who sent it, so the UI
+    // had nothing better to go on and picked the one identity it did know.
+    //
+    // Stamped here, server-side, from the same `currentUserId` the activity
+    // log above is already attributed with - deliberately NOT from anything
+    // the client sends, or one member could label a message as another (KB
+    // §16's "treat what arrives as data" applied to identity). A scheduled
+    // turn's synthetic user message gets SCHEDULER_ATTRIBUTION, matching the
+    // `triggeredBy` written above rather than pinning a robot's prompt on
+    // whoever happened to chat last.
+    //
+    // upsert, not append: this rewrites the message already persisted for
+    // this turn in place. Skipped when the stamp is already correct so a
+    // re-entered turn doesn't rewrite (and rebroadcast) an unchanged row.
+    const senderId = scheduledKind === "scheduled" ? SCHEDULER_ATTRIBUTION : currentUserId;
+    if (lastUser && senderId) {
+      const existing = (lastUser.metadata as { senderId?: string } | undefined)?.senderId;
+      if (existing !== senderId) {
+        await this.addMessages(
+          [
+            {
+              ...lastUser,
+              metadata: { ...(lastUser.metadata ?? {}), senderId },
+            } as typeof lastUser,
+          ],
+          { mode: "upsert" },
+        );
+      }
+    }
+
     await team.logActivity({
       kind,
       taskName:
@@ -4030,6 +4064,18 @@ export default {
     // AES-GCM stopgap the Sentry key already used, not a hardened per-team
     // scheme - the onboarding UI discloses that to the user directly.
     if (url.pathname === "/api/team/credential" && request.method === "POST") {
+      // Was deliberately left ungated "for onboarding" while every sibling
+      // route (this provider's own DELETE, all of /api/team/llm-configs,
+      // every MCP connect/disconnect) is owner/admin. That left the one hole
+      // in the set: a plain member could paste a key over the team's stored
+      // credential for any provider - including the default LLM slot every
+      // agent falls back to - which is the same power as removing it. Safe
+      // to close: onboarding can only ever be driven by an owner/admin,
+      // since POST /api/team/agent/primary above is itself gated, so nothing
+      // that legitimately reaches here is a member.
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
       const body = await request.json<{ provider?: string; [key: string]: unknown }>();
       const { provider, ...rest } = body;
 
@@ -4108,10 +4154,8 @@ export default {
     // the team's default "llm" slot - "same key as the default, different
     // model" and "an entirely different key" both just mean creating one of
     // these and pointing an agent at it (PATCH /api/team/agent/:name/config
-    // below). Owner/admin gated, unlike the always-present default's own
-    // POST /api/team/credential (unchanged, ungated, for onboarding) -
-    // adding a *named, selectable* config is real config management, same
-    // gate every other Task-9-era write route in this file already uses.
+    // below). Owner/admin gated - as POST /api/team/credential now is too,
+    // which it wasn't when this comment first drew the contrast.
     if (url.pathname === "/api/team/llm-configs" && request.method === "POST") {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });

@@ -258,6 +258,43 @@ custom-vendor OAuth connect, plus one grounding fix:**
       (`lib/team-creation.ts`), so the button and the server cannot disagree by
       construction. `/org/new` asks it too, so typing the URL isn't a way around it.
 
+14. **Live-caught: the chat transcript labelled every user message with the *viewing* member's
+    own handle.** On a team of more than one person, everyone's messages read as though the
+    reader had sent them — a shared transcript misattributing half of itself. Not a display
+    slip so much as a missing field: the chat transport carries a role (`user`/`assistant`)
+    and nothing about who sent it, so the UI had only one identity available and used it for
+    every bubble. The previous fix in this area ("show the viewer's own username instead of
+    the literal `user`") made the label look right for a solo team and made it confidently
+    wrong for a real one.
+
+    Sender is now stamped in `onChatResponse`, server-side, from the same `currentUserId` the
+    activity log is already attributed with, and written back onto the message with
+    `addMessages(…, { mode: "upsert" })`. **Deliberately never from anything the client
+    sends** — otherwise one member could label a message as another, which is §16's "treat
+    what arrives as data" applied to identity rather than to fetched text. A scheduled turn's
+    synthetic user message gets `SCHEDULER_ATTRIBUTION`, matching its activity row instead of
+    pinning a robot's prompt on whoever chatted last. Messages stored before this have no
+    stamp: they fall back to a plain `user`, except on a one-member team where there is only
+    one possible sender.
+
+15. **Live-caught: every write control on Connections and the agent page rendered for plain
+    members.** The routes behind them were all owner/admin gated server-side (the agent Worker
+    re-derives role from the capability token — the real enforcement point), so nothing leaked
+    and nothing could actually be removed. But "Disconnect", "Remove", "Change key" and
+    "Archive agent" were live buttons whose only possible outcome was a 403: the product told
+    every member they could take the team's tools and model keys away, then refused. Fixed by
+    hiding the controls a member's role can't use and saying why, on `/connections`, on
+    `/agents/:name`, and in the per-agent vendor-connections card.
+
+    **One real hole found while checking, not just a UI mismatch:** `POST
+    /api/team/credential` was ungated — commented as deliberate, "for onboarding" — while its
+    own DELETE and every sibling route was owner/admin. Storing a key over the team's existing
+    one is the same power as deleting it, so a member could overwrite the default LLM
+    credential every agent falls back to. Now gated on both sides; safe because onboarding is
+    itself owner/admin-only (`POST /api/team/agent/primary` is gated, so no legitimate caller
+    was ever a member). **The pattern worth remembering: the exception written into a comment
+    as temporary was the one route with the hole.**
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for

@@ -220,6 +220,17 @@ export default function ConnectionsPage() {
   const availableA = bucketA?.filter((p) => !p.connected) ?? [];
   const loaded = bucketA !== null && llmConfigs !== null;
 
+  // Every mutating route behind this page - POST/DELETE /api/team/credential,
+  // POST/PATCH/DELETE /api/team/llm-configs - is already owner/admin gated on
+  // the agent side, which re-derives role from the verified capability token
+  // and is the real enforcement point. This page rendered all of it to
+  // members anyway, so "Disconnect" and "Remove" were live buttons that
+  // could only ever return 403: a member could take a team's tool
+  // connections and model keys away, as far as the UI let on, and got an
+  // error for their trouble. Same role lookup /org and the app shell use.
+  const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
+  const canManage = role === "owner" || role === "admin";
+
   return (
     <AppShell>
       <PageHeader
@@ -240,6 +251,13 @@ export default function ConnectionsPage() {
       <PageBody width="narrow">
       {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
+      {loaded && !canManage && (
+        <p className="mb-8 border border-foreground/20 bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+          You can see what this team has connected. Adding, changing, or removing a connection
+          or model key is owner/admin only.
+        </p>
+      )}
+
       {loaded && (
         <div className="space-y-10">
           <section>
@@ -254,9 +272,11 @@ export default function ConnectionsPage() {
               <Card className="p-6">
                 <div className="flex items-center justify-between">
                   <p className="font-mono text-sm text-muted-foreground">No LLM key connected yet.</p>
-                  <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
-                    Add key
-                  </Button>
+                  {canManage && (
+                    <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
+                      Add key
+                    </Button>
+                  )}
                 </div>
               </Card>
             )}
@@ -360,13 +380,17 @@ export default function ConnectionsPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2">
-                        <Button variant="outline" size="sm" onClick={() => openChangeModel(config)}>
-                          Change model
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setEditingLlmKey(config.id)}>
-                          Change key
-                        </Button>
-                        {config.id !== "llm" && (
+                        {canManage && (
+                          <>
+                            <Button variant="outline" size="sm" onClick={() => openChangeModel(config)}>
+                              Change model
+                            </Button>
+                            <Button variant="outline" size="sm" onClick={() => setEditingLlmKey(config.id)}>
+                              Change key
+                            </Button>
+                          </>
+                        )}
+                        {canManage && config.id !== "llm" && (
                           <button
                             type="button"
                             disabled={llmDeleting === config.id}
@@ -382,7 +406,8 @@ export default function ConnectionsPage() {
                 </Card>
               ))}
 
-              {llmConfigs.length > 0 &&
+              {canManage &&
+                llmConfigs.length > 0 &&
                 (editingLlmKey === "new-named" ? (
                   <Card className="p-6">
                     <LlmKeyForm
@@ -437,19 +462,26 @@ export default function ConnectionsPage() {
                       </p>
                     )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={disconnecting === p.id}
-                    onClick={() => disconnectBucketA(p.id)}
-                  >
-                    {disconnecting === p.id ? "Disconnecting…" : "Disconnect"}
-                  </Button>
+                  {canManage && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={disconnecting === p.id}
+                      onClick={() => disconnectBucketA(p.id)}
+                    >
+                      {disconnecting === p.id ? "Disconnecting…" : "Disconnect"}
+                    </Button>
+                  )}
                 </Card>
               ))}
             </div>
           </section>
 
+          {/* Nothing in this section but key-paste forms, so it's hidden
+              outright for a member rather than shown with every form
+              disabled - "here are tools you could connect, except you
+              can't" is noise on a page they can only read. */}
+          {canManage && (
           <section>
             <SectionHeader label="Available tools" />
             {availableA.length === 0 && (
@@ -491,6 +523,7 @@ export default function ConnectionsPage() {
               ))}
             </div>
           </section>
+          )}
 
           <section>
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />

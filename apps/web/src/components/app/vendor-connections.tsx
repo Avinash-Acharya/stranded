@@ -83,7 +83,18 @@ type ConnectionsResponse = {
   error?: string;
 };
 
-export function VendorConnections({ agentName }: { agentName: string }) {
+export function VendorConnections({
+  agentName,
+  canManage,
+}: {
+  agentName: string;
+  /** Owner/admin. Every route this component calls (/api/team/mcp/connect,
+   *  /disconnect, /custom, /custom/remove, /oauth-app) is owner/admin gated
+   *  server-side already; without this the component still rendered all of
+   *  those controls to a member, so "Disconnect" and "Remove" were live
+   *  buttons whose only possible outcome was a 403. */
+  canManage: boolean;
+}) {
   const router = useRouter();
 
   // Same "read once on mount, then strip the param" shape connections/page.tsx
@@ -354,14 +365,16 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                       )}
                     </div>
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={disconnecting === v.id}
-                    onClick={() => disconnectBucketB(v.id)}
-                  >
-                    {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
-                  </Button>
+                  {canManage && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={disconnecting === v.id}
+                      onClick={() => disconnectBucketB(v.id)}
+                    >
+                      {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                    </Button>
+                  )}
                 </Card>
               ))}
             </div>
@@ -436,7 +449,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                     </div>
                     <div className="text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {v.isCustom && (
+                        {canManage && v.isCustom && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -446,7 +459,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                             {removing === v.id ? "Removing…" : "Remove"}
                           </Button>
                         )}
-                        {v.state && (
+                        {canManage && v.state && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -456,17 +469,19 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                             {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
                           </Button>
                         )}
-                        <Button
-                          size="sm"
-                          disabled={connectingVendor === v.id}
-                          onClick={() => connectBucketB(v.id)}
-                        >
-                          {connectingVendor === v.id
-                            ? "Connecting…"
-                            : v.state
-                              ? "Retry connect"
-                              : "Connect"}
-                        </Button>
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            disabled={connectingVendor === v.id}
+                            onClick={() => connectBucketB(v.id)}
+                          >
+                            {connectingVendor === v.id
+                              ? "Connecting…"
+                              : v.state
+                                ? "Retry connect"
+                                : "Connect"}
+                          </Button>
+                        )}
                       </div>
                       {vendorError[v.id] && (
                         <p role="alert" className="mt-2 font-mono text-xs text-red-700 dark:text-red-400">
@@ -480,6 +495,9 @@ export function VendorConnections({ agentName }: { agentName: string }) {
             </div>
           </div>
 
+          {/* Registration form only - nothing here for a member to read, so
+              it's dropped entirely rather than shown disabled. */}
+          {canManage && (
           <div>
             <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Custom MCP server
@@ -633,6 +651,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
               </form>
             </Card>
           </div>
+          )}
         </>
       )}
     </div>
