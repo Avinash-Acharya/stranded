@@ -1,10 +1,12 @@
 import type { ReactNode } from "react";
-import { Geist, Geist_Mono, Lato } from "next/font/google";
+import { Geist_Mono, Lato } from "next/font/google";
 import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
 import "./globals.css";
 
-const geistSans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+// Geist Sans was loaded here and bound to --font-geist-sans, which nothing in
+// globals.css or any component ever referenced — body and headings both run on
+// Lato. Dropped: it was a font download for nothing.
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 const lato = Lato({
   subsets: ["latin"],
@@ -23,7 +25,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${lato.variable}`}
+      className={`${geistMono.variable} ${lato.variable}`}
       suppressHydrationWarning
     >
       <head>

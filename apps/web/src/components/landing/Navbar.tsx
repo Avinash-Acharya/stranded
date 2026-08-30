@@ -6,6 +6,14 @@ import Image from "next/image";
 import { Menu, X } from "lucide-react";
 import { LinkButton } from "@/components/ui/button";
 
+// Root-relative so they still work from /contact, /privacy and /terms, which
+// share this navbar but do not contain these sections.
+const SECTION_LINKS = [
+  { href: "/#memory", label: "Memory" },
+  { href: "/#runs", label: "Runs" },
+  { href: "/#pricing", label: "Pricing" },
+] as const;
+
 export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const closeMobileMenu = () => setMobileMenuOpen(false);
@@ -32,7 +40,7 @@ export function Navbar() {
               className="relative z-10 border-0 outline-none"
             />
           </div>
-          <span className="font-mono text-lg font-bold uppercase tracking-[0.2em] [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+          <span className="font-mono text-lg font-bold uppercase tracking-[0.2em] text-black [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
             Stranded
           </span>
         </Link>
@@ -47,15 +55,24 @@ export function Navbar() {
           </div>
 
           <div className="pointer-events-auto flex items-center gap-8">
+            {SECTION_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+              >
+                {link.label}
+              </Link>
+            ))}
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-6">
             <Link
               href="/login"
               className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
             >
               Log in
             </Link>
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-4">
             <Link href="/signup">
               <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
                 Sign up
@@ -90,7 +107,7 @@ export function Navbar() {
                 className="relative z-10 border-0 outline-none"
               />
             </div>
-            <span className="font-mono text-sm font-bold uppercase tracking-widest [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+            <span className="font-mono text-sm font-bold uppercase tracking-widest text-black [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
               Stranded
             </span>
           </Link>
@@ -107,6 +124,19 @@ export function Navbar() {
         {mobileMenuOpen && (
           <div className="absolute left-0 right-0 top-full border-b border-black bg-[#f4f4f4]">
             <div className="flex flex-col space-y-6 p-6">
+              {SECTION_LINKS.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  onClick={closeMobileMenu}
+                  className="font-mono text-sm uppercase tracking-widest text-black transition-opacity hover:opacity-60"
+                >
+                  {link.label}
+                </Link>
+              ))}
+
+              <span aria-hidden className="h-px w-full bg-black/15" />
+
               <Link
                 href="/login"
                 onClick={closeMobileMenu}

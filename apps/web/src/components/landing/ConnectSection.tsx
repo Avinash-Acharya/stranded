@@ -1,0 +1,110 @@
+"use client";
+
+import { Reveal } from "./HarmonyComponents";
+
+// TODO(domain): the production domain is still an open decision (KB §17 #2 —
+// name decided, domain not bought yet). Placeholder until it is.
+const MCP_HOST = "mcp.stranded.example";
+
+export function ConnectSection() {
+  return (
+    <section className="border-b border-black bg-[#f4f4f4] px-4 py-24 text-black sm:px-6 md:py-40 lg:px-8">
+      <div className="mx-auto max-w-6xl">
+        <Reveal>
+          <div className="mb-4 flex items-center gap-3">
+            <span className="h-1 w-1 bg-black" />
+            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-black/60">
+              How it reaches you
+            </span>
+          </div>
+
+          {/* One step down from the other section headlines: this line is much
+              longer and orphans its last word at 7xl. */}
+          <h2 className="mb-10 max-w-5xl text-4xl font-thin uppercase leading-[0.95] tracking-tight md:mb-16 md:text-6xl">
+            You don&rsquo;t come to us.
+            <br />
+            <span className="font-normal italic">We show up in your terminal.</span>
+          </h2>
+        </Reveal>
+
+        <Reveal delay={150}>
+          <div className="grid border border-black md:grid-cols-2">
+            {/* IN — the distribution thesis. Not a tool catalog.
+                min-w-0: a grid item defaults to min-width:auto, which lets the
+                <pre> below push the column past the viewport instead of letting
+                its overflow-x-auto wrapper scroll. */}
+            <div className="flex min-w-0 flex-col gap-6 bg-white p-6 md:p-10">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono text-4xl font-black leading-none tracking-tighter md:text-5xl">
+                  IN
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-black/40">
+                  one endpoint
+                </span>
+              </div>
+
+              <div className="overflow-x-auto border border-black bg-black p-4 font-mono text-[11px] leading-relaxed text-white md:p-5 md:text-xs">
+                <pre className="whitespace-pre">
+                  <span className="text-white/40">$ </span>claude mcp add stranded --transport http
+                  {"\n"}
+                  <span className="text-white/40">{"    "}</span>https://{MCP_HOST}/mcp/t/acme
+                  {"\n\n"}
+                  <span className="text-white/50">✓ connected · team memory attached</span>
+                </pre>
+              </div>
+
+              <p className="text-base font-light leading-relaxed text-black/70 md:text-lg">
+                Claude Code, Cursor, Codex — anything that speaks MCP. Your team&rsquo;s memory shows
+                up as tools in the terminal you already have open.
+              </p>
+            </div>
+
+            {/* OUT — bring your own servers. No logo wall, no integration count. */}
+            <div className="flex min-w-0 flex-col gap-6 border-t border-black bg-white p-6 md:border-l md:border-t-0 md:p-10">
+              <div className="flex items-baseline justify-between">
+                <span className="font-mono text-4xl font-black leading-none tracking-tighter md:text-5xl">
+                  OUT
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-black/40">
+                  your servers
+                </span>
+              </div>
+
+              <div className="border border-black">
+                {[
+                  ["Open server", "paste a URL"],
+                  ["Your own token", "paste a URL and a token"],
+                  ["OAuth", "click Connect"],
+                ].map(([what, how]) => (
+                  <div
+                    key={what}
+                    className="flex items-baseline justify-between gap-4 border-b border-black px-4 py-3.5 font-mono text-[11px] last:border-b-0 md:px-5"
+                  >
+                    <span className="font-bold uppercase tracking-[0.12em]">{what}</span>
+                    <span className="text-right text-black/45">{how}</span>
+                  </div>
+                ))}
+              </div>
+
+              <p className="text-base font-light leading-relaxed text-black/70 md:text-lg">
+                That&rsquo;s the whole tool layer. Nothing rented, nothing resold, and no per-call
+                meter running underneath a price we published.
+              </p>
+
+              <p className="font-mono text-sm font-bold uppercase tracking-[0.15em]">
+                Works with any MCP server.
+              </p>
+            </div>
+          </div>
+        </Reveal>
+
+        <Reveal delay={300}>
+          <p className="mt-8 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-gray-500 md:text-[11px]">
+            BYOK for inference <span className="mx-2 text-black/25">·</span> Nothing rented for tools
+            <span className="mx-2 text-black/25">·</span> No markup on either
+          </p>
+        </Reveal>
+      </div>
+    </section>
+  );
+}

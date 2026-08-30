@@ -17,16 +17,29 @@ export function Footer() {
           </Reveal>
         </div>
 
+        <div className="flex flex-col gap-4 font-mono text-xs uppercase tracking-widest text-gray-600">
+          <span className="mb-2 font-bold text-black">Product</span>
+          <Link href="/#memory" className="transition-colors duration-200 hover:text-black">
+            Memory
+          </Link>
+          <Link href="/#runs" className="transition-colors duration-200 hover:text-black">
+            Runs
+          </Link>
+          <Link href="/#pricing" className="transition-colors duration-200 hover:text-black">
+            Pricing
+          </Link>
+          <Link href="/contact" className="transition-colors duration-200 hover:text-black">
+            Contact
+          </Link>
+        </div>
+
         <div className="flex flex-col gap-4 font-mono text-xs uppercase tracking-widest text-gray-600 md:text-right">
-          <span className="mb-2 font-bold text-black">Directory</span>
+          <span className="mb-2 font-bold text-black">Account</span>
           <Link href="/login" className="transition-colors duration-200 hover:text-black">
             Log in
           </Link>
           <Link href="/signup" className="transition-colors duration-200 hover:text-black">
             Sign up
-          </Link>
-          <Link href="/contact" className="transition-colors duration-200 hover:text-black">
-            Contact
           </Link>
         </div>
       </div>

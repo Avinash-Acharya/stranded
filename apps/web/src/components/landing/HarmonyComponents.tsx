@@ -54,19 +54,29 @@ export function Reveal({
   );
 }
 
-export function GeometricBg() {
+/**
+ * Three concentric rippling rings behind hero content.
+ * `tone` picks the ring color: "onLight" for the #f4f4f4 page, "onDark" for the
+ * inverted closing band.
+ */
+export function GeometricBg({ tone = "onLight" }: { tone?: "onLight" | "onDark" }) {
+  const rings =
+    tone === "onDark"
+      ? ["border-white/[0.14]", "border-white/[0.10]", "border-white/[0.07]"]
+      : ["border-black/10", "border-black/[0.08]", "border-black/5"];
+
   return (
     <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
       <div
-        className="absolute h-[150vw] w-[150vw] rounded-full border border-black/10 animate-ripple md:h-[80vw] md:w-[80vw]"
+        className={`absolute h-[150vw] w-[150vw] rounded-full border animate-ripple md:h-[80vw] md:w-[80vw] ${rings[0]}`}
         style={{ animationDelay: "3s" }}
       />
       <div
-        className="absolute h-[120vw] w-[120vw] rounded-full border border-black/[0.08] animate-ripple md:h-[60vw] md:w-[60vw]"
+        className={`absolute h-[120vw] w-[120vw] rounded-full border animate-ripple md:h-[60vw] md:w-[60vw] ${rings[1]}`}
         style={{ animationDelay: "2s" }}
       />
       <div
-        className="absolute h-[90vw] w-[90vw] rounded-full border border-black/5 animate-ripple md:h-[40vw] md:w-[40vw]"
+        className={`absolute h-[90vw] w-[90vw] rounded-full border animate-ripple md:h-[40vw] md:w-[40vw] ${rings[2]}`}
         style={{ animationDelay: "1s" }}
       />
     </div>

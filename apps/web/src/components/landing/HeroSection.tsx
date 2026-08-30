@@ -1,9 +1,47 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Circle, Square, Triangle } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { GeometricBg, Reveal } from "./HarmonyComponents";
+
+// The headline is "Your agents / never ___" with the last word on rotation.
+// One word per pillar: always-on execution, flat pricing, shared memory, BYOK.
+// Keep them short — they share a centred line with the two above them.
+const NEVER = ["sleep.", "meter you.", "forget.", "lock you in."] as const;
+
+const ROTATE_MS = 2400;
+
+function RotatingWord() {
+  const [index, setIndex] = useState(0);
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    const id = setInterval(() => setIndex((v) => (v + 1) % NEVER.length), ROTATE_MS);
+    return () => clearInterval(id);
+  }, [reducedMotion]);
+
+  // Uppercase has no descenders, so a box just under 1em clips nothing while
+  // still hiding the word sliding in from below and the last one leaving above.
+  return (
+    <span className="relative block h-[0.95em] w-full overflow-hidden">
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={index}
+          className="absolute inset-x-0 block font-normal italic"
+          initial={{ y: "100%" }}
+          animate={{ y: "0%" }}
+          exit={{ y: "-100%" }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {NEVER[index]}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
 
 export function HeroSection() {
   return (
@@ -12,59 +50,66 @@ export function HeroSection() {
 
       <GeometricBg />
 
-      <div className="z-10 space-y-8 text-center">
+      <div className="z-10 flex w-full flex-col items-center space-y-8 px-4 text-center">
         <Reveal delay={200}>
-          <div className="mb-8 flex justify-center gap-4">
+          <div className="flex justify-center gap-4">
             <Triangle className="h-4 w-4 stroke-black" strokeWidth={2} />
             <Square className="h-4 w-4 stroke-black" strokeWidth={2} />
             <Circle className="h-4 w-4 stroke-black" strokeWidth={2} />
           </div>
         </Reveal>
 
-        <Reveal delay={400}>
-          <h1 className="flex flex-col items-center px-4 text-[13vw] font-thin uppercase leading-[0.9] tracking-tight sm:text-[10vw] md:px-0 md:text-[8vw]">
-            <span className="block">Your</span>
-            <span className="block font-normal italic">Agents</span>
-            <span className="block">Never</span>
-            <span className="block font-normal italic">Sleep</span>
+        <Reveal delay={400} className="w-full">
+          {/* Scaled to the longest rotating word, not to a single short one. */}
+          <h1 className="mx-auto flex w-full max-w-4xl flex-col items-center text-[11vw] font-thin uppercase leading-[0.9] tracking-tight sm:text-[9vw] md:text-[7.5vw]">
+            <span className="block">Your agents</span>
+            <span className="block">never</span>
+            <RotatingWord />
           </h1>
         </Reveal>
 
         <Reveal delay={600}>
-          <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center justify-center gap-3 px-6 sm:gap-4 md:mt-12 md:max-w-none md:flex-row md:gap-8">
-            <Link href="/login" className="w-full md:w-auto">
-              <Button variant="outline" size="default" className="w-full text-xs md:w-auto md:text-sm">
-                Log in
-              </Button>
+          {/* The only body-weight sans above the fold — this is the line that
+              makes the hero legible as a product page rather than a poster. */}
+          <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-black/70 md:text-lg">
+            A fleet of background agents for your team, sharing one memory — what one of them
+            learns, they all know. Flat price, no per-seat, no per-run. Bring your own model.
+          </p>
+
+          <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">
+            {/* Explicit black/white rather than the themed Button: the landing
+                page opts out of the theme system, and `bg-primary` resolves to
+                the dark-mode token here, which renders as pale grey on #f4f4f4. */}
+            <Link href="/signup" className="w-full md:w-auto">
+              <span className="block w-full border border-black bg-black px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors duration-200 hover:bg-transparent hover:text-black md:text-sm">
+                Start free
+              </span>
             </Link>
 
-            <div className="hidden h-24 w-px bg-black md:block" />
-
-            <Link href="/signup" className="mt-2 w-full md:mt-0 md:w-auto">
-              <Button size="default" className="w-full text-xs md:w-auto md:text-sm">
-                Sign up
-              </Button>
+            <Link
+              href="/login"
+              className="font-mono text-xs uppercase tracking-[0.15em] text-black/60 transition-colors duration-200 hover:text-black"
+            >
+              Log in
             </Link>
           </div>
-
-          <p className="mx-auto mt-8 max-w-md px-4 font-mono text-[10px] uppercase tracking-[0.2em] text-gray-500 md:mt-6 md:text-xs md:tracking-[0.4em]">
-            A shared memory. <br className="md:hidden" />
-            <span className="hidden md:inline"> </span>
-            A reason to keep going.
-          </p>
         </Reveal>
       </div>
 
-      <div className="pb-safe absolute bottom-6 z-20 flex w-full flex-col items-center px-6 text-center md:bottom-10 md:right-8 md:w-auto md:items-end md:text-right">
-        <p className="mb-1 font-mono text-[9px] uppercase tracking-[0.2em] text-gray-500 md:text-[15px] md:tracking-widest">
-          TL;DR
+      {/* Your model, your connections, flat price — the BYO and anti-meter
+          points, stated once, quietly.
+          Positioning lives on the Reveal itself: its translateY transform makes
+          it a containing block, so an absolute child would anchor to it, not
+          to the section. */}
+      <Reveal
+        delay={800}
+        className="pb-safe absolute bottom-6 left-0 right-0 z-20 flex justify-center px-6 md:bottom-10"
+      >
+        <p className="text-center font-mono text-[9px] uppercase tracking-[0.2em] text-gray-500 md:text-[11px] md:tracking-[0.3em]">
+          Bring your own model <span className="mx-2 text-black/25">·</span> Your own MCP servers
+          <span className="mx-2 text-black/25">·</span> No per-seat, no per-run
         </p>
-        <p className="font-mono text-[10px] uppercase tracking-wider text-black md:text-base">
-          Persistent memory <span className="md:hidden">for your agents</span>
-          <br className="hidden md:inline" />
-          <span className="hidden md:inline">for your whole agent fleet</span>
-        </p>
-      </div>
+      </Reveal>
     </section>
   );
 }

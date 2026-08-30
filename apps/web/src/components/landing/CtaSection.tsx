@@ -1,0 +1,59 @@
+"use client";
+
+import Link from "next/link";
+import { Circle, Square, Triangle } from "lucide-react";
+import { GeometricBg, Reveal } from "./HarmonyComponents";
+
+export function CtaSection() {
+  return (
+    <section className="relative flex min-h-[70vh] flex-col items-center justify-center overflow-hidden bg-black px-6 py-28 text-white md:py-36">
+      <GeometricBg tone="onDark" />
+
+      <div className="relative z-10 flex flex-col items-center text-center">
+        <Reveal>
+          <div className="mb-10 flex justify-center gap-4">
+            <Triangle className="h-4 w-4 stroke-white" strokeWidth={2} />
+            <Square className="h-4 w-4 stroke-white" strokeWidth={2} />
+            <Circle className="h-4 w-4 stroke-white" strokeWidth={2} />
+          </div>
+        </Reveal>
+
+        <Reveal delay={150}>
+          <h2 className="text-5xl font-thin uppercase leading-[0.95] tracking-tight md:text-8xl">
+            Your team already
+            <br />
+            <span className="font-normal italic">decided this once.</span>
+          </h2>
+        </Reveal>
+
+        <Reveal delay={300}>
+          <p className="mx-auto mt-8 max-w-md text-lg font-light text-white/60 md:text-xl">
+            Stop making them decide it again.
+          </p>
+
+          <div className="mt-12 flex w-full flex-col items-center gap-6 md:flex-row md:justify-center md:gap-10">
+            <Link href="/signup" className="w-full max-w-xs md:w-auto">
+              <span className="block w-full border border-white bg-white px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-black transition-colors duration-200 hover:bg-transparent hover:text-white md:text-sm">
+                Start free
+              </span>
+            </Link>
+
+            <Link
+              href="/login"
+              className="font-mono text-xs uppercase tracking-[0.15em] text-white/50 transition-colors duration-200 hover:text-white"
+            >
+              Log in
+            </Link>
+          </div>
+        </Reveal>
+
+        <Reveal delay={450}>
+          <p className="mt-14 font-mono text-[9px] uppercase tracking-[0.2em] text-white/35 md:text-[11px] md:tracking-[0.3em]">
+            Free forever for one person <span className="mx-2 text-white/20">·</span> No card
+            <span className="mx-2 text-white/20">·</span> Bring your own keys
+          </p>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
