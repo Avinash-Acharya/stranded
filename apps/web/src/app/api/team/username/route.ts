@@ -29,17 +29,27 @@ export async function POST(request: Request) {
   }
 
   const db = drizzle(env.DB, { schema });
+  let updated: { username: string | null }[];
   try {
-    await db
+    updated = await db
       .update(schema.member)
       .set({ username })
-      .where(and(eq(schema.member.organizationId, teamId), eq(schema.member.userId, session.user.id)));
+      .where(and(eq(schema.member.organizationId, teamId), eq(schema.member.userId, session.user.id)))
+      .returning({ username: schema.member.username });
   } catch {
-    // The only realistic failure on a valid update against a row that's
+    // The other realistic failure on an update against a row that's
     // guaranteed to exist (the caller is a member, checked above): the
     // (organizationId, username) unique index rejecting a name already
     // taken on this team.
     return Response.json({ error: "That username is taken on this team" }, { status: 409 });
+  }
+
+  // `.returning()` is how a 0-row match (WHERE found nothing) gets told
+  // apart from a real write - without it a stale/mismatched teamId silently
+  // "succeeded" with nothing persisted, which is exactly how a second
+  // account was able to appear to claim an already-taken name.
+  if (updated.length === 0) {
+    return Response.json({ error: "Could not find your membership on this team" }, { status: 400 });
   }
 
   return Response.json({ username });

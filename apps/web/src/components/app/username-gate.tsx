@@ -58,7 +58,6 @@ export function UsernameGate({ onSet }: { onSet: (username: string) => void }) {
             <Input
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="avinash"
               autoFocus
               maxLength={20}
               autoComplete="off"
