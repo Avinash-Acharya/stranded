@@ -84,6 +84,43 @@ custom-vendor OAuth connect, plus one grounding fix:**
    identity fact.** Live-caught: an agent asked to confirm "is this my GitHub account" ran a
    name search instead of an authenticated identity call and presented a stranger's profile as
    the user's own. §16.
+5. **Same guardrail extended to self-described tool capabilities.** Live-caught, same day: an
+   agent contradicted its own earlier, correct, read-only-GitHub answer with a generic,
+   ungrounded "full write access" claim later in the same conversation. The fix answers only
+   from the tool's actual current tool list and refuses to silently contradict an earlier,
+   narrower answer in the same conversation. §16.
+6. **Dark/light vendor logo variants for admin-added vendors**, `platform_vendors.logo_url_dark`
+   / `logo_url_light` (PlatformDO), fixing an unrelated silent bug found in passing: the
+   admin-vendor-edit endpoint's full-row upsert always overwrote the stored logo back to
+   `null` on every unrelated field edit, because the caller had no way to know the current
+   value and always sent `logoUrl: null`. §8.7.
+7. **§4.4's "seats, invites, audit, admin" row, filled in.** The Team page's "our team" column
+   was aspirational until now: members carry a **per-team-unique** display username (unique on
+   `(organizationId, username)`, not globally — the same person can hold a different handle on
+   a different team), gated for every existing member (not just new signups) by a full-app
+   blocking screen until set. Owner/admin can remove a member or edit a member's role from the
+   same page; both are thin UI triggers over better-auth's own `removeMember` /
+   `updateMemberRole` endpoints, which already enforce the rules that matter server-side (only
+   an owner can grant or touch the `owner` role; the org's last owner can't be removed or
+   demoted away).
+8. **Team *creation* capped at one per user — deliberately not the same rule as "how many teams
+   can this user own."** A user may be a member of, or even own (via another owner inviting
+   them in with the `owner` role), any number of teams; only running `/organization/create` a
+   second time is refused. better-auth's built-in `organizationLimit` counts total
+   memberships, which is the wrong axis for this rule, so it's tracked as its own thing instead:
+   `organization.createdBy`, set once by a new `beforeCreateOrganization` hook and never
+   reassigned (deliberately not "current owner" — ownership can transfer or the creator can
+   leave the team entirely). Existing pre-migration organizations have no recorded creator, so
+   the cap only binds going forward, not retroactively.
+9. **Invite-link redirect bug, live-caught: an unauthenticated visitor following an invite link
+   to a *second* team lost the invite and landed back on their existing team instead.**
+   `/accept-invite` correctly sends them to `/login?next=/accept-invite?id=...` (or the
+   `/signup` equivalent) when not signed in, but neither page ever read `next` — both
+   hardcoded `callbackURL: "/org"`. A returning user with exactly one existing membership gets
+   that team auto-activated by auth.ts's own session-create hook, so `/org` rendered *that*
+   team and the invite was never seen, let alone accepted. Fixed by forwarding `next` (same-
+   origin-only, open-redirect guarded) through both pages into `callbackURL` /
+   `newUserCallbackURL`.
 
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
