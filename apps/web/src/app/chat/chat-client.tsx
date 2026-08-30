@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { authClient } from "@/lib/auth-client";
+import { useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
@@ -80,6 +81,11 @@ export default function ChatClient() {
   const explicitAgentParam = searchParams.get("agent");
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+  // better-auth's own `org.members` (used for the owner/admin check below)
+  // has no idea about member.username - that only exists on our own
+  // /api/team/members route, which is what this needs to show a viewer's
+  // own per-team handle instead of the generic "user" role label.
+  const teamMembers = useTeamMembers(!!org);
   // Every agent this team has, for the header's display name and the
   // in-page picker below - fetched once per team, not re-fetched on every
   // agent switch (the list doesn't depend on which one this tab currently
@@ -492,6 +498,14 @@ export default function ChatClient() {
     (m) => m.userId === session.user.id && (m.role === "owner" || m.role === "admin"),
   );
 
+  // Every "user"-role message in this transcript is this viewer's own -
+  // there's no per-message sender id on ChatMessage (§4.4's multiplayer
+  // transport doesn't tag who sent what yet, only what role a message
+  // played) - so the label below is the current viewer's own per-team
+  // handle, not a lookup keyed off the message itself.
+  const myUserLabel =
+    teamMembers.find((m) => m.userId === session.user.id)?.username || session.user.email;
+
   // No chat interface and no connection at all until an agent is actually
   // chosen - replaces /agents' own per-row "Chat ->" link (KB open decision
   // #19) entirely; picking which agent to talk to now happens only here.
@@ -608,7 +622,7 @@ export default function ChatClient() {
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
               >
                 <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                  {m.role}
+                  {m.role === "user" ? myUserLabel : m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
                   <ChatMarkdown
