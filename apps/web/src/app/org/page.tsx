@@ -22,6 +22,9 @@ export default function OrgPage() {
   const [offboardConfirm, setOffboardConfirm] = useState("");
   const [offboarding, setOffboarding] = useState(false);
   const [offboardError, setOffboardError] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   // Login always lands on /org regardless of whether this team ever
   // finished onboarding (login/page.tsx's callbackURL is a fixed "/org") -
@@ -89,6 +92,28 @@ export default function OrgPage() {
     }
     setInviteResult(`/accept-invite?id=${data.id}`);
     setInviteEmail("");
+    void refetch();
+  }
+
+  // better-auth's own remove-member endpoint (crud-members.mjs) already
+  // enforces the rules that matter server-side - the "member: delete"
+  // permission (owner/admin by default, plain member has none) and refusing
+  // to remove the org's last owner - so this is just the UI trigger, not a
+  // second copy of that logic.
+  async function onRemoveMember(memberId: string) {
+    if (!org) return;
+    setRemovingId(memberId);
+    setRemoveError(null);
+    const { error } = await authClient.organization.removeMember({
+      memberIdOrEmail: memberId,
+      organizationId: org.id,
+    });
+    setRemovingId(null);
+    setConfirmRemoveId(null);
+    if (error) {
+      setRemoveError(error.message ?? "Could not remove member");
+      return;
+    }
     void refetch();
   }
 
@@ -168,6 +193,7 @@ export default function OrgPage() {
 
   const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
   const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
+  const canManageMembers = role === "owner" || role === "admin";
 
   return (
     <AppShell>
@@ -182,10 +208,41 @@ export default function OrgPage() {
             {org.members?.map((m) => (
               <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
-                <Badge>{m.role}</Badge>
+                <div className="flex items-center gap-3">
+                  <Badge>{m.role}</Badge>
+                  {canManageMembers && m.userId !== session.user.id && (
+                    <>
+                      {confirmRemoveId === m.id ? (
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
+                            disabled={removingId === m.id}
+                            onClick={() => onRemoveMember(m.id)}
+                          >
+                            {removingId === m.id ? "Removing…" : "Confirm"}
+                          </Button>
+                          <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(m.id)}>
+                          Remove
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
+          {removeError && (
+            <p role="alert" className="border-t border-foreground/10 px-6 py-3 font-mono text-xs text-red-700 dark:text-red-400">
+              {removeError}
+            </p>
+          )}
         </Card>
       </section>
 
