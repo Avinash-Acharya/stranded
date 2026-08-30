@@ -51,31 +51,36 @@
   --ring: oklch(0.216 0.006 56.043);
 }
 
-/* Dark is the default theme (see ThemeScript) - this is not a dimmed
-   version of the light palette, it's the same OKLCH scale walked the other
-   direction: page canvas darkest, card surfaces one step up, foreground/
-   background inverted so every "invert to system color" component (Button,
-   IconChip, the active nav pill) flips correctly for free. Hard borders and
-   the card-hover-effect shadow go from solid black to solid white below -
-   the brutalist signature stays exactly as loud, just recolored. */
+/* Dark is the default theme (see ThemeScript) - the same OKLCH scale walked
+   the other direction: page canvas darkest, card surfaces one step up,
+   foreground/background inverted so every "invert to system color"
+   component (Button, IconChip, the active nav pill) flips correctly for
+   free. Foreground is dimmed to 0.87, not a blazing 0.95/pure white - a
+   near-black page can't absorb the same near-white a near-white page
+   absorbs black, so the light-mode values don't just transpose 1:1. Border/
+   input opacity drops further still (55%, was 88%) so structural lines read
+   as "findable" rather than "glowing." card-hover-effect (the one genuinely
+   loud element, by design) recolors off this same dimmed foreground via
+   var() instead of a literal white, so tuning the value above stays the
+   single source of truth. */
 .dark {
   --page-bg: #0a0a0a;
   --background: oklch(0.16 0.005 49.25);
-  --foreground: oklch(0.95 0.002 106.423);
+  --foreground: oklch(0.87 0.003 106.423);
   --card: oklch(0.2 0.005 49.25);
-  --card-foreground: oklch(0.95 0.002 106.423);
-  --primary: oklch(0.95 0.002 106.423);
+  --card-foreground: oklch(0.87 0.003 106.423);
+  --primary: oklch(0.87 0.003 106.423);
   --primary-foreground: oklch(0.16 0.005 49.25);
   --secondary: oklch(0.27 0.005 49.25);
-  --secondary-foreground: oklch(0.95 0.002 106.423);
+  --secondary-foreground: oklch(0.87 0.003 106.423);
   --muted: oklch(0.24 0.005 49.25);
   --muted-foreground: oklch(0.64 0.014 58.071);
   --accent: hsl(346.8 70% 58%);
   --accent-foreground: oklch(0.16 0.005 49.25);
   --destructive: oklch(0.65 0.22 27.325);
-  --border: oklch(0.95 0.002 106.423 / 88%);
-  --input: oklch(0.95 0.002 106.423 / 88%);
-  --ring: oklch(0.95 0.002 106.423);
+  --border: oklch(0.87 0.003 106.423 / 55%);
+  --input: oklch(0.87 0.003 106.423 / 55%);
+  --ring: oklch(0.87 0.003 106.423);
 }
 
 body {
@@ -119,10 +124,10 @@ h6 {
 }
 
 /* Hard offset shadow that grows + lifts on hover — the signature brutalist
-   tell. Recolored, not softened, in dark mode: shadows are usually weak on
-   dark surfaces (nothing to cast onto), but this one is a flat graphic
-   offset, not a real light-source shadow, so it stays fully opaque and just
-   swaps to white. */
+   tell. Recolored in dark mode, and toned down with it: full-strength pure
+   white at this size read as glowing rather than crisp, so dark mode both
+   uses the same dimmed foreground token every other border uses (instead of
+   a literal white) and drops a pixel off the border/offset. */
 .card-hover-effect {
   border-width: 3px;
   border-color: black;
@@ -134,11 +139,12 @@ h6 {
   transform: translate(-4px, -4px);
 }
 .dark .card-hover-effect {
-  border-color: white;
-  box-shadow: 4px 4px 0px 0px rgb(255 255 255 / 100%);
+  border-width: 2px;
+  border-color: var(--color-foreground);
+  box-shadow: 3px 3px 0px 0px var(--color-foreground);
 }
 .dark .card-hover-effect:hover {
-  box-shadow: 8px 8px 0px 0px rgb(255 255 255 / 100%);
+  box-shadow: 6px 6px 0px 0px var(--color-foreground);
 }
 
 /* Long-form legal/contact copy — same tokens as the rest of the product,

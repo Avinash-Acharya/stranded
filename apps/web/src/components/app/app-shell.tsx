@@ -153,7 +153,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-[#f4f4f4] dark:bg-[#0a0a0a] text-foreground md:flex">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card dark:border-r md:flex">
         <Link href="/org" className="flex items-center gap-3 border-b border-foreground/10 px-5 py-5">
           <Image src="/logo.svg" alt="Stranded" width={24} height={24} />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
@@ -261,7 +261,7 @@ export function AppShell({
 // tight tracking), just scaled to "software chrome," not "marketing moment."
 export function PageHeader({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-foreground pb-5">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-foreground pb-5 dark:border-b">
       <div>
         <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
           {eyebrow}
