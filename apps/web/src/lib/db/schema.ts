@@ -103,6 +103,16 @@ export const organization = sqliteTable(
     logo: text("logo"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     metadata: text("metadata"),
+    // One-team-creation-per-user cap (Aug 2026): who ran /organization/create,
+    // set once via auth.ts's beforeCreateOrganization hook and never
+    // reassigned - deliberately not "current owner" (ownership can transfer
+    // or the creator can leave) and deliberately not the same thing as
+    // member.role === "owner" elsewhere. auth.ts's
+    // allowUserToCreateOrganization-adjacent check queries this column, not
+    // member rows, so being invited as owner into someone else's team - or
+    // being a member of several teams - never counts against it. Nullable
+    // because every org that predates this column has no recorded creator.
+    createdBy: text("created_by"),
   },
   (table) => [uniqueIndex("organization_slug_uidx").on(table.slug)],
 );

@@ -25,6 +25,8 @@ export default function OrgPage() {
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
 
   // Login always lands on /org regardless of whether this team ever
   // finished onboarding (login/page.tsx's callbackURL is a fixed "/org") -
@@ -112,6 +114,29 @@ export default function OrgPage() {
     setConfirmRemoveId(null);
     if (error) {
       setRemoveError(error.message ?? "Could not remove member");
+      return;
+    }
+    void refetch();
+  }
+
+  // better-auth's update-member-role endpoint (crud-members.mjs) enforces
+  // the part that matters server-side: an admin (not owner) can freely move
+  // someone between member/admin but is refused if the target already holds
+  // - or the new role is - the org's creatorRole ("owner"). The role picker
+  // below only offers "owner" to an owner in the first place, but the
+  // server check is what actually matters here.
+  async function onChangeRole(memberId: string, role: string) {
+    if (!org) return;
+    setUpdatingRoleId(memberId);
+    setRoleError(null);
+    const { error } = await authClient.organization.updateMemberRole({
+      memberId,
+      role,
+      organizationId: org.id,
+    });
+    setUpdatingRoleId(null);
+    if (error) {
+      setRoleError(error.message ?? "Could not update role");
       return;
     }
     void refetch();
@@ -209,7 +234,20 @@ export default function OrgPage() {
               <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
                 <div className="flex items-center gap-3">
-                  <Badge>{m.role}</Badge>
+                  {canManageMembers && m.userId !== session.user.id && (isOwner || m.role !== "owner") ? (
+                    <Select
+                      value={m.role}
+                      disabled={updatingRoleId === m.id}
+                      onChange={(e) => onChangeRole(m.id, e.target.value)}
+                      className="w-auto py-1 text-xs"
+                    >
+                      <option value="member">member</option>
+                      <option value="admin">admin</option>
+                      {isOwner && <option value="owner">owner</option>}
+                    </Select>
+                  ) : (
+                    <Badge>{m.role}</Badge>
+                  )}
                   {canManageMembers && m.userId !== session.user.id && (
                     <>
                       {confirmRemoveId === m.id ? (
@@ -238,9 +276,9 @@ export default function OrgPage() {
               </li>
             ))}
           </ul>
-          {removeError && (
+          {(removeError || roleError) && (
             <p role="alert" className="border-t border-foreground/10 px-6 py-3 font-mono text-xs text-red-700 dark:text-red-400">
-              {removeError}
+              {removeError || roleError}
             </p>
           )}
         </Card>

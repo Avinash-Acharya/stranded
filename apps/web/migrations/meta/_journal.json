@@ -29,6 +29,13 @@
       "when": 1788096784303,
       "tag": "0003_fancy_edwin_jarvis",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1788098414166,
+      "tag": "0004_brave_magdalene",
+      "breakpoints": true
     }
   ]
 }

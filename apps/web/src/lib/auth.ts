@@ -1,4 +1,4 @@
-import { betterAuth } from "better-auth";
+import { betterAuth, APIError } from "better-auth";
 import { mcp, organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { eq } from "drizzle-orm";
@@ -75,6 +75,36 @@ export function createAuth(env: CloudflareEnv) {
         async sendInvitationEmail(data) {
           const url = `${env.BETTER_AUTH_URL}/accept-invite?id=${data.invitation.id}`;
           console.log(`[stranded-web] invite for ${data.email} -> ${url}`);
+        },
+        // One-team-creation-per-user cap (Aug 2026): a user can be a member
+        // of, or even own (via someone else inviting them as owner), any
+        // number of teams - only running /organization/create a second time
+        // is blocked. organizationLimit (the built-in option) counts total
+        // memberships, which isn't this rule, so this is a hook instead:
+        // organization.createdBy (schema.ts) records who created a team,
+        // checked here and set once, never reassigned.
+        schema: {
+          organization: {
+            additionalFields: {
+              createdBy: { type: "string", required: false, input: false },
+            },
+          },
+        },
+        organizationHooks: {
+          beforeCreateOrganization: async ({ user }) => {
+            const existing = await db
+              .select({ id: schema.organization.id })
+              .from(schema.organization)
+              .where(eq(schema.organization.createdBy, user.id))
+              .limit(1);
+            if (existing.length > 0) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "You've already created a team. Ask an existing owner to invite you into another one instead.",
+              });
+            }
+            return { data: { createdBy: user.id } };
+          },
         },
       }),
       // KB §14 item 6 / §5.3: inbound MCP's programmatic identity path.
