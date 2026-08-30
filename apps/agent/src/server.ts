@@ -50,6 +50,7 @@ import {
   writeAgentProfile,
 } from "./agent-config";
 import { agentNamesForFanout } from "./agent-fanout";
+import { debugRouteRefusal } from "./debug-routes";
 import { planAgentCreation, uniqueAgentName } from "./agent-naming";
 import {
   type DestroyAgentResult,
@@ -3048,6 +3049,28 @@ export default {
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
 
+    // One choke point for every /debug/* route below - they are dev aids
+    // with no role gate of their own, on a Worker any member can reach with
+    // the chat token `web` hands them. debug-routes.ts carries the full
+    // reasoning and the rules; it is a separate pure module so this boundary
+    // is unit-testable at all (debug-routes.test.ts).
+    //
+    // String(): `wrangler types` narrows a `vars` entry to its literal
+    // wrangler.jsonc value ("false"), but `.dev.vars` really does override
+    // it at runtime, so the runtime value is genuinely wider than the
+    // generated type.
+    const debugRefusal = debugRouteRefusal({
+      pathname: url.pathname,
+      role: identity.role,
+      enableFlag: String(env.ENABLE_DEBUG_ROUTES),
+    });
+    if (debugRefusal === "not-found") {
+      return new Response("Not found", { status: 404 });
+    }
+    if (debugRefusal === "forbidden") {
+      return Response.json({ error: "owner or admin required" }, { status: 403 });
+    }
+
     // TEMPORARY — debugging aid only. GET reads TeamDO directly (isolates it
     // from model behavior). POST writes directly via setKnowledgeEntry,
     // standing in for Block 5's not-yet-built gated extraction hook - the
@@ -3204,16 +3227,23 @@ export default {
     // pre-condition the bug needed (a prior real user, then a later
     // scheduled run) that a fresh DO can't reproduce on its own.
     if (url.pathname === "/debug/approved-turn" && request.method === "POST") {
-      const { text, requestedBy, agentName } = await request.json<{
+      const { text, agentName } = await request.json<{
         text: string;
-        requestedBy: string;
         agentName?: string;
       }>();
       const agent = await getAgentByName(
         env.StrandedAgent,
         `${identity.teamId}:${agentName ?? "agent_default"}`,
       );
-      const reply = await agent.runApprovedTurn(text, requestedBy);
+      // `requestedBy` used to be read off the request body, which made this
+      // an attribution-spoofing hole on top of everything else: the value
+      // lands in the activity log's `triggeredBy` and in memory writes'
+      // `writtenBy`, so a caller could pin a run - and any fact it wrote -
+      // on a colleague. It is now the verified token's own userId, the rule
+      // the run_agent path (mcp-server.ts) and this file's own line ~1600
+      // comment already state: attribution is always resolveIdentity()'s
+      // userId, never a client-supplied one.
+      const reply = await agent.runApprovedTurn(text, identity.userId);
       return Response.json({ reply });
     }
 

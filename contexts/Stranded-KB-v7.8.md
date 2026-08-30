@@ -295,6 +295,52 @@ custom-vendor OAuth connect, plus one grounding fix:**
     was ever a member). **The pattern worth remembering: the exception written into a comment
     as temporary was the one route with the hole.**
 
+16. **The owner/admin permission model was advisory, not enforced: `/debug/*` on the agent
+    Worker walked around all of it.** Found by auditing rather than by a failure. Thirteen
+    dev-aid routes sat behind `resolveIdentity()` alone — which verifies the capability
+    token's signature and **reads no role** — on a Worker that is publicly reachable by
+    design (the browser opens its chat WebSocket straight against it, §14a.2). `web`'s
+    `GET /api/agent-token` hands any signed-in **member** a real token, correctly, because a
+    member needs one to chat. With it, a member could:
+
+    - `POST /debug/credential` — overwrite the team's LLM key (the same power as the gated
+      DELETE, and around the gate added to `POST /api/team/credential` the same week);
+    - `POST /debug/mcp/disconnect` — drop a vendor connection;
+    - `POST`/`DELETE /debug/team` — write or purge team memory outside §9a.6's four-rule
+      write path *and* its conflict-approval flow;
+    - `POST /debug/message` or `/debug/approved-turn` — run a turn, around the `run_agent`
+      approval workflow that is the product's only gated action (§14 item 12).
+
+    `/debug/approved-turn` additionally read `requestedBy` **from the request body**, so the
+    caller chose the attribution written into the activity log's `triggeredBy` and any
+    memory the run wrote — a colleague could be recorded as having asked for it. Now taken
+    from the verified token's `userId`, the rule this file's own line ~1600 comment already
+    stated.
+
+    Fixed with **one choke point** (`debug-routes.ts`, called immediately after
+    `resolveIdentity`), not a check pasted into thirteen handlers — the failure mode was
+    thirteen handlers each individually forgetting, and a per-handler fix leaves the
+    fourteenth to forget too. Two independent conditions: `ENABLE_DEBUG_ROUTES` must be
+    exactly `"true"` (wrangler.jsonc's `vars` pins it `"false"`, and this Worker has no
+    `env.production` block, so `"false"` is what production deploys; `.dev.vars` turns it on
+    locally), **and** the caller must be owner/admin. Default-deny, so a debug route added
+    later is off in production before anyone remembers to think about it. The disabled case
+    answers 404, not 403 — a hidden surface shouldn't confirm it exists. `/debug/
+    platform-secret` is deliberately untouched: it returns *before* `resolveIdentity` behind
+    its own admin-secret gate and is a real production admin route that only shares the
+    prefix.
+
+    Extracted as a pure module specifically so it could be tested (8 cases, including the
+    member-with-a-valid-token regression) — this repo has no
+    `@cloudflare/vitest-pool-workers`, so a boundary written inline in the fetch handler is a
+    boundary with no tests. **The general lesson: a route's gate is not "whatever the
+    front door checks." `resolveIdentity` answers *who*, never *may they* — every route
+    added behind it owns its own authorization, and the ones nobody thought of as product
+    surface are exactly the ones that never got one.**
+
+    **Not yet deployed** — the fix is inert until `apps/agent` ships to production; until
+    then the exposure above is live.
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for

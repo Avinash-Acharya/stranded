@@ -7,6 +7,24 @@
   "ai": {
     "binding": "AI"
   },
+  "vars": {
+    // Master switch for every /debug/* route (server.ts's choke point, just
+    // after resolveIdentity). Those are dev aids with no role gate of their
+    // own, on a Worker the browser reaches directly - left on, they let any
+    // member with a chat token bypass the owner/admin model entirely.
+    //
+    // This Worker has no `env.production` block (see the AGENT_PUBLIC_URL
+    // note below), so this top-level value IS what production runs with:
+    // "false" is the deployed setting and must stay that way. Local dev
+    // turns it on via `.dev.vars` (gitignored, never uploaded), which
+    // overrides `vars` under `wrangler dev`:
+    //
+    //     ENABLE_DEBUG_ROUTES=true
+    //
+    // Compared as the exact string "true" - anything else, including a
+    // missing binding, means off.
+    "ENABLE_DEBUG_ROUTES": "false"
+  },
   "durable_objects": {
     "bindings": [
       { "class_name": "StrandedAgent", "name": "StrandedAgent" },

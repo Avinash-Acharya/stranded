@@ -32,7 +32,17 @@ export async function GET(request: Request) {
     const agentResponse = await env.AGENT.fetch(debugUrl, {
       headers: { Authorization: `Bearer ${minted.token}` },
     });
-    const agentResult = await agentResponse.json();
+    // /debug/* is off in production and owner/admin-only anywhere it is on
+    // (apps/agent's choke point after resolveIdentity), and both refusals
+    // answer in plain text, not JSON - so parsing unconditionally turned a
+    // deliberate 404 into a 500 here. Text-first, then parse.
+    const raw = await agentResponse.text();
+    let agentResult: unknown;
+    try {
+      agentResult = JSON.parse(raw);
+    } catch {
+      agentResult = { error: raw || "(empty response)" };
+    }
     return Response.json({
       token: minted.token,
       expiresIn: AGENT_TOKEN_TTL_SECONDS,
