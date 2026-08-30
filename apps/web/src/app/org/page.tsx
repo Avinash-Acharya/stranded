@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Check, Copy } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { AuthShell } from "@/components/app/auth-shell";
@@ -27,6 +28,15 @@ export default function OrgPage() {
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
+    };
+  }, []);
 
   // Login always lands on /org regardless of whether this team ever
   // finished onboarding (login/page.tsx's callbackURL is a fixed "/org") -
@@ -92,9 +102,38 @@ export default function OrgPage() {
       setError(error?.message ?? "Could not send invite");
       return;
     }
-    setInviteResult(`/accept-invite?id=${data.id}`);
+    setInviteResult(inviteEmail);
     setInviteEmail("");
     void refetch();
+  }
+
+  // The invite link is never rendered as text - there is nothing useful to
+  // read in `/accept-invite?id=<uuid>`, and a bare path was the old behaviour
+  // that quietly shipped a *relative* link people then pasted into a chat
+  // where it resolved against nothing. Origin comes from
+  // window.location.origin at click time rather than a build-time env var, so
+  // the copied link always points at the host the person is actually looking
+  // at (localhost in dev, stranded.page in production) - and reading it in
+  // the handler, not during render, keeps it out of the SSR pass.
+  //
+  // No delete step is needed once the invite is used: better-auth flips the
+  // invitation's status to "accepted" and the list below only ever renders
+  // `status === "pending"`, so the row - and with it the only way to copy
+  // that link - disappears on its own.
+  async function onCopyInvite(invitationId: string) {
+    setCopyError(null);
+    const url = `${window.location.origin}/accept-invite?id=${invitationId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      // Clipboard access can be refused outright (insecure context, browser
+      // permission) - say so rather than flashing a checkmark that lies.
+      setCopyError("Couldn't copy — your browser blocked clipboard access.");
+      return;
+    }
+    setCopiedInviteId(invitationId);
+    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
+    copyResetTimer.current = setTimeout(() => setCopiedInviteId(null), 2000);
   }
 
   // better-auth's own remove-member endpoint (crud-members.mjs) already
@@ -296,12 +335,41 @@ export default function OrgPage() {
             <ul className="divide-y divide-foreground/10">
               {pendingInvitations.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-4 px-6 py-3">
-                  <span className="font-mono text-sm">{i.email}</span>
-                  <Badge tone="wait">{i.role ?? "member"}</Badge>
+                  <span className="truncate font-mono text-sm">{i.email}</span>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Badge tone="wait">{i.role ?? "member"}</Badge>
+                    <button
+                      onClick={() => onCopyInvite(i.id)}
+                      aria-label={`Copy invite link for ${i.email}`}
+                      title="Copy invite link"
+                      className="flex h-7 w-7 items-center justify-center border border-foreground/25 transition-colors hover:bg-foreground hover:text-background"
+                    >
+                      {copiedInviteId === i.id ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span className="sr-only">
+                        {copiedInviteId === i.id ? "Copied" : "Copy invite link"}
+                      </span>
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
+            {copyError && (
+              <p
+                role="alert"
+                className="border-t border-foreground/10 px-6 py-3 font-mono text-xs text-red-700 dark:text-red-400"
+              >
+                {copyError}
+              </p>
+            )}
           </Card>
+          <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+            No mail is sent yet — copy the link and send it to them yourself. It stops working
+            once they join.
+          </p>
         </section>
       )}
 
@@ -341,7 +409,7 @@ export default function OrgPage() {
           </form>
           {inviteResult && (
             <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-xs text-muted-foreground">
-              Invite link (dev only — real send is logged server-side too): {inviteResult}
+              Invited {inviteResult} — copy their link from Pending invitations above.
             </p>
           )}
         </Card>

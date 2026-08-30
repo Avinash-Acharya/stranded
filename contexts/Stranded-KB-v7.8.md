@@ -170,12 +170,25 @@ custom-vendor OAuth connect, plus one grounding fix:**
     not a client-side refetch — every page reads `/api/team/*` against the session's
     `activeOrganizationId`, several hold that result in component state (approval counts,
     member list, agent lists), and `/agents/[name]` is keyed to an agent name that need not
-    exist in the team being switched into. Accepting an invitation now also `setActive`s the
-    team just joined (better-auth's accept endpoint adds the membership but leaves the active
-    org alone, so a user who already had a team clicked "join" and landed back in the old one —
-    the same class of bug as item 9, one layer further in). The switcher offers "New team" only
+    exist in the team being switched into. (A `setActive` was briefly added to `/accept-invite`
+    on the theory that accepting left the old team active — wrong, and worth recording so it
+    isn't "fixed" twice: better-auth's accept endpoint calls `adapter.setActiveOrganization`
+    itself after creating the member, so a user who accepts an invite already lands in the team
+    they just joined.) The switcher offers "New team" only
     to a user who hasn't yet created one: the cap would refuse the second create anyway, and
     offering a button then refusing it is worse than not offering it.
+
+    **Invite links are copied, not read.** There is no mail infrastructure yet (item 7's
+    `sendInvitationEmail` only logs), so the invite link is the delivery mechanism and it was
+    previously rendered as bare text — and as a *relative* path (`/accept-invite?id=…`), which
+    people pasted into chat where it resolved against nothing. Each pending-invitation row now
+    carries a copy-icon button that writes the absolute URL to the clipboard, origin taken from
+    `window.location.origin` at click time (right host in dev and production, and never touched
+    during SSR). Nothing has to expire or delete the link on acceptance: better-auth flips the
+    invitation to `status: "accepted"` and the list only renders `pending`, so the row — the
+    only place the link exists — disappears by itself. Worth knowing before treating a copied
+    link as a secret: `acceptInvitation` rejects any session whose email doesn't match the
+    invitation's, so a forwarded link is useless to a third party.
 
     **Owner is now an identity, not a grantable role.** A team has exactly one owner — whoever
     created it — and everyone else is `admin` or `member`. better-auth stops an *admin* from
@@ -189,6 +202,31 @@ custom-vendor OAuth connect, plus one grounding fix:**
     not current owner" hedge in item 8 moot in practice — but if transfer is ever wanted, it
     has to be built as its own explicit endpoint that moves the role atomically, never by
     re-opening `updateMemberRole` to `owner`.
+
+12. **Live-caught: a `propose_config` confirm-card offered "Confirm" again after a page
+    reload, on a proposal already applied — and on a new-agent proposal, clicking it created a
+    second agent.** The card's entire notion of "already saved" was React state
+    (`useState<SaveState>`), while the transcript it renders from is durable, so every reload
+    rebuilt the card in its initial `idle` state. This is the same duplicate-creation bug a
+    2026-08-28 fix already closed for repeat clicks *within* one session (the card remembers
+    the agent it created, so Retry re-saves instead of re-creating) — reopened by the reload
+    path, because that memory died with the component. **The general lesson, worth applying
+    before it recurs: any "this action already happened" signal attached to a durable
+    transcript has to be as durable as the transcript.** Chat here is not a view over
+    ephemeral state; it is a view over DO SQLite that outlives every browser tab.
+
+    Fixed with an `applied_proposals` table (`tool_call_id` primary key) on the **chat
+    agent's** DO — deliberately not the agent that got configured, because for a new-agent
+    proposal those are different objects and the created agent's real, possibly
+    uniqueness-suffixed name is exactly what a reload has lost. Written by the same PATCH that
+    does the config write (extra `proposalToolCallId`/`proposalChatAgent` fields) rather than a
+    follow-up call, so the record cannot be lost between a successful write and a failed second
+    request — which would land straight back in the bug. `ON CONFLICT DO NOTHING`, not
+    `REPLACE`: after a partial failure (create succeeded, PATCH did not) the first application
+    is the one that happened. Read back once per chat load via
+    `GET /api/team/agent/:name/applied-proposals`; a failed read degrades to the old behaviour
+    rather than to a worse one. Onboarding's copy of the card is wired the same way and matters
+    more, since its proposals are the ones that create agents.
 
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 

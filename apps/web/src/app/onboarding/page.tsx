@@ -123,6 +123,30 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
     controller: ReadableStreamDefaultController<UIMessageChunk>;
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Same reload-safety as /chat's own copy of this: a proposal already
+  // applied must not re-offer Confirm after a refresh. It matters more here
+  // than there, since onboarding's proposals are the ones that *create* an
+  // agent - a second click made a duplicate. Best-effort and tolerant of a
+  // 404: mid-onboarding the primary agent may not be in the team registry
+  // yet, which just yields an empty map and the old behaviour.
+  const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/applied-proposals`)
+      .then((res) => res.json() as Promise<{ applied?: { toolCallId: string; targetAgent: string }[] }>)
+      .then((data) => {
+        if (cancelled) return;
+        setAppliedProposals(
+          Object.fromEntries((data.applied ?? []).map((a) => [a.toolCallId, a.targetAgent])),
+        );
+      })
+      .catch(() => {
+        /* best-effort - see above */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Dedupes concurrent connect() callers (the mount effect and a fast Send
   // click racing each other) onto one in-flight attempt instead of opening
   // two sockets.
@@ -356,6 +380,8 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
                         key={p.toolCallId ?? i}
                         input={(p.output ?? p.input) as ProposedConfig}
                         currentAgentName={PRIMARY_AGENT_NAME}
+                        toolCallId={p.toolCallId}
+                        appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
                         onSaved={onConfigSaved}
                         onError={sendText}
                       />

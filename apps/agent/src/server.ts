@@ -2525,6 +2525,68 @@ export class StrandedAgent extends Think<Env> {
     );
   }
 
+  // Live-caught (Aug 2026): a `propose_config` confirm-card showed "Confirm"
+  // again after a page reload, even for a proposal already applied. The
+  // card's whole notion of "already saved" was React state
+  // (propose-config-card.tsx's `useState<SaveState>`), and the transcript it
+  // renders from is durable - so every reload rebuilt the card from the
+  // stored tool part in its initial `idle` state. Cosmetic on an edit to an
+  // existing agent (the second Confirm re-PATCHes identical values); a real
+  // duplicate-creation bug on a *new-agent* proposal, since `createdAgentName`
+  // died with the same state and the POST would run again - the exact bug the
+  // 2026-08-28 comment in that file fixed for repeat clicks within one
+  // session, reopened by the reload path.
+  //
+  // Recorded on the DO that owns the *chat transcript*, not the agent that
+  // got configured: for a new-agent proposal those are different objects, and
+  // after a reload the card knows only which chat it is in - the created
+  // agent's real (uniqueness-suffixed) name is exactly what was lost.
+  private appliedProposalsReady = false;
+  private ensureAppliedProposalsReady(): void {
+    if (this.appliedProposalsReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS applied_proposals (
+        tool_call_id TEXT PRIMARY KEY,
+        target_agent TEXT NOT NULL,
+        applied_by   TEXT NOT NULL,
+        applied_at   TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    this.appliedProposalsReady = true;
+  }
+
+  // DO NOTHING, not REPLACE: the first application is the one that happened.
+  // A retry after a partial failure (the create POST succeeded, the PATCH
+  // did not) must not rewrite `target_agent` to a second, different agent.
+  async recordAppliedProposal(
+    toolCallId: string,
+    targetAgent: string,
+    appliedBy: string,
+  ): Promise<void> {
+    this.ensureAppliedProposalsReady();
+    this.sql`
+      INSERT INTO applied_proposals (tool_call_id, target_agent, applied_by)
+      VALUES (${toolCallId}, ${targetAgent}, ${appliedBy})
+      ON CONFLICT(tool_call_id) DO NOTHING
+    `;
+  }
+
+  async listAppliedProposals(): Promise<
+    { toolCallId: string; targetAgent: string; appliedAt: string }[]
+  > {
+    this.ensureAppliedProposalsReady();
+    const rows = this.sql<{
+      tool_call_id: string;
+      target_agent: string;
+      applied_at: string;
+    }>`SELECT tool_call_id, target_agent, applied_at FROM applied_proposals`;
+    return rows.map((r) => ({
+      toolCallId: r.tool_call_id,
+      targetAgent: r.target_agent,
+      appliedAt: r.applied_at,
+    }));
+  }
+
   // KB §9a.6, the write path: end-of-run, gated, attributed extraction. Fires
   // for every turn-completion path (WebSocket chat, /debug/message's
   // submitMessages, the scheduled digest, sub-agent calls) - never a
@@ -3249,7 +3311,17 @@ export default {
       }
 
       const body = await request.json<
-        ConfigPatchBody & { displayName?: string; llmCredentialId?: string | null }
+        ConfigPatchBody & {
+          displayName?: string;
+          llmCredentialId?: string | null;
+          // Reload-safety bookkeeping for propose_config's confirm-card -
+          // see recordAppliedProposal above. Carried on this PATCH rather
+          // than sent as its own request so the record can't be lost between
+          // a successful write and a failed second call, which would put the
+          // card straight back into the state this fixes.
+          proposalToolCallId?: string;
+          proposalChatAgent?: string;
+        }
       >();
       const result = await agent.applyConfigPatch(body);
       if (!result.ok) {
@@ -3311,7 +3383,51 @@ export default {
           status: "completed",
         });
       }
+      // Marks this proposal applied, on the chat agent's own DO, only after
+      // every write above has actually succeeded - an early return on a
+      // rejected schedule or unknown model id leaves no record, so the card
+      // correctly still offers Retry. `name` (the agent that was really
+      // written to, post-uniqueness-suffix) is what gets stored, not the
+      // proposed display name.
+      if (
+        typeof body.proposalToolCallId === "string" &&
+        typeof body.proposalChatAgent === "string" &&
+        validNames.includes(body.proposalChatAgent)
+      ) {
+        const chatAgent = await getAgentByName(
+          env.StrandedAgent,
+          `${identity.teamId}:${body.proposalChatAgent}`,
+        );
+        await chatAgent.recordAppliedProposal(
+          body.proposalToolCallId,
+          name,
+          identity.userId,
+        );
+      }
       return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
+    }
+
+    // Which propose_config proposals in this agent's transcript have already
+    // been applied - read once when the chat page loads so a reloaded
+    // confirm-card renders as "Saved" instead of offering Confirm again.
+    // Same registry validation as the config route above, same reason.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/applied-proposals") &&
+      request.method === "GET"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "applied-proposals") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      return Response.json({ applied: await agent.listAppliedProposals() });
     }
 
     // Live-caught bloat investigation (Aug 2026): read-only diagnostic for

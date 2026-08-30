@@ -314,6 +314,34 @@ export default function ChatClient() {
     };
   }, [org, agentName]);
 
+  // Which propose_config proposals in this transcript were already applied.
+  // The transcript is durable but the confirm-card's "saved" state was not,
+  // so before this every reload re-offered Confirm on proposals that had
+  // already been applied - and clicking it on a new-agent proposal created a
+  // second agent (apps/agent's recordAppliedProposal has the full story).
+  // Best-effort: a failed fetch just leaves the cards offering Confirm,
+  // which is exactly the old behaviour, not a worse one.
+  const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!org || agentName === null) return;
+    let cancelled = false;
+    setAppliedProposals({});
+    fetch(`/api/team/agent/${encodeURIComponent(agentName)}/applied-proposals`)
+      .then((res) => res.json() as Promise<{ applied?: { toolCallId: string; targetAgent: string }[] }>)
+      .then((data) => {
+        if (cancelled) return;
+        setAppliedProposals(
+          Object.fromEntries((data.applied ?? []).map((a) => [a.toolCallId, a.targetAgent])),
+        );
+      })
+      .catch(() => {
+        /* best-effort - see above */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [org, agentName]);
+
   // Self-fix loop: pulled out of send() so ProposeConfigCard can also push a
   // message onto the wire (the PATCH failure text, e.g. "profile.tools
   // contains unknown tool id(s): sentry") without duplicating the socket
@@ -639,6 +667,8 @@ export default function ChatClient() {
                         key={p.toolCallId ?? i}
                         input={(p.output ?? p.input) as ProposedConfig}
                         currentAgentName={agentName}
+                        toolCallId={p.toolCallId}
+                        appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
                         onError={sendText}
                       />
                     );

@@ -61,6 +61,8 @@ type SaveState = "idle" | "saving" | "saved" | "error";
 export function ProposeConfigCard({
   input,
   currentAgentName,
+  toolCallId,
+  appliedTo,
   onSaved,
   onError,
 }: {
@@ -68,6 +70,16 @@ export function ProposeConfigCard({
   /** The agent DO this chat is currently talking to - used as the PATCH
    *  target when `input.name` is absent (an edit to the existing agent). */
   currentAgentName: string;
+  /** This proposal's tool call id, the stable key the applied-record is
+   *  stored under. Sent along with the PATCH so the write and the record
+   *  land together; omitted only by callers that have no id to give. */
+  toolCallId?: string;
+  /** The agent name a previous session already applied this proposal to,
+   *  from GET /api/team/agent/:name/applied-proposals. Present = this card
+   *  opens in its "Saved" state rather than offering Confirm again after a
+   *  reload - see apps/agent's recordAppliedProposal for why this can't be
+   *  component state. */
+  appliedTo?: string | null;
   /** Onboarding's chat step: fires once the config is actually written, so
    *  the wizard can advance to its next step instead of leaving the human
    *  to notice the "Saved" badge and find their own way forward - the
@@ -84,9 +96,20 @@ export function ProposeConfigCard({
    *  none today) still degrades to the plain on-card error message below. */
   onError?: (message: string) => void;
 }) {
-  const [state, setState] = useState<SaveState>("idle");
+  const [state, setState] = useState<SaveState>(appliedTo ? "saved" : "idle");
   const [error, setError] = useState<string | null>(null);
-  const [savedName, setSavedName] = useState<string | null>(null);
+  const [savedName, setSavedName] = useState<string | null>(appliedTo ?? null);
+
+  // The applied-proposals fetch resolves after these cards first render, so
+  // the initial state above only covers a card mounted with the answer
+  // already in hand. Guarded so it can never walk back a card the human is
+  // actively using: only an untouched `idle` card flips to saved, never one
+  // mid-save or showing a retryable error.
+  useEffect(() => {
+    if (!appliedTo) return;
+    setState((prev) => (prev === "idle" ? "saved" : prev));
+    setSavedName((prev) => prev ?? appliedTo);
+  }, [appliedTo]);
   // Live-caught 2026-08-28: onConfirm() re-ran its whole body - including
   // the create-a-new-agent POST below - on every click, "Confirm" or
   // "Retry" alike. A PATCH failure's Retry button therefore created ANOTHER
@@ -163,6 +186,14 @@ export function ProposeConfigCard({
         body: JSON.stringify({
           profile: { instructions: input.instructions, tools: input.tools },
           tasks: input.tasks,
+          // Recorded server-side by the same request that does the write, so
+          // this card comes back as "Saved" on the next page load instead of
+          // offering Confirm again. `currentAgentName` is the chat this card
+          // lives in - the DO that owns the transcript - which is not
+          // `targetName` when the proposal created a brand-new agent.
+          ...(toolCallId
+            ? { proposalToolCallId: toolCallId, proposalChatAgent: currentAgentName }
+            : {}),
         }),
       });
       const patchData = (await patchRes.json()) as { error?: string };

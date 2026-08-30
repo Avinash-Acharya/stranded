@@ -56,21 +56,18 @@ export default function AcceptInviteClient() {
 
   async function onAccept() {
     setError(null);
-    const { data, error } = await authClient.organization.acceptInvitation({
+    const { error } = await authClient.organization.acceptInvitation({
       invitationId: invitationId!,
     });
     if (error) {
       setError(error.message ?? "Could not accept invitation");
       return;
     }
-    // better-auth's accept endpoint adds the membership but leaves the
-    // session's active org alone, so someone who already had a team would
-    // click "join" and land right back in the old one. Switch to the team
-    // they just accepted - the shell's team switcher is how they get back.
-    const joinedOrgId = data?.invitation?.organizationId;
-    if (joinedOrgId) {
-      await authClient.organization.setActive({ organizationId: joinedOrgId });
-    }
+    // No setActive needed here: better-auth's accept endpoint already writes
+    // activeOrganizationId onto the session itself (crud-invites.mjs calls
+    // adapter.setActiveOrganization after creating the member), so someone
+    // who already had a team lands in the one they just joined, not the old
+    // one. The shell's team switcher is how they get back.
     router.push("/org");
   }
 
