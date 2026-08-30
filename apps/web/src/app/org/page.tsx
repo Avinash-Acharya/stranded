@@ -119,12 +119,11 @@ export default function OrgPage() {
     void refetch();
   }
 
-  // better-auth's update-member-role endpoint (crud-members.mjs) enforces
-  // the part that matters server-side: an admin (not owner) can freely move
-  // someone between member/admin but is refused if the target already holds
-  // - or the new role is - the org's creatorRole ("owner"). The role picker
-  // below only offers "owner" to an owner in the first place, but the
-  // server check is what actually matters here.
+  // A team has exactly one owner - whoever created it - so the picker below
+  // offers only member/admin and the owner's own row is never editable.
+  // The rule is enforced server-side in auth.ts's beforeUpdateMemberRole
+  // (better-auth's built-in check stops an admin from minting owners but
+  // lets an owner promote a second one); this is only the UI half.
   async function onChangeRole(memberId: string, role: string) {
     if (!org) return;
     setUpdatingRoleId(memberId);
@@ -172,14 +171,16 @@ export default function OrgPage() {
   if (!org) {
     // Block 10: a returning login with exactly one team already gets it
     // activated server-side (auth.ts's databaseHooks) before this page ever
-    // renders - reaching here with orgs.length === 1 means a session
-    // created before that fix shipped, which self-heals on next login, not
-    // worth a third branch for. Only a real choice (2+) gets a picker.
-    if (orgs && orgs.length > 1) {
+    // renders. Reaching here with exactly one still happens (a session
+    // created before that fix shipped), and since a user who already
+    // created their one team can't create another, sending that case to
+    // "Create one" is a dead end - so any membership at all gets the
+    // picker, and only a user with zero teams sees the create screen.
+    if (orgs && orgs.length > 0) {
       return (
         <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-            Multiple teams
+            {orgs.length > 1 ? "Multiple teams" : "Your teams"}
           </p>
           <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
             Pick a team
@@ -234,7 +235,7 @@ export default function OrgPage() {
               <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
                 <div className="flex items-center gap-3">
-                  {canManageMembers && m.userId !== session.user.id && (isOwner || m.role !== "owner") ? (
+                  {canManageMembers && m.userId !== session.user.id && m.role !== "owner" ? (
                     <Select
                       value={m.role}
                       disabled={updatingRoleId === m.id}
@@ -243,7 +244,6 @@ export default function OrgPage() {
                     >
                       <option value="member">member</option>
                       <option value="admin">admin</option>
-                      {isOwner && <option value="owner">owner</option>}
                     </Select>
                   ) : (
                     <Badge>{m.role}</Badge>
@@ -282,6 +282,11 @@ export default function OrgPage() {
             </p>
           )}
         </Card>
+        {canManageMembers && (
+          <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+            A team has one owner — whoever created it. Everyone else is an admin or a member.
+          </p>
+        )}
       </section>
 
       {pendingInvitations.length > 0 && (

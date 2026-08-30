@@ -100,17 +100,16 @@ custom-vendor OAuth connect, plus one grounding fix:**
    a different team), gated for every existing member (not just new signups) by a full-app
    blocking screen until set. Owner/admin can remove a member or edit a member's role from the
    same page; both are thin UI triggers over better-auth's own `removeMember` /
-   `updateMemberRole` endpoints, which already enforce the rules that matter server-side (only
-   an owner can grant or touch the `owner` role; the org's last owner can't be removed or
-   demoted away).
+   `updateMemberRole` endpoints, which already enforce the rules that matter server-side (an
+   admin can't grant or touch the `owner` role; the org's last owner can't be removed or
+   demoted away). Superseded in part by item 11: `owner` is no longer grantable *at all*.
 8. **Team *creation* capped at one per user — deliberately not the same rule as "how many teams
-   can this user own."** A user may be a member of, or even own (via another owner inviting
-   them in with the `owner` role), any number of teams; only running `/organization/create` a
-   second time is refused. better-auth's built-in `organizationLimit` counts total
+   can this user belong to."** A user may be a member of any number of teams (someone else
+   invites them in); only running `/organization/create` a second time is refused. better-auth's
+   built-in `organizationLimit` counts total
    memberships, which is the wrong axis for this rule, so it's tracked as its own thing instead:
    `organization.createdBy`, set once by a new `beforeCreateOrganization` hook and never
-   reassigned (deliberately not "current owner" — ownership can transfer or the creator can
-   leave the team entirely). Existing pre-migration organizations have no recorded creator, so
+   reassigned. Existing pre-migration organizations have no recorded creator, so
    the cap only binds going forward, not retroactively.
 9. **Invite-link redirect bug, live-caught: an unauthenticated visitor following an invite link
    to a *second* team lost the invite and landed back on their existing team instead.**
@@ -121,6 +120,75 @@ custom-vendor OAuth connect, plus one grounding fix:**
    team and the invite was never seen, let alone accepted. Fixed by forwarding `next` (same-
    origin-only, open-redirect guarded) through both pages into `callbackURL` /
    `newUserCallbackURL`.
+10. **Inbound MCP (§14 item 6) verified live end-to-end against production, not just unit-
+    tested — a real MCP client (`@modelcontextprotocol/inspector`) driven through the full
+    chain: Google OAuth → better-auth's `mcp` plugin token issuance → `api/mcp/route.ts`'s
+    per-request D1 membership/role lookup → signed capability token over the service binding
+    → `agent`'s tool execution. `tools/list` matched source exactly (`recall`, `get_activity`,
+    `run_agent`, `get_task`).** One thing confirmed already-correct, two real gaps found, one
+    suspected gap ruled out:
+    - **Already correct, confirmed by reading the code:** role/membership is re-resolved fresh
+      from D1 on every single MCP call, keyed only by the token's `userId` — never trusted from
+      a stale claim. A demoted or removed member is cut off on their next call, not at token
+      expiry.
+    - **Real gap, open:** `oauth_access_token` (schema.ts) has no `teamId` column — the token is
+      bound only to `userId`. Because membership is re-checked live (above), a removed member
+      is cut off immediately, but if later added to a *different* team, that same unrevoked
+      token would silently start serving the new team's data with no re-consent screen shown.
+      Nothing deletes a user's tokens on `removeMember` either. **Todo:** add `teamId` to
+      `oauth_access_token`, set once at consent and never re-derived, checked on every call;
+      delete tokens on removal as belt-and-braces.
+    - **Real gap, open:** a zero-membership account hitting `/api/mcp` gets a bare `400
+      {"error": "...must belong to exactly one team..."}` with no path forward — confirmed live
+      with a fresh Google account. For §5.1's "distribution thesis" channel, a brand-new user's
+      *first* touch being an MCP connection is exactly the case this stranded. **Todo:** a real
+      message/next-step instead of a bare 400. No `create_agent` MCP tool though — same
+      reasoning as the standing decision not to build `create_task` ahead of a second real use
+      case.
+    - **Suspected gap, ruled out on closer testing:** "zero agents" first looked like a live
+      product gap from a local-dev pass, but was a local-fixture artifact — production's real
+      Dev Team has a working agent (confirmed live: ran a real Sentry sweep on request). The
+      sharper finding instead: `recall` against that same production team returned "(nothing
+      found)" despite the agent's real activity — nothing has crossed the §9a.6 four-rules
+      memory-write bar yet, so "ask your coding agent what the team decided" (§5.1) has no
+      content behind it on the one real team that exists. **Todo, bigger:** find out why real
+      agent activity (e.g. the Sentry checks above) hasn't produced a memory write, before
+      leaning on `recall` as the front door.
+
+    A near-complete webhook-triggers implementation plan (channel 3, §5.1) was drafted this
+    same session, then explicitly parked in favor of this verification pass instead — cheaper
+    to find the real gaps in the one distribution channel already built than to ship a second,
+    unproven one. Revisit webhooks after the two open todos above.
+
+11. **Exactly one owner per team, and a team switcher in the shell — the two halves of "one
+    account, several teams."** Item 8 capped *creating* teams at one per user but left the
+    multi-membership case half-built in the UI: the only place a second team ever surfaced was
+    `/org`'s "Pick a team" screen, which renders only when the session has **no** active org,
+    so once one was active there was no way back to the others short of clearing the session.
+    A switcher now sits in the app shell (desktop sidebar and mobile menu) where the team name
+    already was, listing every membership. Switching is a **hard navigation to `/overview`**,
+    not a client-side refetch — every page reads `/api/team/*` against the session's
+    `activeOrganizationId`, several hold that result in component state (approval counts,
+    member list, agent lists), and `/agents/[name]` is keyed to an agent name that need not
+    exist in the team being switched into. Accepting an invitation now also `setActive`s the
+    team just joined (better-auth's accept endpoint adds the membership but leaves the active
+    org alone, so a user who already had a team clicked "join" and landed back in the old one —
+    the same class of bug as item 9, one layer further in). The switcher offers "New team" only
+    to a user who hasn't yet created one: the cap would refuse the second create anyway, and
+    offering a button then refusing it is worse than not offering it.
+
+    **Owner is now an identity, not a grantable role.** A team has exactly one owner — whoever
+    created it — and everyone else is `admin` or `member`. better-auth stops an *admin* from
+    minting owners but deliberately lets an owner promote a second one; two new
+    `organizationHooks` close both doors it leaves open: `beforeUpdateMemberRole` (promotion)
+    and `beforeCreateInvitation` (inviting straight in as `owner` — the invite endpoint accepts
+    any role string regardless of what the UI's picker offers). The role picker on `/org` drops
+    its `owner` option and the owner's own row is never editable. Consequence to be aware of
+    before it bites: **there is no ownership-transfer path now.** `organization.createdBy`
+    (item 8) and the `owner` membership can no longer diverge, which makes the "deliberately
+    not current owner" hedge in item 8 moot in practice — but if transfer is ever wanted, it
+    has to be built as its own explicit endpoint that moves the role atomically, never by
+    re-opening `updateMemberRole` to `owner`.
 
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 

@@ -1,0 +1,129 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { Check, ChevronDown, Plus } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
+import { cn } from "@/lib/utils";
+
+// One account can belong to several teams (it can only *create* one - see
+// auth.ts's beforeCreateOrganization - but any number of owners can invite
+// it into theirs). Until now the only place that fact surfaced was
+// org/page.tsx's "Pick a team" screen, which renders only when the session
+// has *no* active org at all: once one was active there was no way back to
+// the others short of clearing the session. This is that way back, sitting
+// where the team name already was in the shell.
+//
+// Switching is a hard navigation to /overview rather than a client-side
+// refetch: every page here reads its data from /api/team/* against the
+// session's activeOrganizationId, several hold that data in component state
+// (approval counts, member list, agent lists), and /agents/[name] is keyed
+// to an agent name that need not exist in the team being switched to. A
+// full load is the only thing that leaves none of that stale.
+export function TeamSwitcher({
+  activeOrgId,
+  activeOrgName,
+  userId,
+  onNavigate,
+}: {
+  activeOrgId: string;
+  activeOrgName: string;
+  userId?: string;
+  onNavigate?: () => void;
+}) {
+  const { data: orgs } = authClient.useListOrganizations();
+  const [open, setOpen] = useState(false);
+  const [switchingId, setSwitchingId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // `createdBy` is an additionalField (auth.ts) so the client's inferred
+  // Organization type doesn't know about it - the row carries it regardless.
+  const hasCreatedTeam = orgs?.some(
+    (o) => (o as { createdBy?: string | null }).createdBy === userId,
+  );
+
+  // Nothing to switch between and nothing to create: keep the plain label
+  // the sidebar had before rather than a control that does nothing.
+  if (orgs && orgs.length < 2 && hasCreatedTeam) {
+    return (
+      <p className="border-b border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        {activeOrgName}
+      </p>
+    );
+  }
+
+  async function onSwitch(organizationId: string) {
+    if (organizationId === activeOrgId) {
+      setOpen(false);
+      return;
+    }
+    setSwitchingId(organizationId);
+    setError(null);
+    const { error } = await authClient.organization.setActive({ organizationId });
+    if (error) {
+      setSwitchingId(null);
+      setError(error.message ?? "Could not switch team");
+      return;
+    }
+    window.location.assign("/overview");
+  }
+
+  return (
+    <div className="border-b border-foreground/10">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+      >
+        <span className="truncate">{activeOrgName}</span>
+        <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
+      </button>
+
+      {open && (
+        <div className="border-t border-foreground/10 bg-foreground/[0.02] py-1">
+          {orgs?.map((o) => {
+            const active = o.id === activeOrgId;
+            return (
+              <button
+                key={o.id}
+                onClick={() => onSwitch(o.id)}
+                disabled={switchingId !== null}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 px-5 py-2 text-left font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background disabled:opacity-50",
+                  active && "font-bold",
+                )}
+              >
+                <span className="truncate">{o.name}</span>
+                {switchingId === o.id ? (
+                  <span className="shrink-0 normal-case tracking-normal">…</span>
+                ) : (
+                  active && <Check className="h-3 w-3 shrink-0" />
+                )}
+              </button>
+            );
+          })}
+          {/* A user can create exactly one team, so this disappears for good
+              once they have - the server would reject the second create
+              anyway, but offering the button and then refusing it is worse
+              than never offering it. Being invited into more teams is
+              unaffected; that's the other rows above. */}
+          {orgs && !hasCreatedTeam && (
+            <Link
+              href="/org/new"
+              onClick={onNavigate}
+              className="flex w-full items-center gap-2 border-t border-foreground/10 px-5 py-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground hover:text-background"
+            >
+              <Plus className="h-3 w-3 shrink-0" />
+              <span>New team</span>
+            </Link>
+          )}
+          {error && (
+            <p role="alert" className="px-5 py-2 font-mono text-[10px] text-red-700 dark:text-red-400">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

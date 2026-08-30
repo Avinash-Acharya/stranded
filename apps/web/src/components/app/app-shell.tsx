@@ -8,6 +8,7 @@ import { Menu, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UsernameGate } from "@/components/app/username-gate";
+import { TeamSwitcher } from "@/components/app/team-switcher";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -194,9 +195,7 @@ export function AppShell({
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
         {org && (
-          <p className="border-b border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-            {org.name}
-          </p>
+          <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} userId={session?.user?.id} />
         )}
 
         <nav className="flex-1 py-4">
@@ -251,6 +250,14 @@ export function AppShell({
       </div>
       {mobileOpen && (
         <div className="fixed inset-x-0 top-[49px] z-30 border-b border-foreground bg-card md:hidden">
+          {org && (
+            <TeamSwitcher
+              activeOrgId={org.id}
+              activeOrgName={org.name}
+              userId={session?.user?.id}
+              onNavigate={() => setMobileOpen(false)}
+            />
+          )}
           <nav className="py-2">
             <NavLinks
               pathname={pathname}

@@ -105,6 +105,31 @@ export function createAuth(env: CloudflareEnv) {
             }
             return { data: { createdBy: user.id } };
           },
+          // One-owner-per-team rule (Aug 2026): "owner" is not a role anyone
+          // can be given - it is only ever the identity of the person who
+          // created the team (better-auth writes it once, at creation, as
+          // `creatorRole`). Everyone else is admin or member. better-auth's
+          // own checks stop an *admin* from minting owners but deliberately
+          // let an owner promote a second one, which is exactly the case
+          // this closes. Both doors are covered: promoting an existing
+          // member, and inviting someone in as owner (the invite endpoint
+          // accepts any role string, whatever the UI's picker offers).
+          beforeUpdateMemberRole: async ({ newRole }) => {
+            if (newRole.split(",").includes("owner")) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "A team has exactly one owner — the person who created it. Other members can be admin or member.",
+              });
+            }
+          },
+          beforeCreateInvitation: async ({ invitation }) => {
+            if (invitation.role.split(",").includes("owner")) {
+              throw new APIError("FORBIDDEN", {
+                message:
+                  "A team has exactly one owner — the person who created it. Invite people as admin or member.",
+              });
+            }
+          },
         },
       }),
       // KB §14 item 6 / §5.3: inbound MCP's programmatic identity path.
