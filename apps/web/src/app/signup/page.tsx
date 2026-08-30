@@ -1,52 +1,12 @@
-"use client";
+import { Suspense } from "react";
+import SignupClient from "./signup-client";
 
-import { useState } from "react";
-import { authClient } from "@/lib/auth-client";
-import { AuthShell } from "@/components/app/auth-shell";
-import { Button } from "@/components/ui/button";
-import { GoogleIcon } from "@/components/ui/google-icon";
-
+// useSearchParams() requires a Suspense boundary for static prerendering
+// (https://nextjs.org/docs/messages/missing-suspense-with-csr-bailout).
 export default function SignupPage() {
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-
-  async function onGoogleSignIn() {
-    setError(null);
-    setPending(true);
-    const { error } = await authClient.signIn.social({
-      provider: "google",
-      // A brand-new Google account lands straight on team creation; an
-      // existing one (this button doubling as "log in") lands on /org,
-      // which redirects to /org/new itself if it turns out they have none.
-      newUserCallbackURL: "/org/new",
-      callbackURL: "/org",
-    });
-    if (error) {
-      setError(error.message ?? "Sign up failed");
-      setPending(false);
-    }
-  }
-
   return (
-    <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">Get started</p>
-      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Sign up</h1>
-
-      {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
-          {error}
-        </p>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full justify-center gap-3"
-        disabled={pending}
-        onClick={onGoogleSignIn}
-      >
-        <GoogleIcon className="size-4" />
-        {pending ? "Redirecting…" : "Continue with Google"}
-      </Button>
-    </AuthShell>
+    <Suspense fallback={null}>
+      <SignupClient />
+    </Suspense>
   );
 }
