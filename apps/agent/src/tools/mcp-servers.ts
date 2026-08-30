@@ -73,11 +73,16 @@ export interface VendorMcpServer {
   label: string;
   url: string;
   auth: VendorAuth;
-  // Admin-dashboard-added vendors only (apps/admin) - an R2-hosted image
-  // URL. No static catalog entry sets this; undefined renders as the
+  // Admin-dashboard-added vendors only (apps/admin) - two R2-hosted image
+  // URLs, one per theme (Aug 2026: a mark made for one background reads as
+  // low/no-contrast on the other - see PlatformVendorRow's own comment). No
+  // static catalog entry sets these; both undefined renders as the
   // Connections page's plain-text fallback (same as before this field
-  // existed), same "additive metadata only" note as `label` above.
-  logoUrl?: string;
+  // existed), same "additive metadata only" note as `label` above. Either
+  // can be set without the other - the Connections page falls back to
+  // whichever exists for the theme that's missing one.
+  logoUrlDark?: string;
+  logoUrlLight?: string;
 }
 
 // Empty as of the admin dashboard (apps/admin) shipping - GitHub was the one
@@ -99,7 +104,13 @@ export const vendorMcpServers: VendorMcpServer[] = [];
 export const dynamicVendors: VendorMcpServer[] = [];
 
 function platformVendorRowToVendor(row: PlatformVendorRow): VendorMcpServer {
-  const base = { id: row.vendorId, label: row.label, url: row.url, logoUrl: row.logoUrl ?? undefined };
+  const base = {
+    id: row.vendorId,
+    label: row.label,
+    url: row.url,
+    logoUrlDark: row.logoUrlDark ?? undefined,
+    logoUrlLight: row.logoUrlLight ?? undefined,
+  };
   switch (row.authType) {
     case "none":
       return { ...base, auth: { type: "none" } };

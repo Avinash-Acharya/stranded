@@ -40,6 +40,8 @@
     margin-bottom: 8px;
   }
   .vendor img { width: 28px; height: 28px; object-fit: contain; }
+  .vendor .logos { display: flex; gap: 4px; }
+  .vendor .logos .dark-chip { background: #222; padding: 3px; }
   .vendor .meta { flex: 1; }
   .vendor .id { font-size: 11px; color: #888; }
   .msg { font-size: 12px; padding: 8px; margin: 8px 0; display: none; }
@@ -87,8 +89,13 @@
     <input id="label" required />
     <label>MCP server URL</label>
     <input id="mcpUrl" type="url" placeholder="https://example.com/mcp" required />
-    <label>Logo (optional, image file)</label>
-    <input id="logo" type="file" accept="image/*" />
+    <label>Logo — dark theme (optional, image file)</label>
+    <input id="logoDark" type="file" accept="image/*" />
+    <label>Logo — light theme (optional, image file)</label>
+    <input id="logoLight" type="file" accept="image/*" />
+    <p class="hint">A mark made for one background reads as low/no-contrast on the other — upload
+      whichever variant(s) you have. Only one is fine; the missing one falls back to it until you
+      add the other.</p>
 
     <label>Auth type</label>
     <select id="authType">
@@ -204,8 +211,14 @@
     for (const v of data.vendors) {
       const row = document.createElement("div");
       row.className = "vendor";
+      const logos =
+        '<div class="logos">' +
+        (v.logoUrlLight ? '<img src="' + v.logoUrlLight + '" alt="light" title="light theme" />' : "") +
+        (v.logoUrlDark ? '<span class="dark-chip"><img src="' + v.logoUrlDark + '" alt="dark" title="dark theme" /></span>' : "") +
+        (v.logoUrlLight || v.logoUrlDark ? "" : '<div style="width:28px"></div>') +
+        "</div>";
       row.innerHTML =
-        (v.logoUrl ? '<img src="' + v.logoUrl + '" alt="" />' : '<div style="width:28px"></div>') +
+        logos +
         '<div class="meta"><div>' + v.label + (v.hasSecret ? " · has secret" : "") + '</div><div class="id">' + v.vendorId + " · " + v.authType + '</div></div>';
       const editBtn = document.createElement("button");
       editBtn.className = "secondary";
@@ -291,15 +304,19 @@
         showMsg($("formMsg"), data.error || "Save failed", false);
         return;
       }
-      const logoFile = $("logo").files[0];
-      if (logoFile) {
-        const logoRes = await fetch(baseUrl + "/admin/vendors/" + encodeURIComponent(vendorId) + "/logo", {
-          method: "POST",
-          headers: headers({ "content-type": logoFile.type || "image/png" }),
-          body: logoFile,
-        });
+      for (const [theme, input] of [["dark", $("logoDark")], ["light", $("logoLight")]]) {
+        const logoFile = input.files[0];
+        if (!logoFile) continue;
+        const logoRes = await fetch(
+          baseUrl + "/admin/vendors/" + encodeURIComponent(vendorId) + "/logo?theme=" + theme,
+          {
+            method: "POST",
+            headers: headers({ "content-type": logoFile.type || "image/png" }),
+            body: logoFile,
+          },
+        );
         if (!logoRes.ok) {
-          showMsg($("formMsg"), "Vendor saved, but logo upload failed.", false);
+          showMsg($("formMsg"), "Vendor saved, but " + theme + "-theme logo upload failed.", false);
           await loadVendors();
           return;
         }

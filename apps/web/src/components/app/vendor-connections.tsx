@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 // Per-agent vendor connections (Aug 2026): extracted whole out of what was
 // the Connections page's bucket-B section (Connected/Available vendors +
@@ -35,10 +36,46 @@ type BucketBEntry = {
   authUrl: string | null;
   error?: string | null;
   isCustom?: boolean;
-  logoUrl?: string | null;
+  logoUrlDark?: string | null;
+  logoUrlLight?: string | null;
   needsOAuthApp?: boolean;
   hasOAuthApp?: boolean;
 };
+
+// Renders whichever logo variant matches the viewer's current theme -
+// `dark:`/light-default Tailwind classes, not JS: this app's dark mode is a
+// `.dark` class on <html> (theme-toggle.tsx), applied before first paint
+// (theme-script.tsx), so a CSS-only swap has no flash-of-wrong-logo the way
+// a useState-driven one briefly would on mount. Falls back to the other
+// variant when one is missing (a vendor with only one uploaded logo still
+// shows something in both themes, just not theme-correct until the other is
+// added) - see PlatformVendorRow's own comment (apps/agent/src/platform.ts)
+// for why two variants exist at all.
+function VendorLogo({
+  dark,
+  light,
+  className,
+}: {
+  dark?: string | null;
+  light?: string | null;
+  className?: string;
+}) {
+  const darkSrc = dark ?? light;
+  const lightSrc = light ?? dark;
+  if (!darkSrc && !lightSrc) return null;
+  return (
+    <>
+      {lightSrc && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={lightSrc} alt="" className={cn(className, "dark:hidden")} />
+      )}
+      {darkSrc && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={darkSrc} alt="" className={cn(className, "hidden dark:block")} />
+      )}
+    </>
+  );
+}
 
 type ConnectionsResponse = {
   bucketB?: BucketBEntry[];
@@ -299,10 +336,11 @@ export function VendorConnections({ agentName }: { agentName: string }) {
               {connectedB.map((v) => (
                 <Card key={v.id} className="flex items-center justify-between p-4">
                   <div className="flex items-start gap-3">
-                    {v.logoUrl && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={v.logoUrl} alt="" className="mt-0.5 h-6 w-6 object-contain" />
-                    )}
+                    <VendorLogo
+                      dark={v.logoUrlDark}
+                      light={v.logoUrlLight}
+                      className="mt-0.5 h-6 w-6 object-contain"
+                    />
                     <div>
                       <p className="font-sans text-base font-bold">{v.label}</p>
                       <div className="mt-1 flex items-center gap-2">
@@ -383,10 +421,7 @@ export function VendorConnections({ agentName }: { agentName: string }) {
                 ) : (
                   <Card key={v.id} className="flex items-center justify-between p-4">
                     <div className="flex items-center gap-3">
-                      {v.logoUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={v.logoUrl} alt="" className="h-6 w-6 object-contain" />
-                      )}
+                      <VendorLogo dark={v.logoUrlDark} light={v.logoUrlLight} className="h-6 w-6 object-contain" />
                       <div>
                         <p className="font-sans text-base font-bold">{v.label}</p>
                         {v.state && (

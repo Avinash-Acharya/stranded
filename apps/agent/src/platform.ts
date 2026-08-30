@@ -42,7 +42,16 @@ export interface PlatformVendorRow {
   clientId: string | null;
   credentialProvider: string | null;
   scopes: string[] | null;
-  logoUrl: string | null;
+  // Two variants (Aug 2026), not one: a mark made for a dark background reads
+  // as low/no-contrast on a light one and vice versa - confirmed against this
+  // app's own `--card` token, which genuinely flips between themes (white in
+  // light mode, near-black in dark), and the Connections page renders a logo
+  // as a bare <img> with nothing behind it. Either can be null - a vendor
+  // with only one uploaded still shows *something* in both themes (the read
+  // side falls back to whichever variant exists, see listVendorCatalogEntries
+  // below), it just won't be theme-correct until the other is added.
+  logoUrlDark: string | null;
+  logoUrlLight: string | null;
   hasSecret: boolean;
 }
 
@@ -79,6 +88,23 @@ export class PlatformDO extends Agent<Env> {
         updated_at          TEXT NOT NULL
       )
     `;
+    // Same backfill idiom as oauth_callback_routes' agent_name column
+    // (mcp-oauth-provider.ts's neighbor bug, same day) - this table has
+    // already shipped to production at least once (GitHub's now-removed
+    // static entry lived here), so CREATE TABLE IF NOT EXISTS alone would
+    // silently never add these to the live row. `logo_url` (above) is left
+    // in place, untouched, as the pre-this-feature fallback
+    // listVendorCatalogEntries reads below - no data migration needed.
+    try {
+      this.sql`ALTER TABLE platform_vendors ADD COLUMN logo_url_dark TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE platform_vendors ADD COLUMN logo_url_light TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     this.ready = true;
   }
 
@@ -140,17 +166,30 @@ export class PlatformDO extends Agent<Env> {
   // /admin/vendors, same PLATFORM_ADMIN_SECRET gate as setPlatformSecret
   // above). The client secret, if any, is written separately via
   // setPlatformSecret - this never touches that table directly, so a caller
-  // that only wants to edit the label/url/logo can't accidentally clobber an
-  // already-stored secret by omitting it.
-  async setVendorCatalogEntry(row: Omit<PlatformVendorRow, "hasSecret">): Promise<void> {
+  // that only wants to edit the label/url/scopes can't accidentally clobber
+  // an already-stored secret by omitting it.
+  //
+  // Live-caught (Aug 2026): logo fields are excluded from this row entirely
+  // now, for the exact same reason the secret already was - the caller
+  // (server.ts's POST /admin/vendors) always sent `logoUrl: null` on *every*
+  // save, since the form has no way to know what's already stored, and the
+  // old INSERT ... ON CONFLICT DO UPDATE SET logo_url = excluded.logo_url
+  // dutifully overwrote a real uploaded logo back to null on every unrelated
+  // edit (label, url, scopes, whatever). Omitting the logo columns from this
+  // statement's column list entirely means ON CONFLICT leaves them alone -
+  // only setVendorLogoUrl (below) ever writes them, and only a genuinely new
+  // vendor row gets them as SQLite's implicit NULL default.
+  async setVendorCatalogEntry(
+    row: Omit<PlatformVendorRow, "hasSecret" | "logoUrlDark" | "logoUrlLight">,
+  ): Promise<void> {
     this.ensureReady();
     this.sql`
       INSERT INTO platform_vendors
-        (vendor_id, label, url, auth_type, secret_source, client_id, credential_provider, scopes, logo_url, created_at, updated_at)
+        (vendor_id, label, url, auth_type, secret_source, client_id, credential_provider, scopes, created_at, updated_at)
       VALUES (
         ${row.vendorId}, ${row.label}, ${row.url}, ${row.authType}, ${row.secretSource},
         ${row.clientId}, ${row.credentialProvider}, ${row.scopes ? JSON.stringify(row.scopes) : null},
-        ${row.logoUrl}, datetime('now'), datetime('now')
+        datetime('now'), datetime('now')
       )
       ON CONFLICT(vendor_id) DO UPDATE SET
         label = excluded.label,
@@ -160,19 +199,23 @@ export class PlatformDO extends Agent<Env> {
         client_id = excluded.client_id,
         credential_provider = excluded.credential_provider,
         scopes = excluded.scopes,
-        logo_url = excluded.logo_url,
         updated_at = excluded.updated_at
     `;
   }
 
-  // Sets only logo_url on an existing row - split from setVendorCatalogEntry
-  // so the admin dashboard's "upload logo" step (which happens before the
-  // rest of the form is known to be valid, since the file has to go to R2
-  // first to get a URL) never has to resend every other field just to avoid
-  // wiping them.
-  async setVendorLogoUrl(vendorId: string, logoUrl: string): Promise<void> {
+  // Sets one theme variant's logo on an existing row - split from
+  // setVendorCatalogEntry (see its own comment) so the admin dashboard's
+  // "upload logo" step, which happens before the rest of the form is known
+  // to be valid (the file has to go to R2 first to get a URL), never has to
+  // resend every other field just to avoid wiping them, and so uploading one
+  // variant never touches the other.
+  async setVendorLogoUrl(vendorId: string, theme: "dark" | "light", logoUrl: string): Promise<void> {
     this.ensureReady();
-    this.sql`UPDATE platform_vendors SET logo_url = ${logoUrl}, updated_at = datetime('now') WHERE vendor_id = ${vendorId}`;
+    if (theme === "dark") {
+      this.sql`UPDATE platform_vendors SET logo_url_dark = ${logoUrl}, updated_at = datetime('now') WHERE vendor_id = ${vendorId}`;
+    } else {
+      this.sql`UPDATE platform_vendors SET logo_url_light = ${logoUrl}, updated_at = datetime('now') WHERE vendor_id = ${vendorId}`;
+    }
   }
 
   async listVendorCatalogEntries(): Promise<PlatformVendorRow[]> {
@@ -187,6 +230,8 @@ export class PlatformDO extends Agent<Env> {
       credential_provider: string | null;
       scopes: string | null;
       logo_url: string | null;
+      logo_url_dark: string | null;
+      logo_url_light: string | null;
     }>`SELECT * FROM platform_vendors`;
     const secretVendorIds = new Set(await this.listPlatformSecretVendorIds());
     return rows.map((r) => ({
@@ -198,7 +243,11 @@ export class PlatformDO extends Agent<Env> {
       clientId: r.client_id,
       credentialProvider: r.credential_provider,
       scopes: r.scopes ? (JSON.parse(r.scopes) as string[]) : null,
-      logoUrl: r.logo_url,
+      // `logo_url` is the pre-theme-variant column - a row saved before this
+      // feature existed has it and nothing else, so it's the fallback for
+      // either variant rather than a value that gets lost.
+      logoUrlDark: r.logo_url_dark ?? r.logo_url,
+      logoUrlLight: r.logo_url_light ?? r.logo_url,
       hasSecret: secretVendorIds.has(r.vendor_id),
     }));
   }

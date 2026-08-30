@@ -2882,7 +2882,6 @@ export default {
           clientId: body.clientId ?? null,
           credentialProvider: body.credentialProvider ?? null,
           scopes: body.scopes ?? null,
-          logoUrl: null,
         });
         if (body.clientSecret) {
           await platform.setPlatformSecret(vendorId, body.clientSecret);
@@ -2894,17 +2893,24 @@ export default {
       const logoMatch = url.pathname.match(/^\/admin\/vendors\/([^/]+)\/logo$/);
       if (logoMatch && request.method === "POST") {
         const vendorId = decodeURIComponent(logoMatch[1]);
+        // Two variants, not one (Aug 2026) - see PlatformVendorRow's own
+        // comment for why. Defaults to "dark" only for a caller that predates
+        // this (this app's own admin UI always sends it explicitly now).
+        const themeParam = url.searchParams.get("theme");
+        const theme: "dark" | "light" = themeParam === "light" ? "light" : "dark";
         const contentType = request.headers.get("content-type") ?? "application/octet-stream";
         if (!contentType.startsWith("image/")) {
           return Response.json({ error: "logo upload must be an image" }, { status: 400, headers: cors });
         }
         const ext = contentType.split("/")[1]?.split(/[+;]/)[0] ?? "png";
-        const key = `logos/${vendorId}.${ext}`;
+        // Theme-scoped key - the two variants are genuinely different files,
+        // not one file two callers happen to overwrite each other's upload of.
+        const key = `logos/${vendorId}-${theme}.${ext}`;
         await env.PLATFORM_ASSETS.put(key, request.body, { httpMetadata: { contentType } });
         const logoUrl = `${env.AGENT_PUBLIC_URL.replace(/\/$/, "")}/platform-assets/${key}`;
-        await platform.setVendorLogoUrl(vendorId, logoUrl);
+        await platform.setVendorLogoUrl(vendorId, theme, logoUrl);
         await forceRefreshDynamicVendors(env);
-        return Response.json({ ok: true, logoUrl }, { headers: cors });
+        return Response.json({ ok: true, theme, logoUrl }, { headers: cors });
       }
 
       const deleteMatch = url.pathname.match(/^\/admin\/vendors\/([^/]+)$/);
@@ -4512,16 +4518,18 @@ export default {
             label: v.label,
             isCustom: false,
             auth: v.auth,
-            logoUrl: v.logoUrl ?? null,
+            logoUrlDark: v.logoUrlDark ?? null,
+            logoUrlLight: v.logoUrlLight ?? null,
           })),
           ...customRows.map((c) => ({
             id: c.id,
             label: c.label,
             isCustom: true,
             auth: null as VendorAuth | null,
-            logoUrl: null as string | null,
+            logoUrlDark: null as string | null,
+            logoUrlLight: null as string | null,
           })),
-        ].map(async ({ id, label, isCustom, auth, logoUrl }) => {
+        ].map(async ({ id, label, isCustom, auth, logoUrlDark, logoUrlLight }) => {
           const server = mcpState.servers[id];
           // Bucket B (KB §8.2): a catalog vendor whose client id/secret has
           // to come from this team's own vault, not our env/PlatformDO - the
@@ -4535,7 +4543,8 @@ export default {
             id,
             label,
             isCustom,
-            logoUrl,
+            logoUrlDark,
+            logoUrlLight,
             // Live-caught 2026-08-28 (third instance): this used to be
             // `Boolean(server)` - true the moment a storage row exists at
             // all, "authenticating"/"failed" included. getMcpServers()
