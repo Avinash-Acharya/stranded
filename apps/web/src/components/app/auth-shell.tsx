@@ -17,7 +17,7 @@ export function AuthShell({
 
       <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
         <Link href="/" className="flex items-center gap-3">
-          <Image src="/logo.svg" alt="Stranded" width={28} height={28} />
+          <Image src="/logo.svg" alt="Stranded" width={28} height={28} className="dark:invert" />
           <span className="font-mono text-sm font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
       </div>
