@@ -118,11 +118,21 @@ export const member = sqliteTable(
       .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     role: text("role").default("member").notNull(),
+    // Per-team display handle (Aug 2026): the same person can be a member of
+    // several teams and needs a different handle in each if their preferred
+    // one is already taken there - unique per organizationId, not globally
+    // (member_org_username_uidx below). Nullable because every member row
+    // that predates this column has none yet; SQLite treats each NULL as
+    // distinct under a unique index, so existing members don't collide with
+    // each other. app-shell.tsx's UsernameGate blocks the app until a member
+    // still missing one sets it.
+    username: text("username"),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
     index("member_organizationId_idx").on(table.organizationId),
     index("member_userId_idx").on(table.userId),
+    uniqueIndex("member_org_username_uidx").on(table.organizationId, table.username),
   ],
 );
 

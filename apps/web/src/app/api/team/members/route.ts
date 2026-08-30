@@ -24,7 +24,12 @@ export async function GET(request: Request) {
 
   const db = drizzle(env.DB, { schema });
   const rows = await db
-    .select({ userId: schema.member.userId, name: schema.user.name, email: schema.user.email })
+    .select({
+      userId: schema.member.userId,
+      name: schema.user.name,
+      email: schema.user.email,
+      username: schema.member.username,
+    })
     .from(schema.member)
     .innerJoin(schema.user, eq(schema.member.userId, schema.user.id))
     .where(eq(schema.member.organizationId, teamId));

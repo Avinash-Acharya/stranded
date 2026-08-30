@@ -22,6 +22,13 @@
       "when": 1786995833691,
       "tag": "0002_round_hairball",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1788096784303,
+      "tag": "0003_fancy_edwin_jarvis",
+      "breakpoints": true
     }
   ]
 }

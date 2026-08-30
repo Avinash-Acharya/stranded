@@ -7,6 +7,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "@/components/app/theme-toggle";
+import { UsernameGate } from "@/components/app/username-gate";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -93,6 +94,12 @@ export function AppShell({
   const { data: org } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  // undefined = not checked yet (or nothing to check - no active org),
+  // null = confirmed missing, string = set. Stays undefined on a fetch
+  // failure - a network hiccup fails open rather than locking someone out
+  // (same "best-effort" spirit as the approvals poll below), so this only
+  // ever blocks on a real, confirmed answer from the server.
+  const [ownUsername, setOwnUsername] = useState<string | null | undefined>(undefined);
 
   // Only owner/admin can ever decide an approval (server-gated too, this is
   // just to skip the fetch for a role that would never see anything
@@ -125,9 +132,37 @@ export function AppShell({
     };
   }, [org, canDecideApprovals, hideNav]);
 
+  useEffect(() => {
+    if (!org || !session) {
+      setOwnUsername(undefined);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/team/members")
+      .then((res) => res.json() as Promise<{ members?: { userId: string; username: string | null }[] }>)
+      .then((data) => {
+        if (cancelled) return;
+        const self = data.members?.find((m) => m.userId === session.user.id);
+        setOwnUsername(self ? (self.username ?? null) : undefined);
+      })
+      .catch(() => {
+        // Fail open - see ownUsername's comment.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [org, session]);
+
   async function onSignOut() {
     await authClient.signOut();
     router.push("/login");
+  }
+
+  // Existing members included, not just new signups - this fires on every
+  // authenticated page with an active org, ahead of onboarding too, and
+  // unblocks in place once UsernameGate's own POST succeeds.
+  if (org && ownUsername === null) {
+    return <UsernameGate onSet={setOwnUsername} />;
   }
 
   if (hideNav) {

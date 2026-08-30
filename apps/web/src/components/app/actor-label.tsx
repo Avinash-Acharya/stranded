@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 
-export type TeamMember = { userId: string; name: string; email: string };
+export type TeamMember = { userId: string; name: string; email: string; username: string | null };
 
 // KB §13's memory-write-path follow-up, UI half: "Activity, schedules, and
 // memory entries all render actors as generic 'user'." Concretely, every
@@ -44,7 +44,7 @@ export function useTeamMembers(ready: boolean): TeamMember[] {
 export function actorDisplayName(actorId: string, members: TeamMember[]): string | null {
   const match = members.find((m) => m.userId === actorId);
   if (!match) return null;
-  return match.name.trim() || match.email;
+  return match.username?.trim() || match.name.trim() || match.email;
 }
 
 // A human actor renders as a name (or the raw id, if the lookup above
