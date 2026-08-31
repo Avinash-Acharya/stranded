@@ -192,8 +192,8 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
 
 export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
   sql`
-    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections)
-    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections})
+    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections, chat_retention_days)
+    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections}, ${row.chat_retention_days})
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       instructions = excluded.instructions,
@@ -202,7 +202,8 @@ export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow):
       model_override = excluded.model_override,
       updated_at = excluded.updated_at,
       disabled_mcp_tools = excluded.disabled_mcp_tools,
-      recommended_connections = excluded.recommended_connections
+      recommended_connections = excluded.recommended_connections,
+      chat_retention_days = excluded.chat_retention_days
   `;
 }
 
@@ -238,6 +239,10 @@ export function mergeProfilePatch(
       patch.recommendedConnections !== undefined
         ? JSON.stringify(patch.recommendedConnections)
         : (current?.recommended_connections ?? "[]"),
+    // Carried through unchanged, never patchable - see
+    // `chat_retention_days`' own comment on AgentProfileRow. A model that
+    // could shorten its own retention window could erase what it did.
+    chat_retention_days: current?.chat_retention_days ?? 0,
   };
 }
 

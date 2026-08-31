@@ -2,6 +2,7 @@ import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think"
 import { scheduleAcceptsTimezone } from "./schedule-validation";
 import type { BucketATool } from "./tools/registry";
 import { imapTool } from "./tools/imap";
+import { isValidRetentionDays, RETENTION_OFF } from "./chat-retention";
 
 // Task 1 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
 // turns the single hardcoded agent (fixed tools, fixed daily Sentry digest,
@@ -55,6 +56,16 @@ export interface AgentProfileRow {
   // applyConfigPatch/propose_config, only through the dedicated
   // setVendorToolDenylist RPC a human's UI toggle calls.
   disabled_mcp_tools: string;
+  // Chat history retention, in days: how long a message survives in this
+  // agent's transcript before the sweep alarm deletes it. 0 (the default)
+  // means "keep forever" - retention is opt-in, because the alternative is a
+  // default that silently destroys a team's history the first time they
+  // leave the product alone for a week. Same security posture as
+  // `enabled_vendors`/`model_override`: never patchable via
+  // applyConfigPatch/propose_config, only through the dedicated
+  // setChatRetentionDays RPC a human's edit-form save calls - a model that
+  // could shorten its own retention window could erase what it did.
+  chat_retention_days: number;
   // JSON array of RecommendedConnection (below) - what the onboarding chat
   // decided this agent will need to reach, so the connect step that follows
   // can offer exactly those instead of a cold vendor catalog.
@@ -234,6 +245,17 @@ export const DEFAULT_LLM_CREDENTIAL_ID = "llm";
 
 export function llmCredentialIdFromRow(row: AgentProfileRow | null): string {
   return row?.model_override || DEFAULT_LLM_CREDENTIAL_ID;
+}
+
+// Reads the retention window off a stored row, defaulting to "keep forever"
+// for a null row or a column written before this shipped (SQLite hands back
+// whatever the ALTER's DEFAULT put there, but a row read through an older
+// code path can still be undefined). Anything out of range is treated as
+// off rather than clamped: a nonsense window should never be rounded *into*
+// a deletion policy.
+export function chatRetentionDaysFromRow(row: AgentProfileRow | null): number {
+  const raw = row?.chat_retention_days;
+  return isValidRetentionDays(raw) ? raw : RETENTION_OFF;
 }
 
 // A scheduled task's tool set: its own `tools` override if set, otherwise

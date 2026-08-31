@@ -60,7 +60,8 @@ function makeDb(): DatabaseSync {
       model_override     TEXT,
       updated_at         TEXT NOT NULL,
       disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
-      recommended_connections TEXT NOT NULL DEFAULT '[]'
+      recommended_connections TEXT NOT NULL DEFAULT '[]',
+        chat_retention_days INTEGER NOT NULL DEFAULT 0
     )
   `);
   db.exec(`
@@ -120,6 +121,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     updated_at: "2026-01-01T00:00:00.000Z",
     disabled_mcp_tools: "{}",
     recommended_connections: "[]",
+    chat_retention_days: 0,
     ...overrides,
   };
 }
@@ -295,6 +297,7 @@ describe("mergeProfilePatch", () => {
       updated_at: "2026-01-01T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
     expect(merged.instructions).toBe("new instructions");
@@ -398,6 +401,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       updated_at: "t1",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v1");
     writeAgentProfile(sql, {
@@ -410,6 +414,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       updated_at: "t2",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v2");
   });

@@ -75,6 +75,7 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     const toolIds = profileToolIdsFromRow(profileRow);
     expect(toolIds).toEqual(["imap"]);
@@ -107,6 +108,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(enabledVendorIdsFromRow(row)).toEqual([]);
   });
@@ -122,6 +124,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(enabledVendorIdsFromRow(row)).toEqual(["github"]);
     expect(parseToolIds("{}", ["sentry"])).toEqual(["sentry"]);
@@ -148,6 +151,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -163,6 +167,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: JSON.stringify({ github: ["delete_repo", "create_gist"] }),
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({ github: ["delete_repo", "create_gist"] });
   });
@@ -178,6 +183,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "not json",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -193,6 +199,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: JSON.stringify(["github"]),
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -214,6 +221,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm");
   });
@@ -229,6 +237,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       updated_at: "2026-08-20T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
+      chat_retention_days: 0,
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm:groq-fast");
   });

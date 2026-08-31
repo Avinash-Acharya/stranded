@@ -46,8 +46,21 @@ type ConfigResponse = {
   toolCatalog: ToolCatalogEntry[];
   llmConfigs: LlmConfigEntry[];
   llmCredentialId: string;
+  chatRetentionDays: number;
   error?: string;
 };
+
+// Offered as fixed choices rather than a free number field: this setting
+// deletes data, and "7" typed into a box one keystroke away from "70" is a
+// bad way to find that out. The agent still validates any whole number from
+// 1 to 365 (chat-retention.ts), so this list can grow without a server
+// change.
+const RETENTION_CHOICES: { value: number; label: string }[] = [
+  { value: 0, label: "Keep forever" },
+  { value: 7, label: "Delete after 7 days" },
+  { value: 30, label: "Delete after 30 days" },
+  { value: 90, label: "Delete after 90 days" },
+];
 type AgentSummary = {
   name: string;
   displayName: string;
@@ -126,6 +139,7 @@ export default function AgentEditPage() {
   const [tasks, setTasks] = useState<EditableTask[]>([]);
   const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[]>([]);
   const [selectedLlmId, setSelectedLlmId] = useState("");
+  const [chatRetentionDays, setChatRetentionDays] = useState(0);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -175,6 +189,16 @@ export default function AgentEditPage() {
           config.llmConfigs.some((c) => c.id === config.llmCredentialId)
             ? config.llmCredentialId
             : (config.llmConfigs[0]?.id ?? ""),
+        );
+        // An unrecognised stored window (set through the API directly, or a
+        // value this list dropped later) falls back to "Keep forever" so the
+        // picker never renders blank - same lesson as the tools and model
+        // fallbacks above. It is also the safe direction: a mis-rendered
+        // deletion policy should fail towards keeping data.
+        setChatRetentionDays(
+          RETENTION_CHOICES.some((c) => c.value === config.chatRetentionDays)
+            ? config.chatRetentionDays
+            : 0,
         );
         setTasks(
           config.tasks.map((t) => ({
@@ -228,6 +252,7 @@ export default function AgentEditPage() {
         // to pick from yet - same "leave the field out, not a placeholder
         // value" idea `tasks` already follows one level up.
         ...(selectedLlmId ? { llmCredentialId: selectedLlmId } : {}),
+        chatRetentionDays,
       }),
     });
     const data = (await res.json()) as { error?: string };
@@ -379,6 +404,27 @@ export default function AgentEditPage() {
                   ))}
                 </Select>
               )}
+            </div>
+
+            <div>
+              <SectionHeader label="Chat history" />
+              <Select
+                value={String(chatRetentionDays)}
+                onChange={(e) => setChatRetentionDays(Number(e.target.value))}
+              >
+                {RETENTION_CHOICES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </Select>
+              <p className="mt-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                {chatRetentionDays === 0
+                  ? "This agent's chat transcript is kept until someone clears it."
+                  : `Messages older than ${chatRetentionDays} days are deleted automatically, and the agent stops seeing them as context. Applied as soon as you save, then swept once a day — so the window is a minimum, not an exact expiry.`}
+                {" "}
+                Deleted messages can&apos;t be recovered.
+              </p>
             </div>
           </Card>
 

@@ -33,6 +33,7 @@ import {
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
+  chatRetentionDaysFromRow,
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
@@ -67,6 +68,18 @@ import {
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { stageLabelForTool } from "./agent-stage";
+import {
+  MAX_RETENTION_DAYS,
+  MIN_RETENTION_DAYS,
+  RETENTION_OFF,
+  RETENTION_SWEEP_CALLBACK,
+  RETENTION_SWEEP_INTERVAL_SECONDS,
+  isValidRetentionDays,
+  parseSqliteTimestampMs,
+  retentionCutoffMs,
+  selectExpiredMessageIds,
+  type RetentionMessageRow,
+} from "./chat-retention";
 import { extractAndWriteMemory } from "./memory";
 import { createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
@@ -1458,7 +1471,8 @@ export class StrandedAgent extends Think<Env> {
         model_override     TEXT,
         updated_at         TEXT NOT NULL,
         disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
-        recommended_connections TEXT NOT NULL DEFAULT '[]'
+        recommended_connections TEXT NOT NULL DEFAULT '[]',
+        chat_retention_days INTEGER NOT NULL DEFAULT 0
       )
     `;
     // Pre-launch dev data only (same call made for the Secrets Store root-key
@@ -1479,6 +1493,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN recommended_connections TEXT NOT NULL DEFAULT '[]'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN chat_retention_days INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1844,8 +1863,75 @@ export class StrandedAgent extends Think<Env> {
     return key;
   }
 
-  onConnect(_connection: Connection, ctx: ConnectionContext) {
+  onConnect(connection: Connection, ctx: ConnectionContext) {
     this.setCurrentUserId(ctx.request.headers.get("X-Stranded-User-Id") ?? undefined);
+    // "Sometimes it goes blank, not knowing what's going on." The single
+    // worst case of that: the socket drops (idle, network, a hibernation
+    // gap) *while a turn is running*, the tab reconnects, and nothing on the
+    // wire says a turn is still in flight - so the reconnected client shows
+    // an idle, empty chat while the agent is very much working, and the
+    // reply lands minutes later with no warning.
+    //
+    // Every other frame this DO sends is a *broadcast* triggered by
+    // something happening. A client that connects between two of those
+    // learns nothing. This is the one frame addressed to a single connection
+    // and sent unprompted: the current turn state, replayed at connect time,
+    // so a reconnecting tab knows immediately what a continuously-connected
+    // one would already have seen.
+    const live = this.getLiveTurn();
+    connection.send(
+      JSON.stringify({
+        type: "stranded_turn_state",
+        running: live !== null,
+        startedAt: live?.startedAt ?? null,
+        stage: live?.stage ?? null,
+      }),
+    );
+  }
+
+  // How long a `liveTurn` row is believed before it is treated as debris.
+  // A turn is capped at 5 minutes of DO wall-clock (KB open decision #5's
+  // loop policy), but a DO evicted or crashed mid-turn never reaches
+  // onChatResponse to clear the row - and a stale row is exactly the "stuck
+  // spinner that never resolves" this whole feature exists to remove. Double
+  // the ceiling, so a legitimately slow turn is never called dead.
+  private static readonly LIVE_TURN_STALE_MS = 10 * 60 * 1000;
+
+  // Durable, not an instance field: the chat socket can hibernate mid-turn
+  // and evict this DO's JS instance (the same eviction that bit
+  // currentUserId in Block 10 and currentTaskId on the approval path), and
+  // the whole point of this row is to survive exactly that gap and be
+  // readable by the connection that comes back after it.
+  private setLiveTurn(state: { startedAt: number; stage: string | null } | null): void {
+    this.ensureAgentMetaReady();
+    if (!state) {
+      this.sql`DELETE FROM agent_meta WHERE key = 'liveTurn'`;
+      return;
+    }
+    this.sql`
+      INSERT INTO agent_meta (key, value) VALUES ('liveTurn', ${JSON.stringify(state)})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  getLiveTurn(): { startedAt: number; stage: string | null } | null {
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`SELECT value FROM agent_meta WHERE key = 'liveTurn'`;
+    if (!rows[0]) return null;
+    try {
+      const parsed = JSON.parse(rows[0].value) as { startedAt: number; stage: string | null };
+      if (typeof parsed?.startedAt !== "number") return null;
+      // Debris from an evicted turn - see LIVE_TURN_STALE_MS above. Cleared
+      // on read rather than left to the next writer, so one stale row can't
+      // keep answering "still running" to every future connection.
+      if (Date.now() - parsed.startedAt > StrandedAgent.LIVE_TURN_STALE_MS) {
+        this.setLiveTurn(null);
+        return null;
+      }
+      return { startedAt: parsed.startedAt, stage: parsed.stage ?? null };
+    } catch {
+      return null;
+    }
   }
 
   getModel() {
@@ -1879,6 +1965,12 @@ export class StrandedAgent extends Think<Env> {
   // await, but beforeTurn() can, so there's no sync/async gap to bridge and
   // therefore no hibernation-lifetime question to reason about here at all.
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig | void> {
+    // Opens the live-turn window read back by onConnect (see getLiveTurn).
+    // Started here rather than in the WebSocket handler because *every* way
+    // a turn begins - chat, a scheduled task's submitMessages, an approved
+    // run - passes through beforeTurn, and a scheduled turn is precisely the
+    // one a human didn't start and so has no other way to learn about.
+    this.setLiveTurn({ startedAt: Date.now(), stage: null });
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const credential = await this.resolveLlmCredential(team);
@@ -1948,6 +2040,15 @@ export class StrandedAgent extends Think<Env> {
   // updateAgentSummary already uses for taskCount/scheduleSummary.
   private async pushStage(stage: string | null): Promise<void> {
     this.broadcast(JSON.stringify({ type: "stranded_agent_stage", stage }));
+    // Persisted alongside the broadcast so onConnect can replay it - a
+    // broadcast only reaches whoever was already listening, which is exactly
+    // not the tab that just reconnected. Only ever *updates* an existing
+    // live turn; it never starts one (beforeTurn does that) and never ends
+    // one (onChatResponse does), so a stage arriving outside a turn - or
+    // after this DO woke with no turn in flight - can't resurrect a
+    // phantom "thinking" state.
+    const live = this.getLiveTurn();
+    if (live) this.setLiveTurn({ ...live, stage });
     const teamId = this.name.split(":")[0];
     const agentName = this.name.split(":")[1] ?? this.name;
     const team = await getAgentByName(this.env.TeamDO, teamId);
@@ -1995,6 +2096,7 @@ export class StrandedAgent extends Think<Env> {
     });
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
+    await this.syncRetentionSweep();
     await this.ensureVendorMcpServersConnected(team);
     // KB §9 rule 1/2: proactive refresh runs team-side, not here - see
     // TeamDO.refreshVendorOAuthConnections()'s comment for why the refresh
@@ -2178,6 +2280,7 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
+      chat_retention_days: current?.chat_retention_days ?? 0,
     });
   }
 
@@ -2219,6 +2322,7 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
+      chat_retention_days: current?.chat_retention_days ?? 0,
     });
   }
 
@@ -2249,7 +2353,166 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: JSON.stringify(denylist),
       recommended_connections: current?.recommended_connections ?? "[]",
+      chat_retention_days: current?.chat_retention_days ?? 0,
     });
+  }
+
+  // ------------------------------------------------------------------
+  // Chat history retention
+  // ------------------------------------------------------------------
+
+  getChatRetentionDays(): number {
+    this.ensureAgentProfileReady();
+    return chatRetentionDaysFromRow(this.getAgentProfileRow());
+  }
+
+  // Human-only, same reasoning as setVendorEnabled/setLlmCredentialId/
+  // setVendorToolDenylist above: never reachable from a tool or a
+  // propose_config patch. An agent that could shorten its own retention
+  // window could erase the record of what it did (KB §16).
+  async setChatRetentionDays(days: number): Promise<void> {
+    if (!isValidRetentionDays(days)) throw new Error(`invalid retention window: ${days}`);
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    writeAgentProfile(this.sql.bind(this), {
+      id: 1,
+      name: current?.name ?? this.name.split(":")[1],
+      instructions: current?.instructions ?? "",
+      tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+      enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+      model_override: current?.model_override ?? null,
+      updated_at: new Date().toISOString(),
+      disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
+      recommended_connections: current?.recommended_connections ?? "[]",
+      chat_retention_days: days,
+    });
+    // Both directions: arms the daily alarm when this turns retention on,
+    // removes it when it turns it off.
+    await this.syncRetentionSweep();
+    // Applied immediately rather than at the next daily sweep: someone who
+    // has just turned retention on is asking for old messages to be gone,
+    // and "they will be, some time before tomorrow" is not what that click
+    // looked like it did.
+    await this.pruneChatHistory();
+  }
+
+  /**
+   * Arm or disarm the retention sweep alarm to match the current setting.
+   *
+   * Called from configureSession (which runs once during `onStart`, i.e. on
+   * every DO wake) and again whenever the window is changed, so the alarm
+   * converges on the setting from either direction without a migration.
+   *
+   * `scheduleEvery` is idempotent by (interval, callback, payload), which is
+   * what makes calling it on every wake safe - it reuses the existing row
+   * instead of stacking a second alarm. The cancel half has to be explicit:
+   * a schedule already written to storage keeps firing on its own, so
+   * turning retention off has to go and remove it, or an agent nobody is
+   * using would keep waking daily forever.
+   *
+   * Not a Cron Trigger (KB §14a.1: 250/account cap, and this is per-agent),
+   * and not one of getScheduledTasks' rows either - those submit a message
+   * and run a whole LLM turn. This is bookkeeping and must never cost a
+   * token.
+   */
+  private async syncRetentionSweep(): Promise<void> {
+    const enabled = this.getChatRetentionDays() !== RETENTION_OFF;
+    if (enabled) {
+      await this.scheduleEvery(RETENTION_SWEEP_INTERVAL_SECONDS, RETENTION_SWEEP_CALLBACK);
+      return;
+    }
+    const existing = await this.listSchedules({ type: "interval" });
+    for (const schedule of existing) {
+      if (schedule.callback === RETENTION_SWEEP_CALLBACK) {
+        await this.cancelSchedule(schedule.id);
+      }
+    }
+  }
+
+  /**
+   * Delete the messages that have aged out of this agent's retention window.
+   *
+   * Armed by `scheduleEvery` in configureSession (see there), and also run
+   * directly whenever the window is changed. A no-op - one cheap SELECT that
+   * finds nothing - for the default "keep forever" setting and for any
+   * transcript whose oldest message is still inside the window.
+   *
+   * Reads `assistant_messages` directly but *writes* only through
+   * `session.deleteMessages()`. That split is deliberate: the table is the
+   * session provider's own (agents/experimental/memory/session), and its
+   * rows are mirrored into an `assistant_fts` full-text index that a raw
+   * DELETE would leave holding freed rowids. `deleteMessages` is the
+   * provider's own public API and clears both. The SELECT is read-only and
+   * takes nothing on faith beyond the column names.
+   */
+  async pruneChatHistory(): Promise<{ deleted: number }> {
+    const days = this.getChatRetentionDays();
+    if (days === RETENTION_OFF) return { deleted: 0 };
+
+    let rows: { id: string; role: string; created_at: unknown }[];
+    try {
+      // ORDER BY created_at ASC is what makes the result oldest-first along
+      // the stored path, which is the ordering selectExpiredMessageIds
+      // requires - see its own comment on why only a contiguous oldest
+      // prefix may be deleted from a parent_id tree.
+      rows = this.sql<{ id: string; role: string; created_at: unknown }>`
+        SELECT id, role, created_at FROM assistant_messages ORDER BY created_at ASC
+      `;
+    } catch {
+      // The table is created lazily by the session provider on first write,
+      // so an agent that has never held a conversation simply has nothing to
+      // sweep. Not an error worth logging on a six-hourly alarm.
+      return { deleted: 0 };
+    }
+
+    const cutoff = retentionCutoffMs(Date.now(), days);
+    const aged: RetentionMessageRow[] = [];
+    for (const r of rows) {
+      const createdAtMs = parseSqliteTimestampMs(r.created_at);
+      // An undateable row is treated as brand new (Infinity), which stops the
+      // prefix scan dead rather than guessing an age and deleting something
+      // that should have survived - the same fail-safe direction
+      // parseSqliteTimestampMs itself documents.
+      aged.push({ id: r.id, role: r.role, createdAtMs: createdAtMs ?? Number.POSITIVE_INFINITY });
+    }
+
+    const expired = selectExpiredMessageIds(aged, cutoff);
+    if (expired.length === 0) return { deleted: 0 };
+
+    await this.session.deleteMessages(expired);
+
+    // Push the shortened transcript to anyone watching. Without this a tab
+    // that happens to be open when the sweep runs keeps rendering messages
+    // that no longer exist until it is reloaded - and would send them back
+    // as history on its next message.
+    try {
+      const remaining = await this.session.getHistory();
+      this.broadcast(JSON.stringify({ type: "cf_agent_chat_messages", messages: remaining }));
+    } catch {
+      // Best-effort - the deletion itself is what mattered and has already
+      // committed; a client that misses this broadcast is correct again on
+      // its next reload.
+    }
+
+    const teamId = this.name.split(":")[0];
+    const agentName = this.name.split(":")[1] ?? this.name;
+    const team = await getAgentByName(this.env.TeamDO, teamId);
+    // Logged so a disappearing transcript is explainable after the fact.
+    // Attributed to the scheduler, not to whoever last chatted: nobody
+    // pressed anything (SCHEDULER_ATTRIBUTION, same call onChatResponse
+    // makes for a scheduled turn).
+    await team.logActivity({
+      kind: "chat",
+      taskName: "chat_retention_sweep",
+      agentName,
+      runId: crypto.randomUUID(),
+      triggeredBy: SCHEDULER_ATTRIBUTION,
+      userText: `Retention sweep (${days}-day window)`,
+      assistantText: `Deleted ${expired.length} message${expired.length === 1 ? "" : "s"} older than ${days} day${days === 1 ? "" : "s"}.`,
+      status: "completed",
+    });
+
+    return { deleted: expired.length };
   }
 
   // Corrected topology (Aug 2026): the oauth-registered connect path can no
@@ -2465,8 +2728,12 @@ export class StrandedAgent extends Think<Env> {
      *  here so the connect step survives a page refresh instead of falling
      *  back to a cold vendor catalog. */
     recommendedConnections: RecommendedConnection[];
+    /** Days a chat message survives before the retention sweep deletes it;
+     *  0 means "keep forever" (the default). */
+    chatRetentionDays: number;
   }> {
     return {
+      chatRetentionDays: this.getChatRetentionDays(),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -2696,11 +2963,39 @@ export class StrandedAgent extends Think<Env> {
   // error turns (a failed digest belongs on the log too), memory extraction
   // stays gated to completed only, unchanged from before.
   async onChatResponse(result: ChatResponseResult) {
+    // Closes the live-turn window beforeTurn opened. Before pushStage(null)
+    // deliberately: pushStage only updates an *existing* live turn, so
+    // clearing first means the final "no stage" broadcast can't rewrite the
+    // row it is trying to retire.
+    this.setLiveTurn(null);
     // Stage visibility feature: clear the live stage regardless of how the
     // turn ended (completed, error, or aborted) - a stale "Updating memory…"
     // left behind by whichever tool call happened to run last would be worse
     // than no label at all on the next idle moment.
     await this.pushStage(null);
+
+    // The other half of the blank-chat report. A turn that *fails* used to
+    // end in silence on screen: the waiting indicator vanished when the
+    // end-of-turn transcript broadcast landed, and since a failed turn
+    // appends no assistant message, the transcript came back looking exactly
+    // as it did before the message was sent. The error was written to the
+    // activity log (below) and nowhere the person waiting for it would look.
+    //
+    // Broadcast, not appended to the transcript: a failure is about this
+    // attempt, not a durable part of the conversation, and persisting it
+    // would feed the model its own error text as context on the next turn.
+    if (result.status === "error") {
+      this.broadcast(
+        JSON.stringify({
+          type: "stranded_turn_error",
+          // Surfaced verbatim rather than replaced with a generic apology -
+          // the real text ("insufficient quota", a provider's rate-limit
+          // message) is the actionable part, and this is a private, signed-in
+          // surface, not a public one.
+          error: result.error ?? "The agent could not complete that turn.",
+        }),
+      );
+    }
 
     if (result.status === "aborted") return;
 
@@ -3497,6 +3792,11 @@ export default {
         ConfigPatchBody & {
           displayName?: string;
           llmCredentialId?: string | null;
+          /** Chat-history retention window in days; 0 turns it off. A
+           *  sibling field like llmCredentialId, deliberately NOT part of
+           *  ConfigPatchBody - see chat_retention_days' own comment on
+           *  AgentProfileRow for why the model may never patch this. */
+          chatRetentionDays?: number;
           // Reload-safety bookkeeping for propose_config's confirm-card -
           // see recordAppliedProposal above. Carried on this PATCH rather
           // than sent as its own request so the record can't be lost between
@@ -3558,6 +3858,27 @@ export default {
         }
         await agent.setLlmCredentialId(body.llmCredentialId);
         changeParts.push("model changed");
+      }
+      // Chat retention, same shape as llmCredentialId above: a sibling
+      // field, validated here at write time, never routed through
+      // applyConfigPatch. Rejected outright rather than clamped - a value
+      // outside the supported range is a bug in the caller, and silently
+      // rounding it would turn a typo into a real deletion policy.
+      if (body.chatRetentionDays !== undefined) {
+        if (!isValidRetentionDays(body.chatRetentionDays)) {
+          return Response.json(
+            {
+              error: `chatRetentionDays must be 0 (keep forever) or a whole number of days from ${MIN_RETENTION_DAYS} to ${MAX_RETENTION_DAYS}`,
+            },
+            { status: 400 },
+          );
+        }
+        await agent.setChatRetentionDays(body.chatRetentionDays);
+        changeParts.push(
+          body.chatRetentionDays === RETENTION_OFF
+            ? "chat history kept indefinitely"
+            : `chat history kept for ${body.chatRetentionDays} days`,
+        );
       }
       // Brief item 4's "your call, keep it simple": folded into this same
       // PATCH rather than a separate route. Applied only after the

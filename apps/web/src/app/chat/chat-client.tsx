@@ -60,12 +60,36 @@ type AgentSummary = {
   scheduleSummary: string | null;
 };
 
-const STATUS_TONE = {
+type ConnStatus = "connecting" | "reconnecting" | "open" | "closed" | "error";
+
+const STATUS_TONE: Record<ConnStatus, "wait" | "ok" | "neutral" | "err"> = {
   connecting: "wait",
+  reconnecting: "wait",
   open: "ok",
   closed: "neutral",
   error: "err",
-} as const;
+};
+
+// "Sometimes it goes blank not knowing what's going on." A dropped socket
+// used to be terminal: `status` went to "closed" and stayed there, no frames
+// arrived, and the page showed a finished-looking chat while the agent kept
+// working - the only way back was a full reload. These back off rather than
+// hammering the agent Worker: a drop is usually the DO hibernating or a
+// flaky network, and both are fixed by waiting a moment, not by retrying
+// sixty times a minute.
+const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 15_000];
+// After this many failures in a row, stop and let the person decide - an
+// agent that was archived or destroyed will never accept a connection again,
+// and silently retrying it forever is how a tab burns a laptop battery.
+const MAX_RECONNECT_ATTEMPTS = RECONNECT_DELAYS_MS.length;
+
+function formatElapsed(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
 
 // Open decision #19, closed: which agent DO this tab talks to travels as
 // `?agent=<name>` (set by /agents/:name's "Open chat" link, or a card in
@@ -117,9 +141,7 @@ export default function ChatClient() {
   const [agentsLoaded, setAgentsLoaded] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
-  const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">(
-    "connecting",
-  );
+  const [status, setStatus] = useState<ConnStatus>("connecting");
   // Optimistic send: the DO only reports back what the user actually typed
   // once it broadcasts the next `cf_agent_chat_messages` update, which can
   // take a while (cold DO, LLM round-trip). Without this, hitting Enter
@@ -127,6 +149,24 @@ export default function ChatClient() {
   // "my message vanished" and invites resending the same thing.
   const [pending, setPending] = useState<ChatMessage | null>(null);
   const [awaitingReply, setAwaitingReply] = useState(false);
+  // When the turn currently being waited on started, so the waiting
+  // indicator can show elapsed time instead of an unchanging "Thinking…"
+  // that gives a person no way to tell "slow" from "hung". Survives a
+  // reconnect: the agent replays the real start time in `stranded_turn_state`
+  // (server.ts's onConnect), so the count doesn't restart at zero just
+  // because the socket did.
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  // A turn that *failed*. Previously this ended in silence: no assistant
+  // message is appended for a failed turn, so the end-of-turn transcript
+  // broadcast redrew the chat exactly as it was before the message was sent,
+  // and the only trace was a row in the activity log. Broadcast by the agent
+  // as `stranded_turn_error`; transient by design, so it clears the moment
+  // anything else happens.
+  const [turnError, setTurnError] = useState<string | null>(null);
+  // Set when the socket closed after MAX_RECONNECT_ATTEMPTS, so the UI can
+  // offer a manual retry instead of pretending to still be live.
+  const [gaveUpReconnecting, setGaveUpReconnecting] = useState(false);
   const [clearing, setClearing] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   // The agent Worker streams the assistant's reply as `cf_agent_use_chat_response`
@@ -174,6 +214,13 @@ export default function ChatClient() {
   // Send click racing each other) onto one in-flight attempt instead of
   // opening two sockets.
   const connectingRef = useRef<Promise<WebSocket> | null>(null);
+  // Distinguishes a close *we* asked for (unmount, agent switch, manual
+  // reconnect) from one that just happened - only the latter should trigger
+  // the automatic reconnect below, or switching agents would race a doomed
+  // reconnect against the new agent's socket.
+  const intentionalCloseRef = useRef(false);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Display-only lookup (the friendly name for the header) - never gates
   // the WS connect below, which always proceeds on the raw `agentName` and
@@ -226,17 +273,78 @@ export default function ChatClient() {
   // for every socket this tab ever opens, rather than two copies that could
   // quietly drift apart.
   function wireSocket(ws: WebSocket) {
-    ws.addEventListener("open", () => setStatus("open"));
-    ws.addEventListener("close", () => setStatus("closed"));
-    ws.addEventListener("error", () => setStatus("error"));
+    ws.addEventListener("open", () => {
+      setStatus("open");
+      reconnectAttemptsRef.current = 0;
+      setGaveUpReconnecting(false);
+    });
+    // The reconnect trigger. Only an *unintended* close schedules a retry;
+    // an "error" event is always followed by "close", so wiring the retry to
+    // close alone avoids two overlapping attempts for one failure.
+    ws.addEventListener("close", () => {
+      if (intentionalCloseRef.current) return;
+      if (wsRef.current !== ws) return; // superseded by a newer socket
+      scheduleReconnect();
+    });
+    ws.addEventListener("error", () => {
+      if (!intentionalCloseRef.current && wsRef.current === ws) setStatus("error");
+    });
     ws.addEventListener("message", (event) => {
-      const msg = JSON.parse(event.data);
+      // Guarded: an unparseable frame used to throw straight out of this
+      // listener. Nothing crashed visibly, but the handler stopped before
+      // any of the branches below ran, so the frame was dropped with no
+      // trace - one more way the chat could quietly stop updating.
+      let msg: {
+        type?: string;
+        messages?: ChatMessage[];
+        stage?: string | null;
+        running?: boolean;
+        startedAt?: number | null;
+        error?: string | boolean;
+        id?: string;
+        body?: string;
+        done?: boolean;
+      };
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
       if (msg.type === "cf_agent_chat_messages") {
-        setMessages(msg.messages);
+        setMessages(msg.messages ?? []);
         setPending(null);
         setAwaitingReply(false);
+        setTurnStartedAt(null);
         setStreamingMessage(null);
         setStage(null);
+        activeStreamRef.current = null;
+        return;
+      }
+      // Replayed to this connection alone the moment it opens (server.ts's
+      // onConnect). This is what makes a reconnect mid-turn show the agent
+      // still working instead of an idle, empty-looking chat - the case the
+      // "it goes blank" report is really about.
+      if (msg.type === "stranded_turn_state") {
+        if (msg.running) {
+          setAwaitingReply(true);
+          setTurnStartedAt(msg.startedAt ?? Date.now());
+          setStage(msg.stage ?? null);
+          setTurnError(null);
+        } else {
+          // Authoritative "no turn is running": clears a spinner left behind
+          // by a send whose socket died before any reply came back.
+          setAwaitingReply(false);
+          setTurnStartedAt(null);
+          setStage(null);
+        }
+        return;
+      }
+      if (msg.type === "stranded_turn_error") {
+        setTurnError(typeof msg.error === "string" ? msg.error : "The turn failed.");
+        setAwaitingReply(false);
+        setTurnStartedAt(null);
+        setStage(null);
+        setStreamingMessage(null);
         activeStreamRef.current = null;
         return;
       }
@@ -275,6 +383,51 @@ export default function ChatClient() {
   // socket, piggybacks onto an in-flight attempt (connectingRef), or opens a
   // fresh one and resolves only once it's actually open - one path for both
   // the initial connect and every later reconnect.
+  // Queues the next automatic reconnect attempt, backing off per
+  // RECONNECT_DELAYS_MS. Idempotent: a pending timer is never replaced, so
+  // a close and an error arriving together can't double the retry rate.
+  function scheduleReconnect() {
+    if (reconnectTimerRef.current !== null) return;
+    if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
+      setStatus("closed");
+      setGaveUpReconnecting(true);
+      // A turn may genuinely still be running agent-side, but this tab can
+      // no longer hear about it - leaving a live-looking spinner would be
+      // the same lie in a new place. The banner explains the real state.
+      setAwaitingReply(false);
+      setTurnStartedAt(null);
+      setStage(null);
+      return;
+    }
+    const delay = RECONNECT_DELAYS_MS[reconnectAttemptsRef.current];
+    reconnectAttemptsRef.current += 1;
+    setStatus("reconnecting");
+    reconnectTimerRef.current = setTimeout(() => {
+      reconnectTimerRef.current = null;
+      connect().catch(() => {
+        // connect() already set "error"; its own close event drives the next
+        // attempt, so nothing to do here.
+      });
+    }, delay);
+  }
+
+  // Called by the banner's Retry button - a deliberate human "try again"
+  // resets the backoff, rather than inheriting an exhausted attempt count
+  // and giving up instantly.
+  function reconnectNow() {
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptsRef.current = 0;
+    setGaveUpReconnecting(false);
+    intentionalCloseRef.current = true;
+    wsRef.current?.close();
+    wsRef.current = null;
+    intentionalCloseRef.current = false;
+    connect().catch(() => {});
+  }
+
   function connect(): Promise<WebSocket> {
     const name = agentNameRef.current;
     if (!name) return Promise.reject(new Error("no agent selected"));
@@ -289,6 +442,10 @@ export default function ChatClient() {
       }
       const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
       const ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
+      // Cleared here, not at the call sites: every path that deliberately
+      // closes a socket sets this, and forgetting to unset it would silently
+      // disable automatic reconnection for the rest of the session.
+      intentionalCloseRef.current = false;
       wsRef.current = ws;
       wireSocket(ws);
       await new Promise<void>((resolve, reject) => {
@@ -314,20 +471,46 @@ export default function ChatClient() {
     setMessages([]);
     setPending(null);
     setAwaitingReply(false);
+    setTurnStartedAt(null);
+    setTurnError(null);
     setStreamingMessage(null);
     setStage(null);
     setVisibleCount(VISIBLE_MESSAGE_WINDOW);
     stickToBottomRef.current = true;
     activeStreamRef.current = null;
+    reconnectAttemptsRef.current = 0;
+    setGaveUpReconnecting(false);
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    intentionalCloseRef.current = true;
     wsRef.current?.close();
     wsRef.current = null;
     connect().catch(() => {});
 
     return () => {
+      // Marked intentional so unmounting (or switching agents) doesn't leave
+      // a reconnect timer chasing a socket nobody is listening to.
+      intentionalCloseRef.current = true;
+      if (reconnectTimerRef.current !== null) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
       wsRef.current?.close();
       wsRef.current = null;
     };
   }, [org, agentName]);
+
+  // Drives the elapsed-time readout on the waiting indicator. Only ticking
+  // while a turn is actually in flight, so an idle tab isn't re-rendering
+  // once a second forever.
+  useEffect(() => {
+    if (!awaitingReply || turnStartedAt === null) return;
+    setNowTick(Date.now());
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [awaitingReply, turnStartedAt]);
 
   // Which propose_config proposals in this transcript were already applied.
   // The transcript is durable but the confirm-card's "saved" state was not,
@@ -368,12 +551,21 @@ export default function ChatClient() {
     // `status` wasn't "open" (the Send button was disabled the rest of the
     // time, so this branch was unreachable anyway). Now Send always works -
     // an idle-closed or never-yet-opened socket just reconnects first.
+    setTurnError(null);
     let ws = wsRef.current;
     if (ws?.readyState !== WebSocket.OPEN) {
+      // A manual send is a fresh intent, so it resets the backoff the same
+      // way the Retry button does - otherwise a tab that had already given
+      // up would refuse to reconnect for a message the person just typed.
+      reconnectAttemptsRef.current = 0;
+      setGaveUpReconnecting(false);
       try {
         ws = await connect();
       } catch {
-        return; // connect() already moved `status` to "error" - the typed text stays put to retry
+        // Was a silent `return`: the text stayed in the box and nothing said
+        // why nothing happened. Now it says so.
+        setTurnError("Couldn't reach the agent to send that. Check the connection and try again.");
+        return;
       }
     }
     const messageId = crypto.randomUUID();
@@ -424,6 +616,7 @@ export default function ChatClient() {
       metadata: { senderId: session?.user?.id },
     });
     setAwaitingReply(true);
+    setTurnStartedAt(Date.now());
     setStage(null);
   }
 
@@ -454,6 +647,7 @@ export default function ChatClient() {
       setPending(null);
       setStreamingMessage(null);
       setStage(null);
+      setTurnError(null);
       setVisibleCount(VISIBLE_MESSAGE_WINDOW);
       activeStreamRef.current = null;
     }
@@ -654,14 +848,34 @@ export default function ChatClient() {
             first.
           </p>
         )}
-        {status === "error" && (
-          <p className="p-6 font-mono text-sm text-red-700 dark:text-red-400">
-            Couldn&apos;t connect — this agent may no longer exist. Go back to{" "}
-            <Link href="/agents" className="underline">
-              Agents
-            </Link>{" "}
-            and try again.
-          </p>
+        {/* Was a bare "couldn't connect" paragraph shown only for `error`,
+            with no way to act on it but a page reload - and nothing at all
+            for a plain `closed`, which is what an idle-dropped socket
+            actually produces. This covers every not-open state, says which
+            one it is, and always offers the one thing that helps. */}
+        {status !== "open" && status !== "connecting" && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-foreground/15 bg-foreground/[0.03] px-5 py-3">
+            <p className="font-mono text-xs text-foreground/80">
+              {status === "reconnecting"
+                ? "Connection dropped — reconnecting…"
+                : gaveUpReconnecting
+                  ? "Still can't reach this agent. It may have been archived or removed."
+                  : "Not connected."}
+            </p>
+            <div className="flex items-center gap-3">
+              <Button size="sm" variant="outline" onClick={reconnectNow}>
+                Retry now
+              </Button>
+              {gaveUpReconnecting && (
+                <Link
+                  href="/agents"
+                  className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
+                >
+                  Agents
+                </Link>
+              )}
+            </div>
+          </div>
         )}
         {/* Chat load/scroll UX: this inner pane, not the page, scrolls - a
             fixed-height viewport is what makes both loadEarlier's scroll-
@@ -736,7 +950,45 @@ export default function ChatClient() {
                 <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   assistant
                 </p>
-                <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
+                <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground/70">
+                  {/* A moving dot, so a stalled render and a slow model
+                      don't look identical. */}
+                  <span className="inline-block h-2 w-2 animate-pulse bg-foreground/50" />
+                  {stage ?? "Thinking…"}
+                  {turnStartedAt !== null && (
+                    <span className="tabular-nums text-muted-foreground/60">
+                      {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
+                    </span>
+                  )}
+                </p>
+                {/* Long turns are real (a cold DO, a slow provider, a tool
+                    round-trip), and the honest thing is to say so rather
+                    than let the person conclude it has hung. */}
+                {turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
+                  <p className="mt-1 font-mono text-xs text-muted-foreground/60">
+                    Still working — long tool calls and cold starts can take a minute.
+                  </p>
+                )}
+              </div>
+            )}
+            {/* A failed turn used to leave the transcript looking untouched.
+                Rendered in the scroll flow, after the last message, so it
+                reads as the answer to what was just sent. */}
+            {turnError && (
+              <div className="px-5 py-4">
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-red-700 dark:text-red-400">
+                  failed
+                </p>
+                <p className="font-mono text-sm leading-relaxed text-red-700 dark:text-red-400">
+                  {turnError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTurnError(null)}
+                  className="mt-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  Dismiss
+                </button>
               </div>
             )}
           </div>
