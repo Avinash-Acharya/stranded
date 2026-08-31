@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { userAlreadyOwnsATeam } from "./team-creation";
+import { capture as captureAnalytics, captureGroup } from "./analytics";
 
 /**
  * KB §14a.3 trap 2: a module-level `export const auth = betterAuth({...})`
@@ -78,6 +79,26 @@ export function createAuth(env: CloudflareEnv) {
     // means the user has to choose (handled client-side in org/page.tsx),
     // silently picking one would land them in the wrong team unannounced.
     databaseHooks: {
+      // The top of the funnel. Every later question - activation rate, how
+      // long from sign-up to first agent turn, which cohort retains - is
+      // measured from this event, so it has to be the account's real
+      // creation and not a first login.
+      //
+      // Awaited rather than handed to waitUntil: better-auth hooks get no
+      // ExecutionContext, and a floating promise in a Worker can be cancelled
+      // the moment the response is returned. `capture` never throws and never
+      // rejects (see analytics.ts), so awaiting it cannot fail a sign-up -
+      // the cost is one fetch on the slowest path a user takes exactly once.
+      user: {
+        create: {
+          after: async (user) => {
+            await captureAnalytics(env, "stranded-web", {
+              event: "user_signed_up",
+              distinctId: user.id,
+            });
+          },
+        },
+      },
       session: {
         create: {
           before: async (session) => {
@@ -125,6 +146,35 @@ export function createAuth(env: CloudflareEnv) {
           },
         },
         organizationHooks: {
+          // A team being created is the real start of the product for a
+          // B2B tool - and `$groupidentify` is what makes the team itself an
+          // analysable unit in PostHog, not just a property on somebody's
+          // events. Without it, "which teams churned" can only be answered
+          // as "which people stopped", which is a different and less useful
+          // question when one team is several people.
+          afterCreateOrganization: async ({ organization, user }) => {
+            await captureGroup(env, "stranded-web", user.id, organization.id, {
+              createdAt: organization.createdAt?.toISOString?.() ?? undefined,
+            });
+            await captureAnalytics(env, "stranded-web", {
+              event: "team_created",
+              distinctId: user.id,
+              teamId: organization.id,
+            });
+          },
+          // Expansion, which for a team product is the other half of
+          // retention: a team that adds a second person behaves nothing like
+          // one that never does. `invitation.email` is deliberately not sent
+          // - the person is already identified by `user.id`, and the address
+          // would add nothing but PII.
+          afterAcceptInvitation: async ({ user, organization, member }) => {
+            await captureAnalytics(env, "stranded-web", {
+              event: "team_member_joined",
+              distinctId: user.id,
+              teamId: organization.id,
+              properties: { role: member.role },
+            });
+          },
           beforeCreateOrganization: async ({ user }) => {
             // The rule itself lives in team-creation.ts, shared with the UI
             // that decides whether to offer "New team" at all, so the button

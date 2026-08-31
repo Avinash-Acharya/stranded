@@ -23,7 +23,18 @@
     //
     // Compared as the exact string "true" - anything else, including a
     // missing binding, means off.
-    "ENABLE_DEBUG_ROUTES": "false"
+    "ENABLE_DEBUG_ROUTES": "false",
+    // PostHog product analytics (analytics.ts). A `phc_...` PROJECT token,
+    // not a secret: it is write-only ingest, designed to be embedded in
+    // client-side JS, and it can neither read data nor act on the account.
+    // So it lives in `vars` rather than `wrangler secret put` - one less
+    // manual step per deploy, and nothing is protected by hiding it. The
+    // credential that DOES matter (a personal API key) is a different thing
+    // entirely and never goes near a Worker.
+    //
+    // Unset means analytics is off entirely - no fetch, no warning. That is
+    // the default under `wrangler dev` unless .dev.vars sets it.
+    "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
   },
   "durable_objects": {
     "bindings": [

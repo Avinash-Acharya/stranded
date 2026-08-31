@@ -1,0 +1,135 @@
+// Twin of apps/agent/src/analytics.test.ts - see analytics.ts's header for
+// why the module is duplicated across the two Workers. Change one, change the
+// other.
+import { describe, expect, it } from "vitest";
+import {
+  MAX_PROPERTY_LENGTH,
+  analyticsEnabled,
+  buildCaptureBody,
+  buildGroupIdentifyBody,
+  sanitizeProperties,
+} from "./analytics";
+
+const TS = "2026-08-31T12:00:00.000Z";
+
+describe("sanitizeProperties", () => {
+  it("keeps the dimensions events are actually made of", () => {
+    expect(
+      sanitizeProperties({
+        kind: "scheduled",
+        durationMs: 1234,
+        isError: false,
+        toolNames: ["recall", "get_activity"],
+      }),
+    ).toEqual({
+      kind: "scheduled",
+      durationMs: 1234,
+      isError: false,
+      toolNames: ["recall", "get_activity"],
+    });
+  });
+
+  it("drops a long string rather than truncating it", () => {
+    // The whole point: a truncated chat message is still a chat message, so
+    // there is no safe prefix to keep.
+    const message = "x".repeat(MAX_PROPERTY_LENGTH + 1);
+    expect(sanitizeProperties({ userText: message })).toEqual({});
+  });
+
+  it("keeps a string exactly at the limit", () => {
+    const id = "x".repeat(MAX_PROPERTY_LENGTH);
+    expect(sanitizeProperties({ id })).toEqual({ id });
+  });
+
+  it("drops objects and nested arrays outright", () => {
+    expect(
+      sanitizeProperties({
+        parameters: { query: "who owns billing" },
+        matrix: [["a"]],
+        response: { content: [{ type: "text", text: "..." }] },
+      }),
+    ).toEqual({});
+  });
+
+  it("drops empty strings, null, undefined and non-finite numbers", () => {
+    expect(
+      sanitizeProperties({ a: "", b: null, c: undefined, d: NaN, e: Infinity }),
+    ).toEqual({});
+  });
+
+  it("drops an over-long array and an array holding a long string", () => {
+    expect(sanitizeProperties({ names: Array(51).fill("t") })).toEqual({});
+    expect(sanitizeProperties({ names: ["ok", "y".repeat(MAX_PROPERTY_LENGTH + 1)] })).toEqual({});
+  });
+});
+
+describe("buildCaptureBody", () => {
+  it("sends the team as a PostHog group, so retention is readable per team", () => {
+    const body = JSON.parse(
+      buildCaptureBody(
+        "phc_test",
+        "stranded-agent",
+        { event: "agent_turn_completed", distinctId: "u_1", teamId: "org_1", properties: { kind: "chat" } },
+        TS,
+      ),
+    );
+    expect(body).toEqual({
+      api_key: "phc_test",
+      event: "agent_turn_completed",
+      distinct_id: "u_1",
+      properties: {
+        kind: "chat",
+        $lib: "stranded-agent",
+        $groups: { team: "org_1" },
+      },
+      timestamp: TS,
+    });
+  });
+
+  it("omits $groups entirely when there is no team", () => {
+    const body = JSON.parse(
+      buildCaptureBody("phc_test", "stranded-web", { event: "user_signed_up", distinctId: "u_1" }, TS),
+    );
+    expect(body.properties.$groups).toBeUndefined();
+  });
+
+  it("sanitizes on the way out, so a leaky call site cannot ship content", () => {
+    const body = JSON.parse(
+      buildCaptureBody(
+        "phc_test",
+        "stranded-agent",
+        {
+          event: "agent_turn_completed",
+          distinctId: "u_1",
+          properties: { assistantText: "y".repeat(500), toolCallCount: 2 },
+        },
+        TS,
+      ),
+    );
+    expect(body.properties.assistantText).toBeUndefined();
+    expect(body.properties.toolCallCount).toBe(2);
+  });
+});
+
+describe("buildGroupIdentifyBody", () => {
+  it("sets properties on the team group, not on the person", () => {
+    const body = JSON.parse(
+      buildGroupIdentifyBody("phc_test", "stranded-web", "u_1", "org_1", { agentCount: 2 }, TS),
+    );
+    expect(body.event).toBe("$groupidentify");
+    expect(body.properties.$group_type).toBe("team");
+    expect(body.properties.$group_key).toBe("org_1");
+    expect(body.properties.$group_set).toEqual({ agentCount: 2 });
+  });
+});
+
+describe("analyticsEnabled", () => {
+  it("is off with no key, so a checkout with no PostHog stays silent", () => {
+    expect(analyticsEnabled({})).toBe(false);
+    expect(analyticsEnabled({ POSTHOG_API_KEY: "" })).toBe(false);
+  });
+
+  it("is on once a key is set", () => {
+    expect(analyticsEnabled({ POSTHOG_API_KEY: "phc_test" })).toBe(true);
+  });
+});

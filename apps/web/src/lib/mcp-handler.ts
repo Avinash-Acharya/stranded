@@ -5,6 +5,7 @@ import { withMcpAuth } from "better-auth/plugins";
 import { createAuth } from "@/lib/auth";
 import { signAgentToken } from "@/lib/agent-token";
 import { selectMcpTeam } from "@/lib/mcp-team";
+import { capture as captureAnalytics } from "@/lib/analytics";
 import * as schema from "@/lib/db/schema";
 
 // KB §14 item 6: the actual MCP protocol endpoint Claude Code (or any MCP
@@ -52,6 +53,28 @@ export function handleMcpRequest(requestedSlug?: string) {
         baseUrl: env.BETTER_AUTH_URL,
       });
       if (!selection.ok) {
+        // PostHog's canonical "refused before a session was established"
+        // event. This is the failure that is otherwise invisible: a client
+        // stuck here never reaches the agent Worker, so it emits no
+        // `$mcp_initialize` and no tool call, and the whole connection shows
+        // up in analytics as an *absence* of traffic - indistinguishable
+        // from a team that simply never tried. The two real cases behind it
+        // are "you are in no team" and "you are in several, name one", and
+        // both are fixable by a person who knows it is happening.
+        //
+        // `$mcp_auth_failure_reason` carries the status, never the error
+        // text: that text lists the caller's own team slugs.
+        await captureAnalytics(env, "stranded-web", {
+          event: "$mcp_auth_failed",
+          distinctId: session.userId,
+          properties: {
+            $mcp_auth_method: "oauth",
+            $mcp_auth_failure_reason:
+              selection.status === 403 ? "no_team_membership" : "team_ambiguous_or_unknown",
+            $mcp_server_name: "stranded",
+            requestedTeamSlug: requestedSlug ? "yes" : "no",
+          },
+        });
         return Response.json({ error: selection.error }, { status: selection.status });
       }
 

@@ -68,6 +68,8 @@ import {
 import { CHAT_HTML } from "./chat-ui";
 import { resolveIdentity } from "./identity";
 import { stageLabelForTool } from "./agent-stage";
+import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
+import { envelopeEvent } from "./mcp-analytics";
 import {
   MAX_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
@@ -81,7 +83,7 @@ import {
   type RetentionMessageRow,
 } from "./chat-retention";
 import { extractAndWriteMemory } from "./memory";
-import { createStrandedMcpServer } from "./mcp-server";
+import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import { SCHEDULER_ATTRIBUTION, TeamDO, type CustomMcpServerRow } from "./team";
@@ -839,6 +841,21 @@ async function registerAndTouchAgent(
 ): Promise<void> {
   await team.registerAgent(name, displayName, isPrimary, createdBy);
   await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
+  // Activation milestone. `agentCount` rides along as a *group* property so
+  // "do teams with more than one agent retain better" is a cohort filter
+  // rather than an event join - the single most useful thing to know early
+  // about a product whose whole pitch is a fleet, not one assistant.
+  //
+  // `displayName` is never sent: it is a name a human typed, and this file
+  // sends dimensions, not their words (analytics.ts).
+  const agentCount = (await team.listAgents()).length;
+  await captureGroupAnalytics(env, "stranded-agent", createdBy, teamId, { agentCount });
+  await captureAnalytics(env, "stranded-agent", {
+    event: "agent_created",
+    distinctId: createdBy,
+    teamId,
+    properties: { isPrimary, agentCount },
+  });
 }
 
 // Cast used at every call site below that invokes an RPC method whose
@@ -889,6 +906,10 @@ async function connectVendor(
   // agent a human was actually trying to connect. Every call site now
   // threads the real target through instead.
   agentName: string,
+  // Whose click this is. Threaded through rather than looked up: connecting a
+  // vendor is an activation milestone, and an activation event with no person
+  // on it can't be joined to that person's later retention.
+  connectedBy: string,
 ): Promise<{ status: number; body: unknown }> {
   const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
   const rpc = agent as unknown as VendorRpc;
@@ -1108,6 +1129,20 @@ async function connectVendor(
   // since it's inside a route only a real HTTP request from the web app can
   // hit, gated on owner/admin role at the caller (below).
   await rpc.setVendorEnabled(server.id, true);
+  // The other activation milestone: an agent that can reach nothing is a
+  // chatbot. `vendorId` is a catalog id we ship (or the literal "custom"),
+  // never the pasted URL of a customer's private server - that URL is their
+  // infrastructure, not our dimension.
+  await captureAnalytics(env, "stranded-agent", {
+    event: "vendor_connected",
+    distinctId: connectedBy,
+    teamId,
+    properties: {
+      vendorId: findVendorMcpServer(server.id) ? server.id : "custom",
+      connectState: result.state,
+      needsOauthConsent: Boolean(result.authUrl),
+    },
+  });
   return { status: 200, body: result };
 }
 
@@ -1238,15 +1273,17 @@ async function connectVendorMcpServer(
   vendorId: string,
   callbackOrigin: string,
   agentName: string,
+  connectedBy: string,
 ): Promise<{ status: number; body: unknown }> {
   const catalogEntry = findVendorMcpServer(vendorId);
-  if (catalogEntry) return connectVendor(env, teamId, catalogEntry, callbackOrigin, agentName);
+  if (catalogEntry)
+    return connectVendor(env, teamId, catalogEntry, callbackOrigin, agentName, connectedBy);
   const team = await getAgentByName(env.TeamDO, teamId);
   const custom = await team.getCustomMcpServer(vendorId);
   if (!custom) {
     return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
   }
-  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin, agentName);
+  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin, agentName, connectedBy);
 }
 
 // Row 21 of the memory build-out ("cross-session session_search"). Think
@@ -2512,6 +2549,16 @@ export class StrandedAgent extends Think<Env> {
       status: "completed",
     });
 
+    // Counts only - which team is pruning how much, never what was pruned.
+    this.ctx.waitUntil(
+      captureAnalytics(this.env, "stranded-agent", {
+        event: "chat_history_swept",
+        distinctId: SCHEDULER_ATTRIBUTION,
+        teamId,
+        properties: { retentionDays: days, deletedCount: expired.length },
+      }),
+    );
+
     return { deleted: expired.length };
   }
 
@@ -2963,6 +3010,9 @@ export class StrandedAgent extends Think<Env> {
   // error turns (a failed digest belongs on the log too), memory extraction
   // stays gated to completed only, unchanged from before.
   async onChatResponse(result: ChatResponseResult) {
+    // Read before the row is cleared, so the analytics event below can report
+    // a real duration rather than a guess.
+    const liveTurn = this.getLiveTurn();
     // Closes the live-turn window beforeTurn opened. Before pushStage(null)
     // deliberately: pushStage only updates an *existing* live turn, so
     // clearing first means the final "no stage" broadcast can't rewrite the
@@ -3071,6 +3121,40 @@ export class StrandedAgent extends Think<Env> {
       }
     }
 
+    // Product analytics. This one event is the backbone of every retention
+    // question worth asking about this product: a turn is what a team *does*
+    // here, so "did they come back" is "did another turn happen", and the
+    // kind/status split separates a human returning to chat from the agent
+    // working unattended - the thing the product actually claims to do.
+    //
+    // Fired for every turn, including a failed one: a team whose turns all
+    // error looks identical to a healthy one if only successes are counted,
+    // and that is exactly the team about to churn.
+    //
+    // No text of any kind - see analytics.ts's header. `agentName` is
+    // deliberately absent too: the registry slug is derived from a display
+    // name a human typed, so it is their words, not our dimension.
+    // `isPrimaryAgent` answers the question that actually matters (is the
+    // team using more than the one agent onboarding gave them) without it.
+    this.ctx.waitUntil(
+      captureAnalytics(this.env, "stranded-agent", {
+        event: "agent_turn_completed",
+        distinctId: currentUserId ?? SCHEDULER_ATTRIBUTION,
+        teamId,
+        properties: {
+          kind,
+          status: result.status,
+          isPrimaryAgent: agentName === PRIMARY_AGENT_NAME,
+          durationMs: liveTurn ? Date.now() - liveTurn.startedAt : undefined,
+          toolCallCount:
+            result.status === "error"
+              ? 0
+              : result.message.parts.filter((p) => p.type.startsWith("tool-")).length,
+          messageCount: this.messages.length,
+        },
+      }),
+    );
+
     await team.logActivity({
       kind,
       taskName:
@@ -3152,6 +3236,16 @@ declare global {
     // locally.
     PLATFORM_ADMIN_SECRET: string;
     AGENT_TOKEN_SECRET: string;
+    // Product analytics (analytics.ts). Both optional at the type level and
+    // at runtime: with no key set, `capture()` returns without a fetch, which
+    // is the default in local dev and in any checkout that isn't ours. The
+    // key is a PostHog *project* token (`phc_...`) - write-only ingest that
+    // can neither read data nor act on the account - so it is a plain `vars`
+    // entry in wrangler.jsonc, not a secret. See there for the reasoning.
+    POSTHOG_API_KEY?: string;
+    // Region host override (`https://eu.i.posthog.com`). Absent means US
+    // Cloud, which is where this project lives.
+    POSTHOG_HOST?: string;
     // This Worker's own public origin - see wrangler.jsonc's comment on this
     // var. Vendor OAuth callback URLs must use this, never request.url's
     // origin (unsafe across the web->agent service binding).
@@ -3564,7 +3658,7 @@ export default {
       const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
       const target = await resolveTargetAgentName(env, identity.teamId, agentName);
       if (!target.ok) return Response.json(target.body, { status: target.status });
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -4845,7 +4939,7 @@ export default {
       const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
       const target = await resolveTargetAgentName(env, identity.teamId, agentName);
       if (!target.ok) return Response.json(target.body, { status: target.status });
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -4943,7 +5037,7 @@ export default {
         // catalog one.
         await team.setOAuthAppCredential(id, clientId!.trim(), clientSecret!.trim(), scopeList);
       }
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
     }
 
@@ -5015,7 +5109,7 @@ export default {
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       await team.setOAuthAppCredential(id, clientId.trim(), clientSecret.trim());
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -5251,7 +5345,43 @@ export default {
     // closure over `identity`/`env` (agents/mcp/server's stateless handler,
     // not the deprecated McpAgent).
     if (url.pathname === "/mcp") {
-      return createMcpHandler(() => createStrandedMcpServer(identity, env))(
+      // Protocol-level analytics for the inbound MCP endpoint. `initialize`
+      // and `tools/list` are handled inside the SDK's dispatcher with no hook
+      // to attach to, so the envelope is read from a CLONE and the original
+      // request - body still unread - is handed to the handler untouched.
+      // Cloning first is the whole point: reading `request.json()` here would
+      // consume the stream the handler needs.
+      //
+      // Best-effort throughout. A malformed or unreadable body is simply not
+      // reported; it is the handler's job to reject it, not this block's, and
+      // an analytics read must never be able to fail an MCP request.
+      try {
+        const peek = await request.clone().json<unknown>();
+        const analyticsEvent = envelopeEvent(peek);
+        if (analyticsEvent) {
+          ctx.waitUntil(
+            captureAnalytics(env, "stranded-agent", {
+              event: analyticsEvent.event,
+              distinctId: identity.userId,
+              teamId: identity.teamId,
+              properties: {
+                ...analyticsEvent.properties,
+                // Advertised-versus-called: the discovery signal for a
+                // product whose whole distribution is one MCP endpoint.
+                // Listed here rather than read off the response because the
+                // tool set is static and known at this point.
+                ...(analyticsEvent.event === "$mcp_tools_list"
+                  ? { $mcp_listed_tool_names: STRANDED_MCP_TOOL_NAMES }
+                  : {}),
+                callerRole: identity.role,
+              },
+            }),
+          );
+        }
+      } catch {
+        // Not our problem - see above.
+      }
+      return createMcpHandler(() => createStrandedMcpServer(identity, env, ctx))(
         request,
         env,
         ctx,

@@ -2,10 +2,22 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { getAgentByName } from "agents";
 import { z } from "zod";
 import { agentNamesForFanout } from "./agent-fanout";
+import { capture as captureAnalytics } from "./analytics";
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "./mcp-analytics";
 import type { Identity } from "./identity";
 import type { TeamDO } from "./team";
 
 const DEFAULT_AGENT_NAME = "agent_default";
+
+// Every tool this server advertises, as one exported literal.
+//
+// Reported as `$mcp_listed_tool_names` on `$mcp_tools_list` (server.ts's
+// /mcp route), which is what makes "advertised versus called" answerable -
+// a tool that appears here and never in a `$mcp_tool_call` is one agents
+// cannot find or cannot understand, and that is invisible without both
+// halves. Kept beside the registrations below so adding a fifth tool without
+// adding it here is an obvious omission rather than a silent one.
+export const STRANDED_MCP_TOOL_NAMES = ["recall", "get_activity", "run_agent", "get_task"];
 
 // KB §14 item 6: inbound MCP's tool set. auth already happened before this
 // is called (server.ts's /mcp route runs resolveIdentity() first, same as
@@ -16,9 +28,72 @@ const DEFAULT_AGENT_NAME = "agent_default";
 // path today, and runWorkflow()'s own (name, params) shape is already
 // generic enough that a second approval-gated action later is a small
 // addition, not a redesign (KB §14 item 12's log has the detail).
-export function createStrandedMcpServer(identity: Identity, env: Env): McpServer {
-  const server = new McpServer({ name: "stranded", version: "1.0.0" });
+export function createStrandedMcpServer(
+  identity: Identity,
+  env: Env,
+  ctx: ExecutionContext,
+): McpServer {
+  const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });
   const team: DurableObjectStub<TeamDO> = env.TeamDO.get(env.TeamDO.idFromName(identity.teamId));
+
+  // Emits PostHog's canonical `$mcp_tool_call` around every handler below.
+  //
+  // The event name and property keys are PostHog's own wire contract
+  // (posthog.com/docs/mcp-analytics/events), used verbatim rather than
+  // invented, so their MCP analytics scenes - tool usage, tool quality,
+  // failure buckets, harness breakdown - work against this server with no
+  // translation layer. Emitted by hand instead of via `@posthog/mcp`, whose
+  // `instrument()` wraps a `@modelcontextprotocol/sdk` server object and
+  // whose custom-dispatcher path (`PostHogMCP`) subclasses `posthog-node` -
+  // a Node client with a background flush timer, which a Worker isolate
+  // cannot honour.
+  //
+  // TWO PROPERTIES FROM THAT CONTRACT ARE DELIBERATELY NOT SENT:
+  // `$mcp_parameters` and `$mcp_response`. For this server those are a
+  // memory-search query and the team's actual recalled knowledge - the exact
+  // third-party content the KB forbids putting in traces. Losing them costs
+  // PostHog's parameter-level drilldowns; sending them would export a team's
+  // private memory to a third party on every call. Not a close decision.
+  function instrumented<Args extends Record<string, unknown>, R>(
+    toolName: string,
+    handler: (args: Args) => Promise<R>,
+  ): (args: Args) => Promise<R> {
+    return async (args: Args) => {
+      const startedAt = Date.now();
+      const emit = (extra: Record<string, unknown>) =>
+        ctx.waitUntil(
+          captureAnalytics(env, "stranded-agent", {
+            event: "$mcp_tool_call",
+            distinctId: identity.userId,
+            teamId: identity.teamId,
+            properties: {
+              $mcp_tool_name: toolName,
+              $mcp_server_name: MCP_SERVER_NAME,
+              $mcp_server_version: MCP_SERVER_VERSION,
+              $mcp_duration_ms: Date.now() - startedAt,
+              callerRole: identity.role,
+              ...extra,
+            },
+          }),
+        );
+      try {
+        const result = await handler(args);
+        emit({ $mcp_is_error: false });
+        return result;
+      } catch (error) {
+        // Reported, then rethrown unchanged - analytics observes the failure,
+        // it does not swallow it.
+        emit({
+          $mcp_is_error: true,
+          $mcp_error_type: error instanceof Error ? error.name : "unknown",
+          // Sanitized downstream: anything over 120 chars is dropped rather
+          // than truncated, so a message carrying data never lands.
+          $mcp_error_message: error instanceof Error ? error.message : undefined,
+        });
+        throw error;
+      }
+    };
+  }
 
   server.registerTool(
     "recall",
@@ -26,10 +101,10 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
       description: "Search this team's shared memory, or get a summary if no query is given.",
       inputSchema: { query: z.string().optional() },
     },
-    async ({ query }) => {
+    instrumented("recall", async ({ query }) => {
       const text = query ? await team.searchKnowledge(query) : await team.getKnowledgeSummary();
       return { content: [{ type: "text", text: text ?? "(nothing found)" }] };
-    },
+    }),
   );
 
   server.registerTool(
@@ -38,10 +113,10 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
       description: "List this team's recent agent activity (chat turns and scheduled runs).",
       inputSchema: { limit: z.number().int().positive().max(50).optional() },
     },
-    async ({ limit }) => {
+    instrumented("get_activity", async ({ limit }) => {
       const { entries } = await team.listActivity({ limit: limit ?? 20 });
       return { content: [{ type: "text", text: JSON.stringify(entries) }] };
-    },
+    }),
   );
 
   // Block 12 (KB §14 item 12, open decision #14's first real answer, not
@@ -73,7 +148,7 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
         "agentName, if one was given) to check status.",
       inputSchema: { text: z.string(), agentName: z.string().optional() },
     },
-    async ({ text, agentName }) => {
+    instrumented("run_agent", async ({ text, agentName }) => {
       const targetName = agentName ?? DEFAULT_AGENT_NAME;
       const validNames = agentNamesForFanout(await team.listAgents());
       if (!validNames.includes(targetName)) {
@@ -104,7 +179,7 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
           },
         ],
       };
-    },
+    }),
   );
 
   // `agentName` mirrors run_agent's own optional param above: each agent's
@@ -121,7 +196,7 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
         "agentName run_agent was called with, if any.",
       inputSchema: { taskId: z.string(), agentName: z.string().optional() },
     },
-    async ({ taskId, agentName }) => {
+    instrumented("get_task", async ({ taskId, agentName }) => {
       const targetName = agentName ?? DEFAULT_AGENT_NAME;
       const validNames = agentNamesForFanout(await team.listAgents());
       if (!validNames.includes(targetName)) {
@@ -137,7 +212,7 @@ export function createStrandedMcpServer(identity: Identity, env: Env): McpServer
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetName}`);
       const row = await agent.getRunAgentApproval(taskId);
       return { content: [{ type: "text", text: row ? JSON.stringify(row) : "(not found)" }] };
-    },
+    }),
   );
 
   return server;

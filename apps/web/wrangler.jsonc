@@ -68,7 +68,15 @@
     // binding is server-to-server only, invisible to the browser). Matches
     // apps/agent/wrangler.jsonc's pinned dev.port. Non-secret - the token
     // is what authenticates, this is just a hostname.
-    "AGENT_PUBLIC_URL": "http://localhost:8787"
+    "AGENT_PUBLIC_URL": "http://localhost:8787",
+    // PostHog product analytics (src/lib/analytics.ts). A `phc_...` PROJECT
+    // token, not a secret: write-only ingest, designed to be embedded in
+    // client-side JS, and it can neither read data nor act on the account.
+    // So it lives in `vars` rather than `wrangler secret put`. Repeated in
+    // the production env block below because an `env` block REPLACES `vars`
+    // wholesale rather than merging with this one - the same reason
+    // BETTER_AUTH_URL is spelled twice.
+    "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
   },
   "observability": {
     "enabled": true,
@@ -122,7 +130,8 @@
       ],
       "vars": {
         "BETTER_AUTH_URL": "https://stranded.page",
-        "AGENT_PUBLIC_URL": "https://stranded.stranded.workers.dev"
+        "AGENT_PUBLIC_URL": "https://stranded.stranded.workers.dev",
+        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
       }
     }
   }

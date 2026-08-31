@@ -1,0 +1,220 @@
+// Product analytics -> PostHog.
+//
+// DUPLICATED ON PURPOSE. An identical copy lives in the other Worker
+// (apps/web/src/lib/analytics.ts <-> apps/agent/src/analytics.ts). The two
+// Workers deliberately share no code (CLAUDE.md), and the alternative -
+// adding a `packages/*` workspace so one module can be imported by both -
+// changes the repo's shape for ~150 lines. Both copies carry the same tests,
+// so neither can rot silently: if you change one, change the other and run
+// both suites.
+//
+// Spoken over the raw HTTP capture API rather than `posthog-node`. That is
+// not laziness: `posthog-node` is a Node client with a background flush timer
+// and process-lifetime batching, and a Worker isolate has neither a process
+// nor a reliable "later" - it is frozen between requests. One fetch per
+// event, handed to `waitUntil`, is the shape that matches the runtime.
+//
+// WHAT MAY NEVER GO IN AN EVENT. No message text, no tool arguments, no tool
+// results, no memory contents, no email addresses, no team or agent *display*
+// names. The KB's rule that `storeMessages`/`storeTools` default off
+// ("third-party PII in traces") is not a setting on one library - it is the
+// standing position, and PostHog is another third party. Everything here is a
+// dimension (a count, a duration, an enum, an opaque id), never a payload.
+// `sanitizeProperties` below enforces that mechanically rather than leaving
+// it to whoever adds the next call site.
+
+export const POSTHOG_DEFAULT_HOST = "https://us.i.posthog.com";
+
+/**
+ * The longest a string property may be before it is dropped as content.
+ *
+ * Dropped, not truncated: the first 120 characters of somebody's chat message
+ * is still somebody's chat message. Every legitimate dimension here is an id,
+ * an enum, a tool name or a model name, all far shorter than this.
+ */
+export const MAX_PROPERTY_LENGTH = 120;
+
+/** Longest list accepted for an array property (e.g. advertised tool names). */
+export const MAX_PROPERTY_ARRAY_LENGTH = 50;
+
+export type AnalyticsProperties = Record<string, unknown>;
+
+export type CaptureInput = {
+  /** Event name. PostHog's own `$mcp_*` names are used verbatim where they
+   *  exist, so their MCP analytics product works without a translation layer;
+   *  everything else is snake_case and unprefixed. */
+  event: string;
+  /** better-auth `userId`, or a stable synthetic id for an unattributed
+   *  actor. Never an email address - PostHog resolves people by distinct id,
+   *  and putting an address here would publish the whole user list. */
+  distinctId: string;
+  /** The better-auth organization id (== our teamId). Sent as a PostHog
+   *  *group*, not just a property: a team is the thing that adopts, expands
+   *  and churns for a product sold to teams, so retention has to be readable
+   *  per team and not only per person. */
+  teamId?: string;
+  properties?: AnalyticsProperties;
+};
+
+type SanitizedValue = string | number | boolean | string[];
+
+/**
+ * Reduce arbitrary properties to the subset that is safe and useful to send.
+ *
+ * Keeps: booleans, finite numbers, short strings, and short arrays of short
+ * strings. Drops: everything else - long strings (content), objects and
+ * nested arrays (structured payloads), null/undefined (noise), NaN/Infinity
+ * (JSON-hostile).
+ *
+ * An allowlist by *shape* rather than by key, deliberately. A key allowlist
+ * has to be edited every time an event gains a dimension, and the edit that
+ * gets skipped is the one that would have caught the leak.
+ */
+export function sanitizeProperties(
+  props: AnalyticsProperties | undefined,
+): Record<string, SanitizedValue> {
+  const out: Record<string, SanitizedValue> = {};
+  if (!props) return out;
+  for (const [key, value] of Object.entries(props)) {
+    if (typeof value === "boolean") {
+      out[key] = value;
+    } else if (typeof value === "number") {
+      if (Number.isFinite(value)) out[key] = value;
+    } else if (typeof value === "string") {
+      if (value.length > 0 && value.length <= MAX_PROPERTY_LENGTH) out[key] = value;
+    } else if (Array.isArray(value)) {
+      if (
+        value.length <= MAX_PROPERTY_ARRAY_LENGTH &&
+        value.every((v) => typeof v === "string" && v.length <= MAX_PROPERTY_LENGTH)
+      ) {
+        out[key] = value as string[];
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The JSON body for PostHog's single-event capture endpoint.
+ *
+ * `$groups` is what makes a team a first-class analysis unit (group type
+ * `team`). `$lib` identifies which Worker sent it, so a surprising number can
+ * be traced to a code path rather than guessed at.
+ */
+export function buildCaptureBody(
+  apiKey: string,
+  lib: string,
+  input: CaptureInput,
+  timestampIso: string,
+): string {
+  const properties: Record<string, unknown> = {
+    ...sanitizeProperties(input.properties),
+    $lib: lib,
+  };
+  if (input.teamId) properties.$groups = { team: input.teamId };
+  return JSON.stringify({
+    api_key: apiKey,
+    event: input.event,
+    distinct_id: input.distinctId,
+    properties,
+    timestamp: timestampIso,
+  });
+}
+
+/**
+ * Set properties on a team (PostHog group) without attaching them to a
+ * person. Used at the few moments a team's shape actually changes - created,
+ * a member added, an agent created - so cohorts like "teams with more than
+ * one agent" are answerable without a join across every event.
+ */
+export function buildGroupIdentifyBody(
+  apiKey: string,
+  lib: string,
+  distinctId: string,
+  teamId: string,
+  groupProperties: AnalyticsProperties,
+  timestampIso: string,
+): string {
+  return JSON.stringify({
+    api_key: apiKey,
+    event: "$groupidentify",
+    distinct_id: distinctId,
+    properties: {
+      $group_type: "team",
+      $group_key: teamId,
+      $group_set: sanitizeProperties(groupProperties),
+      $lib: lib,
+    },
+    timestamp: timestampIso,
+  });
+}
+
+export type AnalyticsEnv = {
+  POSTHOG_API_KEY?: string;
+  POSTHOG_HOST?: string;
+};
+
+/**
+ * Whether analytics is switched on at all.
+ *
+ * Absent key means silence - no fetch, no warning, no throw. That is the
+ * default in local dev and in anyone's checkout, and it has to cost nothing
+ * and say nothing rather than logging a line per event.
+ */
+export function analyticsEnabled(env: AnalyticsEnv): boolean {
+  return typeof env.POSTHOG_API_KEY === "string" && env.POSTHOG_API_KEY.length > 0;
+}
+
+/**
+ * Fire one event. Never throws, never rejects.
+ *
+ * Callers hand this to `waitUntil` rather than awaiting it: an analytics
+ * write must not add latency to a chat turn or an MCP tool call, and must not
+ * be able to fail one. A dropped event is an acceptable loss; a failed user
+ * request because a third party was slow is not.
+ */
+export async function capture(
+  env: AnalyticsEnv,
+  lib: string,
+  input: CaptureInput,
+): Promise<void> {
+  if (!analyticsEnabled(env)) return;
+  const host = env.POSTHOG_HOST || POSTHOG_DEFAULT_HOST;
+  try {
+    await fetch(`${host}/i/v0/e/`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: buildCaptureBody(env.POSTHOG_API_KEY as string, lib, input, new Date().toISOString()),
+    });
+  } catch {
+    // Swallowed by design - see this function's own contract above.
+  }
+}
+
+/** As `capture`, for group properties. Same never-throws contract. */
+export async function captureGroup(
+  env: AnalyticsEnv,
+  lib: string,
+  distinctId: string,
+  teamId: string,
+  groupProperties: AnalyticsProperties,
+): Promise<void> {
+  if (!analyticsEnabled(env)) return;
+  const host = env.POSTHOG_HOST || POSTHOG_DEFAULT_HOST;
+  try {
+    await fetch(`${host}/i/v0/e/`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: buildGroupIdentifyBody(
+        env.POSTHOG_API_KEY as string,
+        lib,
+        distinctId,
+        teamId,
+        groupProperties,
+        new Date().toISOString(),
+      ),
+    });
+  } catch {
+    // Swallowed by design.
+  }
+}

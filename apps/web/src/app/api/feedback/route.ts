@@ -11,6 +11,7 @@ import {
   validateNewPost,
 } from "@/lib/feedback";
 import * as schema from "@/lib/db/schema";
+import { capture as captureAnalytics } from "@/lib/analytics";
 
 // The feedback board's read and write. Signed-in only, in both directions:
 // the unique index on (post_id, user_id) is the whole ballot-stuffing
@@ -127,6 +128,20 @@ export async function POST(request: Request) {
     postId: id,
     userId: session.user.id,
     value: 1,
+  });
+
+  // Kind and length only - never the title or body. Those are the user's own
+  // words about our product, and they are already readable on the board by
+  // the people who should read them; a copy in a third-party analytics tool
+  // is a second place to leak them from and adds nothing (see analytics.ts).
+  // What this measures is *who bothers*: a team that files feedback is a team
+  // still trying to make the product work, which is one of the stronger
+  // early retention signals there is.
+  await captureAnalytics(env, "stranded-web", {
+    event: "feedback_posted",
+    distinctId: session.user.id,
+    teamId: session.session.activeOrganizationId ?? undefined,
+    properties: { kind: validated.post.kind, hasBody: validated.post.body.length > 0 },
   });
 
   return Response.json({ id }, { status: 201 });
