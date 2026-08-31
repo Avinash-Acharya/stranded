@@ -6,14 +6,7 @@ import { authClient } from "@/lib/auth-client";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button } from "@/components/ui/button";
 import { GoogleIcon } from "@/components/ui/google-icon";
-
-// Only a same-origin relative path is ever honored - "next" comes from the
-// URL, so treating it as a trusted redirect target without this check would
-// be an open redirect (e.g. next=//evil.example).
-function safeNext(raw: string | null): string | null {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return null;
-  return raw;
-}
+import { safeNext } from "@/lib/safe-next";
 
 export default function LoginClient() {
   const params = useSearchParams();

@@ -11,7 +11,8 @@
     "auth:generate": "better-auth generate --config auth-cli.config.ts --output src/lib/db/schema.ts -y",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply stranded-control --local",
-    "db:migrate:remote": "wrangler d1 migrations apply stranded-control --remote"
+    "db:migrate:remote": "wrangler d1 migrations apply stranded-control --remote",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tailwindcss/postcss": "^4.3.3",

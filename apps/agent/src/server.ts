@@ -545,6 +545,16 @@ function resolveCustomProviderConfig(rawBaseUrl: unknown):
   | { error: string } {
   const baseURL = typeof rawBaseUrl === "string" ? normalizeBaseUrl(rawBaseUrl) : null;
   if (!baseURL) return { error: "a valid http(s) baseURL is required for a custom provider" };
+  // Same guard the pasted custom-MCP-server URL already goes through, reused
+  // rather than a second copy - one definition of "a URL this Worker is
+  // willing to call." It matters more here than there: this baseURL receives
+  // the team's API key as `Authorization: Bearer <key>` on the validation
+  // call and on every turn afterwards, and normalizeBaseUrl above accepts
+  // http:// - so before this, a custom provider pointed at a plain-http host
+  // shipped the key in cleartext, and nothing stopped it being aimed at a
+  // loopback or link-local address either.
+  const unsafe = rejectUnsafeVendorUrl(baseURL);
+  if (unsafe) return { error: `baseURL ${unsafe}` };
   return {
     defaultModel: undefined,
     baseURL,
@@ -1059,6 +1069,36 @@ async function connectVendor(
 // rather than relying on it. Hostname-based, so it doesn't catch DNS
 // rebinding after this check runs and before the SDK's own fetch - a real
 // gap, left as a gap rather than a false sense of completeness.
+// Constant-time comparison for PLATFORM_ADMIN_SECRET, which is the only
+// thing standing between the public internet and every team's shared vendor
+// client secrets (PlatformDO is cross-tenant by design - see its own
+// comment). A plain `provided !== expected` compares byte by byte and
+// returns on the first mismatch, leaking the secret's shape through response
+// timing.
+//
+// This is Cloudflare's own documented pattern for Workers, not a hand-rolled
+// loop (/workers/best-practices/): SHA-256 both sides to a fixed 32 bytes
+// first, then crypto.subtle.timingSafeEqual. Hashing is what makes it safe
+// to compare values of different lengths - timingSafeEqual itself throws on
+// a length mismatch, and returning early on that would leak the length of
+// the real secret.
+async function timingSafeEqualStrings(provided: string, expected: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [providedHash, expectedHash] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(provided)),
+    crypto.subtle.digest("SHA-256", encoder.encode(expected)),
+  ]);
+  // timingSafeEqual is a Workers runtime extension: the generated
+  // worker-configuration.d.ts declares it, but this tsconfig's `types`
+  // array pins @cloudflare/workers-types, whose SubtleCrypto does not.
+  // Narrowed here rather than widening the whole project's type setup for
+  // one call - the runtime method is real and documented.
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean;
+  };
+  return subtle.timingSafeEqual(providedHash, expectedHash);
+}
+
 function rejectUnsafeVendorUrl(rawUrl: string): string | null {
   let parsed: URL;
   try {
@@ -2891,7 +2931,10 @@ export default {
     // not required to prove the connect path end to end.
     if (url.pathname === "/debug/platform-secret" && request.method === "POST") {
       const provided = request.headers.get("x-platform-admin-secret");
-      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
         return new Response("Unauthorized", { status: 401 });
       }
       const { vendorId, secret } = await request.json<{ vendorId: string; secret: string }>();
@@ -2903,7 +2946,10 @@ export default {
     }
     if (url.pathname === "/debug/platform-secret" && request.method === "DELETE") {
       const provided = request.headers.get("x-platform-admin-secret");
-      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
         return new Response("Unauthorized", { status: 401 });
       }
       const vendorId = url.searchParams.get("vendorId");
@@ -2934,7 +2980,10 @@ export default {
         });
       }
       const provided = request.headers.get("x-platform-admin-secret");
-      if (!env.PLATFORM_ADMIN_SECRET || provided !== env.PLATFORM_ADMIN_SECRET) {
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
         return Response.json({ error: "Unauthorized" }, { status: 401, headers: { "access-control-allow-origin": "*" } });
       }
       const cors = { "access-control-allow-origin": "*" };
@@ -3027,6 +3076,17 @@ export default {
     // cross-origin from apps/web without a token.
     if (url.pathname.startsWith("/platform-assets/") && request.method === "GET") {
       const key = url.pathname.slice("/platform-assets/".length);
+      // Unauthenticated, by necessity - the Connections page's <img> tags
+      // load these cross-origin with no token. That makes the key entirely
+      // caller-controlled, so it is constrained to the exact shape the
+      // admin logo upload writes (`logos/<vendorId>-<theme>.<ext>`, see
+      // PLATFORM_ASSETS.put below) rather than being passed through. R2 keys
+      // are flat, so this is not about path traversal - it is about this
+      // route being a read of one known prefix instead of an open,
+      // unauthenticated GET of anything the bucket ever comes to hold.
+      if (!/^logos[/][A-Za-z0-9_-]+-(dark|light)[.][A-Za-z0-9]+$/.test(key)) {
+        return new Response("Not found", { status: 404 });
+      }
       const object = await env.PLATFORM_ASSETS.get(key);
       if (!object) return new Response("Not found", { status: 404 });
       return new Response(object.body, {
@@ -3638,6 +3698,17 @@ export default {
       url.pathname.endsWith("/run") &&
       request.method === "POST"
     ) {
+      // Running a scheduled task on demand IS running the agent: the team's
+      // LLM key, every tool that task is allowed, and whatever side effect it
+      // has (mail sent, memory written, a vendor API called). This route had
+      // no role gate at all, which made it a way around the run_agent
+      // approval workflow (KB §14 item 12) - a member cannot get a chat turn
+      // run without an owner/admin decision, but could fire any of this
+      // team's tasks here, as often as they liked, on the team's bill.
+      // Owner/admin, checked first, matching every other write route here.
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
       // /api/team/agent/:name/tasks/:taskId/run -> [name, "tasks", taskId, "run"]
       const segments = url.pathname.slice("/api/team/agent/".length).split("/");
       const name = decodeURIComponent(segments[0] ?? "");

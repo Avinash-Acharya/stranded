@@ -341,6 +341,107 @@ custom-vendor OAuth connect, plus one grounding fix:**
     **Not yet deployed** — the fix is inert until `apps/agent` ships to production; until
     then the exposure above is live.
 
+17. **Security pass over the whole surface, after item 16 showed the permission model was
+    only as good as the least-considered route.** Item 16's `/debug/*` gate is now
+    **live-verified**, not just unit-tested: a real HS256 capability token minted against a
+    running `wrangler dev` Worker, three ways. Flag on + owner then 200; flag on + member
+    then 403 on every debug route; flag off (the production setting) then 404 for
+    **everyone, owner included**; non-debug routes unaffected in all three. That closes the
+    verification gap the previous entry left open.
+
+    **Second hole of the same kind, found by auditing rather than by a failure:
+    `POST /api/team/agent/:name/tasks/:taskId/run` had no role gate on either side.** Running
+    a scheduled task on demand *is* running the agent - the team's LLM budget, every tool
+    that task is allowed, and any side effect it has (mail sent, memory written, a vendor API
+    called). A member could fire any of the team's tasks, as often as they liked, which is
+    the `run_agent` approval workflow (KB 14 item 12) walked around a second time. The
+    web-side route had written the decision down explicitly: *"any team member can trigger a
+    run the same way any member can view a config"* - **the bug was in the sentence, not the
+    code. Reading and executing are not the same permission, and a comment asserting they
+    are is worth more scrutiny than a missing check.**
+
+    Six smaller findings, all fixed:
+
+    - **`POST /api/capture-email` was an unauthenticated, unbounded write into the same D1
+      that holds every user, session and organization row.** Not a junk-data problem, an
+      availability one: D1 is capped per database, so filling it stops auth writing sessions
+      for everyone. Now fronted by the **Workers Rate Limiting binding** (GA - the platform
+      primitive, not a counter hand-rolled into D1/KV), plus per-address idempotency and a
+      hard row ceiling. The binding is a floor, not the defence: its own docs say limits are
+      **per Cloudflare location** and the API is *"permissive, eventually consistent, and
+      intentionally designed to not be used as an accurate accounting system"* - the row cap
+      is the actual backstop.
+    - **`PLATFORM_ADMIN_SECRET` was compared with a plain inequality** at all three admin
+      gates - the one secret between the internet and every team's shared vendor client
+      secrets. Now `crypto.subtle.timingSafeEqual` over SHA-256 digests of both sides, which
+      is Cloudflare's own documented Workers pattern (hashing first is what makes comparing
+      different-length values safe; `timingSafeEqual` throws on a length mismatch, and
+      returning early on that leaks the real secret's length).
+    - **A custom LLM `baseURL` accepted plain http** - `normalizeBaseUrl` allowed it - and
+      had no private-address check, while the pasted custom-MCP-server URL beside it had
+      both. So a custom provider could ship the team's API key as `Authorization: Bearer
+      <key>` **in cleartext**, on validation and on every turn after. Now routed through the
+      same `rejectUnsafeVendorUrl` the MCP path uses: one definition of "a URL this Worker
+      will call", reused rather than copied.
+    - **A pasted IMAP host went straight into `cloudflare:sockets`' `connect()` unvalidated**
+      - a credential field doubling as "open a TCP connection from this Worker to any host
+      and port you name." Now a hostname and port check before the socket opens.
+    - **`GET /platform-assets/:key` was an unauthenticated R2 read with a fully
+      caller-controlled key.** Constrained to the exact shape the admin logo upload writes.
+      Not a traversal fix (R2 keys are flat) - it stops the route being an open GET of
+      whatever that bucket ever comes to hold.
+    - **`safeNext` (the `?next=` open-redirect guard) missed the backslash variants**, which
+      browsers normalise into protocol-relative URLs that leave the origin while passing a
+      naive double-slash test. It also existed as two identical copies, in login-client and
+      signup-client - **two copies of a security rule is one copy too many, since only one
+      of them ever gets fixed.** Now one tested module mirroring better-auth's own
+      relative-callback rule. better-auth validates `callbackURL` server-side and already
+      rejected these, so this was defence-in-depth, not an open door.
+
+    **Checked and found already sound** - recorded so the next pass doesn't re-derive it:
+    CSRF on the custom `api/team/*` routes (better-auth's cookies are `SameSite=Lax` and
+    every mutating route is POST/PATCH/DELETE, so a cross-site form cannot carry the
+    session); XSS (no `rehype-raw`; the one `dangerouslySetInnerHTML` is a static theme
+    script); the memory-delete, approval-decision, agent create/delete and offboard routes
+    (all correctly gated, offboard owner-only on **both** sides); and no credential material
+    in any read route's response (`listLlmCredentials` returns id/name/provider/model/
+    baseURL, never the key).
+
+    **On not reinventing wheels - checked against the SDK docs, not assumed:**
+    - The capability-token design is **exactly** Cloudflare's documented pattern for
+      cross-domain WebSocket auth (`/agents/runtime/operations/cross-domain-authentication/`):
+      the SDK ships no built-in primitive, and the docs prescribe "a signed, short-lived
+      token in the connection URL", verified in `onConnect`, with "expiration times short
+      (minutes, not hours)". The 5-minute TTL matches. **Nothing to change here.**
+    - **Think Actions now ships `authorizeTurn()`/`authorizeAction()` with declarative
+      `permissions`, plus `approval: true` and `kind: "durable-pause"` with
+      `approveExecution`/`rejectExecution`** (`/agents/harnesses/think/actions/`). That
+      overlaps the hand-rolled `RunAgentApprovalWorkflow` substantially. **Deliberately not
+      rewritten during a security pass** - it ships, it is live-verified, and replacing a
+      working approval path mid-audit is how audits cause outages. But it is the first thing
+      to evaluate before a *second* gated action is added (open decision #14), and
+      per-action `permissions` would put the check next to the capability itself instead of
+      on every route that has to remember one - which is the exact failure mode of both
+      holes above.
+    - Agents SDK 0.20.1 is installed; **readonly connections**
+      (`shouldConnectionBeReadonly`) exist and would suit a member's chat socket. Not built,
+      noted.
+
+    **Process note, earned twice in one sitting.** Two regexes written during this pass were
+    silently corrupted in transit - an escaped backslash became a pipe, escaped dots became
+    "any character" (so a private-range filter would have rejected the real public host
+    `10mail.com`). Both still compiled and both still looked right; one was caught only
+    because the new test asserted the actual attack string rather than a paraphrase of it.
+    **A wrong security regex does not announce itself: prefer explicit string checks or
+    character classes over escape-heavy patterns, and assert real hostile input in tests.**
+
+    **`apps/web` has tests now** - it had none at all, while holding auth, the role gates,
+    the one-team cap and the invite flow. Minimal by design (pure `src/lib` modules, no
+    jsdom, no Workers pool), the same shape `apps/agent` settled on. 304 tests in
+    `apps/agent`, 6 in `apps/web`.
+
+    **Not yet deployed. Every fix here is inert until `apps/agent` and `apps/web` ship.**
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for

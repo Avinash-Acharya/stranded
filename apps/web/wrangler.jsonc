@@ -25,6 +25,29 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Workers Rate Limiting (GA Sept 2025, /workers/runtime-apis/bindings/
+  // rate-limit/) - the platform primitive, deliberately not a hand-rolled
+  // counter in D1 or KV. Fronts POST /api/capture-email, the one
+  // unauthenticated write in the product, which lands in the SAME D1 that
+  // holds every user/session/organization row.
+  //
+  // Read the docs' own caveats before trusting this further than it goes:
+  // limits are enforced per Cloudflare location, not globally, and the API
+  // is "permissive, eventually consistent, and intentionally designed to not
+  // be used as an accurate accounting system." So this raises the cost of a
+  // flood, it does not cap the table - the absolute backstop is still the
+  // row ceiling in the route itself. `period` accepts only 10 or 60.
+  //
+  // Not applied to better-auth's own routes: its built-in limiter stays off
+  // for the documented KV-TTL reason (lib/auth.ts), and re-adding limits
+  // there is its own decision, not a side effect of this one.
+  "ratelimits": [
+    {
+      "name": "CAPTURE_EMAIL_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 5, "period": 60 }
+    }
+  ],
   "vars": {
     "BETTER_AUTH_URL": "http://localhost:3000",
     // §14a.2: the browser's chat WS connects directly to agent, never
@@ -54,6 +77,13 @@
       // environments (confirmed via `wrangler deploy --dry-run --env
       // production` - wrangler warns explicitly) - same real database and
       // same service binding as local dev, just redeclared here.
+      "ratelimits": [
+        {
+          "name": "CAPTURE_EMAIL_LIMITER",
+          "namespace_id": "1001",
+          "simple": { "limit": 5, "period": 60 }
+        }
+      ],
       "services": [{ "binding": "AGENT", "service": "stranded" }],
       "d1_databases": [
         {

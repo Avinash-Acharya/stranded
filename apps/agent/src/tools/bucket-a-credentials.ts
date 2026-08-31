@@ -58,6 +58,55 @@ export interface BucketACredentialProvider {
   validate(fields: Record<string, string>, io: BucketAValidateIO): Promise<boolean>;
 }
 
+// A pasted IMAP host goes straight into cloudflare:sockets' connect() as a
+// raw TCP destination (imap-client.ts). Nothing validated it, so the field
+// doubled as "open a TCP connection from this Worker to any host and port
+// you name" - a probe primitive, and a way to point the team's stored
+// mailbox credentials at a host of the caller's choosing. Owner/admin-only
+// now that POST /api/team/credential is gated, which is why this is
+// hardening rather than an open door, but a credential field should not be
+// a socket API.
+//
+// Deliberately narrow and shaped like server.ts's rejectUnsafeVendorUrl (a
+// hostname denylist, not a resolver): same limitation, same honesty about
+// it - a hostname check cannot stop DNS rebinding between here and the
+// connect() that follows.
+// Explicit checks rather than one regex: the pattern needs escaped dots to
+// be correct, and an unescaped dot here is not a syntax error, it is a
+// silently wrong filter - `10.` as a regex matches `10mail.com` and would
+// reject a real mailbox host. Plain string comparisons cannot go wrong that
+// quietly.
+const BLOCKED_IMAP_HOSTS = new Set(["localhost", "0.0.0.0", "::1", "metadata.google.internal"]);
+const BLOCKED_IMAP_PREFIXES = ["127.", "10.", "192.168.", "169.254."];
+
+// 172.16.0.0 - 172.31.255.255, the private range a prefix list cannot express.
+function isPrivate172(host: string): boolean {
+  const parts = host.split(".");
+  if (parts[0] !== "172" || parts.length < 2) return false;
+  const second = Number(parts[1]);
+  return Number.isInteger(second) && second >= 16 && second <= 31;
+}
+
+// Ports an IMAP server actually listens on. Anything else is someone using
+// this form to reach a different service entirely.
+const ALLOWED_IMAP_PORTS = new Set([143, 993]);
+
+export function rejectUnsafeImapTarget(host: string, port: number): string | null {
+  const trimmed = host.trim().toLowerCase();
+  if (!trimmed) return "host is required";
+  // No scheme, no path, no port smuggled into the host, no credentials.
+  if (!/^[a-z0-9.-]+$/.test(trimmed)) return "host must be a plain hostname";
+  if (
+    BLOCKED_IMAP_HOSTS.has(trimmed) ||
+    BLOCKED_IMAP_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
+    isPrivate172(trimmed)
+  ) {
+    return "host points at a private, loopback, or link-local address";
+  }
+  if (!ALLOWED_IMAP_PORTS.has(port)) return "port must be 993 (TLS) or 143";
+  return null;
+}
+
 // Adding the next bucket-A credential (Linear, Stripe, ...) is one more
 // entry here, not a new `if (provider === ...)` branch in server.ts.
 export const bucketACredentialProviders: BucketACredentialProvider[] = [
@@ -73,9 +122,14 @@ export const bucketACredentialProviders: BucketACredentialProvider[] = [
       "others. Leave port as 993 unless your provider says otherwise. Not Outlook or Microsoft 365 — " +
       "Microsoft has disabled basic auth for IMAP there.",
     async validate({ email, appPassword, host, port }, io) {
+      const resolvedPort = Number(port) || 993;
+      // Checked before connect(), not after: the point is that the socket is
+      // never opened to an unsafe target, so a failure here has to be a
+      // refusal rather than a failed login.
+      if (rejectUnsafeImapTarget(host, resolvedPort)) return false;
       return verifyImapLogin(io.connect, {
-        host,
-        port: Number(port) || 993,
+        host: host.trim(),
+        port: resolvedPort,
         email,
         appPassword,
       });

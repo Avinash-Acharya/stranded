@@ -11,6 +11,10 @@ declare global {
     AGENT_TOKEN_SECRET: string;
     AGENT_PUBLIC_URL: string;
     AGENT: Fetcher;
+    // Workers Rate Limiting binding (GA) - fronts POST /api/capture-email,
+    // the one unauthenticated write in the product. `RateLimit` comes from
+    // the generated worker-configuration.d.ts runtime types.
+    CAPTURE_EMAIL_LIMITER: RateLimit;
   }
 }
 

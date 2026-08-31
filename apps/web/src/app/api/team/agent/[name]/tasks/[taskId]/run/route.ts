@@ -8,12 +8,15 @@ import { mintAgentToken } from "@/lib/agent-token";
 // as every other api/team/* route: mint a capability token, forward
 // verbatim, return the agent Worker's status/body as-is.
 //
-// No role gate here - matches the agent-side route's own choice (see its
-// comment in apps/agent/src/server.ts: it deliberately has no role check,
-// same as the config GET route it sits next to - any team member can
-// trigger a run the same way any member can view a config). The agent-side
-// `runTaskNow` RPC itself is what decides `ok` vs. `missing_credentials`,
-// not a permission check here.
+// Owner/admin. This used to have no role gate, on the reasoning that "any
+// team member can trigger a run the same way any member can view a config"
+// - which conflates reading with executing. A run spends the team's LLM
+// budget, uses every tool that task is allowed, and can send mail, write
+// memory, or call a vendor API; it was also a way around the run_agent
+// approval workflow, which exists precisely so that a member's request to
+// run an agent needs an owner/admin decision. Cheap defense-in-depth as
+// usual: the agent-side route re-derives role from the verified token and
+// is the real enforcement point.
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ name: string; taskId: string }> },
@@ -22,6 +25,10 @@ export async function POST(
   const minted = await mintAgentToken(env, request.headers);
   if (!minted.ok) {
     return Response.json({ error: minted.error }, { status: minted.status });
+  }
+
+  if (minted.role === "member") {
+    return Response.json({ error: "owner or admin required" }, { status: 403 });
   }
 
   const { name, taskId } = await params;

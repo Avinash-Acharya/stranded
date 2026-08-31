@@ -6,13 +6,7 @@ import { authClient } from "@/lib/auth-client";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button } from "@/components/ui/button";
 import { GoogleIcon } from "@/components/ui/google-icon";
-
-// Only a same-origin relative path is ever honored - see login-client.tsx's
-// copy of this same check.
-function safeNext(raw: string | null): string | null {
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return null;
-  return raw;
-}
+import { safeNext } from "@/lib/safe-next";
 
 export default function SignupClient() {
   const params = useSearchParams();
