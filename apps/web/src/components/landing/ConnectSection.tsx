@@ -2,9 +2,21 @@
 
 import { Reveal } from "./HarmonyComponents";
 
-// TODO(domain): the production domain is still an open decision (KB §17 #2 —
-// name decided, domain not bought yet). Placeholder until it is.
-const MCP_HOST = "mcp.stranded.example";
+// The real endpoint, not a mockup. This block previously showed
+// `mcp.stranded.example/mcp/t/acme` - a host that does not exist and a path
+// that was never routed - which meant the one concrete promise on the page
+// ("one endpoint") was the one thing on it a visitor could not act on. Both
+// halves are now real: the host is wrangler.jsonc's production
+// BETTER_AUTH_URL, and the path is the route that serves it
+// (app/api/mcp/t/[team]). `acme` stays illustrative - it stands in for the
+// visitor's own team slug, which the app shows them on /org once they have
+// one.
+//
+// Hardcoded rather than read from an env var on purpose: this is marketing
+// copy in a statically-rendered section, and a wrong-but-visible literal is
+// easier to catch in review than an undefined that renders as blank.
+const MCP_HOST = "stranded.page";
+const MCP_PATH = "/api/mcp/t/acme";
 
 export function ConnectSection() {
   return (
@@ -47,7 +59,8 @@ export function ConnectSection() {
                 <pre className="whitespace-pre">
                   <span className="text-white/40">$ </span>claude mcp add stranded --transport http
                   {"\n"}
-                  <span className="text-white/40">{"    "}</span>https://{MCP_HOST}/mcp/t/acme
+                  <span className="text-white/40">{"    "}</span>https://{MCP_HOST}
+                  {MCP_PATH}
                   {"\n\n"}
                   <span className="text-white/50">✓ connected · team memory attached</span>
                 </pre>

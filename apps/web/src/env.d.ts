@@ -11,10 +11,12 @@ declare global {
     AGENT_TOKEN_SECRET: string;
     AGENT_PUBLIC_URL: string;
     AGENT: Fetcher;
-    // Workers Rate Limiting binding (GA) - fronts POST /api/capture-email,
-    // the one unauthenticated write in the product. `RateLimit` comes from
-    // the generated worker-configuration.d.ts runtime types.
+    // Workers Rate Limiting bindings (GA). `RateLimit` comes from the
+    // generated worker-configuration.d.ts runtime types. These front the two
+    // unauthenticated writes the product has, both into the D1 that also
+    // holds every user, session and organization row.
     CAPTURE_EMAIL_LIMITER: RateLimit;
+    MCP_REGISTER_LIMITER: RateLimit;
   }
 }
 

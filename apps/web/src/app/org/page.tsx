@@ -29,6 +29,8 @@ export default function OrgPage() {
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
+  const [copiedConnect, setCopiedConnect] = useState(false);
+  const [connectCopyError, setConnectCopyError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -134,6 +136,29 @@ export default function OrgPage() {
     setCopiedInviteId(invitationId);
     if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
     copyResetTimer.current = setTimeout(() => setCopiedInviteId(null), 2000);
+  }
+
+  // The MCP connect command. Built here rather than fetched because every
+  // part of it is already on this page: the origin the person is looking at
+  // (same reasoning as onCopyInvite above) and the team slug from
+  // useActiveOrganization. One expression, so what is shown and what is
+  // copied cannot diverge.
+  //
+  // Deliberately not role-gated: connecting a terminal is something every
+  // member does for themselves, and the endpoint re-derives their role from
+  // their own membership row on every call (lib/mcp-team.ts) - a member
+  // pasting this gets a member's capability token, not the owner's.
+  async function onCopyConnect() {
+    setConnectCopyError(null);
+    try {
+      await navigator.clipboard.writeText(connectCommand);
+    } catch {
+      setConnectCopyError("Couldn't copy — select the command and copy it by hand.");
+      return;
+    }
+    setCopiedConnect(true);
+    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
+    copyResetTimer.current = setTimeout(() => setCopiedConnect(false), 2000);
   }
 
   // better-auth's own remove-member endpoint (crud-members.mjs) already
@@ -259,6 +284,11 @@ export default function OrgPage() {
   const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
   const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
   const canManageMembers = role === "owner" || role === "admin";
+
+  // One endpoint per team (lib/mcp-team.ts). The slug, not the id: it is the
+  // half of this URL a person can read and recognise as their own team.
+  const connectOrigin = typeof window === "undefined" ? "" : window.location.origin;
+  const connectCommand = `claude mcp add stranded --transport http ${connectOrigin}/api/mcp/t/${org.slug}`;
 
   return (
     <AppShell>
@@ -410,6 +440,44 @@ export default function OrgPage() {
           {inviteResult && (
             <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-xs text-muted-foreground">
               Invited {inviteResult} — copy their link from Pending invitations above.
+            </p>
+          )}
+        </Card>
+      </section>
+
+      {/* Until now the MCP endpoint existed but was undiscoverable - the only
+          place its URL appeared anywhere was a hardcoded fake host on the
+          landing page. A product whose whole pitch is "one endpoint" has to
+          show that endpoint to the people who bought it. */}
+      <section>
+        <SectionHeader label="Connect your terminal" />
+        <Card className="p-6">
+          <p className="mb-4 font-mono text-xs text-foreground/70">
+            Run this in any project to give Claude Code, Cursor, or Codex this team&rsquo;s shared
+            memory. Each member runs it themselves and keeps their own permissions.
+          </p>
+          <div className="flex items-start gap-2">
+            <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre border-2 border-foreground bg-foreground/5 p-3 font-mono text-xs">
+              {connectCommand}
+            </code>
+            <button
+              type="button"
+              onClick={onCopyConnect}
+              aria-label="Copy connect command"
+              title="Copy connect command"
+              className="flex h-9 w-9 shrink-0 items-center justify-center border border-foreground/25 transition-colors hover:bg-foreground hover:text-background"
+            >
+              {copiedConnect ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span className="sr-only">{copiedConnect ? "Copied" : "Copy connect command"}</span>
+            </button>
+          </div>
+          {connectCopyError && (
+            <p role="alert" className="mt-3 font-mono text-xs text-red-700 dark:text-red-400">
+              {connectCopyError}
             </p>
           )}
         </Card>

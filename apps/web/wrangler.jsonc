@@ -46,6 +46,19 @@
       "name": "CAPTURE_EMAIL_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 5, "period": 60 }
+    },
+    {
+      // POST /api/auth/mcp/register - OAuth 2.1 Dynamic Client Registration.
+      // better-auth's mcp plugin exposes it and the MCP spec requires it to
+      // be callable WITHOUT a session (its handler reads one, then only uses
+      // it to stamp userId - it never refuses). That makes it the second
+      // unauthenticated D1 insert in the product, into the same database as
+      // capture-email above. 3/min is generous for something a person does
+      // once per MCP client they install, and the row ceiling in the route
+      // is the real backstop, for the same per-location reasons.
+      "name": "MCP_REGISTER_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 3, "period": 60 }
     }
   ],
   "vars": {
@@ -82,6 +95,11 @@
           "name": "CAPTURE_EMAIL_LIMITER",
           "namespace_id": "1001",
           "simple": { "limit": 5, "period": 60 }
+        },
+        {
+          "name": "MCP_REGISTER_LIMITER",
+          "namespace_id": "1002",
+          "simple": { "limit": 3, "period": 60 }
         }
       ],
       "services": [{ "binding": "AGENT", "service": "stranded" }],
