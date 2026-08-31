@@ -34,6 +34,32 @@ function crossSubDomainCookieConfig(baseUrl: string | undefined) {
   return { advanced: { crossSubDomainCookies: { enabled: true, domain: `.${hostname}` } } };
 }
 
+/**
+ * A distinct session-cookie name for the preview deployment.
+ *
+ * Production runs on stranded.page and, via crossSubDomainCookies above, sets
+ * its cookie on `.stranded.page` - which a browser also sends to
+ * **preview**.stranded.page, because that is a subdomain of it. Preview sets
+ * its own cookie on `.preview.stranded.page`. Both used the default name, so
+ * on preview two same-named cookies arrived together and which session won
+ * was down to browser ordering: signing into one environment could silently
+ * change who you were in the other.
+ *
+ * Renaming *preview's* cookie is the fix rather than production's, for two
+ * reasons: production is a fresh database with no sessions to invalidate, and
+ * the collision only ever happens on the preview host, so that is where the
+ * disambiguation belongs. Preview users are signed out once, the first time
+ * this ships.
+ *
+ * Anything that is not explicitly "preview" - including an unset var - keeps
+ * the default name, so this can never quietly rename production's cookie and
+ * sign out every real user.
+ */
+function cookiePrefixConfig(environment: string | undefined) {
+  if (environment !== "preview") return undefined;
+  return { advanced: { cookiePrefix: "stranded-preview" } };
+}
+
 export function createAuth(env: CloudflareEnv) {
   const db = drizzle(env.DB, { schema });
   return betterAuth({
@@ -69,7 +95,15 @@ export function createAuth(env: CloudflareEnv) {
     // Off entirely on a host with no registrable domain. `localhost` has no
     // usable cookie domain, and better-auth throws outright when this is
     // enabled without one - which would take down local dev sign-in.
-    ...(crossSubDomainCookieConfig(env.BETTER_AUTH_URL) ?? {}),
+    // Merged by hand rather than spread one after the other: both of these
+    // return an `advanced` object, and a second spread would replace the
+    // first's rather than combine with it - silently dropping
+    // crossSubDomainCookies on preview, which is the one environment that
+    // sets both.
+    advanced: {
+      ...(crossSubDomainCookieConfig(env.BETTER_AUTH_URL)?.advanced ?? {}),
+      ...(cookiePrefixConfig(env.ENVIRONMENT)?.advanced ?? {}),
+    },
     // Block 10 fix: a returning login (not the signup->create-org flow,
     // which calls setActive explicitly) created a session with no active
     // org, landing on "No active team yet" even for a user who owns one.
