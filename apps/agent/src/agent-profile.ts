@@ -55,6 +55,59 @@ export interface AgentProfileRow {
   // applyConfigPatch/propose_config, only through the dedicated
   // setVendorToolDenylist RPC a human's UI toggle calls.
   disabled_mcp_tools: string;
+  // JSON array of RecommendedConnection (below) - what the onboarding chat
+  // decided this agent will need to reach, so the connect step that follows
+  // can offer exactly those instead of a cold vendor catalog.
+  //
+  // READ THIS BEFORE TOUCHING IT: this is NOT `enabled_vendors`, and the
+  // difference is the whole security story. `enabled_vendors` is the
+  // permission model - an agent physically cannot call a tool it isn't
+  // connected to - and is deliberately unpatchable by the model for that
+  // reason. This column grants nothing, connects nothing, and is never read
+  // when resolving what an agent may call. It is a note for the human,
+  // written by the model, rendered as text and acted on only by a person
+  // clicking Connect. Keep it that way: the moment anything reads this to
+  // decide what an agent can reach, the model is choosing its own
+  // permissions (KB §16).
+  recommended_connections: string;
+}
+
+/** One connection the onboarding chat decided the agent needs. Advisory
+ *  only - see `recommended_connections` above. */
+export interface RecommendedConnection {
+  /** A one-click catalog vendor id (tools/mcp-servers.ts) when the model
+   *  found the vendor already listed there; `null` when it isn't, which is
+   *  what tells the UI to show the paste-a-URL card instead of a Connect
+   *  button. */
+  vendorId: string | null;
+  /** Human name for the vendor, e.g. "Linear". Displayed, never resolved. */
+  label: string;
+  /** Why this agent needs it, in the model's own words - so the connect
+   *  step can say what it is for rather than just naming it. */
+  reason: string;
+}
+
+// Same defensive parse as parseToolIds below, for the same reason: a
+// malformed row must degrade to "no recommendations" (a cold but working
+// vendor card) rather than throw inside a config read.
+export function parseRecommendedConnections(
+  json: string | null | undefined,
+): RecommendedConnection[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (v): v is RecommendedConnection =>
+        !!v &&
+        typeof v === "object" &&
+        typeof v.label === "string" &&
+        typeof v.reason === "string" &&
+        (v.vendorId === null || typeof v.vendorId === "string"),
+    );
+  } catch {
+    return [];
+  }
 }
 
 export interface AgentTaskRow {

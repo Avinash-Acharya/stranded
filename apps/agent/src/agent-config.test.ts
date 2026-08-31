@@ -59,7 +59,8 @@ function makeDb(): DatabaseSync {
       enabled_vendors    TEXT NOT NULL DEFAULT '[]',
       model_override     TEXT,
       updated_at         TEXT NOT NULL,
-      disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'
+      disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
+      recommended_connections TEXT NOT NULL DEFAULT '[]'
     )
   `);
   db.exec(`
@@ -118,6 +119,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     model_override: null,
     updated_at: "2026-01-01T00:00:00.000Z",
     disabled_mcp_tools: "{}",
+    recommended_connections: "[]",
     ...overrides,
   };
 }
@@ -292,6 +294,7 @@ describe("mergeProfilePatch", () => {
       model_override: "claude-sonnet-5",
       updated_at: "2026-01-01T00:00:00.000Z",
       disabled_mcp_tools: "{}",
+      recommended_connections: "[]",
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
     expect(merged.instructions).toBe("new instructions");
@@ -394,6 +397,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       model_override: null,
       updated_at: "t1",
       disabled_mcp_tools: "{}",
+      recommended_connections: "[]",
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v1");
     writeAgentProfile(sql, {
@@ -405,6 +409,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       model_override: null,
       updated_at: "t2",
       disabled_mcp_tools: "{}",
+      recommended_connections: "[]",
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v2");
   });

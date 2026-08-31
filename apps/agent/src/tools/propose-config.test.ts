@@ -44,7 +44,8 @@ function makeDb(): DatabaseSync {
       enabled_vendors    TEXT NOT NULL DEFAULT '[]',
       model_override     TEXT,
       updated_at         TEXT NOT NULL,
-      disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'
+      disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
+      recommended_connections TEXT NOT NULL DEFAULT '[]'
     )
   `);
   db.exec(`

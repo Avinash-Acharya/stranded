@@ -8,6 +8,10 @@ import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
+import {
+  VendorConnections,
+  type RecommendedConnection,
+} from "@/components/app/vendor-connections";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
@@ -446,6 +450,11 @@ export default function OnboardingPage() {
   // this redesign removes - it only appears here once the chat above
   // decided it's actually needed.
   const [neededTools, setNeededTools] = useState<BucketAEntry[]>([]);
+  // The vendor half of the same question. Read back from the agent's stored
+  // config rather than held from the chat's own confirm-card payload, so a
+  // refresh (or an OAuth round-trip out to a vendor and back) doesn't drop it
+  // and leave this step showing a cold catalog.
+  const [neededConnections, setNeededConnections] = useState<RecommendedConnection[]>([]);
   const [connectLoading, setConnectLoading] = useState(false);
   const [toolFormValues, setToolFormValues] = useState<Record<string, Record<string, string>>>({});
   const [toolError, setToolError] = useState<Record<string, string>>({});
@@ -529,12 +538,16 @@ export default function OnboardingPage() {
         fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`),
         fetch("/api/team/connections"),
       ]);
-      const config = (await configRes.json().catch(() => ({}))) as { tools?: string[] };
+      const config = (await configRes.json().catch(() => ({}))) as {
+        tools?: string[];
+        recommendedConnections?: RecommendedConnection[];
+      };
       const connections = (await connectionsRes.json().catch(() => ({}))) as {
         bucketA?: BucketAEntry[];
       };
       const wantedIds = new Set(config.tools ?? []);
       setNeededTools((connections.bucketA ?? []).filter((p) => wantedIds.has(p.id) && !p.connected));
+      setNeededConnections(config.recommendedConnections ?? []);
       setConnectLoading(false);
     })();
   }, [step]);
@@ -694,9 +707,9 @@ export default function OnboardingPage() {
             <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
               {connectLoading
                 ? "Checking what's needed…"
-                : neededTools.length > 0
-                  ? "Your agent asked for these — connect now, or later from Connections."
-                  : "Nothing pasted-credential needs connecting. Anything vendor-based (Sentry, GitHub, ...) connects as an MCP server from Connections."}
+                : neededTools.length + neededConnections.length > 0
+                  ? "Your agent asked for these. Connect them one at a time — each is saved as you go, and you can add more with +."
+                  : "Nothing needs connecting for what you described. You can add connections any time from this agent's page."}
             </p>
 
             <div className="space-y-5">
@@ -737,12 +750,30 @@ export default function OnboardingPage() {
               ))}
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
+            {/* The same card the agent page uses (components/app/
+                vendor-connections.tsx), not a second copy of it - one-click
+                vendors first when the chat named one, the paste-a-URL form
+                behind a "+" so connections are added and saved one at a
+                time. Only rendered once the read above has settled, so a
+                recommendation never flashes as "not one-click" while the
+                catalog is still loading. */}
+            {!connectLoading && (
+              <div className="mt-8 border-t border-foreground/10 pt-6">
+                <VendorConnections
+                  agentName={PRIMARY_AGENT_NAME}
+                  canManage
+                  recommended={neededConnections}
+                  collapsibleCustomForm
+                />
+              </div>
+            )}
+
+            <div className="mt-8 flex items-center justify-between border-t border-foreground/10 pt-4">
               <button
                 onClick={() => void enterMeetStep()}
                 className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
               >
-                {neededTools.length > 0 ? "Skip for now" : "Continue"}
+                {neededTools.length + neededConnections.length > 0 ? "Skip for now" : "Continue"}
               </button>
               <LinkButton href="/connections" variant="ghost" size="sm">
                 Connections →

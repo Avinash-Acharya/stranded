@@ -26,6 +26,17 @@ export type ProposedTask = {
   enabled: boolean;
 };
 
+/** One vendor the model decided this agent needs. `vendorId` non-null means
+ *  it is on the deployment's one-click list, so connecting it is a button;
+ *  null means the connect step will ask for that vendor's MCP server URL
+ *  instead. Advisory throughout - confirming this card records the list, it
+ *  never connects anything (apps/agent's `recommended_connections`). */
+export type ProposedConnection = {
+  vendorId: string | null;
+  label: string;
+  reason: string;
+};
+
 export type ProposedConfig = {
   /** Only present when the model is proposing a brand-new, not-yet-created
    *  agent - see propose-config.ts's own schema comment. */
@@ -33,6 +44,7 @@ export type ProposedConfig = {
   instructions: string;
   tools: string[];
   tasks: ProposedTask[];
+  connections?: ProposedConnection[];
 };
 
 function truncate(text: string, max: number): string {
@@ -48,6 +60,10 @@ function summarize(input: ProposedConfig): string[] {
       : "No operating instructions.",
   );
   lines.push(`Tools: ${input.tools.length ? input.tools.join(", ") : "none"}`);
+  const connections = input.connections ?? [];
+  if (connections.length > 0) {
+    lines.push(`Connections: ${connections.map((c) => c.label).join(", ")}`);
+  }
   lines.push(
     input.tasks.length === 0
       ? "No scheduled tasks."
@@ -184,7 +200,20 @@ export function ProposeConfigCard({
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          profile: { instructions: input.instructions, tools: input.tools },
+          profile: {
+            instructions: input.instructions,
+            tools: input.tools,
+            // Recorded, not acted on. The connect step that follows reads
+            // this back so it can offer exactly these vendors instead of a
+            // cold catalog; nothing here connects anything or widens what
+            // the agent may call (apps/agent's own comment on the column).
+            // Always sent when the model proposed a `connections` array,
+            // including an empty one - "this job needs no vendor" is a real
+            // answer and must be able to clear a previous proposal's list.
+            ...(input.connections !== undefined
+              ? { recommendedConnections: input.connections }
+              : {}),
+          },
           tasks: input.tasks,
           // Recorded server-side by the same request that does the write, so
           // this card comes back as "Saved" on the next page load instead of
@@ -253,6 +282,18 @@ export function ProposeConfigCard({
           </Link>
           .
         </p>
+      )}
+
+      {(input.connections ?? []).length > 0 && (
+        <ul className="mb-3 space-y-1 border-l-2 border-foreground/10 pl-3 font-mono text-[11px] text-foreground/70">
+          {(input.connections ?? []).map((c) => (
+            <li key={c.label}>
+              {c.label}
+              {c.vendorId ? " — one click" : " — you'll paste its MCP server URL"}
+              {c.reason ? ` — ${c.reason}` : ""}
+            </li>
+          ))}
+        </ul>
       )}
 
       {input.tasks.length > 0 && (

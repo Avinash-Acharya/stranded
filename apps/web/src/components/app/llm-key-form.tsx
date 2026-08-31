@@ -149,6 +149,20 @@ export function LlmKeyForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
+      {/* Lives here rather than in onboarding's copy so it appears at every
+          point a key is chosen or changed - onboarding, the Connections
+          page, and the add-another-model flow - instead of only the first
+          one. It is the single most load-bearing fact about how well any of
+          this works, and nothing in the product said it anywhere: a team
+          that picks a cheap, small model and then finds the agent
+          "unreliable" has diagnosed the wrong component. */}
+      <p className="border border-foreground/20 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+        <span className="font-bold uppercase tracking-widest">Worth knowing.</span> How well your
+        agents actually work — how reliably they use tools, follow instructions, and finish a job
+        unattended — depends far more on the model you pick here than on anything else in
+        Stranded. A smaller or older model will be cheaper and noticeably less capable at the
+        same task. You can change this later, per agent.
+      </p>
       {showNameField && (
         <Field label="Name">
           <Input

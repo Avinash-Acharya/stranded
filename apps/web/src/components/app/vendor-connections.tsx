@@ -83,9 +83,21 @@ type ConnectionsResponse = {
   error?: string;
 };
 
+/** What the onboarding chat decided this agent needs to reach. Mirrors
+ *  apps/agent's RecommendedConnection - `vendorId` non-null means the
+ *  deployment already has that vendor set up, so it is one click; null means
+ *  the person pastes that vendor's MCP server URL instead. */
+export type RecommendedConnection = {
+  vendorId: string | null;
+  label: string;
+  reason: string;
+};
+
 export function VendorConnections({
   agentName,
   canManage,
+  recommended,
+  collapsibleCustomForm = false,
 }: {
   agentName: string;
   /** Owner/admin. Every route this component calls (/api/team/mcp/connect,
@@ -94,6 +106,15 @@ export function VendorConnections({
    *  those controls to a member, so "Disconnect" and "Remove" were live
    *  buttons whose only possible outcome was a 403. */
   canManage: boolean;
+  /** Onboarding passes what the chat asked for, so this renders as "here is
+   *  what your agent said it needs" rather than a cold vendor catalog. The
+   *  agent edit page passes nothing and is unchanged. Advisory only - a
+   *  recommendation renders a card, it never connects anything. */
+  recommended?: RecommendedConnection[];
+  /** Puts the custom-server form behind a "+" that reopens after each save.
+   *  Onboarding wants connections added one at a time, each saved before the
+   *  next; the edit page wants the form permanently open, as it always was. */
+  collapsibleCustomForm?: boolean;
 }) {
   const router = useRouter();
 
@@ -143,6 +164,8 @@ export function VendorConnections({
   const [customSubmitting, setCustomSubmitting] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
   const [callbackCopied, setCallbackCopied] = useState(false);
+  // Open by default everywhere except onboarding - see collapsibleCustomForm.
+  const [customFormOpen, setCustomFormOpen] = useState(!collapsibleCustomForm);
 
   const [probedScopes, setProbedScopes] = useState<string[] | null | undefined>(undefined);
   const [probingScopes, setProbingScopes] = useState(false);
@@ -274,6 +297,11 @@ export function VendorConnections({
     setCustomScopes("");
     setCustomAuthMode("none");
     setProbedScopes(undefined);
+    // The saved-before-the-next-one rule, made visible: in onboarding the
+    // form folds away on success and the "+" comes back, so adding three
+    // connections is three explicit saves rather than one ambiguous form
+    // that may or may not have been submitted.
+    if (collapsibleCustomForm) setCustomFormOpen(false);
     if (data.authUrl) {
       window.location.href = data.authUrl;
       return;
@@ -333,6 +361,87 @@ export function VendorConnections({
         </p>
       )}
       {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+
+      {loaded && (recommended?.length ?? 0) > 0 && (
+        <div>
+          <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            What your agent asked for
+          </h3>
+          <div className="space-y-3">
+            {(recommended ?? []).map((rec) => {
+              // The one-click test is done against the LIVE catalog, not
+              // against what the model claimed: a vendor can be delisted in
+              // the admin dashboard between the chat and this screen, and a
+              // Connect button for something no longer there is worse than
+              // being told to paste a URL. `vendorId` narrows the search;
+              // the label is a last-resort match for a model that named a
+              // real catalog vendor without using its id.
+              const match =
+                (rec.vendorId ? (bucketB ?? []).find((v) => v.id === rec.vendorId) : undefined) ??
+                (bucketB ?? []).find((v) => v.label.toLowerCase() === rec.label.toLowerCase());
+              return (
+                <Card key={`${rec.vendorId ?? "custom"}:${rec.label}`} className="p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-sans text-base font-bold">{match?.label ?? rec.label}</p>
+                      {rec.reason && (
+                        <p className="mt-1 font-mono text-xs leading-relaxed text-muted-foreground">
+                          {rec.reason}
+                        </p>
+                      )}
+                    </div>
+                    <div className="shrink-0 text-right">
+                      {match?.connected ? (
+                        <Badge tone="ok">connected</Badge>
+                      ) : match ? (
+                        canManage && (
+                          <Button
+                            size="sm"
+                            disabled={connectingVendor === match.id}
+                            onClick={() => connectBucketB(match.id)}
+                          >
+                            {connectingVendor === match.id ? "Connecting…" : "Connect"}
+                          </Button>
+                        )
+                      ) : (
+                        canManage && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              // Not on the one-click list, so this is the
+                              // paste-a-URL path. Prefilling the name is the
+                              // only thing that can be prefilled honestly -
+                              // the URL and its auth mode are facts about the
+                              // vendor's server that only the person has.
+                              setCustomName(rec.label);
+                              setCustomFormOpen(true);
+                            }}
+                          >
+                            Add it
+                          </Button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                  {!match && (
+                    <p className="mt-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                      Not one of this deployment&rsquo;s one-click vendors — paste its MCP server
+                      URL below and Stranded works out whether it needs nothing, a token, or an
+                      OAuth app.
+                    </p>
+                  )}
+                  {match && vendorError[match.id] && (
+                    <p role="alert" className="mt-2 font-mono text-xs text-red-700 dark:text-red-400">
+                      {vendorError[match.id]}
+                    </p>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {loaded && (
         <>
@@ -502,6 +611,12 @@ export function VendorConnections({
             <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Custom MCP server
             </h3>
+            {!customFormOpen && (
+              <Button variant="outline" size="sm" onClick={() => setCustomFormOpen(true)}>
+                + Add {(bucketB ?? []).some((v) => v.isCustom) ? "another" : "a"} connection
+              </Button>
+            )}
+            {customFormOpen && (
             <Card className="p-5">
               <p className="mb-3 font-mono text-xs text-muted-foreground">
                 Works with any MCP server — paste its URL. Registering it here also connects it to
@@ -645,11 +760,23 @@ export function VendorConnections({
                     {customError}
                   </p>
                 )}
-                <Button type="submit" size="sm" disabled={customSubmitting}>
-                  {customSubmitting ? "Connecting…" : "Connect"}
-                </Button>
+                <div className="flex items-center gap-3">
+                  <Button type="submit" size="sm" disabled={customSubmitting}>
+                    {customSubmitting ? "Connecting…" : "Connect"}
+                  </Button>
+                  {collapsibleCustomForm && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomFormOpen(false)}
+                      className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </form>
             </Card>
+            )}
           </div>
           )}
         </>

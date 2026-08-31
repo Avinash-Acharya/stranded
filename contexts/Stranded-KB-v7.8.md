@@ -3353,6 +3353,31 @@ an example) and will again.
 
 ---
 
+## 14c.1. Left out on purpose — the standing verdict list (new, Aug 31 2026)
+
+Written down because it kept being re-derived. Each of these was **found, judged, and left**
+during the Aug 2026 audit passes (changelog items 16–18). The verdict matters more than the
+finding: a later session that re-discovers one of these should read the reasoning and either
+accept it or overturn it deliberately — not "fix" it as if it were an oversight.
+
+**The rule these mostly share:** *shipping the enforcement half of a feature before the
+feature exists makes the product worse, not safer.*
+
+| Left out | Verdict | What would change it |
+|---|---|---|
+| **Plan caps unenforced** — `resolveMaxAgents()` (agent-token.ts) returns the `scale` ceiling for every team, so the `maxAgents` JWT claim binds nobody | **Correct as-is.** `organization` has no plan-tier column and there is no way for a team to *be* on a paid plan, so enforcing §11a.1's free-tier ceiling of 1 would cap **every team in existence**, not just free ones. The mechanism is built and wired; only the lookup is stubbed, and that is the right half to leave until last | A plan-tier column and a billing path. Then it is a one-line change inside `resolveMaxAgents`, by design |
+| **Legal entity name and governing law** are literal `[bracketed placeholders]` in `legal-config.ts`, rendered on /terms and /privacy | **Blocked on facts nobody in the repo has.** Not a coding task — inventing a legal entity or a jurisdiction is worse than an obviously-unfilled placeholder, which at least reads as unfinished. Both live email addresses beside them are real | The user supplying the registered entity name and jurisdiction. One file, two strings |
+| **Invite emails are `console.log` only** (auth.ts's `sendInvitationEmail`) | **Covered, not blocking.** /org's copy-link button (changelog item 13) is a real delivery path a human can use today. Real mail needs an ESP decision that has not been made | Choosing an ESP. Until then the copy button is the product |
+| **R2 skills-prefix delete is an empty stub** in offboard/route.ts | **Correctly empty.** There is no skills feature, no R2 skills binding, and therefore nothing to delete. The stub sits in its right place in the offboarding sequence so it is impossible to miss when skills ship | Skills shipping |
+| **The approvals badge fans out to every agent DO, every 60s, per open tab** | **Checked the arithmetic instead of refactoring.** Visibility-gated, owner/admin-only, and bounded by agents-per-team — a few thousand DO reads a day at realistic team sizes. A denormalized counter on `TeamDO` would remove the fan-out and introduce drift between the counter and the truth, which is a worse bug than the one being fixed | Agents-per-team growing, or a second team-wide poll appearing beside this one. Then it is a `TeamDO` counter, recomputed on write |
+| **better-auth's built-in rate limiter is off** (`rateLimit: { enabled: false }`), and there is **no blanket limiter on `/api/auth/*`** | **Deliberate, twice over.** The built-in limiter is off for the documented KV-TTL reason (§14a.3 trap 2 — some endpoints pass a TTL under KV's 60s minimum and the write fails silently). A blanket Workers-binding limiter in front of the OAuth callback is how you break sign-in for everyone behind one shared office IP, and sign-in is Google-only, so there is no password to brute-force. The one route that genuinely needed it — unauthenticated DCR — got a targeted limiter instead (changelog item 18) | A specific abused endpoint, limited specifically. Never a blanket rule over the whole auth surface |
+| **Think Actions' `authorizeTurn`/`authorizeAction`/`permissions` and its built-in durable-pause approvals are not used**; `RunAgentApprovalWorkflow` is hand-rolled | **Not rewritten during a security pass**, on purpose — it ships, it is live-verified, and replacing a working approval path mid-audit is how audits cause outages | The **second** gated action (open decision #14). Per-action `permissions` puts the check next to the capability instead of on every route that must remember one — which is the exact failure mode of both holes found in item 17 |
+| **Readonly WebSocket connections** (`shouldConnectionBeReadonly`, Agents SDK 0.20.1) are not used, though they would suit a member's chat socket | **Noted, not built.** No current bug depends on it | A member-visible chat surface that must not write |
+| **Inbound MCP has no consent screen and no per-client scoping** — better-auth's mcp plugin auto-consents, and a token is accepted at every team path | **Accepted for now** (changelog item 18): the membership lookup, not the path, is the boundary, so the missing scoping costs nothing today | A real third-party MCP client connecting — i.e. anyone but the team's own terminal |
+| **`create_task` (the 5th planned MCP tool) is not built** | Long-standing deliberate cut, §14 item 6/12 | — |
+
+---
+
 ## 14d. Visual design system — decided (new, Aug 2026)
 
 **Closed.** "Modern-Brutalist" is the one visual system for the entire product — landing,

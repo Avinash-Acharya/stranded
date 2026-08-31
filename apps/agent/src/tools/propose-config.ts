@@ -54,6 +54,29 @@ export const proposeConfigTaskSchema = z.object({
   enabled: z.boolean(),
 });
 
+// Which vendors the job needs. Separate from `tools` on purpose and the
+// separation is load-bearing: `tools` is bucket-A pasted-credential tool ids
+// that become real capabilities the moment a human confirms, and is
+// validated against the closed catalog for exactly that reason. This array
+// is a note for the human doing the connect step - it grants nothing,
+// connects nothing, and no code path reads it to decide what an agent may
+// call (see `recommended_connections` on AgentProfileRow). A model that
+// invents a vendor here produces a wrong card, not a widened permission.
+export const proposeConfigConnectionSchema = z.object({
+  vendorId: z
+    .string()
+    .nullable()
+    .describe(
+      "The exact one-click catalog id, when the vendor is on the one-click list in your " +
+        "instructions. null for every vendor that is not on that list - that is what tells " +
+        "the next screen to ask for an MCP server URL instead of showing a Connect button.",
+    ),
+  label: z.string().describe("The vendor's human name, e.g. 'Linear'"),
+  reason: z
+    .string()
+    .describe("One short line on what this agent will use it for - shown on the connect card"),
+});
+
 export const proposeConfigInputSchema = z.object({
   name: z
     .string()
@@ -65,6 +88,14 @@ export const proposeConfigInputSchema = z.object({
   instructions: z.string().describe("This agent's own operating instructions"),
   tools: z.array(z.string()).describe("Tool catalog ids this agent can call, e.g. ['sentry']"),
   tasks: z.array(proposeConfigTaskSchema).describe("This agent's full scheduled task list"),
+  connections: z
+    .array(proposeConfigConnectionSchema)
+    .optional()
+    .describe(
+      "Every vendor this agent needs to reach, one entry each. Omit or use [] when the job " +
+        "needs no vendor at all. Check the one-click list in your instructions before " +
+        "filling this in - a vendor that is on it must carry its exact id as vendorId.",
+    ),
 });
 
 export type ProposeConfigInput = z.infer<typeof proposeConfigInputSchema>;

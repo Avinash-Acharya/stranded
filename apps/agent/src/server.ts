@@ -38,6 +38,8 @@ import {
   estimateTokens,
   extractSearchKeywords,
   llmCredentialIdFromRow,
+  parseRecommendedConnections,
+  type RecommendedConnection,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -230,6 +232,15 @@ async function fetchDeterministicKnowledgeContext(
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
+// The catalog as the prompt sees it: id + label only, never a URL and never
+// any auth detail - the model is choosing what to recommend, not how to
+// authenticate. ensureDynamicVendorsLoaded has already run for this request
+// (it is called ahead of every catalog consumer), so this is a plain
+// synchronous read of what is loaded, not a fetch.
+function oneClickVendorSummary(): { id: string; label: string }[] {
+  return [...vendorMcpServers, ...dynamicVendors].map((v) => ({ id: v.id, label: v.label }));
+}
+
 const NO_LLM_KEY_MESSAGE =
   "This team hasn't connected an LLM key yet — add one at /onboarding to activate the agent.";
 
@@ -261,7 +272,24 @@ const NO_LLM_KEY_MESSAGE =
 // display name separately (onboarding's own naming step, or the agent edit
 // page) - only a genuinely new, separately-created agent (via the general
 // Chat page's "add agent" flow) still gets asked.
-function builderModeInstructions(isPrimaryAgent: boolean): string {
+function builderModeInstructions(
+  isPrimaryAgent: boolean,
+  // The live one-click catalog (tools/mcp-servers.ts - static entries plus
+  // whatever the admin dashboard has added at runtime). Passed in rather
+  // than imported inside this function so the prompt reflects the catalog
+  // as it is *this turn*: a vendor added in the dashboard becomes
+  // offerable in onboarding within one dynamic-vendor TTL, no deploy.
+  //
+  // Before this existed the model was told, flatly, that every vendor was
+  // a paste-a-URL job. That stopped being true the moment the admin
+  // dashboard shipped, and it made onboarding recommend the hardest path
+  // available even when a single Connect button was sitting right there.
+  oneClickVendors: readonly { id: string; label: string }[],
+): string {
+  const oneClickList =
+    oneClickVendors.length > 0
+      ? oneClickVendors.map((v) => `"${v.id}" (${v.label})`).join(", ")
+      : "(none are set up on this deployment yet - treat every vendor as case 2b below)";
   return (
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
   "out what job it should do: what should it watch or check, how often, and which tools it " +
@@ -290,12 +318,23 @@ function builderModeInstructions(isPrimaryAgent: boolean): string {
   "connected mailbox. It cannot send, reply to, or compose email. Never propose it, or " +
   "describe it, as a way to send or deliver anything.\n" +
   "2. Everything else - Sentry, GitHub, Linear, an email-sending service, or any other " +
-  "vendor - connects as that vendor's own remote MCP server: the user pastes its URL (and, " +
-  "if it needs one, a bearer token, or completes an OAuth flow) on the Connections screen, " +
-  "reachable right after this chat or any time from the team's Connections page - never " +
-  "here. Do not ask the user to paste a URL, token, or any other secret into this " +
-  "conversation; just confirm which vendor(s) they'll need and that they'll connect it " +
-  "next. Never put a vendor id in the `tools` array - that array is bucket-A only.\n\n" +
+  "vendor - connects as that vendor's own remote MCP server. There are two cases, and you " +
+  "must work out which one applies BEFORE describing how it will be connected:\n" +
+  "   2a. ONE-CLICK. Already set up on this deployment, so connecting it is a single " +
+  "Connect button and the user pastes nothing at all: " + oneClickList + ". If the job " +
+  "needs one of these, say so plainly (\"that one is a single click on the next screen\") " +
+  "and use its exact id from that list as `vendorId` in propose_config's " +
+  "`connections`.\n" +
+  "   2b. NOT ONE-CLICK. Every other vendor. The user pastes that vendor's MCP server URL " +
+  "on the next screen, and depending on the server that is either no auth at all, a bearer " +
+  "token, or an OAuth app - the screen works that out from the server itself, so do NOT " +
+  "tell the user which of the three it will be, and never guess. Set `vendorId` to null " +
+  "for these and put the vendor's name in `label`.\n" +
+  "   Never ask the user to paste a URL, token, or any other secret into this conversation " +
+  "- the next screen collects them. Never put a vendor id in the `tools` array; that " +
+  "array is bucket-A only. Every vendor the job needs goes in `connections`, one entry " +
+  "each, with a short `reason` saying what this agent will use it for - that reason is " +
+  "what the connect screen shows on each card.\n\n" +
   "If the job needs to SEND an email or notification, that always requires path 2 (a " +
   "vendor's MCP server that can send mail) - IMAP cannot do this, so don't offer it for " +
   "that purpose. If the job needs to READ or check an inbox instead, IMAP is a real option " +
@@ -1418,7 +1457,8 @@ export class StrandedAgent extends Think<Env> {
         enabled_vendors    TEXT NOT NULL DEFAULT '[]',
         model_override     TEXT,
         updated_at         TEXT NOT NULL,
-        disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'
+        disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
+        recommended_connections TEXT NOT NULL DEFAULT '[]'
       )
     `;
     // Pre-launch dev data only (same call made for the Secrets Store root-key
@@ -1434,6 +1474,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN disabled_mcp_tools TEXT NOT NULL DEFAULT '{}'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN recommended_connections TEXT NOT NULL DEFAULT '[]'`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1971,7 +2016,10 @@ export class StrandedAgent extends Think<Env> {
         provider: {
           get: async () =>
             this.isAgentUnconfigured() && !this.isUnattendedRun()
-              ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME)
+              ? builderModeInstructions(
+                  this.name.split(":")[1] === PRIMARY_AGENT_NAME,
+                  oneClickVendorSummary(),
+                )
               : this.getAgentInstructions(),
         },
       })
@@ -2129,6 +2177,7 @@ export class StrandedAgent extends Think<Env> {
       model_override: current?.model_override ?? null,
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
+      recommended_connections: current?.recommended_connections ?? "[]",
     });
   }
 
@@ -2169,6 +2218,7 @@ export class StrandedAgent extends Think<Env> {
       model_override: id,
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
+      recommended_connections: current?.recommended_connections ?? "[]",
     });
   }
 
@@ -2198,6 +2248,7 @@ export class StrandedAgent extends Think<Env> {
       model_override: current?.model_override ?? null,
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: JSON.stringify(denylist),
+      recommended_connections: current?.recommended_connections ?? "[]",
     });
   }
 
@@ -2409,12 +2460,20 @@ export class StrandedAgent extends Think<Env> {
     tools: string[];
     tasks: AgentTaskRow[];
     llmCredentialId: string;
+    /** What onboarding's chat decided this agent needs to reach. Advisory
+     *  only - see `recommended_connections` on AgentProfileRow. Returned
+     *  here so the connect step survives a page refresh instead of falling
+     *  back to a cold vendor catalog. */
+    recommendedConnections: RecommendedConnection[];
   }> {
     return {
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
       llmCredentialId: llmCredentialIdFromRow(this.getAgentProfileRow()),
+      recommendedConnections: parseRecommendedConnections(
+        this.getAgentProfileRow()?.recommended_connections,
+      ),
     };
   }
 
@@ -2458,7 +2517,7 @@ export class StrandedAgent extends Think<Env> {
     ]);
     const instructions =
       this.isAgentUnconfigured() && !this.isUnattendedRun()
-        ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME)
+        ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME, oneClickVendorSummary())
         : this.getAgentInstructions();
 
     const contextBlocks = [
@@ -3447,6 +3506,26 @@ export default {
           proposalChatAgent?: string;
         }
       >();
+      // The vendor-catalog half of validateConfigPatch's recommendedConnections
+      // check, done here because the catalog is loaded at runtime
+      // (dynamicVendors) and agent-config.ts is a pure, DO-free module that
+      // must stay importable from a plain node test. Same posture as the
+      // unknown-tool-id rejection it mirrors: fail the write with a plain
+      // error naming the bad id, rather than storing something that renders
+      // as a dead Connect button later. A null vendorId is the "not on the
+      // one-click list" case and is always allowed.
+      const badVendorIds = (body.profile?.recommendedConnections ?? [])
+        .map((c) => c.vendorId)
+        .filter((id): id is string => typeof id === "string" && !findVendorMcpServer(id));
+      if (badVendorIds.length > 0) {
+        const known = [...vendorMcpServers, ...dynamicVendors].map((v) => v.id).join(", ");
+        return Response.json(
+          {
+            error: `recommendedConnections names unknown vendor id(s): ${badVendorIds.join(", ")}. One-click vendors: ${known || "(none)"}. Use vendorId null for a vendor that isn't one of these.`,
+          },
+          { status: 400 },
+        );
+      }
       const result = await agent.applyConfigPatch(body);
       if (!result.ok) {
         return Response.json({ error: result.error }, { status: 400 });

@@ -1,5 +1,6 @@
 import {
   type AgentProfileRow,
+  type RecommendedConnection,
   type AgentTaskRow,
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_PROFILE_TOOL_IDS,
@@ -30,6 +31,13 @@ import type { SqlTaggedTemplate } from "./team-agents";
 export interface AgentProfilePatch {
   instructions?: string;
   tools?: string[];
+  /** What the onboarding chat decided this agent needs to be connected to -
+   *  a note for the human running the connect step, not a permission. See
+   *  `recommended_connections` on AgentProfileRow for why the distinction
+   *  from `enabled_vendors` is load-bearing. Shape-checked here; whether a
+   *  non-null `vendorId` names a real catalog entry is checked in server.ts,
+   *  which is where the (runtime-loaded) vendor catalog actually lives. */
+  recommendedConnections?: RecommendedConnection[];
 }
 
 export interface AgentTaskInput {
@@ -70,6 +78,9 @@ export type ValidationResult = { ok: true } | { ok: false; error: string };
 // same surface a bad schedule string already uses.
 const KNOWN_TOOL_IDS = new Set(TOOL_CATALOG_ENTRIES.map((entry) => entry.id));
 
+/** See the length check in validateConfigPatch for why this exists. */
+export const MAX_RECOMMENDED_CONNECTIONS = 8;
+
 function unknownToolIds(ids: readonly string[]): string[] {
   return ids.filter((id) => !KNOWN_TOOL_IDS.has(id));
 }
@@ -98,6 +109,38 @@ export function validateConfigPatch(patch: ConfigPatchBody): ValidationResult {
       const bad = unknownToolIds(tools);
       if (bad.length > 0) {
         return { ok: false, error: unknownToolIdsError("profile.tools", bad) };
+      }
+    }
+    const recommended = patch.profile.recommendedConnections;
+    if (recommended !== undefined) {
+      if (!Array.isArray(recommended)) {
+        return { ok: false, error: "profile.recommendedConnections must be an array" };
+      }
+      if (recommended.length > MAX_RECOMMENDED_CONNECTIONS) {
+        // A bound, not a policy: this is model-authored text rendered as a
+        // card each, and an agent that "needs" thirty vendors is a bad
+        // proposal a human should see rejected rather than scroll through.
+        return {
+          ok: false,
+          error: `profile.recommendedConnections has ${recommended.length} entries; at most ${MAX_RECOMMENDED_CONNECTIONS} are allowed`,
+        };
+      }
+      for (const entry of recommended) {
+        if (!entry || typeof entry !== "object") {
+          return { ok: false, error: "every recommendedConnections entry must be an object" };
+        }
+        if (typeof entry.label !== "string" || !entry.label.trim()) {
+          return { ok: false, error: "every recommendedConnections entry needs a label" };
+        }
+        if (typeof entry.reason !== "string") {
+          return { ok: false, error: `recommendedConnections entry "${entry.label}" needs a reason` };
+        }
+        if (entry.vendorId !== null && typeof entry.vendorId !== "string") {
+          return {
+            ok: false,
+            error: `recommendedConnections entry "${entry.label}" needs vendorId to be a catalog id or null`,
+          };
+        }
       }
     }
   }
@@ -149,8 +192,8 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
 
 export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
   sql`
-    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools)
-    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools})
+    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections)
+    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections})
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       instructions = excluded.instructions,
@@ -158,7 +201,8 @@ export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow):
       enabled_vendors = excluded.enabled_vendors,
       model_override = excluded.model_override,
       updated_at = excluded.updated_at,
-      disabled_mcp_tools = excluded.disabled_mcp_tools
+      disabled_mcp_tools = excluded.disabled_mcp_tools,
+      recommended_connections = excluded.recommended_connections
   `;
 }
 
@@ -187,6 +231,13 @@ export function mergeProfilePatch(
     model_override: current?.model_override ?? null,
     updated_at: now,
     disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
+    // Unlike `enabled_vendors` above, this IS patchable - it grants nothing.
+    // Omitted means "leave what was there", so a later instructions-only
+    // edit from the agent form doesn't wipe what onboarding recorded.
+    recommended_connections:
+      patch.recommendedConnections !== undefined
+        ? JSON.stringify(patch.recommendedConnections)
+        : (current?.recommended_connections ?? "[]"),
   };
 }
 
