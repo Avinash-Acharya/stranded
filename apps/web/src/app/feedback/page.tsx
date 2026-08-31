@@ -2,7 +2,8 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { FeedbackBoard } from "./feedback-board";
 
 // The board lives on its own hostname (feedback.stranded.page) - this path is
-// what src/proxy.ts rewrites that host onto, and is not meant to be
+// what next.config.ts's host rewrite points that host at, and is not meant
+// to be
 // linked directly (on the app's host, /feedback redirects out to the
 // subdomain). It stays a real path so `next dev`, which has no such
 // subdomain, can still reach it.

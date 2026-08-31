@@ -3,7 +3,6 @@ import {
   BODY_MAX,
   TITLE_MAX,
   feedbackUrl,
-  isFeedbackHost,
   parseKindFilter,
   parseSort,
   parseVoteValue,
@@ -105,21 +104,5 @@ describe("feedbackUrl", () => {
 
   it("falls back rather than throwing on a malformed base URL", () => {
     expect(feedbackUrl("not a url")).toBe("/feedback");
-  });
-});
-
-describe("isFeedbackHost", () => {
-  it("matches the board's host, with or without a port", () => {
-    expect(isFeedbackHost("feedback.stranded.page")).toBe(true);
-    expect(isFeedbackHost("FEEDBACK.stranded.page:8788")).toBe(true);
-  });
-
-  it("does not match the app itself, or a host merely containing the word", () => {
-    // "notfeedback.stranded.page" and "stranded.page/feedback" must both stay
-    // on the app - only the first label decides.
-    expect(isFeedbackHost("stranded.page")).toBe(false);
-    expect(isFeedbackHost("notfeedback.stranded.page")).toBe(false);
-    expect(isFeedbackHost("app.feedback.example")).toBe(false);
-    expect(isFeedbackHost(null)).toBe(false);
   });
 });

@@ -80,7 +80,7 @@ function NavLinks({
           not that you can find it if you go looking.
 
           A plain anchor, not next/link: the board is a different hostname
-          (feedback.stranded.page, see src/proxy.ts), so a client-side
+          (feedback.stranded.page, routed in next.config.ts), so a client-side
           navigation would try to route it inside this app and 404. The URL
           is derived from the host the person is already on rather than
           plumbed through as an env var, which also keeps it working under

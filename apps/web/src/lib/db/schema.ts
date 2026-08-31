@@ -367,7 +367,7 @@ export const capturedEmail = sqliteTable(
 );
 
 // The feedback board (Aug 2026), served on its own subdomain
-// (feedback.stranded.page) by this same Worker - see src/proxy.ts for
+// (feedback.stranded.page) by this same Worker - see next.config.ts for
 // why a subdomain rather than a route, and lib/auth.ts for the
 // cross-subdomain cookie that makes one sign-in cover both hosts.
 //

@@ -563,11 +563,31 @@ custom-vendor OAuth connect, plus one grounding fix:**
     session is an *availability* bug) applies to authenticated writes too, not only anonymous
     ones.
 
-    **Next 16 renamed the middleware convention** — a `middleware` file now warns and wants
-    `src/proxy.ts` exporting a named `proxy`; `config.matcher` is unchanged, and route
-    segment config is rejected there because proxy always runs on Node.js. Followed rather
-    than suppressed, per `apps/web/AGENTS.md`'s standing warning that this is not the Next.js
-    in anyone's training data.
+    **The host routing is a `next.config.ts` rewrite, and getting there took two dead ends
+    worth recording.** First a `middleware.ts`; Next 16 deprecates that convention in favour
+    of `src/proxy.ts` exporting a named `proxy`, so that warning was followed rather than
+    suppressed (per `apps/web/AGENTS.md`'s standing warning that this is not the Next.js in
+    anyone's training data). **Then the OpenNext build refused it outright: "Node.js
+    middleware is not currently supported. Consider switching to Edge Middleware" — and Next
+    16's proxy convention *always* runs on the Node.js runtime.** The two are simply
+    incompatible on this stack, and there is no version of that file which ships.
+
+    **What makes this worth a paragraph is where it surfaced.** `tsc` was clean, `next build`
+    was clean, every test passed, and the whole thing was committed and pushed — the failure
+    appeared only at `opennextjs-cloudflare build`, the one step nothing runs until deploy
+    day. **Adapter constraints are invisible to the framework's own toolchain: for anything
+    touching a Next.js file convention, the OpenNext build is the real check, not `next
+    build`.**
+
+    Config rewrites sidestep the question entirely — they compile into the route manifest, so
+    there is no middleware runtime to be the wrong one, and they cost nothing per request
+    (which a proxy matching every path did). Deliberately **one** rule, on `/` only, not
+    `/:path*`: a catch-all in `beforeFiles` runs ahead of filesystem routes and would swallow
+    `/api/feedback` and `/api/auth/*` on the board's host, which the board calls from its own
+    origin. The reverse redirect matches the app host *explicitly* rather than "any host that
+    isn't the board" — a negative lookahead in a host matcher is exactly the pattern item 17
+    warned about. `isFeedbackHost` was deleted along with the proxy; a tested function no
+    caller reaches is worse than no function.
 
     **Deploy note that nothing in the build will tell you:** `feedback.stranded.page` has to
     be added as a custom domain on the `stranded-web` Worker at the Cloudflare dashboard,

@@ -89,7 +89,7 @@ export function parseKindFilter(raw: string | null | undefined): FeedbackKind | 
 /**
  * The feedback board's own URL.
  *
- * A subdomain, not a route (the deliberate choice - see src/proxy.ts).
+ * A subdomain, not a route (the deliberate choice - see next.config.ts).
  * Derived from the app's base URL rather than configured separately so the
  * two can't drift, and so local dev keeps working: there is no
  * `feedback.localhost` worth wiring, so on a host with no registrable domain
@@ -112,12 +112,4 @@ export function feedbackUrl(baseUrl: string): string {
   url.pathname = "/";
   url.search = "";
   return url.toString().replace(/[/]+$/, "");
-}
-
-/** True for a request that arrived on the feedback subdomain. Used by the
- *  middleware; a bare host comparison rather than a regex because the only
- *  thing that matters is the first label. */
-export function isFeedbackHost(host: string | null | undefined): boolean {
-  if (!host) return false;
-  return host.split(":")[0].toLowerCase().startsWith("feedback.");
 }

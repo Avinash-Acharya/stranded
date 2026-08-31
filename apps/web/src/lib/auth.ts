@@ -54,7 +54,7 @@ export function createAuth(env: CloudflareEnv) {
     // silently. Leave rate limiting off this sprint.
     rateLimit: { enabled: false },
     // The feedback board is served by this Worker on its own hostname
-    // (src/proxy.ts). Scoping the session cookie to the registrable
+    // (next.config.ts's host rewrite). Scoping the session cookie to the registrable
     // domain is what lets one sign-in cover both hosts, instead of the board
     // needing a second better-auth instance or a token handed across.
     //
