@@ -1,6 +1,37 @@
+/**
+ * TWO ENVIRONMENTS, TWO REAL WORKERS.
+ *
+ *   top level      = PRODUCTION -> Worker `stranded-agent`  (new, empty)
+ *   env.preview    = PREVIEW    -> Worker `stranded`        (the original, all existing data)
+ *
+ * Deploy with `npm run deploy` (production) or `npm run deploy:preview`.
+ *
+ * WHY PREVIEW KEEPS THE OLD NAME, WHICH LOOKS BACKWARDS. Durable Object
+ * storage is bound to the Worker *script name*, and Cloudflare has no rename:
+ * deploying under a new name creates a new Worker with empty DO namespaces.
+ * Nearly everything this product owns - every agent, team memory, tasks,
+ * credentials, approvals, chat transcripts - lives in DO SQLite, not D1. So
+ * the only way to keep the accumulated data reachable was to leave it on the
+ * script that already holds it (`stranded`) and give production the fresh
+ * name. Do not "tidy" this by swapping the two names: that silently orphans
+ * every existing agent.
+ *
+ * Environments do NOT inherit most bindings - `vars`, `durable_objects`,
+ * `r2_buckets`, `secrets_store_secrets`, `ai` and `workflows` all have to be
+ * repeated in full inside `env.preview`, or the preview deploy silently ships
+ * with them missing. `main`, `compatibility_*`, `migrations`, `limits` and
+ * `observability` are inherited and are declared once, at the top.
+ *
+ * NO `routes` BLOCK, DELIBERATELY. Custom domains for this account are
+ * attached through the Cloudflare API (that is how feedback.stranded.page
+ * was set up), and declaring a hostname here that is currently attached to a
+ * different Worker makes the deploy itself fail. Keeping domain attachment
+ * out of the deploy path means a cutover is a domain operation with its own
+ * rollback, not a deploy that half-succeeds.
+ */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "stranded",
+  "name": "stranded-agent",
   "main": "src/server.ts",
   "compatibility_date": "2026-01-28",
   "compatibility_flags": ["nodejs_compat"],
@@ -13,17 +44,22 @@
     // own, on a Worker the browser reaches directly - left on, they let any
     // member with a chat token bypass the owner/admin model entirely.
     //
-    // This Worker has no `env.production` block (see the AGENT_PUBLIC_URL
-    // note below), so this top-level value IS what production runs with:
-    // "false" is the deployed setting and must stay that way. Local dev
-    // turns it on via `.dev.vars` (gitignored, never uploaded), which
-    // overrides `vars` under `wrangler dev`:
+    // "false" in BOTH deployed environments. Preview is a real, internet-
+    // reachable Worker holding real accumulated data, not a scratchpad, so it
+    // gets the same answer production does. Local dev turns it on via
+    // `.dev.vars` (gitignored, never uploaded), which overrides `vars` under
+    // `wrangler dev`:
     //
     //     ENABLE_DEBUG_ROUTES=true
     //
     // Compared as the exact string "true" - anything else, including a
     // missing binding, means off.
     "ENABLE_DEBUG_ROUTES": "false",
+    // Which deployment this is. Read by analytics.ts and stamped on every
+    // PostHog event, because both environments report into one project and
+    // this is the only thing that keeps preview traffic out of production
+    // numbers. Unset degrades to "unknown", never to "production".
+    "ENVIRONMENT": "production",
     // PostHog product analytics (analytics.ts). A `phc_...` PROJECT token,
     // not a secret: it is write-only ingest, designed to be embedded in
     // client-side JS, and it can neither read data nor act on the account.
@@ -34,45 +70,39 @@
     //
     // Unset means analytics is off entirely - no fetch, no warning. That is
     // the default under `wrangler dev` unless .dev.vars sets it.
+    //
+    // Both environments report into the SAME PostHog project on purpose:
+    // splitting them would sever preview activity from the person and group
+    // records built in production. `$lib` does NOT tell them apart - it is a
+    // fixed string per Worker, identical in both - so the `ENVIRONMENT` var
+    // above is what every insight filters on.
     "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
   },
   "durable_objects": {
     "bindings": [
       { "class_name": "StrandedAgent", "name": "StrandedAgent" },
       { "class_name": "TeamDO", "name": "TeamDO" },
-      // Final verdict on tool connectivity (Aug 2026): platform secrets
-      // (our own OAuth client secrets, shared across every team connected to
-      // a vendor - not a team credential) live in one singleton instance of
-      // this class, never in D1. See platform.ts's own comment for why D1
-      // was the literal instruction but not what got built.
       { "class_name": "PlatformDO", "name": "PlatformDO" }
     ]
   },
-  // KB §9c.5 / build-order item 14b: the offboarding path archives a team's
-  // (and its agents') data here before permanently destroying the DOs.
-  // KB §9a.4's `skills` block (row 20 of the memory build-out): runbooks and
-  // playbooks, one prefix per team (`teams/${teamId}/`) inside one shared
-  // bucket - see configureSession() in server.ts.
   "r2_buckets": [
-    { "binding": "ARCHIVE", "bucket_name": "stranded-archive" },
-    { "binding": "SKILLS", "bucket_name": "stranded-skills" },
-    // Admin dashboard (apps/admin) vendor catalog logos - server.ts's
-    // /admin/vendors/:id/logo and /platform-assets/:key.
-    { "binding": "PLATFORM_ASSETS", "bucket_name": "stranded-platform-assets" }
+    { "binding": "ARCHIVE", "bucket_name": "stranded-archive-prod" },
+    { "binding": "SKILLS", "bucket_name": "stranded-skills-prod" },
+    { "binding": "PLATFORM_ASSETS", "bucket_name": "stranded-platform-assets-prod" }
   ],
-  // Open decision #9 (KB §8.8): the credential vault's root key, in Secrets
-  // Store rather than a plain Worker secret. store_id is the account's
-  // single auto-provisioned `default_secrets_store` (Cloudflare caps
-  // accounts at one store; the ID is opaque, not the literal name) - cut
-  // over from the never-deployed `stranded-local` placeholder on 2026-08-20,
-  // which had been failing every prod deploy since f162e8d with "store ...
-  // not found" (code 10182). Same store_id serves local dev too: `wrangler
-  // dev` (no --remote) resolves secrets_store_secrets against local
-  // persisted state keyed by this id, not the real account, so the id
-  // doesn't need to "exist" locally - only `secret create ... --remote`
-  // touches the real store.
   "secrets_store_secrets": [
-    { "binding": "CREDENTIAL_KEY", "store_id": "bcde5fdc673d4c4d971a01ee36630ab5", "secret_name": "credential-root-key" }
+    // The credential vault's root key (KB §8.8). Production gets its OWN key
+    // rather than sharing preview's: it is the root of the envelope
+    // encryption protecting every team's pasted API keys, and one key
+    // covering both environments would mean a preview compromise reads
+    // production credentials. Safe to generate fresh here precisely because
+    // production starts with an empty vault - there is no existing
+    // ciphertext that would become undecryptable.
+    {
+      "binding": "CREDENTIAL_KEY",
+      "store_id": "bcde5fdc673d4c4d971a01ee36630ab5",
+      "secret_name": "credential-root-key-prod"
+    }
   ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["StrandedAgent"] },
@@ -89,47 +119,70 @@
     "subrequests": 200,
     "cpu_ms": 30000
   },
-  // KB §14 item 12: the approval-gated run_agent path (build-order item 12).
-  // Confirmed via a throwaway spike (deleted) that waitForApproval() works
-  // as an external-caller pattern with no wrangler changes beyond this block.
   "workflows": [
     {
-      "name": "run-agent-approval",
+      // Workflow names are account-scoped, so the two environments cannot
+      // share one. Preview keeps the original `run-agent-approval` (it is
+      // already deployed under that name with live approval state);
+      // production takes the suffixed one.
+      "name": "run-agent-approval-prod",
       "binding": "RUN_AGENT_APPROVAL",
       "class_name": "RunAgentApprovalWorkflow"
     }
   ],
-  // Block 8: apps/web's AGENT_PUBLIC_URL (for the browser's direct chat
-  // WebSocket) needs a fixed port to point at - unpinned, wrangler dev
-  // picks whatever's free, which silently drifted to 8788 once this
-  // session when 8787 was already taken by something else.
   "dev": {
     "port": 8787
+  },
+
+  "env": {
+    "preview": {
+      // The original Worker. Renaming this is what would destroy the data -
+      // see the header.
+      "name": "stranded",
+      "ai": {
+        "binding": "AI"
+      },
+      "vars": {
+        "ENVIRONMENT": "preview",
+        "ENABLE_DEBUG_ROUTES": "false",
+        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
+      },
+      "durable_objects": {
+        "bindings": [
+          { "class_name": "StrandedAgent", "name": "StrandedAgent" },
+          { "class_name": "TeamDO", "name": "TeamDO" },
+          { "class_name": "PlatformDO", "name": "PlatformDO" }
+        ]
+      },
+      "r2_buckets": [
+        { "binding": "ARCHIVE", "bucket_name": "stranded-archive" },
+        { "binding": "SKILLS", "bucket_name": "stranded-skills" },
+        { "binding": "PLATFORM_ASSETS", "bucket_name": "stranded-platform-assets" }
+      ],
+      "secrets_store_secrets": [
+        {
+          "binding": "CREDENTIAL_KEY",
+          "store_id": "bcde5fdc673d4c4d971a01ee36630ab5",
+          "secret_name": "credential-root-key"
+        }
+      ],
+      "workflows": [
+        {
+          "name": "run-agent-approval",
+          "binding": "RUN_AGENT_APPROVAL",
+          "class_name": "RunAgentApprovalWorkflow"
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "traces": {
+          "enabled": true
+        }
+      },
+      "limits": {
+        "subrequests": 200,
+        "cpu_ms": 30000
+      }
+    }
   }
-  // AGENT_PUBLIC_URL (this Worker's own public origin, needed so vendor
-  // OAuth callback URLs - connectVendorMcpServer, below - are
-  // exact-match-registerable with e.g. GitHub, and stable regardless of how
-  // a request reached this Worker: request.url's origin is NOT safe for
-  // this, since over the web->agent service binding, the real production
-  // path for /api/team/mcp/connect, it's the synthetic "https://agent"
-  // placeholder, not a real reachable host) is intentionally NOT a `vars`
-  // entry here - same reasoning as GITHUB_OAUTH_CLIENT_ID/AGENT_TOKEN_SECRET
-  // below: this Worker has no wrangler `env.production` block (unlike
-  // apps/web), so a top-level `vars` value would apply to the deployed
-  // Worker too and silently win over any .dev.vars override (confirmed:
-  // wrangler dev prefers wrangler.jsonc `vars` over `.dev.vars` for a
-  // colliding key). Set for local dev via .dev.vars
-  // (http://localhost:8787, matching the pinned port above) and for
-  // production via `wrangler secret put AGENT_PUBLIC_URL`.
-  //
-  // WEB_PUBLIC_URL (the `web` Worker's own public origin - live-caught
-  // 2026-08-28): server.ts's configureSession() points the Agents SDK's
-  // post-vendor-OAuth redirect here (successRedirect/errorRedirect) instead
-  // of its default, which is AGENT_PUBLIC_URL itself - a URL this Worker
-  // serves no UI at, so a completed OAuth connect stranded the browser on a
-  // bare "Unauthorized" instead of landing back on the Connections page.
-  // Same reasoning/story as AGENT_PUBLIC_URL above: not a `vars` entry, set
-  // via .dev.vars locally (http://localhost:3000, apps/web's dev port) and
-  // via `wrangler secret put WEB_PUBLIC_URL` in production (the real
-  // apps/web deployment's origin, e.g. https://stranded.page).
 }

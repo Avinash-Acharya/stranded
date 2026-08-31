@@ -15,10 +15,20 @@ declare global {
   interface Env {
     POSTHOG_API_KEY?: string;
     POSTHOG_HOST?: string;
+    /** "production" | "preview" (wrangler.jsonc). Stamped on every analytics
+     *  event so the two deployments stay separable inside one PostHog
+     *  project. Optional here even though wrangler.jsonc always sets it -
+     *  analytics.ts degrades to "unknown" rather than assuming production. */
+    ENVIRONMENT?: string;
   }
   interface CloudflareEnv {
     POSTHOG_API_KEY?: string;
     POSTHOG_HOST?: string;
+    /** "production" | "preview" (wrangler.jsonc). Stamped on every analytics
+     *  event so the two deployments stay separable inside one PostHog
+     *  project. Optional here even though wrangler.jsonc always sets it -
+     *  analytics.ts degrades to "unknown" rather than assuming production. */
+    ENVIRONMENT?: string;
   }
 }
 

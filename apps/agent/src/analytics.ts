@@ -104,12 +104,22 @@ export function sanitizeProperties(
 export function buildCaptureBody(
   apiKey: string,
   lib: string,
+  environment: string,
   input: CaptureInput,
   timestampIso: string,
 ): string {
   const properties: Record<string, unknown> = {
     ...sanitizeProperties(input.properties),
     $lib: lib,
+    // Which deployment this came from. Both environments report into ONE
+    // PostHog project on purpose - splitting them would sever preview
+    // activity from the person and group records built in production - so
+    // this is the property that keeps them apart. Without it preview traffic
+    // silently inflates every production number, and `$lib` cannot stand in:
+    // it is a fixed string per Worker, identical in both.
+    //
+    // Stamped last so a caller cannot overwrite it from `properties`.
+    environment,
   };
   if (input.teamId) properties.$groups = { team: input.teamId };
   return JSON.stringify({
@@ -130,6 +140,7 @@ export function buildCaptureBody(
 export function buildGroupIdentifyBody(
   apiKey: string,
   lib: string,
+  environment: string,
   distinctId: string,
   teamId: string,
   groupProperties: AnalyticsProperties,
@@ -142,8 +153,11 @@ export function buildGroupIdentifyBody(
     properties: {
       $group_type: "team",
       $group_key: teamId,
-      $group_set: sanitizeProperties(groupProperties),
+      // Set ON the group, so a team created in preview can be excluded from
+      // a team-level cohort without needing to join back to its events.
+      $group_set: { ...sanitizeProperties(groupProperties), environment },
       $lib: lib,
+      environment,
     },
     timestamp: timestampIso,
   });
@@ -152,7 +166,18 @@ export function buildGroupIdentifyBody(
 export type AnalyticsEnv = {
   POSTHOG_API_KEY?: string;
   POSTHOG_HOST?: string;
+  /** "production" | "preview" (wrangler.jsonc). Stamped on every event - see
+   *  buildCaptureBody. Falls back to UNKNOWN_ENVIRONMENT rather than to
+   *  "production": an unlabelled deploy showing up as production is how
+   *  preview data quietly becomes production data. */
+  ENVIRONMENT?: string;
 };
+
+export const UNKNOWN_ENVIRONMENT = "unknown";
+
+export function environmentOf(env: AnalyticsEnv): string {
+  return env.ENVIRONMENT && env.ENVIRONMENT.length > 0 ? env.ENVIRONMENT : UNKNOWN_ENVIRONMENT;
+}
 
 /**
  * Whether analytics is switched on at all.
@@ -184,7 +209,13 @@ export async function capture(
     await fetch(`${host}/i/v0/e/`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: buildCaptureBody(env.POSTHOG_API_KEY as string, lib, input, new Date().toISOString()),
+      body: buildCaptureBody(
+        env.POSTHOG_API_KEY as string,
+        lib,
+        environmentOf(env),
+        input,
+        new Date().toISOString(),
+      ),
     });
   } catch {
     // Swallowed by design - see this function's own contract above.
@@ -208,6 +239,7 @@ export async function captureGroup(
       body: buildGroupIdentifyBody(
         env.POSTHOG_API_KEY as string,
         lib,
+        environmentOf(env),
         distinctId,
         teamId,
         groupProperties,

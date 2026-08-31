@@ -4,7 +4,9 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_PROPERTY_LENGTH,
+  UNKNOWN_ENVIRONMENT,
   analyticsEnabled,
+  environmentOf,
   buildCaptureBody,
   buildGroupIdentifyBody,
   sanitizeProperties,
@@ -69,6 +71,7 @@ describe("buildCaptureBody", () => {
       buildCaptureBody(
         "phc_test",
         "stranded-agent",
+        "production",
         { event: "agent_turn_completed", distinctId: "u_1", teamId: "org_1", properties: { kind: "chat" } },
         TS,
       ),
@@ -81,6 +84,7 @@ describe("buildCaptureBody", () => {
         kind: "chat",
         $lib: "stranded-agent",
         $groups: { team: "org_1" },
+        environment: "production",
       },
       timestamp: TS,
     });
@@ -88,7 +92,7 @@ describe("buildCaptureBody", () => {
 
   it("omits $groups entirely when there is no team", () => {
     const body = JSON.parse(
-      buildCaptureBody("phc_test", "stranded-web", { event: "user_signed_up", distinctId: "u_1" }, TS),
+      buildCaptureBody("phc_test", "stranded-web", "production", { event: "user_signed_up", distinctId: "u_1" }, TS),
     );
     expect(body.properties.$groups).toBeUndefined();
   });
@@ -98,6 +102,7 @@ describe("buildCaptureBody", () => {
       buildCaptureBody(
         "phc_test",
         "stranded-agent",
+        "production",
         {
           event: "agent_turn_completed",
           distinctId: "u_1",
@@ -114,12 +119,44 @@ describe("buildCaptureBody", () => {
 describe("buildGroupIdentifyBody", () => {
   it("sets properties on the team group, not on the person", () => {
     const body = JSON.parse(
-      buildGroupIdentifyBody("phc_test", "stranded-web", "u_1", "org_1", { agentCount: 2 }, TS),
+      buildGroupIdentifyBody("phc_test", "stranded-web", "preview", "u_1", "org_1", { agentCount: 2 }, TS),
     );
     expect(body.event).toBe("$groupidentify");
     expect(body.properties.$group_type).toBe("team");
     expect(body.properties.$group_key).toBe("org_1");
-    expect(body.properties.$group_set).toEqual({ agentCount: 2 });
+    expect(body.properties.$group_set).toEqual({ agentCount: 2, environment: "preview" });
+  });
+});
+
+describe("environment separation", () => {
+  // Both environments report into one PostHog project, so this property is
+  // the only thing keeping preview traffic out of production numbers.
+  it("stamps the environment on every event", () => {
+    const body = JSON.parse(
+      buildCaptureBody("phc_test", "stranded-agent", "preview", { event: "agent_turn_completed", distinctId: "u_1" }, TS),
+    );
+    expect(body.properties.environment).toBe("preview");
+  });
+
+  it("cannot be overwritten by a caller-supplied property", () => {
+    const body = JSON.parse(
+      buildCaptureBody(
+        "phc_test",
+        "stranded-agent",
+        "preview",
+        { event: "agent_turn_completed", distinctId: "u_1", properties: { environment: "production" } },
+        TS,
+      ),
+    );
+    expect(body.properties.environment).toBe("preview");
+  });
+
+  it("falls back to unknown, never to production, when the var is unset", () => {
+    // An unlabelled deploy showing up as production is how preview data
+    // quietly becomes production data.
+    expect(environmentOf({})).toBe(UNKNOWN_ENVIRONMENT);
+    expect(environmentOf({ ENVIRONMENT: "" })).toBe(UNKNOWN_ENVIRONMENT);
+    expect(environmentOf({ ENVIRONMENT: "preview" })).toBe("preview");
   });
 });
 

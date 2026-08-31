@@ -6,12 +6,14 @@
     "dev": "next dev",
     "build": "next build",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --env production",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy:preview": "opennextjs-cloudflare build && opennextjs-cloudflare deploy -- --env preview",
     "cf-typegen": "wrangler types",
     "auth:generate": "better-auth generate --config auth-cli.config.ts --output src/lib/db/schema.ts -y",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "wrangler d1 migrations apply stranded-control --local",
-    "db:migrate:remote": "wrangler d1 migrations apply stranded-control --remote",
+    "db:migrate:local": "wrangler d1 migrations apply stranded-control-prod --local",
+    "db:migrate:remote": "wrangler d1 migrations apply stranded-control-prod --remote",
+    "db:migrate:preview": "wrangler d1 migrations apply stranded-control --remote --env preview",
     "test": "vitest run"
   },
   "dependencies": {

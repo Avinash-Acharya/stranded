@@ -483,11 +483,12 @@ const LLM_PROVIDERS: Record<
     // rather than rely on undocumented anti-abuse heuristics being absent.
     validateHeaders: (apiKey) => ({
       Authorization: `Bearer ${apiKey}`,
-      // KB §17: the product's real domain is still an open decision, so this
-      // uses the one URL that's actually live today (apps/web's own
-      // AGENT_PUBLIC_URL, wrangler.jsonc) rather than guessing a domain that
-      // may not exist.
-      "HTTP-Referer": "https://stranded.stranded.workers.dev",
+      // OpenRouter's attribution headers. KB open decision #2 (the product's
+      // domain) is closed now, so this is the real site rather than the
+      // workers.dev URL it used to point at - which, after the
+      // production/preview split, is preview's agent Worker and would have
+      // attributed all production traffic to preview.
+      "HTTP-Referer": "https://stranded.page",
       "X-Title": "Stranded",
     }),
   },
@@ -3243,6 +3244,9 @@ declare global {
     // can neither read data nor act on the account - so it is a plain `vars`
     // entry in wrangler.jsonc, not a secret. See there for the reasoning.
     POSTHOG_API_KEY?: string;
+    // "production" | "preview" (wrangler.jsonc). Stamped on every analytics
+    // event so the two deployments stay separable inside one PostHog project.
+    ENVIRONMENT?: string;
     // Region host override (`https://eu.i.posthog.com`). Absent means US
     // Cloud, which is where this project lives.
     POSTHOG_HOST?: string;

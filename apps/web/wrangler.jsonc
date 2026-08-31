@@ -1,8 +1,35 @@
+/**
+ * TWO ENVIRONMENTS, TWO REAL WORKERS.
+ *
+ *   top level      = PRODUCTION -> Worker `stranded-app`  (new, empty D1)
+ *   env.preview    = PREVIEW    -> Worker `stranded-web`  (the original, existing D1)
+ *
+ * Deploy with `npm run deploy` (production) or `npm run deploy:preview`.
+ * See apps/agent/wrangler.jsonc's header for why preview keeps the original
+ * Worker names - the short version is that Durable Object storage is bound to
+ * the Worker script name and cannot be renamed or moved, and this app's real
+ * state lives in DOs rather than D1.
+ *
+ * Environments do NOT inherit most bindings - `vars`, `d1_databases`,
+ * `services`, `ratelimits` and `assets` are all repeated in full inside
+ * `env.preview`. `main`, `compatibility_*`, `limits` and `observability` are
+ * inherited and declared once at the top.
+ *
+ * LOCAL DEV. The top level is now production, so `next dev` would otherwise
+ * pick up production values. Override them in `apps/web/.dev.vars`
+ * (gitignored, never uploaded), which wins over `vars` locally:
+ *
+ *     BETTER_AUTH_URL=http://localhost:3000
+ *     AGENT_PUBLIC_URL=http://localhost:8787
+ *
+ * The D1 binding is safe either way - `next dev` uses a local SQLite file
+ * keyed by database id, never the remote database.
+ *
+ * NO `routes` BLOCK, DELIBERATELY - see apps/agent/wrangler.jsonc's header.
+ */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // NOT "stranded" — apps/agent already deployed under that name. Two
-  // Workers, two names, connected by the service binding below.
-  "name": "stranded-web",
+  "name": "stranded-app",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-01-28",
   "compatibility_flags": ["nodejs_compat"],
@@ -10,72 +37,43 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
-  // KB §14a.2: server-side calls from web to agent go over a service
-  // binding, never the public internet. Caller-declared only — apps/agent's
-  // wrangler.jsonc needs no matching entry.
-  "services": [{ "binding": "AGENT", "service": "stranded" }],
+  "services": [{ "binding": "AGENT", "service": "stranded-agent" }],
   "d1_databases": [
     {
       "binding": "DB",
-      // KB §14a.1: the control-plane DB. Never shared with apps/agent —
-      // the agent Worker never reads D1 for auth (§14a.2). Fill in
-      // database_id after `npx wrangler d1 create stranded-control`.
-      "database_name": "stranded-control",
-      "database_id": "04935dee-553b-4442-a122-492703273ba8",
+      "database_name": "stranded-control-prod",
+      "database_id": "1d7f9ad9-fbca-48fb-80fa-35e5a16963c9",
       "migrations_dir": "migrations"
     }
   ],
-  // Workers Rate Limiting (GA Sept 2025, /workers/runtime-apis/bindings/
-  // rate-limit/) - the platform primitive, deliberately not a hand-rolled
-  // counter in D1 or KV. Fronts POST /api/capture-email, the one
-  // unauthenticated write in the product, which lands in the SAME D1 that
-  // holds every user/session/organization row.
-  //
-  // Read the docs' own caveats before trusting this further than it goes:
-  // limits are enforced per Cloudflare location, not globally, and the API
-  // is "permissive, eventually consistent, and intentionally designed to not
-  // be used as an accurate accounting system." So this raises the cost of a
-  // flood, it does not cap the table - the absolute backstop is still the
-  // row ceiling in the route itself. `period` accepts only 10 or 60.
-  //
-  // Not applied to better-auth's own routes: its built-in limiter stays off
-  // for the documented KV-TTL reason (lib/auth.ts), and re-adding limits
-  // there is its own decision, not a side effect of this one.
   "ratelimits": [
+    // Namespace ids are scoped to the Worker, so production and preview can
+    // both use 1001/1002 without sharing a counter.
     {
       "name": "CAPTURE_EMAIL_LIMITER",
       "namespace_id": "1001",
       "simple": { "limit": 5, "period": 60 }
     },
     {
-      // POST /api/auth/mcp/register - OAuth 2.1 Dynamic Client Registration.
-      // better-auth's mcp plugin exposes it and the MCP spec requires it to
-      // be callable WITHOUT a session (its handler reads one, then only uses
-      // it to stamp userId - it never refuses). That makes it the second
-      // unauthenticated D1 insert in the product, into the same database as
-      // capture-email above. 3/min is generous for something a person does
-      // once per MCP client they install, and the row ceiling in the route
-      // is the real backstop, for the same per-location reasons.
       "name": "MCP_REGISTER_LIMITER",
       "namespace_id": "1002",
       "simple": { "limit": 3, "period": 60 }
     }
   ],
   "vars": {
-    "BETTER_AUTH_URL": "http://localhost:3000",
-    // §14a.2: the browser's chat WS connects directly to agent, never
-    // through web - it needs agent's real reachable URL (the AGENT service
-    // binding is server-to-server only, invisible to the browser). Matches
-    // apps/agent/wrangler.jsonc's pinned dev.port. Non-secret - the token
-    // is what authenticates, this is just a hostname.
-    "AGENT_PUBLIC_URL": "http://localhost:8787",
-    // PostHog product analytics (src/lib/analytics.ts). A `phc_...` PROJECT
-    // token, not a secret: write-only ingest, designed to be embedded in
-    // client-side JS, and it can neither read data nor act on the account.
-    // So it lives in `vars` rather than `wrangler secret put`. Repeated in
-    // the production env block below because an `env` block REPLACES `vars`
-    // wholesale rather than merging with this one - the same reason
-    // BETTER_AUTH_URL is spelled twice.
+    // Which deployment this is. Read by analytics.ts and stamped on every
+    // PostHog event, because both environments report into one project and
+    // this is the only thing that keeps preview traffic out of production
+    // numbers. Unset degrades to "unknown", never to "production".
+    "ENVIRONMENT": "production",
+    "BETTER_AUTH_URL": "https://stranded.page",
+    // §14a.2: the browser's chat WS connects directly to agent, never through
+    // web - it needs agent's real reachable URL (the AGENT service binding is
+    // server-to-server only, invisible to the browser). Non-secret: the
+    // capability token is what authenticates, this is just a hostname.
+    "AGENT_PUBLIC_URL": "https://stranded-agent.stranded.workers.dev",
+    // See apps/agent/wrangler.jsonc for why this is a var and not a secret,
+    // and why both environments report into the same PostHog project.
     "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
   },
   "observability": {
@@ -88,25 +86,25 @@
     "subrequests": 200,
     "cpu_ms": 30000
   },
-  // Block 10: production deploy. Keep the same Worker name (no wrangler
-  // env-suffix) and real URLs - local `next dev` keeps reading the
-  // localhost values in the top-level `vars` block above, untouched.
-  //
-  // HOSTNAMES ARE NOT IN THIS FILE. stranded-web serves three:
-  // stranded.page, preview.stranded.page and feedback.stranded.page (the
-  // feedback board - next.config.ts routes it by Host). All three are
-  // Workers custom domains held in Cloudflare's own config, invisible here,
-  // so a fresh environment rebuilt from this repo comes up with none of them
-  // attached and the board 404s with no signal beyond a dead sidebar link.
-  // Attach with PUT /accounts/{id}/workers/domains
-  // { zone_id, hostname, service: "stranded-web", environment: "production" }.
+
   "env": {
-    "production": {
+    "preview": {
+      // The original Worker, still holding the existing D1 and still bound to
+      // the agent Worker that holds the existing Durable Objects.
       "name": "stranded-web",
-      // d1_databases/services are NOT inherited from the top level by named
-      // environments (confirmed via `wrangler deploy --dry-run --env
-      // production` - wrangler warns explicitly) - same real database and
-      // same service binding as local dev, just redeclared here.
+      "assets": {
+        "directory": ".open-next/assets",
+        "binding": "ASSETS"
+      },
+      "services": [{ "binding": "AGENT", "service": "stranded" }],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "stranded-control",
+          "database_id": "04935dee-553b-4442-a122-492703273ba8",
+          "migrations_dir": "migrations"
+        }
+      ],
       "ratelimits": [
         {
           "name": "CAPTURE_EMAIL_LIMITER",
@@ -119,19 +117,21 @@
           "simple": { "limit": 3, "period": 60 }
         }
       ],
-      "services": [{ "binding": "AGENT", "service": "stranded" }],
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "stranded-control",
-          "database_id": "04935dee-553b-4442-a122-492703273ba8",
-          "migrations_dir": "migrations"
-        }
-      ],
       "vars": {
-        "BETTER_AUTH_URL": "https://stranded.page",
+        "ENVIRONMENT": "preview",
+        "BETTER_AUTH_URL": "https://preview.stranded.page",
         "AGENT_PUBLIC_URL": "https://stranded.stranded.workers.dev",
         "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
+      },
+      "observability": {
+        "enabled": true,
+        "traces": {
+          "enabled": true
+        }
+      },
+      "limits": {
+        "subrequests": 200,
+        "cpu_ms": 30000
       }
     }
   }
