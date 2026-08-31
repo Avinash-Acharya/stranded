@@ -16,6 +16,23 @@ import { userAlreadyOwnsATeam } from "./team-creation";
  * Keep this in sync with auth-cli.config.ts's plugin config — that file is
  * schema-introspection only and is never imported here.
  */
+/** `.example.com` for a real domain, nothing at all for localhost - see the
+ *  call site. Returns the whole `advanced` block (or undefined) so the
+ *  spread at the call site adds no key when there is nothing to add. */
+function crossSubDomainCookieConfig(baseUrl: string | undefined) {
+  if (!baseUrl) return undefined;
+  let hostname: string;
+  try {
+    hostname = new URL(baseUrl).hostname;
+  } catch {
+    return undefined;
+  }
+  if (hostname === "localhost" || hostname === "127.0.0.1" || !hostname.includes(".")) {
+    return undefined;
+  }
+  return { advanced: { crossSubDomainCookies: { enabled: true, domain: `.${hostname}` } } };
+}
+
 export function createAuth(env: CloudflareEnv) {
   const db = drizzle(env.DB, { schema });
   return betterAuth({
@@ -36,6 +53,22 @@ export function createAuth(env: CloudflareEnv) {
     // some endpoints pass a TTL under KV's 60s minimum and the write fails
     // silently. Leave rate limiting off this sprint.
     rateLimit: { enabled: false },
+    // The feedback board is served by this Worker on its own hostname
+    // (src/proxy.ts). Scoping the session cookie to the registrable
+    // domain is what lets one sign-in cover both hosts, instead of the board
+    // needing a second better-auth instance or a token handed across.
+    //
+    // SameSite is unchanged (better-auth keeps "lax" - see
+    // createCookieGetter): a subdomain of the same registrable domain is
+    // same-site, so the CSRF posture the custom api/team/* routes depend on
+    // is exactly what it was. What does change is blast radius - the cookie
+    // is now sent to every host under this domain, so a subdomain must never
+    // be pointed at anything that isn't this Worker.
+    //
+    // Off entirely on a host with no registrable domain. `localhost` has no
+    // usable cookie domain, and better-auth throws outright when this is
+    // enabled without one - which would take down local dev sign-in.
+    ...(crossSubDomainCookieConfig(env.BETTER_AUTH_URL) ?? {}),
     // Block 10 fix: a returning login (not the signup->create-org flow,
     // which calls setActive explicitly) created a session with no active
     // org, landing on "No active team yet" even for a user who owns one.

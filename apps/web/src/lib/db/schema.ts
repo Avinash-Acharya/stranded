@@ -365,3 +365,71 @@ export const capturedEmail = sqliteTable(
   },
   (table) => [index("captured_email_email_idx").on(table.email)],
 );
+
+// The feedback board (Aug 2026), served on its own subdomain
+// (feedback.stranded.page) by this same Worker - see src/proxy.ts for
+// why a subdomain rather than a route, and lib/auth.ts for the
+// cross-subdomain cookie that makes one sign-in cover both hosts.
+//
+// Product-wide, not per-team: this is one board for everyone using Stranded,
+// the way a public roadmap is. `organizationId` records which team the author
+// was in when they posted - useful context on a bug report, never a filter,
+// and nullable because someone can be signed in with no active team.
+export const feedbackPost = sqliteTable(
+  "feedback_post",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    organizationId: text("organization_id").references(() => organization.id, {
+      onDelete: "set null",
+    }),
+    /** "bug" | "feature" - checked in lib/feedback.ts, not by a CHECK
+     *  constraint, so the error is a readable message rather than a D1
+     *  constraint failure. */
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    /** "open" | "planned" | "shipped" | "declined". Only ever written by an
+     *  admin path; every board write from a normal user leaves it "open". */
+    status: text("status").notNull().default("open"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("feedback_post_userId_idx").on(table.userId),
+    index("feedback_post_status_idx").on(table.status),
+    index("feedback_post_createdAt_idx").on(table.createdAt),
+  ],
+);
+
+// One row per person per post - the unique index IS the ballot-stuffing
+// defence, which is why the board is signed-in only. Deliberately no
+// denormalised score column on feedback_post: a counter maintained beside
+// the rows it counts drifts from them, and a SUM over an indexed column at
+// this scale costs nothing. Same call, and the same reasoning, as the
+// approvals badge (KB 14c.1).
+export const feedbackVote = sqliteTable(
+  "feedback_vote",
+  {
+    id: text("id").primaryKey(),
+    postId: text("post_id")
+      .notNull()
+      .references(() => feedbackPost.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** 1 or -1. A withdrawn vote deletes the row rather than storing 0, so
+     *  "has this person voted" and "which way" stay the same question. */
+    value: integer("value").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("feedback_vote_post_user_uidx").on(table.postId, table.userId),
+    index("feedback_vote_postId_idx").on(table.postId),
+  ],
+);

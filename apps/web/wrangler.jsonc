@@ -83,6 +83,15 @@
   // Block 10: production deploy. Keep the same Worker name (no wrangler
   // env-suffix) and real URLs - local `next dev` keeps reading the
   // localhost values in the top-level `vars` block above, untouched.
+  //
+  // DEPLOY NOTE, feedback board (Aug 2026): the board is served by THIS
+  // Worker on a second hostname, feedback.stranded.page (src/proxy.ts routes
+  // by Host). Custom domains for this Worker are attached at the Cloudflare
+  // dashboard, not here - stranded.page itself already is, and is likewise
+  // invisible to this file - so the board is a 404 until
+  // feedback.stranded.page is added as a custom domain on stranded-web.
+  // Nothing in the build or this config will tell you that; the symptom is
+  // just a dead link from the app's sidebar.
   "env": {
     "production": {
       "name": "stranded-web",

@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UsernameGate } from "@/components/app/username-gate";
 import { TeamSwitcher } from "@/components/app/team-switcher";
+import { feedbackUrl } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -73,6 +74,27 @@ function NavLinks({
           </Link>
         );
       })}
+
+      {/* The feedback board, on every page of the app - the point of a
+          shortcut is that you can report the thing wherever you hit it,
+          not that you can find it if you go looking.
+
+          A plain anchor, not next/link: the board is a different hostname
+          (feedback.stranded.page, see src/proxy.ts), so a client-side
+          navigation would try to route it inside this app and 404. The URL
+          is derived from the host the person is already on rather than
+          plumbed through as an env var, which also keeps it working under
+          `next dev`, where feedbackUrl falls back to the in-app path. */}
+      <a
+        href={typeof window === "undefined" ? "/feedback" : feedbackUrl(window.location.origin)}
+        onClick={onNavigate}
+        className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-3 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+      >
+        <span>Feedback</span>
+        <span aria-hidden className="ml-2 text-[10px]">
+          ↗
+        </span>
+      </a>
     </>
   );
 }

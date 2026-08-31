@@ -500,6 +500,81 @@ custom-vendor OAuth connect, plus one grounding fix:**
     28 tests in `apps/web` now (up from 6), including the two-team regression that names
     the old behaviour. **Also not yet deployed.**
 
+19. **Onboarding recommended the hardest connection path available, and the feedback board
+    now exists.** Two things, both about the same gap: the product knew things it never told
+    anyone.
+
+    **The builder prompt was stale in a way nothing could catch.** It told the model, flatly,
+    that every vendor connects by pasting an MCP server URL. That stopped being true the day
+    the admin dashboard shipped a runtime vendor catalog — one-click vendors existed, and
+    onboarding could not mention them, because the prompt is a static string and the catalog
+    is loaded per request. The connect step made it worse: it only ever handled bucket-A
+    pasted keys, so a chat that concluded "you'll need Linear" ended on a screen with nothing
+    about Linear on it. The prompt now carries the live catalog (**id and label only** — the
+    model is choosing what to recommend, not how to authenticate) and has two cases it must
+    decide between *before* describing anything: **2a** one-click, name the exact id; **2b**
+    not one-click, `vendorId: null`, and **do not guess** whether it will want no auth, a
+    token or an OAuth app — the connect screen works that out from the server itself.
+
+    **`propose_config` gains `connections`, kept separate from `tools`, and the separation is
+    the whole security argument.** `tools` is bucket-A ids that become real capabilities the
+    moment a human confirms, which is exactly why it is validated against a closed catalog.
+    `connections` is a note for the human doing the connect step: it grants nothing, connects
+    nothing, and **no code path reads it to decide what an agent may call.** Stored in a new
+    `agent_profile.recommended_connections`, deliberately **not** `enabled_vendors` — that
+    column is the permission model and stays unpatchable by the model (§16). A model that
+    invents a vendor here produces a wrong card, not a widened permission. Non-null vendor ids
+    are still checked against the live catalog at PATCH time, in `server.ts` where the runtime
+    catalog lives, so a stale id fails the write rather than rendering a dead Connect button.
+
+    The connect step embeds **the agent page's own `VendorConnections` card**, not a second
+    copy of it, and resolves one-click status against the **live** catalog rather than against
+    what the model claimed — a vendor can be delisted between the chat and the screen, and a
+    Connect button for something no longer there is worse than being told to paste a URL.
+    Anything unmatched gets the paste-a-URL form prefilled with the label, the only field that
+    can be prefilled honestly. That form sits behind a **"+"** that folds away on each
+    successful save and comes back, so three connections are three explicit saves.
+
+    **Also now stated, for the first time anywhere in the product: agent quality depends far
+    more on the model you pick than on Stranded.** Put in `LlmKeyForm` rather than
+    onboarding's copy so it appears at every point a key is chosen or changed — a team that
+    picks a small model and concludes the agent is "unreliable" has diagnosed the wrong
+    component, and nothing was telling them otherwise.
+
+    **The feedback board, on `feedback.stranded.page`.** A subdomain, deliberately, not a
+    route: it is a different thing with a different audience, something people link to and
+    share, and it should read as the Stranded feedback board rather than a page buried inside
+    a signed-in app. **Served by the same `web` Worker anyway**, and that is not a compromise
+    of the subdomain decision — it is what makes it cheap. A third Worker would need a second
+    better-auth instance against the same D1 and the same secret, hand-synced, to answer the
+    one question the board asks: who is this. §14a's one-Worker-per-concern rule exists to
+    stop exactly that. So: one deployment, two hostnames, and a Host-based rewrite is the
+    whole difference. The session is shared by scoping better-auth's cookie to
+    `.stranded.page`; **SameSite stays `lax`** (a subdomain of the same registrable domain is
+    same-site), so item 17's CSRF finding is unchanged — what *does* change is blast radius,
+    and no subdomain of this domain may now point at anything that isn't this Worker.
+
+    Signed-in only in both directions, because **the unique index on `(post_id, user_id)` is
+    the entire ballot-stuffing defence and only means something if every voter is a real
+    account.** Score is computed with a `SUM`, never stored: a counter maintained beside the
+    rows it counts drifts from them, which is the same call — and the same reasoning — as the
+    approvals badge in §14c.1. Posting is capped per user per day and the table has a ceiling,
+    because item 17's lesson (an unbounded write into the D1 that also holds every user and
+    session is an *availability* bug) applies to authenticated writes too, not only anonymous
+    ones.
+
+    **Next 16 renamed the middleware convention** — a `middleware` file now warns and wants
+    `src/proxy.ts` exporting a named `proxy`; `config.matcher` is unchanged, and route
+    segment config is rejected there because proxy always runs on Node.js. Followed rather
+    than suppressed, per `apps/web/AGENTS.md`'s standing warning that this is not the Next.js
+    in anyone's training data.
+
+    **Deploy note that nothing in the build will tell you:** `feedback.stranded.page` has to
+    be added as a custom domain on the `stranded-web` Worker at the Cloudflare dashboard,
+    the same way `stranded.page` already is and is likewise invisible to `wrangler.jsonc`.
+    Until then the board is a 404 and the only symptom is a dead link in the app sidebar.
+    **Also not deployed.**
+
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
 1. **Stack closed.** Next.js (via the OpenNext Cloudflare adapter) for UI, better-auth for
