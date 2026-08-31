@@ -84,14 +84,14 @@
   // env-suffix) and real URLs - local `next dev` keeps reading the
   // localhost values in the top-level `vars` block above, untouched.
   //
-  // DEPLOY NOTE, feedback board (Aug 2026): the board is served by THIS
-  // Worker on a second hostname, feedback.stranded.page (next.config.ts routes
-  // by Host). Custom domains for this Worker are attached at the Cloudflare
-  // dashboard, not here - stranded.page itself already is, and is likewise
-  // invisible to this file - so the board is a 404 until
-  // feedback.stranded.page is added as a custom domain on stranded-web.
-  // Nothing in the build or this config will tell you that; the symptom is
-  // just a dead link from the app's sidebar.
+  // HOSTNAMES ARE NOT IN THIS FILE. stranded-web serves three:
+  // stranded.page, preview.stranded.page and feedback.stranded.page (the
+  // feedback board - next.config.ts routes it by Host). All three are
+  // Workers custom domains held in Cloudflare's own config, invisible here,
+  // so a fresh environment rebuilt from this repo comes up with none of them
+  // attached and the board 404s with no signal beyond a dead sidebar link.
+  // Attach with PUT /accounts/{id}/workers/domains
+  // { zone_id, hostname, service: "stranded-web", environment: "production" }.
   "env": {
     "production": {
       "name": "stranded-web",

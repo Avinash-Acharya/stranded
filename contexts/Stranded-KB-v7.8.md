@@ -338,8 +338,12 @@ custom-vendor OAuth connect, plus one grounding fix:**
     added behind it owns its own authorization, and the ones nobody thought of as product
     surface are exactly the ones that never got one.**
 
-    **Not yet deployed** — the fix is inert until `apps/agent` ships to production; until
-    then the exposure above is live.
+    **DEPLOYED Aug 31 2026** (`apps/agent` version `3e069ce3`). `ENABLE_DEBUG_ROUTES`
+    reads `"false"` in the live binding list, and every `/debug/*` path answers 401 to an
+    unauthenticated caller. **The exposure this entry describes is closed in production.**
+    Honest limit on that claim: the 404-for-everyone behaviour was live-verified against
+    `wrangler dev` with real minted tokens, not against production, because doing so needs a
+    real capability token this session had no way to mint.
 
 17. **Security pass over the whole surface, after item 16 showed the permission model was
     only as good as the least-considered route.** Item 16's `/debug/*` gate is now
@@ -440,7 +444,8 @@ custom-vendor OAuth connect, plus one grounding fix:**
     jsdom, no Workers pool), the same shape `apps/agent` settled on. 304 tests in
     `apps/agent`, 6 in `apps/web`.
 
-    **Not yet deployed. Every fix here is inert until `apps/agent` and `apps/web` ship.**
+    **DEPLOYED Aug 31 2026** — `apps/agent` (`3e069ce3`) and `apps/web` both shipped to
+    production. Every fix in this entry is live.
 
 18. **Inbound MCP worked for exactly one shape of account, and the team switcher had just
     made that shape uncommon.** `api/mcp/route.ts` required `memberships.length === 1` and
@@ -589,11 +594,23 @@ custom-vendor OAuth connect, plus one grounding fix:**
     warned about. `isFeedbackHost` was deleted along with the proxy; a tested function no
     caller reaches is worse than no function.
 
-    **Deploy note that nothing in the build will tell you:** `feedback.stranded.page` has to
-    be added as a custom domain on the `stranded-web` Worker at the Cloudflare dashboard,
-    the same way `stranded.page` already is and is likewise invisible to `wrangler.jsonc`.
-    Until then the board is a 404 and the only symptom is a dead link in the app sidebar.
-    **Also not deployed.**
+    **DEPLOYED Aug 31 2026, and the custom domain is attached.** `feedback.stranded.page`
+    was added to the `stranded-web` Worker via `PUT /accounts/{id}/workers/domains` (record
+    `bacefa20…`, zone `92187223…`) — **not** at the dashboard, which an earlier draft of this
+    entry wrongly claimed was the only way; the API does it, and doing it there means the
+    same call is repeatable and reviewable. Cloudflare created the matching proxied
+    `AAAA 100::` record automatically, identical to `stranded.page`'s own.
+
+    Verified live: the board answers 200 on its own host and renders the board (not the
+    landing page falling through); `/api/feedback` answers **401** on that same host, which
+    proves both halves of the routing decision at once — the API route still resolves there
+    rather than being swallowed by the rewrite, and the signed-in-only gate holds.
+    `stranded.page/feedback` 307s to the subdomain. Migration 0005 is applied and recorded
+    as row 6 in `d1_migrations`.
+
+    **Deploy note worth keeping:** `wrangler.jsonc` still knows nothing about any of the
+    three custom domains — they live only in Cloudflare's own config, so a fresh environment
+    rebuilt from this repo would come up with no hostnames attached.
 
 **Carried forward from v7.7 — the stack is decided and the build has a clock on it:**
 
