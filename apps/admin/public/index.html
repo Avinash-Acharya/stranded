@@ -57,17 +57,18 @@
   <legend>Connection</legend>
   <label>Environment</label>
   <select id="envSelect">
-    <option value="production">Production — stranded.stranded.workers.dev</option>
-    <!-- No preview deployment of the agent Worker exists yet - stranded.page
-         and preview.stranded.page are both Custom Domains on stranded-web
-         (the Next.js app), not this agent Worker, so neither is a valid
-         target for /admin/vendors. Picking this reveals the URL field below
-         for whatever preview origin you stand up later. -->
-    <option value="preview">Preview — not deployed yet, enter URL below</option>
+    <!-- Both environments are real Workers now (Sep 2026 split). Read these
+         two URLs carefully before changing anything: preview's agent Worker
+         is still named `stranded`, so the shorter-looking URL is the one
+         that is NOT production. That naming is forced - Durable Object
+         storage is bound to the script name and Cloudflare has no rename.
+         See apps/agent/wrangler.jsonc. -->
+    <option value="production">Production — stranded-agent.stranded.workers.dev</option>
+    <option value="preview">Preview — stranded.stranded.workers.dev</option>
     <option value="custom">Custom URL</option>
   </select>
   <label>Agent worker base URL</label>
-  <input id="baseUrl" placeholder="https://stranded.stranded.workers.dev" />
+  <input id="baseUrl" placeholder="https://stranded-agent.stranded.workers.dev" />
   <label>Admin secret (PLATFORM_ADMIN_SECRET)</label>
   <input id="secret" type="password" placeholder="x-platform-admin-secret" />
   <button id="connectBtn">Connect</button>
@@ -146,18 +147,27 @@
     el.className = "msg " + (ok ? "ok" : "err");
   }
 
-  const PRODUCTION_AGENT_URL = "https://stranded.stranded.workers.dev";
+  // Until the Sep 2026 split there was one agent Worker, and this constant
+  // held it under the name PRODUCTION_AGENT_URL. The split made that Worker
+  // PREVIEW's, so this console defaulted to preview while labelling it
+  // Production - every vendor-catalog edit would have gone to the wrong
+  // environment, silently and with a confirming green message.
+  const AGENT_URLS = {
+    production: "https://stranded-agent.stranded.workers.dev",
+    preview: "https://stranded.stranded.workers.dev",
+  };
 
   function applyEnvSelection() {
     const env = $("envSelect").value;
-    if (env === "production") {
-      $("baseUrl").value = PRODUCTION_AGENT_URL;
+    const known = AGENT_URLS[env];
+    if (known) {
+      // Both named environments are now known and fixed, so neither is
+      // hand-typed. "custom" stays free for a local `wrangler dev` origin.
+      $("baseUrl").value = known;
       $("baseUrl").readOnly = true;
     } else {
-      // "preview" has no known URL yet (see the option's comment above);
-      // "custom" is just a free field - both leave the input editable.
       $("baseUrl").readOnly = false;
-      if (env === "preview" && $("baseUrl").value === PRODUCTION_AGENT_URL) {
+      if (Object.values(AGENT_URLS).includes($("baseUrl").value)) {
         $("baseUrl").value = "";
       }
     }
@@ -165,10 +175,16 @@
 
   const savedEnv = localStorage.getItem("adminEnv") || "production";
   $("envSelect").value = savedEnv;
-  $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || PRODUCTION_AGENT_URL;
+  $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || AGENT_URLS.production;
   applyEnvSelection();
-  if (savedEnv !== "production" && localStorage.getItem("adminAgentBaseUrl")) {
-    // A saved custom/preview URL always wins over applyEnvSelection's blank-out.
+  if (savedEnv === "custom" && localStorage.getItem("adminAgentBaseUrl")) {
+    // Only "custom" restores a saved URL now. It used to be everything except
+    // production, back when preview had no known origin - but preview is a
+    // real fixed Worker today, and restoring here would put a stale value
+    // into a field applyEnvSelection has already set read-only. Anyone who
+    // used this console before the split has the old agent URL saved under
+    // env "production"; applyEnvSelection overwrites it above, which is the
+    // intended repair.
     $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl");
   }
   $("envSelect").addEventListener("change", applyEnvSelection);
