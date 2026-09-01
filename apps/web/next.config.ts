@@ -10,6 +10,18 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 const APP_HOST = new URL(process.env.BETTER_AUTH_URL ?? "https://stranded.page").host;
 const FEEDBACK_HOST = `feedback.${APP_HOST}`;
 
+// Next matches a `has` value as an UNANCHORED regular expression, so a bare
+// `stranded.page` also matches `preview.stranded.page` - the redirect below
+// fired on the preview host and sent people to the production board, whose
+// writes land in the production database. Anchoring is the fix; the dots are
+// escaped too, since an unescaped `.` is "any character".
+//
+// This is KB item 17's regex lesson a second time: the original comment chose
+// an explicit host match over a negative lookahead precisely to avoid a
+// matcher that silently stops being what it looks like, and then the explicit
+// match silently was not one either. Assume nothing about anchoring.
+const hostPattern = (host: string) => `^${host.replace(/\./g, "\\.")}$`;
+
 const nextConfig: NextConfig = {
   /**
    * Host routing for the feedback board (feedback.stranded.page), which is
@@ -38,7 +50,7 @@ const nextConfig: NextConfig = {
       beforeFiles: [
         {
           source: "/",
-          has: [{ type: "host", value: FEEDBACK_HOST }],
+          has: [{ type: "host", value: hostPattern(FEEDBACK_HOST) }],
           destination: "/feedback",
         },
       ],
@@ -63,7 +75,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/feedback",
-        has: [{ type: "host", value: APP_HOST }],
+        has: [{ type: "host", value: hostPattern(APP_HOST) }],
         destination: `https://${FEEDBACK_HOST}/`,
         permanent: false,
       },
