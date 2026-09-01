@@ -2,7 +2,7 @@
  * TWO ENVIRONMENTS, TWO REAL WORKERS.
  *
  *   top level      = PRODUCTION -> Worker `stranded-app`  (new, empty D1)
- *   env.preview    = PREVIEW    -> Worker `stranded-web`  (the original, existing D1)
+ *   env.preview    = PREVIEW    -> Worker `stranded-web-preview`  (existing D1)
  *
  * Deploy with `npm run deploy` (production) or `npm run deploy:preview`.
  * See apps/agent/wrangler.jsonc's header for why preview keeps the original
@@ -89,9 +89,17 @@
 
   "env": {
     "preview": {
-      // The original Worker, still holding the existing D1 and still bound to
-      // the agent Worker that holds the existing Durable Objects.
-      "name": "stranded-web",
+      // Renamed from `stranded-web` (Sep 2026) because the old name read like
+      // the primary deployment when it is the preview one. Renaming THIS
+      // Worker is safe - it owns no Durable Objects, its D1 and R2 are
+      // external bindings, and its assets are re-uploaded on every deploy.
+      //
+      // The agent side deliberately did NOT get the same treatment: preview's
+      // agent Worker is still called `stranded`, because Durable Object
+      // storage is bound to the script name and Cloudflare has no rename, so
+      // renaming it would destroy every team's agents, memory, credentials
+      // and transcripts. See apps/agent/wrangler.jsonc's header.
+      "name": "stranded-web-preview",
       "assets": {
         "directory": ".open-next/assets",
         "binding": "ASSETS"
