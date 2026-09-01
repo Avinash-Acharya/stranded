@@ -98,10 +98,21 @@ level** and preview under **`env.preview`**:
 | agent | `stranded-agent` | `stranded-agent-preview` | `apps/agent` |
 | admin | `stranded-admin` | *(same Worker — it has an environment picker)* | `apps/admin` |
 
+Deploy from the repo root, never from an app directory:
+
 ```
-npm run deploy           # production  (top level, no --env)
-npm run deploy:preview   # preview     (--env preview)
+npm run deploy:preview      # agent + web -> preview
+npm run deploy:production   # agent + web -> production (types the word to confirm)
+npm run deploy:plan         # print the plan, deploy nothing
 ```
+
+`scripts/deploy.mjs` typechecks and tests each app first, deploys agent before web (web
+holds a service binding to agent), and health-checks the real hostnames afterwards. The
+per-app `npm run deploy` / `deploy:preview` scripts still exist and are what it calls — but
+running them by hand means typing `--env` yourself, which is the mistake this script exists
+to prevent. `apps/admin` is excluded by default: it is **one Worker for both environments**,
+so shipping it during a preview run also changes what production operators see. Add
+`--with-admin` deliberately.
 
 Hostnames: `stranded.page` + `feedback.stranded.page` → `stranded-web`;
 `preview.stranded.page` → `stranded-web-preview`. Custom domains are attached through the

@@ -6,7 +6,10 @@
   ],
   "scripts": {
     "dev": "concurrently -n web,agent -c blue,magenta \"npm run dev -w apps/web\" \"npm run dev -w apps/agent\"",
-    "test": "npm run test --workspaces --if-present"
+    "test": "npm run test --workspaces --if-present",
+    "deploy:preview": "node scripts/deploy.mjs preview",
+    "deploy:production": "node scripts/deploy.mjs production",
+    "deploy:plan": "node scripts/deploy.mjs preview --plan"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
