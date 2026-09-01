@@ -4,10 +4,23 @@ import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 // The app's own hostname, and the feedback board's. Read at build time
 // because that is the only time Next's routing config is evaluated - these
 // two rules are compiled into the route manifest, not run per request.
-// Falls back to the production hostname so a build without the var still
-// produces the right rules; local dev matches neither and is handled by the
-// note on FEEDBACK_REWRITE below.
-const APP_HOST = new URL(process.env.BETTER_AUTH_URL ?? "https://stranded.page").host;
+//
+// A literal, not `process.env.BETTER_AUTH_URL`. It used to read that var with
+// a production fallback, which looked environment-aware and was not: the var
+// is a wrangler binding resolved at runtime, never set during `next build`,
+// so every build already baked this same literal via the fallback.
+//
+// It was also a trap. Setting BETTER_AUTH_URL for the preview build - the
+// obvious "fix" for something that appears to be a missing env var - would
+// make FEEDBACK_HOST `feedback.preview.stranded.page`, a host with no DNS
+// record, and the redirect below would start firing on preview and sending
+// visitors there. That is the bug fixed in 3c3e615, reintroduced from the
+// other end. Preview has no board subdomain and needs none: it serves the
+// board inline at /feedback, which is what these rules NOT matching gives it.
+//
+// Kept in sync with BOARD_SUBDOMAIN_APP_HOST in src/lib/feedback.ts (the same
+// fact, for the client-side nav link) by a test in lib/feedback.test.ts.
+const APP_HOST = "stranded.page";
 const FEEDBACK_HOST = `feedback.${APP_HOST}`;
 
 // Next matches a `has` value as an UNANCHORED regular expression, so a bare

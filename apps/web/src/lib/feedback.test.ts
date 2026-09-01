@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  BOARD_SUBDOMAIN_APP_HOST,
   BODY_MAX,
   TITLE_MAX,
   feedbackUrl,
@@ -113,5 +115,20 @@ describe("feedbackUrl", () => {
 
   it("falls back rather than throwing on a malformed base URL", () => {
     expect(feedbackUrl("not a url")).toBe("/feedback");
+  });
+});
+
+describe("board host invariant", () => {
+  it("stays in sync with next.config.ts's routing rules", () => {
+    // Two files encode one fact: exactly one host has a board subdomain.
+    // next.config.ts compiles it into the route manifest (which host redirects
+    // /feedback out, and which host serves the board at /); this module uses
+    // it for the client-side nav link. When they disagreed, /feedback broke in
+    // one direction on one host and nowhere else - twice, as ab2bcdf and
+    // 3c3e615. A literal in two files is fine; a literal in two files that can
+    // drift apart unnoticed is not.
+    const config = readFileSync(new URL("../../next.config.ts", import.meta.url), "utf8");
+    const declared = config.match(/const APP_HOST = "([^"]+)";/)?.[1];
+    expect(declared).toBe(BOARD_SUBDOMAIN_APP_HOST);
   });
 });
