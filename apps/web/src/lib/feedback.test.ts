@@ -95,6 +95,15 @@ describe("feedbackUrl", () => {
     expect(feedbackUrl("https://stranded.page")).toBe("https://feedback.stranded.page");
   });
 
+  it("serves the board inline on every host that has no board subdomain", () => {
+    // The regression: `feedback.` was prefixed onto whatever host it was
+    // handed, so preview produced feedback.preview.stranded.page - a hostname
+    // with no DNS record, reached from the nav link as DNS_PROBE_POSSIBLE.
+    expect(feedbackUrl("https://preview.stranded.page")).toBe("/feedback");
+    expect(feedbackUrl("https://stranded-app.stranded.workers.dev")).toBe("/feedback");
+    expect(feedbackUrl("https://stranded-web.stranded.workers.dev")).toBe("/feedback");
+  });
+
   it("keeps working under next dev, where no such subdomain exists", () => {
     // Without this the board would be unreachable locally, which is how a
     // feature ships untested.

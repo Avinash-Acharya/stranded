@@ -87,24 +87,42 @@ export function parseKindFilter(raw: string | null | undefined): FeedbackKind | 
 }
 
 /**
+ * The one host that has a board subdomain attached.
+ *
+ * feedback.stranded.page is a Workers custom domain, bound by hand. No such
+ * record exists for any other host, so `feedback.` cannot be prefixed onto an
+ * arbitrary hostname and be expected to resolve.
+ */
+export const BOARD_SUBDOMAIN_APP_HOST = "stranded.page";
+
+/**
  * The feedback board's own URL.
  *
- * A subdomain, not a route (the deliberate choice - see next.config.ts).
- * Derived from the app's base URL rather than configured separately so the
- * two can't drift, and so local dev keeps working: there is no
- * `feedback.localhost` worth wiring, so on a host with no registrable domain
- * this falls back to the in-app path the middleware also serves. That
- * fallback is what makes the board reachable from `next dev` at all.
+ * A subdomain, not a route, on production only (the deliberate choice - see
+ * next.config.ts). Everywhere else - preview, localhost, a workers.dev URL -
+ * the board is served inline at `/feedback` on the host you are already on.
+ *
+ * This used to derive the subdomain from whatever host it was handed, on the
+ * reasoning that deriving beats configuring because the two cannot drift.
+ * That was wrong in a way that only appeared once there was a second host:
+ * `feedback.` prefixed onto preview.stranded.page produced
+ * feedback.preview.stranded.page, which has no DNS record at all, so the nav
+ * link on preview went to a dead hostname. Deriving a name is only safe when
+ * something guarantees the name exists, and nothing did.
+ *
+ * The guard is now the positive case - exactly the host known to have the
+ * subdomain - rather than a list of hosts known not to. A new environment
+ * therefore lands on the working inline path by default instead of on a
+ * hostname nobody created.
  */
 export function feedbackUrl(baseUrl: string): string {
-  let host: string;
+  let hostname: string;
   try {
-    host = new URL(baseUrl).host;
+    hostname = new URL(baseUrl).hostname;
   } catch {
     return "/feedback";
   }
-  const hostname = host.split(":")[0];
-  if (hostname === "localhost" || hostname === "127.0.0.1" || !hostname.includes(".")) {
+  if (hostname !== BOARD_SUBDOMAIN_APP_HOST) {
     return "/feedback";
   }
   const url = new URL(baseUrl);
