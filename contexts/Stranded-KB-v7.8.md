@@ -596,7 +596,10 @@ custom-vendor OAuth connect, plus one grounding fix:**
 
     **DEPLOYED Aug 31 2026, and the custom domain is attached.** `feedback.stranded.page`
     was added to the `stranded-web` Worker via `PUT /accounts/{id}/workers/domains` (record
-    `bacefa20…`, zone `92187223…`) — **not** at the dashboard, which an earlier draft of this
+    `bacefa20…`, zone `92187223…`) — **name caution, Sep 2026:** the Worker called
+    `stranded-web` at the time of this entry is the one now called `stranded-web-preview`;
+    `stranded-web` was later reused for the *production* web Worker, which is what this
+    hostname is attached to today (§14a.5) — **not** at the dashboard, which an earlier draft of this
     entry wrongly claimed was the only way; the API does it, and doing it there means the
     same call is repeatable and reviewable. Cloudflare created the matching proxied
     `AAAA 100::` record automatically, identical to `stranded.page`'s own.
@@ -3206,6 +3209,77 @@ Per §9a.6, attribution is cheap to fix now and effectively unbackfillable later
 
 ---
 
+### 14a.5 Two environments, and the deployed Worker names (new, Sep 1–2 2026)
+
+Production and preview are **separate Workers**, not separate routes. `apps/*/wrangler.jsonc`
+puts production at the **top level** and preview under **`env.preview`**.
+
+| concern | production | preview |
+|---|---|---|
+| web | `stranded-web` | `stranded-web-preview` |
+| agent | `stranded-agent` | `stranded-agent-preview` |
+| admin | `stranded-admin` | *(one Worker, environment picker in the page)* |
+| control-plane D1 | `stranded-control-prod` | `stranded-control` |
+| R2 | `stranded-{archive,skills,platform-assets}-prod` | the unsuffixed originals |
+| vault root key | `credential-root-key-prod` | `credential-root-key` |
+| workflow | `run-agent-approval-prod` | `run-agent-approval` |
+
+`stranded.page` and `feedback.stranded.page` → `stranded-web`; `preview.stranded.page` →
+`stranded-web-preview`. Custom domains are attached via `PUT /accounts/{id}/workers/domains`,
+deliberately **not** a `routes` block: declaring a hostname currently attached to another
+Worker makes the deploy fail outright, so keeping attachment out of the deploy path means a
+cutover is a domain operation with its own rollback rather than a half-succeeded deploy.
+Reassigning a hostname in place is rejected (`100116: already in use by other custom
+domain`) — it is a detach then an attach, with a sub-second gap.
+
+**Environments inherit almost nothing.** `vars`, `durable_objects`, `r2_buckets`,
+`secrets_store_secrets`, `ai`, `services`, `d1_databases` and `workflows` must all be
+repeated in full inside `env.preview` or the preview deploy silently ships without them.
+Only `main`, `compatibility_*`, `migrations`, `limits` and `observability` are inherited.
+
+**Renaming a Worker is irreversible for `agent`, free for the others.** Durable Object
+storage is bound to the script *name* and Cloudflare has no rename — deploying under a new
+name creates a new Worker with empty DO namespaces. Everything this product owns per team
+(agents, memory, tasks, credentials, approvals, transcripts, the vault's wrapped DEK) is DO
+SQLite, not D1. Preview's agent was called `stranded` for exactly this reason, then renamed
+anyway on 1 Sep 2026 once its data was confirmed disposable; that wiped all of it. D1 was
+not reset, so accounts and teams survived and re-onboarded into empty agents. **Production
+has never been renamed and must not be.** `web` and `admin` own no DOs and rename freely.
+
+**Secrets are write-only.** `wrangler secret list` returns names, never values, so a rename
+forces regenerating every secret rather than copying it. `AGENT_TOKEN_SECRET` must be
+reissued to *both* halves of a pair in the same operation or capability tokens stop
+verifying; production and preview must **not** share one, or a preview compromise mints
+valid production tokens.
+
+**The admin console is coupled to the agent names.** `apps/admin/public/index.html`
+hardcodes both agent URLs. Renaming an agent Worker without editing that file leaves the
+console pointing at the wrong environment while displaying the right label — it did exactly
+that for a day, calling preview "Production" and confirming writes with a green success
+message.
+
+#### The scar: rotating the vault root key silently orphans every credential
+
+`getDek()` (`apps/agent/src/team.ts`) stores **one** wrapped DEK per team, written with
+`INSERT ... ON CONFLICT(id) DO NOTHING`. That guard is correct for its stated purpose —
+concurrent first writes — but it also means the row is written **once, ever**. Whatever root
+key wrapped it is the only key that will ever unwrap it. Rotate `CREDENTIAL_KEY`, or bind a
+different Secrets Store secret, and every credential for every team becomes permanently
+unreadable. There is no re-wrap path and nothing detects the condition.
+
+It fails **silently**, which is what made it expensive: `getCredential()` catches the unwrap
+failure and returns `null` so a stale row degrades into "add a key" instead of crashing every
+chat turn — and `listLlmCredentials()` skips rows that return null. So a dead vault renders
+as *an empty list*, indistinguishable from a team that never configured anything. Teams'
+pasted LLM keys were invisible for an estimated eleven days before anyone asked why.
+
+Two rules follow. **(1) Treat the vault root key as unrotatable** unless a re-wrap migration
+ships with the rotation — reading every team's DEK under the old key and rewriting it under
+the new one, in the same deploy. **(2) A decryption failure is not an absence.**
+`getCredential` returning `null` for "cannot decrypt" and for "not set" is the bug that hid
+this; those two cases need to be distinguishable to anything that reports state to a human,
+even if the chat path keeps degrading quietly.
+
 ## 14b. The 48-hour sprint (new in v7.7)
 
 **The goal, one sentence:**
@@ -3268,7 +3342,7 @@ nobody connects Claude Code to a product they have not seen work.
 
 **Hour 49's only question is which ten people you show it to**, not what is left in §14.
 
-**Day-2 status (Block 10):** shipped — both Workers are live (`stranded`, `stranded-web`,
+**Day-2 status (Block 10):** shipped — both Workers are live (`stranded`, `stranded-web`, **renamed Sep 2026 — see §14a.5 for the current names; both of these now mean the preview pair**,
 `*.workers.dev` subdomains, no custom domain yet — open decision #2 stays open). D1 migrated
 remotely. Two-org isolation re-confirmed against production, not just local: HTTP scoping,
 org B's own legitimately-minted token never reaching org A's data, token-substitution proving
@@ -3436,7 +3510,7 @@ the default hypothesis to disprove, not the exception to discover by accident.
 
 | # | Item | Tier | Gap to next tier |
 |---|---|---|---|
-| 1 | Auth/team (better-auth + org plugin) | **1** | **Regression found and fixed in the repo, Aug 2026 — see the deploy caveat at the end of this cell.** Google sign-in (the only sign-in method) 500s on the real domain. Two stacked bugs, found live via Cloudflare dashboard error logs (`BetterAuthError: CLIENT_ID_AND_SECRET_REQUIRED`) and Google's own `redirect_uri_mismatch` page: (1) `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` were never pushed as secrets to the production `stranded-web` Worker (only ever lived in local `.dev.vars`) — **fixed**, `wrangler secret put ... --env production` run for both, confirmed live via `wrangler secret list`. (2) The real, load-bearing bug (**since fixed** — see the end of this cell): `apps/web/wrangler.jsonc`'s production `vars.BETTER_AUTH_URL` read `https://stranded-web.stranded.workers.dev`, but the product's actual public domain is `https://stranded.page` (confirmed live and serving this exact Worker via its `x-opennext: 1` response header — Cloudflare-dashboard-level custom domain routing, invisible to `wrangler.jsonc`) — and that's the only domain Google's OAuth client has registered as an authorized redirect URI (`stranded.page`, `www.stranded.page` — currently not resolving, a separate pre-existing gap — and `preview.stranded.page`; `workers.dev` was never registered at all). Two symptoms of the same mismatch: hitting `/api/auth/sign-in/social` via the `workers.dev` host produces a redirect URI Google rejects outright (`redirect_uri_mismatch`, since that host isn't registered); hitting it via the real `stranded.page` host 500s instead, because better-auth's own origin check rejects a request whose host doesn't match its configured `baseURL`. **Fix has since been applied in the repo** (verified Aug 31 2026): `apps/web/wrangler.jsonc`'s `env.production.vars.BETTER_AUTH_URL` now reads `https://stranded.page`. **What is verifiable from the repo is the config, not the deploy** — production deploys are run by the user, not from here, so whether the running Worker has this value is not something this file can assert. Do not report auth as working without re-verifying `POST https://stranded.page/api/auth/sign-in/social` returns a real `accounts.google.com` URL, not a 500. (`www.stranded.page` not resolving remains a separate, pre-existing gap.) |
+| 1 | Auth/team (better-auth + org plugin) | **1** | **Regression found and fixed in the repo, Aug 2026 — see the deploy caveat at the end of this cell.** Google sign-in (the only sign-in method) 500s on the real domain. Two stacked bugs, found live via Cloudflare dashboard error logs (`BetterAuthError: CLIENT_ID_AND_SECRET_REQUIRED`) and Google's own `redirect_uri_mismatch` page: (1) `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` were never pushed as secrets to the production `stranded-web` Worker (only ever lived in local `.dev.vars`) — **fixed**, `wrangler secret put ... --env production` run for both, confirmed live via `wrangler secret list`. (2) The real, load-bearing bug (**since fixed** — see the end of this cell): `apps/web/wrangler.jsonc`'s production `vars.BETTER_AUTH_URL` read `https://stranded-web.stranded.workers.dev`, but the product's actual public domain is `https://stranded.page` (confirmed live and serving this exact Worker via its `x-opennext: 1` response header — Cloudflare-dashboard-level custom domain routing, invisible to `wrangler.jsonc`) — and that's the only domain Google's OAuth client has registered as an authorized redirect URI (`stranded.page`, `www.stranded.page` — currently not resolving, a separate pre-existing gap — and `preview.stranded.page`; `workers.dev` was never registered at all). Two symptoms of the same mismatch: hitting `/api/auth/sign-in/social` via the `workers.dev` host produces a redirect URI Google rejects outright (`redirect_uri_mismatch`, since that host isn't registered); hitting it via the real `stranded.page` host 500s instead, because better-auth's own origin check rejects a request whose host doesn't match its configured `baseURL`. **Fix has since been applied in the repo** (verified Aug 31 2026): `apps/web/wrangler.jsonc`'s `env.production.vars.BETTER_AUTH_URL` now reads `https://stranded.page`. **Structure changed Sep 2026:** there is no `env.production` any more — production is the *top level* of the config and preview is `env.preview`, so this value now lives at `vars.BETTER_AUTH_URL` (§14a.5). Re-verified live Sep 2 2026: `stranded.page/api/auth/ok` returns 200 on the production Worker. **What is verifiable from the repo is the config, not the deploy** — production deploys are run by the user, not from here, so whether the running Worker has this value is not something this file can assert. Do not report auth as working without re-verifying `POST https://stranded.page/api/auth/sign-in/social` returns a real `accounts.google.com` URL, not a 500. (`www.stranded.page` not resolving remains a separate, pre-existing gap.) |
 | 2 | Gateway / identity resolution (capability token) | **2** | — |
 | 3 | Agent class on Think (DO + SQLite core) | **2** | — |
 | 4 | `TeamSearchProvider` + soul + R2 skills | **2** | — |
