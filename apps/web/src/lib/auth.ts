@@ -89,8 +89,21 @@ export function createAuth(env: CloudflareEnv) {
     // createCookieGetter): a subdomain of the same registrable domain is
     // same-site, so the CSRF posture the custom api/team/* routes depend on
     // is exactly what it was. What does change is blast radius - the cookie
-    // is now sent to every host under this domain, so a subdomain must never
-    // be pointed at anything that isn't this Worker.
+    // is *offered* to every host under this domain, so before pointing a
+    // subdomain at anything that is not this Worker, check what will be
+    // talking to it.
+    //
+    // "Offered", not "sent": a browser only attaches this cookie to a request
+    // that carries credentials, which for a cross-origin request means the
+    // caller opting in (fetch `credentials: "include"`, XHR
+    // `withCredentials`). Same-origin defaults do not.
+    //
+    // Live example: rp.stranded.page is a CNAME to PostHog's managed reverse
+    // proxy (third-party infrastructure). That is safe with the cookie scoped
+    // here because posthog-js sets neither of those flags - checked in
+    // posthog-js's request.ts, not assumed. If a future browser SDK on that
+    // host ever does opt in, this session cookie goes to a third party, so
+    // re-check before adding one.
     //
     // Off entirely on a host with no registrable domain. `localhost` has no
     // usable cookie domain, and better-auth throws outright when this is
