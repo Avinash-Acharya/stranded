@@ -1,20 +1,28 @@
 /**
  * TWO ENVIRONMENTS, TWO REAL WORKERS.
  *
- *   top level      = PRODUCTION -> Worker `stranded-agent`  (new, empty)
- *   env.preview    = PREVIEW    -> Worker `stranded`        (the original, all existing data)
+ *   top level      = PRODUCTION -> Worker `stranded-agent`
+ *   env.preview    = PREVIEW    -> Worker `stranded-agent-preview`
  *
  * Deploy with `npm run deploy` (production) or `npm run deploy:preview`.
  *
- * WHY PREVIEW KEEPS THE OLD NAME, WHICH LOOKS BACKWARDS. Durable Object
- * storage is bound to the Worker *script name*, and Cloudflare has no rename:
- * deploying under a new name creates a new Worker with empty DO namespaces.
- * Nearly everything this product owns - every agent, team memory, tasks,
- * credentials, approvals, chat transcripts - lives in DO SQLite, not D1. So
- * the only way to keep the accumulated data reachable was to leave it on the
- * script that already holds it (`stranded`) and give production the fresh
- * name. Do not "tidy" this by swapping the two names: that silently orphans
- * every existing agent.
+ * DURABLE OBJECT STORAGE IS BOUND TO THE WORKER SCRIPT NAME, AND CLOUDFLARE
+ * HAS NO RENAME. Deploying under a new name creates a new Worker with empty
+ * DO namespaces. Nearly everything this product owns - agents, team memory,
+ * tasks, credentials, approvals, chat transcripts, the credential vault's
+ * wrapped DEK - lives in DO SQLite, not D1.
+ *
+ * Preview was called `stranded` until 1 Sep 2026, which is why it kept that
+ * name through the initial split: renaming it meant destroying its data. It
+ * was renamed anyway, deliberately, once that data was confirmed disposable
+ * and its vault was found to be unrecoverable regardless (the wrapped DEK no
+ * longer matched any bound root key). Preview's DOs therefore start empty
+ * from that date. Preview's D1 was NOT reset, so accounts and teams survived
+ * and re-onboard into fresh agents.
+ *
+ * The constraint has not gone away - it was paid, once, knowingly. Renaming
+ * either Worker again destroys that environment's data again. Production has
+ * never been renamed and must not be.
  *
  * Environments do NOT inherit most bindings - `vars`, `durable_objects`,
  * `r2_buckets`, `secrets_store_secrets`, `ai` and `workflows` all have to be
@@ -23,11 +31,10 @@
  * `observability` are inherited and are declared once, at the top.
  *
  * NO `routes` BLOCK, DELIBERATELY. Custom domains for this account are
- * attached through the Cloudflare API (that is how feedback.stranded.page
- * was set up), and declaring a hostname here that is currently attached to a
- * different Worker makes the deploy itself fail. Keeping domain attachment
- * out of the deploy path means a cutover is a domain operation with its own
- * rollback, not a deploy that half-succeeds.
+ * attached through the Cloudflare API, and declaring a hostname here that is
+ * currently attached to a different Worker makes the deploy itself fail.
+ * Keeping domain attachment out of the deploy path means a cutover is a
+ * domain operation with its own rollback, not a deploy that half-succeeds.
  */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -136,9 +143,10 @@
 
   "env": {
     "preview": {
-      // The original Worker. Renaming this is what would destroy the data -
-      // see the header.
-      "name": "stranded",
+      // Renamed from `stranded` on 1 Sep 2026, which reset this environment's
+      // Durable Objects to empty. See the header for why that was acceptable
+      // here and is not repeatable.
+      "name": "stranded-agent-preview",
       "ai": {
         "binding": "AI"
       },

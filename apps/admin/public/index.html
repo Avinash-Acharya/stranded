@@ -57,14 +57,12 @@
   <legend>Connection</legend>
   <label>Environment</label>
   <select id="envSelect">
-    <!-- Both environments are real Workers now (Sep 2026 split). Read these
-         two URLs carefully before changing anything: preview's agent Worker
-         is still named `stranded`, so the shorter-looking URL is the one
-         that is NOT production. That naming is forced - Durable Object
-         storage is bound to the script name and Cloudflare has no rename.
-         See apps/agent/wrangler.jsonc. -->
+    <!-- Both environments are real Workers (Sep 2026 split). The names now
+         say which is which, so there is nothing to memorise - but these URLs
+         are still the difference between editing the live vendor catalog and
+         editing preview's, so read the selection before you save. -->
     <option value="production">Production — stranded-agent.stranded.workers.dev</option>
-    <option value="preview">Preview — stranded.stranded.workers.dev</option>
+    <option value="preview">Preview — stranded-agent-preview.stranded.workers.dev</option>
     <option value="custom">Custom URL</option>
   </select>
   <label>Agent worker base URL</label>
@@ -154,7 +152,7 @@
   // environment, silently and with a confirming green message.
   const AGENT_URLS = {
     production: "https://stranded-agent.stranded.workers.dev",
-    preview: "https://stranded.stranded.workers.dev",
+    preview: "https://stranded-agent-preview.stranded.workers.dev",
   };
 
   function applyEnvSelection() {

@@ -1,7 +1,7 @@
 /**
  * TWO ENVIRONMENTS, TWO REAL WORKERS.
  *
- *   top level      = PRODUCTION -> Worker `stranded-app`  (new, empty D1)
+ *   top level      = PRODUCTION -> Worker `stranded-web`  (new, empty D1)
  *   env.preview    = PREVIEW    -> Worker `stranded-web-preview`  (existing D1)
  *
  * Deploy with `npm run deploy` (production) or `npm run deploy:preview`.
@@ -29,7 +29,10 @@
  */
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "stranded-app",
+  // Renamed from `stranded-app` (Sep 2026) so the pair reads as one family:
+  // stranded-web / stranded-web-preview, alongside stranded-agent /
+  // stranded-agent-preview. Free to rename - no Durable Objects here.
+  "name": "stranded-web",
   "main": ".open-next/worker.js",
   "compatibility_date": "2026-01-28",
   "compatibility_flags": ["nodejs_compat"],
@@ -90,21 +93,19 @@
   "env": {
     "preview": {
       // Renamed from `stranded-web` (Sep 2026) because the old name read like
-      // the primary deployment when it is the preview one. Renaming THIS
-      // Worker is safe - it owns no Durable Objects, its D1 and R2 are
+      // the primary deployment when it is the preview one. Renaming a web
+      // Worker is cheap - it owns no Durable Objects, its D1 and R2 are
       // external bindings, and its assets are re-uploaded on every deploy.
       //
-      // The agent side deliberately did NOT get the same treatment: preview's
-      // agent Worker is still called `stranded`, because Durable Object
-      // storage is bound to the script name and Cloudflare has no rename, so
-      // renaming it would destroy every team's agents, memory, credentials
-      // and transcripts. See apps/agent/wrangler.jsonc's header.
+      // The agent side was renamed too, a day later, but it was not cheap:
+      // that one cost preview's entire Durable Object contents. See
+      // apps/agent/wrangler.jsonc's header before touching either name again.
       "name": "stranded-web-preview",
       "assets": {
         "directory": ".open-next/assets",
         "binding": "ASSETS"
       },
-      "services": [{ "binding": "AGENT", "service": "stranded" }],
+      "services": [{ "binding": "AGENT", "service": "stranded-agent-preview" }],
       "d1_databases": [
         {
           "binding": "DB",
@@ -128,7 +129,7 @@
       "vars": {
         "ENVIRONMENT": "preview",
         "BETTER_AUTH_URL": "https://preview.stranded.page",
-        "AGENT_PUBLIC_URL": "https://stranded.stranded.workers.dev",
+        "AGENT_PUBLIC_URL": "https://stranded-agent-preview.stranded.workers.dev",
         "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
       },
       "observability": {
