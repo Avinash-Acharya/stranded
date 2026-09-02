@@ -7,8 +7,41 @@
  * be tested. What lives here is everything that is a rule; what stays in the
  * route is the D1 access.
  */
-export const FEEDBACK_KINDS = ["bug", "feature"] as const;
+import { safeNext } from "./safe-next";
+
+/**
+ * "connection" is the third kind (Sep 2026), and it is a request, not a
+ * report: "I want Stranded to talk to X." It exists because the Connections
+ * screens can only ever offer the integrations we have already built, and the
+ * honest answer to "mine isn't here" was previously nothing at all - the
+ * person closed the page and we never learned which tool they wanted.
+ *
+ * Routing it onto this board rather than into a separate request form is
+ * deliberate: the board already has an author, a queue, a status, and votes,
+ * and votes are exactly the signal that matters here - which connection do
+ * the most teams want. A dedicated form would have needed all four built
+ * again, and would have hidden the demand in a mailbox.
+ */
+export const FEEDBACK_KINDS = ["bug", "feature", "connection"] as const;
 export type FeedbackKind = (typeof FEEDBACK_KINDS)[number];
+
+/** One place these are named, so the board's filter, its composer and its
+ *  badges cannot drift into calling the same kind three things. */
+export const FEEDBACK_KIND_LABEL: Record<FeedbackKind, string> = {
+  bug: "Bug",
+  feature: "Feature",
+  connection: "Connection",
+};
+
+/**
+ * The turnaround we promise on a connection request, stated once.
+ *
+ * It is a promise made to a user in the product, so it lives next to the kind
+ * it belongs to rather than being retyped in each place that makes it - the
+ * failure mode of a promise written in three components is that two of them
+ * get updated when it changes.
+ */
+export const CONNECTION_TURNAROUND = "8 hours or less";
 
 export const FEEDBACK_STATUSES = ["open", "planned", "shipped", "declined"] as const;
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
@@ -115,19 +148,75 @@ export const BOARD_SUBDOMAIN_APP_HOST = "stranded.page";
  * therefore lands on the working inline path by default instead of on a
  * hostname nobody created.
  */
-export function feedbackUrl(baseUrl: string): string {
+export type BoardLinkOptions = {
+  /** Opens the composer on this kind - how "Request a connection" becomes a
+   *  post without a second form existing anywhere. */
+  kind?: FeedbackKind;
+  /** The in-app path the visitor came from, so "Back to app" can return them
+   *  to it. Validated by safeNext, so a hostile value is dropped rather than
+   *  carried; see backToAppUrl. */
+  from?: string;
+};
+
+/** The query the board reads back off its own URL. Built here rather than at
+ *  each call site so the parameter names exist in exactly one place, and
+ *  URLSearchParams does the encoding - `from` can legitimately contain a
+ *  query of its own (/agents/x?tab=tools). */
+function boardQuery(options?: BoardLinkOptions): string {
+  const params = new URLSearchParams();
+  if (options?.kind) params.set("kind", options.kind);
+  const from = safeNext(options?.from ?? null);
+  if (from) params.set("from", from);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+export function feedbackUrl(baseUrl: string, options?: BoardLinkOptions): string {
+  const query = boardQuery(options);
   let hostname: string;
   try {
     hostname = new URL(baseUrl).hostname;
   } catch {
-    return "/feedback";
+    return `/feedback${query}`;
   }
   if (hostname !== BOARD_SUBDOMAIN_APP_HOST) {
-    return "/feedback";
+    return `/feedback${query}`;
   }
   const url = new URL(baseUrl);
   url.hostname = `feedback.${url.hostname}`;
   url.pathname = "/";
   url.search = "";
-  return url.toString().replace(/[/]+$/, "");
+  return `${url.toString().replace(/[/]+$/, "")}${query}`;
+}
+
+/**
+ * Where the board's "Back to app" goes.
+ *
+ * The default used to be the app's bare origin, which on production is the
+ * marketing landing page - so leaving the board dropped a signed-in person
+ * onto a page that greets them with "Log in / Sign up". It read as having
+ * been logged out, and there was no way back to where they had been.
+ *
+ * Two changes: the link carries `?from=` (set by whatever opened the board),
+ * and the fallback when it doesn't is /org - the same destination login
+ * already sends people to, which itself forwards on to team creation when
+ * there is no team. Never "/" - that is the marketing site, and nobody
+ * clicking "Back to app" is asking for it.
+ *
+ * `from` arrives from the query string of a page that may be on a different
+ * origin than the app, so it goes through safeNext (the same rule login's
+ * `?next=` uses) before being resolved against the app's URL. An absolute or
+ * protocol-relative value is rejected outright rather than sanitised, so this
+ * cannot be turned into an open redirect off the board.
+ */
+export const APP_FALLBACK_PATH = "/org";
+
+export function backToAppUrl(appUrl: string, from: string | null | undefined): string {
+  const path = safeNext(from ?? null) ?? APP_FALLBACK_PATH;
+  if (!appUrl) return path;
+  try {
+    return new URL(path, appUrl).toString();
+  } catch {
+    return path;
+  }
 }

@@ -8,7 +8,12 @@ import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import {
   BODY_MAX,
+  CONNECTION_TURNAROUND,
+  FEEDBACK_KINDS,
+  FEEDBACK_KIND_LABEL,
   TITLE_MAX,
+  backToAppUrl,
+  parseKindFilter,
   type FeedbackKind,
   type FeedbackSort,
 } from "@/lib/feedback";
@@ -52,6 +57,31 @@ function timeAgo(ms: number): string {
   return `${value}${label} ago`;
 }
 
+const KIND_TONE: Record<FeedbackKind, "ok" | "wait" | "err" | "neutral"> = {
+  bug: "err",
+  feature: "neutral",
+  connection: "wait",
+};
+
+// What the composer asks for, per kind. A connection request that only says
+// "Linear" is not actionable - which account, to do what - so its prompts ask
+// for the tool by name and for the job it is meant to do, which is also the
+// only way to tell a two-hour integration from a two-week one.
+const KIND_PROMPTS: Record<FeedbackKind, { title: string; body: string }> = {
+  bug: {
+    title: "What went wrong, in one line",
+    body: "What you did, what happened, what you expected instead.",
+  },
+  feature: {
+    title: "What you want to be able to do",
+    body: "What problem it would solve for you.",
+  },
+  connection: {
+    title: "Which tool should Stranded connect to?",
+    body: "What you would want an agent to do with it - read issues, post updates, search docs.",
+  },
+};
+
 export function FeedbackBoard({ appUrl }: { appUrl: string }) {
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [unauthenticated, setUnauthenticated] = useState(false);
@@ -65,6 +95,11 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
   const [body, setBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Where "Back to app" goes. Computed from ?from= (see the effect below)
+  // rather than being the app's bare origin, which on production is the
+  // marketing landing page - see backToAppUrl for why that read as a logout.
+  const [backHref, setBackHref] = useState(() => backToAppUrl(appUrl, null));
 
   // Every vote in flight, so a double-click can't send two requests for the
   // same post - the unique index would keep the data honest either way, but
@@ -97,6 +132,26 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The board is opened from inside the app with two things attached: where
+  // the person came from (?from=, so leaving returns them there) and, for the
+  // "Request a connection" buttons on the Connections screens, which kind to
+  // compose (?kind=connection). That is what lets a connection request be a
+  // one-click affordance wherever the missing tool was noticed, without a
+  // second form, a second table or a second inbox existing anywhere.
+  //
+  // Read once from window.location rather than through useSearchParams: these
+  // are an opening state, not something to re-render on, and this page is
+  // reached on a second hostname via a config rewrite (next.config.ts).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setBackHref(backToAppUrl(appUrl, params.get("from")));
+    const requested = parseKindFilter(params.get("kind"));
+    if (requested) {
+      setKind(requested);
+      setComposerOpen(true);
+    }
+  }, [appUrl]);
 
   async function vote(post: Post, value: 1 | -1) {
     if (voting.has(post.id)) return;
@@ -168,10 +223,12 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
             </p>
             <h1 className="font-sans text-2xl font-thin uppercase tracking-tight">Feedback</h1>
           </div>
-          {/* Absolute, not "/": from this hostname a bare path would resolve
-              against the board, not the app. */}
+          {/* Absolute, and specific: from this hostname a bare path would
+              resolve against the board rather than the app, and the app's
+              bare origin is the marketing landing page. backToAppUrl turns
+              ?from= into the page this visit actually started on. */}
           <a
-            href={appUrl || "/"}
+            href={backHref}
             className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
           >
             ← Back to app
@@ -215,6 +272,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                   <option value="">All</option>
                   <option value="bug">Bugs</option>
                   <option value="feature">Features</option>
+                  <option value="connection">Connections</option>
                 </Select>
               </div>
               <Button size="sm" onClick={() => setComposerOpen((open) => !open)}>
@@ -225,8 +283,8 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
             {composerOpen && (
               <Card className="mb-6 p-5">
                 <form onSubmit={submit} className="space-y-4">
-                  <div className="flex gap-2">
-                    {(["bug", "feature"] as const).map((k) => (
+                  <div className="flex flex-wrap gap-2">
+                    {FEEDBACK_KINDS.map((k) => (
                       <Button
                         key={k}
                         type="button"
@@ -234,20 +292,29 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                         variant={kind === k ? "default" : "outline"}
                         onClick={() => setKind(k)}
                       >
-                        {k === "bug" ? "Bug" : "Feature request"}
+                        {k === "bug"
+                          ? "Bug"
+                          : k === "feature"
+                            ? "Feature request"
+                            : "Connection request"}
                       </Button>
                     ))}
                   </div>
+                  {/* The promise, restated where the request is actually being
+                      written rather than only on the button that led here -
+                      somebody who picked "Connection" inside the composer
+                      never passed that button. */}
+                  {kind === "connection" && (
+                    <p className="border border-foreground/20 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                      Name the tool and we will add it within {CONNECTION_TURNAROUND}.
+                    </p>
+                  )}
                   <Field label="title">
                     <Input
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       maxLength={TITLE_MAX}
-                      placeholder={
-                        kind === "bug"
-                          ? "What went wrong, in one line"
-                          : "What you want to be able to do"
-                      }
+                      placeholder={KIND_PROMPTS[kind].title}
                       required
                     />
                   </Field>
@@ -258,11 +325,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                       maxLength={BODY_MAX}
                       rows={5}
                       className="w-full border-2 border-input bg-card px-3 py-2 font-mono text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2"
-                      placeholder={
-                        kind === "bug"
-                          ? "What you did, what happened, what you expected instead."
-                          : "What problem it would solve for you."
-                      }
+                      placeholder={KIND_PROMPTS[kind].body}
                     />
                   </Field>
                   {submitError && (
@@ -334,8 +397,11 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
 
                   <div className="min-w-0 flex-1">
                     <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <Badge tone={post.kind === "bug" ? "err" : "neutral"}>
-                        {post.kind === "bug" ? "Bug" : "Feature"}
+                      {/* Looked up with a fallback rather than indexed
+                          blindly: `kind` is a text column, so a row written by
+                          a build other than this one still has to render. */}
+                      <Badge tone={KIND_TONE[post.kind as FeedbackKind] ?? "neutral"}>
+                        {FEEDBACK_KIND_LABEL[post.kind as FeedbackKind] ?? post.kind}
                       </Badge>
                       {post.status !== "open" && (
                         <Badge tone={STATUS_TONE[post.status] ?? "neutral"}>{post.status}</Badge>

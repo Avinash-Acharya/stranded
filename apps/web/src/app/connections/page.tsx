@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
+import { RequestConnection } from "@/components/app/request-connection";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -524,6 +525,12 @@ export default function ConnectionsPage() {
             </div>
           </section>
           )}
+
+          {/* Outside the canManage gate on purpose. Connecting a tool is
+              owner/admin work; *asking* for one we have not built is not -
+              the member who hit the missing integration is usually the person
+              who knows what it was needed for. */}
+          <RequestConnection />
 
           <section>
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />

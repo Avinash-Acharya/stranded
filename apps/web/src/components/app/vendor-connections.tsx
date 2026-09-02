@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
+import { RequestConnection } from "@/components/app/request-connection";
 import { cn } from "@/lib/utils";
 
 // Per-agent vendor connections (Aug 2026): extracted whole out of what was
@@ -779,6 +780,12 @@ export function VendorConnections({
             )}
           </div>
           )}
+
+          {/* The end of the vendor list is where somebody whose tool we have
+              not built runs out of road - so it is where the way to ask for
+              it belongs, not on some settings page they would have to think
+              to go looking for. */}
+          <RequestConnection />
         </>
       )}
     </div>

@@ -4,7 +4,9 @@ import { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { Menu, X } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 import { LinkButton } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 // Root-relative so they still work from /contact, /privacy and /terms, which
 // share this navbar but do not contain these sections.
@@ -14,9 +16,28 @@ const SECTION_LINKS = [
   { href: "/#pricing", label: "Pricing" },
 ] as const;
 
+// Where a signed-in visitor goes from here. The same destination login sends
+// people to (login-client.tsx's callbackURL), which forwards on to team
+// creation by itself when there is no team - so this stays right for someone
+// who signed up and never finished.
+const APP_HOME = "/org";
+
 export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const closeMobileMenu = () => setMobileMenuOpen(false);
+
+  // This navbar is on "/" - which is where the app's logo, the feedback
+  // board and every /terms, /privacy and /contact link lead - and it used to
+  // offer "Log in / Sign up" unconditionally. To someone who was already
+  // signed in that is indistinguishable from having been signed out: the
+  // session was fine the whole time, the page just never asked.
+  //
+  // While the session is still resolving neither answer is shown (`invisible`
+  // keeps the space, so nothing shifts when it lands). Rendering the
+  // signed-out CTAs during that window would put the wrong state on screen
+  // for exactly the person this fixes, which is worse than a beat of empty
+  // space for everyone else.
+  const { data: session, isPending: sessionPending } = authClient.useSession();
 
   return (
     <>
@@ -66,18 +87,33 @@ export function Navbar() {
             ))}
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-6">
-            <Link
-              href="/login"
-              className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
-            >
-              Log in
-            </Link>
-            <Link href="/signup">
-              <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
-                Sign up
-              </button>
-            </Link>
+          <div
+            className={cn(
+              "pointer-events-auto flex items-center gap-6",
+              sessionPending && "invisible",
+            )}
+          >
+            {session ? (
+              <Link href={APP_HOME}>
+                <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                  Open app
+                </button>
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+                >
+                  Log in
+                </Link>
+                <Link href="/signup">
+                  <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                    Sign up
+                  </button>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </nav>
@@ -137,16 +173,30 @@ export function Navbar() {
 
               <span aria-hidden className="h-px w-full bg-black/15" />
 
-              <Link
-                href="/login"
-                onClick={closeMobileMenu}
-                className="font-mono text-sm text-black uppercase tracking-widest transition-opacity hover:opacity-60"
-              >
-                Log in
-              </Link>
-              <LinkButton href="/signup" onClick={closeMobileMenu} className="w-full text-center">
-                Sign up
-              </LinkButton>
+              {session ? (
+                <LinkButton href={APP_HOME} onClick={closeMobileMenu} className="w-full text-center">
+                  Open app
+                </LinkButton>
+              ) : (
+                !sessionPending && (
+                  <>
+                    <Link
+                      href="/login"
+                      onClick={closeMobileMenu}
+                      className="font-mono text-sm text-black uppercase tracking-widest transition-opacity hover:opacity-60"
+                    >
+                      Log in
+                    </Link>
+                    <LinkButton
+                      href="/signup"
+                      onClick={closeMobileMenu}
+                      className="w-full text-center"
+                    >
+                      Sign up
+                    </LinkButton>
+                  </>
+                )
+              )}
             </div>
           </div>
         )}

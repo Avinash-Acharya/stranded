@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  APP_FALLBACK_PATH,
   BOARD_SUBDOMAIN_APP_HOST,
   BODY_MAX,
   TITLE_MAX,
+  backToAppUrl,
   feedbackUrl,
   parseKindFilter,
   parseSort,
@@ -27,8 +29,16 @@ describe("validateNewPost", () => {
     expect(result.ok && result.post).toEqual({ kind: "feature", title: "Dark mode", body: "please" });
   });
 
-  it("rejects a kind outside the two the board has", () => {
-    for (const kind of ["question", "BUG", "", null, 3]) {
+  it("accepts a connection request - the third kind, not a second feature", () => {
+    const result = validateNewPost({ kind: "connection", title: "Linear" });
+    expect(result).toEqual({
+      ok: true,
+      post: { kind: "connection", title: "Linear", body: "" },
+    });
+  });
+
+  it("rejects a kind outside the three the board has", () => {
+    for (const kind of ["question", "BUG", "Connection", "", null, 3]) {
       expect(validateNewPost({ kind, title: "t" }).ok).toBe(false);
     }
   });
@@ -115,6 +125,76 @@ describe("feedbackUrl", () => {
 
   it("falls back rather than throwing on a malformed base URL", () => {
     expect(feedbackUrl("not a url")).toBe("/feedback");
+  });
+
+  it("carries the kind to compose, on both the subdomain and the inline path", () => {
+    // This is the whole "request a connection" mechanism: no second form,
+    // just the board's own composer opened on the right kind.
+    expect(feedbackUrl("https://stranded.page", { kind: "connection" })).toBe(
+      "https://feedback.stranded.page?kind=connection",
+    );
+    expect(feedbackUrl("https://preview.stranded.page", { kind: "connection" })).toBe(
+      "/feedback?kind=connection",
+    );
+  });
+
+  it("carries where to return to, encoded", () => {
+    expect(feedbackUrl("https://stranded.page", { from: "/connections" })).toBe(
+      "https://feedback.stranded.page?from=%2Fconnections",
+    );
+    expect(
+      feedbackUrl("https://stranded.page", { kind: "connection", from: "/agents/deploy-bot" }),
+    ).toBe("https://feedback.stranded.page?kind=connection&from=%2Fagents%2Fdeploy-bot");
+  });
+
+  it("drops a `from` that would leave the app rather than carrying it", () => {
+    // The board link is built from a pathname today, but it is a URL anyone
+    // can hand-write, and the value comes straight back out as an href. Same
+    // rule as login's ?next=, applied at both ends (see backToAppUrl).
+    for (const from of ["https://evil.example", "//evil.example", "/\\evil.example", "evil"]) {
+      expect(feedbackUrl("https://stranded.page", { from })).toBe(
+        "https://feedback.stranded.page",
+      );
+    }
+  });
+});
+
+describe("backToAppUrl", () => {
+  it("returns to the page the board was opened from", () => {
+    expect(backToAppUrl("https://stranded.page", "/connections")).toBe(
+      "https://stranded.page/connections",
+    );
+    expect(backToAppUrl("https://stranded.page", "/agents/deploy-bot?tab=tools")).toBe(
+      "https://stranded.page/agents/deploy-bot?tab=tools",
+    );
+  });
+
+  it("falls back into the app, never onto the marketing site", () => {
+    // The bug this exists for: the old link was the app's bare origin, which
+    // on production is the landing page - and the landing page offered
+    // "Log in / Sign up" to a signed-in visitor, so leaving the board looked
+    // exactly like having been signed out.
+    expect(backToAppUrl("https://stranded.page", null)).toBe(
+      `https://stranded.page${APP_FALLBACK_PATH}`,
+    );
+    expect(backToAppUrl("https://stranded.page", "")).toBe(
+      `https://stranded.page${APP_FALLBACK_PATH}`,
+    );
+  });
+
+  it("refuses to be turned into an open redirect off the board", () => {
+    for (const from of ["https://evil.example", "//evil.example", "/\\evil.example", "/%2fevil.example"]) {
+      expect(backToAppUrl("https://stranded.page", from)).toBe(
+        `https://stranded.page${APP_FALLBACK_PATH}`,
+      );
+    }
+  });
+
+  it("stays relative when the app URL is missing, rather than throwing", () => {
+    // env.BETTER_AUTH_URL is a runtime binding; the page already renders with
+    // "" if it is unset, and a dead link beats a 500.
+    expect(backToAppUrl("", "/connections")).toBe("/connections");
+    expect(backToAppUrl("", null)).toBe(APP_FALLBACK_PATH);
   });
 });
 

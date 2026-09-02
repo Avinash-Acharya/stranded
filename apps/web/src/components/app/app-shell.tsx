@@ -84,9 +84,15 @@ function NavLinks({
           navigation would try to route it inside this app and 404. The URL
           is derived from the host the person is already on rather than
           plumbed through as an env var, which also keeps it working under
-          `next dev`, where feedbackUrl falls back to the in-app path. */}
+          `next dev`, where feedbackUrl falls back to the in-app path.
+
+          `from` is the page being left, so the board's "Back to app" returns
+          here rather than to the app's front door - which on production is
+          the marketing landing page, and read as having been signed out. */}
       <a
-        href={typeof window === "undefined" ? "/feedback" : feedbackUrl(window.location.origin)}
+        href={feedbackUrl(typeof window === "undefined" ? "" : window.location.origin, {
+          from: pathname,
+        })}
         onClick={onNavigate}
         className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-3 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
       >
