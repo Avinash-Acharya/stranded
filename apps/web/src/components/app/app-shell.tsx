@@ -432,14 +432,23 @@ export function PageHeader({ eyebrow, title, action }: { eyebrow: string; title:
 // constraint at all and stretched edge-to-edge under the fixed 240px
 // sidebar). "wide" is for grids/lists/graphs that want the room; "narrow" is
 // for stacked settings forms that get harder to scan past ~65 characters.
+// "full" is for content whose own width is the point - the fleet graph is
+// a fixed-column diagram, and capping it at max-w-6xl guaranteed a horizontal
+// scrollbar on every screen regardless of how much room the display had.
+const PAGE_WIDTHS = {
+  wide: "max-w-6xl",
+  narrow: "max-w-2xl",
+  full: "max-w-none",
+} as const;
+
 export function PageBody({
   width = "wide",
   children,
 }: {
-  width?: "wide" | "narrow";
+  width?: keyof typeof PAGE_WIDTHS;
   children: ReactNode;
 }) {
-  return <div className={cn("mx-auto", width === "wide" ? "max-w-6xl" : "max-w-2xl")}>{children}</div>;
+  return <div className={cn("mx-auto", PAGE_WIDTHS[width])}>{children}</div>;
 }
 
 // Replaces five different ad hoc h2 treatments that had accumulated across

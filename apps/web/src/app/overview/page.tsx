@@ -82,7 +82,9 @@ export default function OverviewPage() {
         }
       />
 
-      <PageBody>
+      {/* Full width, not the usual max-w-6xl: this page exists to show one
+          wide diagram, and the cap was narrower than the diagram. */}
+      <PageBody width="full">
         {error && (
           <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
             {error}

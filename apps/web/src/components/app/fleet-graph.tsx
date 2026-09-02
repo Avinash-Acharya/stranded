@@ -292,7 +292,11 @@ export function FleetGraph({
 
   return (
     <div ref={scrollRef} className="overflow-x-auto pb-4">
-      <div ref={containerRef} className="relative min-w-[920px] py-2">
+      {/* No min-width: the four `shrink-0` columns below already set the
+          real one, and the 920px that used to be here was simply wrong -
+          the columns and gaps came to 1280px, so this said "at least 920"
+          about something that was never smaller than 1280. */}
+      <div ref={containerRef} className="relative w-fit py-2">
         <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden>
           <defs>
             <marker id="fg-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -315,9 +319,21 @@ export function FleetGraph({
           ))}
         </svg>
 
-        <div className="relative flex items-start gap-24">
+        {/* Sized to fit rather than to breathe. At gap-24 with the old
+            column widths this diagram was 1280px wide, inside a page column
+            that maxes out at 1152 - so it scrolled horizontally on every
+            screen ever made, including a 5K one, and "see the whole fleet at
+            a glance" was never actually on offer. It now comes to 960px
+            (864 of columns + 3 x 32 of gap), which fits a 1440-wide window
+            with room to spare and a 1280-wide one exactly; the extra room on
+            a wider display goes into wider columns and longer arrows, never
+            into making the default case scroll again. */}
+        <div className="relative flex items-start gap-8 2xl:gap-16">
           {/* Column 1: Team */}
-          <div className="flex w-64 shrink-0 flex-col justify-center" style={{ minHeight: 1 }}>
+          <div
+            className="flex w-56 shrink-0 flex-col justify-center 2xl:w-64"
+            style={{ minHeight: 1 }}
+          >
             <div
               ref={registerNode(TEAM_NODE)}
               className="border-2 border-foreground bg-card p-4 shadow-[4px_4px_0px_0px_var(--color-foreground)]"
@@ -356,7 +372,7 @@ export function FleetGraph({
           </div>
 
           {/* Column 2: Agents */}
-          <div className="flex w-72 shrink-0 flex-col gap-6">
+          <div className="flex w-64 shrink-0 flex-col gap-6 2xl:w-72">
             {agents.map((a) => {
               const cfg = configs[a.name];
               const statusBadge =
@@ -435,7 +451,7 @@ export function FleetGraph({
           </div>
 
           {/* Column 3: bucket-A tools (paste-a-key, team-shared) in use */}
-          <div className="flex w-56 shrink-0 flex-col justify-center gap-6">
+          <div className="flex w-48 shrink-0 flex-col justify-center gap-6 2xl:w-56">
             {sortedToolIds.length === 0 && (
               <p className="font-mono text-xs text-muted-foreground/70">No tools enabled on any agent yet.</p>
             )}
@@ -461,7 +477,7 @@ export function FleetGraph({
               a vendor can be connected on more than one agent, so unlike a
               tool node this one has no single agent page to link to; it's
               informational only (label + which agents use it). */}
-          <div className="flex w-56 shrink-0 flex-col justify-center gap-6">
+          <div className="flex w-48 shrink-0 flex-col justify-center gap-6 2xl:w-56">
             {sortedVendorIds.length === 0 && (
               <p className="font-mono text-xs text-muted-foreground/70">No vendors connected on any agent yet.</p>
             )}
