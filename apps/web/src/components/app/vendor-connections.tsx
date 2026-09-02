@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { RequestConnection } from "@/components/app/request-connection";
 import { cn } from "@/lib/utils";
 
@@ -164,6 +165,9 @@ export function VendorConnections({
   const [customScopes, setCustomScopes] = useState("");
   const [customSubmitting, setCustomSubmitting] = useState(false);
   const [customError, setCustomError] = useState<string | null>(null);
+
+  // The vendor catalog and the custom-server form, both behind one button.
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [callbackCopied, setCallbackCopied] = useState(false);
   // Open by default everywhere except onboarding - see collapsibleCustomForm.
   const [customFormOpen, setCustomFormOpen] = useState(!collapsibleCustomForm);
@@ -237,6 +241,9 @@ export function VendorConnections({
       window.location.href = data.authUrl;
       return;
     }
+    // Closed on success: the only confirmation a non-OAuth connect gets is
+    // the vendor moving into "Connected" on the card behind this dialog.
+    setPickerOpen(false);
     load();
   }
 
@@ -417,6 +424,7 @@ export function VendorConnections({
                               // vendor's server that only the person has.
                               setCustomName(rec.label);
                               setCustomFormOpen(true);
+                              setPickerOpen(true);
                             }}
                           >
                             Add it
@@ -490,6 +498,49 @@ export function VendorConnections({
             </div>
           </div>
 
+          <div>
+            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Available vendors
+            </h3>
+            {/* The whole catalog used to be listed right here, underneath
+                whatever this agent had connected. That made the card grow
+                with the deployment, and pushed the two things that actually
+                describe *this* agent - what it asked for, what it has - under
+                a list that is identical on every agent's page. The catalog is
+                a room you go into now, not the furniture. */}
+            <p className="mb-3 font-mono text-xs text-muted-foreground">
+              {availableB.length === 0
+                ? "Everything in this deployment's catalog is already connected here."
+                : `${availableB.length} ${availableB.length === 1 ? "vendor" : "vendors"} in this deployment's catalog ${availableB.length === 1 ? "connects" : "connect"} in one click.`}
+            </p>
+            {/* Shown to members too. Browsing connects nothing - every
+                Connect button inside is already behind `canManage` - and
+                "what could this agent reach" is a fair question for anyone
+                on the team to be able to answer. */}
+            <Button variant="outline" size="sm" onClick={() => setPickerOpen(true)}>
+              Browse vendors
+            </Button>
+          </div>
+
+          {/* The end of the vendor list is where somebody whose tool we have
+              not built runs out of road - so it is where the way to ask for
+              it belongs, not on some settings page they would have to think
+              to go looking for. */}
+          <RequestConnection />
+        </>
+      )}
+
+      {/* Everything you can ADD lives in here: the one-click catalog
+          and, under it, the paste-a-URL form for a server that is not
+          in it. Both are the same job - "give this agent something new
+          to reach" - and neither is state worth keeping on the card. */}
+      <Modal
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        title="Connect a vendor"
+        description={`One click each, connected to ${agentName}. Anything not listed can be added as a custom MCP server.`}
+      >
+        <div className="space-y-8">
           <div>
             <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
               Available vendors
@@ -780,14 +831,8 @@ export function VendorConnections({
             )}
           </div>
           )}
-
-          {/* The end of the vendor list is where somebody whose tool we have
-              not built runs out of road - so it is where the way to ask for
-              it belongs, not on some settings page they would have to think
-              to go looking for. */}
-          <RequestConnection />
-        </>
-      )}
+        </div>
+      </Modal>
     </div>
   );
 }

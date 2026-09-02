@@ -81,6 +81,7 @@ export function ProposeConfigCard({
   appliedTo,
   onSaved,
   onError,
+  deferTaskStart = false,
 }: {
   input: ProposedConfig;
   /** The agent DO this chat is currently talking to - used as the PATCH
@@ -100,7 +101,21 @@ export function ProposeConfigCard({
    *  the wizard can advance to its next step instead of leaving the human
    *  to notice the "Saved" badge and find their own way forward - the
    *  general chat page never passes this and behaves exactly as before. */
-  onSaved?: (agentName: string) => void;
+  onSaved?: (agentName: string, tasks: ProposedTask[]) => void;
+  /** Onboarding only: write every proposed task DISABLED, and hand the
+   *  proposed `enabled` flags back through `onSaved` so the wizard can turn
+   *  them on at the end.
+   *
+   *  Confirming this card writes the config, and writing a task with
+   *  `enabled: true` arms its alarm there and then (apps/agent's
+   *  applyConfigPatch -> internal_reconcileScheduledTasks). Inside
+   *  onboarding that is three steps too early: the chat step is followed by
+   *  naming the agent and connecting the tools the very same proposal said
+   *  it needs, so the first scheduled run could fire against an agent with
+   *  no credentials for the job it was just given. Disabled rows are still
+   *  written, still visible on the agent's page, and still recoverable by
+   *  hand - only the alarm waits. */
+  deferTaskStart?: boolean;
   /** Self-fix loop: when the PATCH (or the create POST, for a brand-new
    *  agent) rejects the proposal - a bad tool id, an invalid schedule string
    *  - this sends the rejection straight back into the chat as a normal
@@ -214,7 +229,11 @@ export function ProposeConfigCard({
               ? { recommendedConnections: input.connections }
               : {}),
           },
-          tasks: input.tasks,
+          // See `deferTaskStart`. The rows are written either way; what
+          // changes is whether their alarms are armed by this request.
+          tasks: deferTaskStart
+            ? input.tasks.map((t) => ({ ...t, enabled: false }))
+            : input.tasks,
           // Recorded server-side by the same request that does the write, so
           // this card comes back as "Saved" on the next page load instead of
           // offering Confirm again. `currentAgentName` is the chat this card
@@ -245,7 +264,9 @@ export function ProposeConfigCard({
 
       setSavedName(targetName);
       setState("saved");
-      onSaved?.(targetName);
+      // The proposed tasks, not what was written - under `deferTaskStart`
+      // those differ, and the caller needs the proposal to restore.
+      onSaved?.(targetName, input.tasks);
     } catch {
       setState("error");
       setError("Something went wrong — try again.");

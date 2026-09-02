@@ -7,7 +7,11 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
-import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
+import {
+  ProposeConfigCard,
+  type ProposedConfig,
+  type ProposedTask,
+} from "@/components/app/propose-config-card";
 import {
   VendorConnections,
   type RecommendedConnection,
@@ -113,7 +117,13 @@ function Stepper({ current }: { current: StepperKey }) {
 // redesign here can't regress the general chat page. Shares the WS wire
 // protocol and streaming reducer with chat-client.tsx by necessity (both
 // talk to the same Think-harness endpoint), not by copy-paste convenience.
-function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) => void }) {
+function OnboardingChat({
+  onConfigSaved,
+}: {
+  // Second argument is the proposal's own task list, carried through so the
+  // wizard can arm those schedules at the end - see armDeferredTasks.
+  onConfigSaved: (agentName: string, tasks: ProposedTask[]) => void;
+}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">("connecting");
@@ -388,6 +398,7 @@ function OnboardingChat({ onConfigSaved }: { onConfigSaved: (agentName: string) 
                         appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
                         onSaved={onConfigSaved}
                         onError={sendText}
+                        deferTaskStart
                       />
                     );
                   }
@@ -495,11 +506,62 @@ export default function OnboardingPage() {
     setStep("chat");
   }
 
+  // What the confirmed proposal wanted each task's `enabled` flag to be.
+  // The card writes them all disabled (`deferTaskStart`) so no alarm is armed
+  // while the human is still three steps from finishing; this is what gets
+  // them switched back on at the end. Lost by a page reload, which
+  // armDeferredTasks handles - see there.
+  const [proposedTasks, setProposedTasks] = useState<ProposedTask[] | null>(null);
+
   // Fires once the chat step's confirm-card actually writes a config -
   // moves on to naming, then to connecting whatever it decided this agent
   // needs.
-  function onConfigSaved() {
+  function onConfigSaved(_agentName: string, tasks: ProposedTask[]) {
+    setProposedTasks(tasks);
     setStep("name");
+  }
+
+  /**
+   * Arm the schedules the chat step proposed - at the END of the flow.
+   *
+   * Confirming the config used to write its tasks enabled, which arms their
+   * alarms immediately; a daily task proposed at 09:00 could therefore fire
+   * while the person was still on the "connect your tools" step, against an
+   * agent that had none of them yet. Every path through this wizard passes
+   * through `enterMeetStep`, so this is the one place that can mean "the
+   * setup is done."
+   *
+   * Restores each task's originally proposed flag rather than blanket-
+   * enabling, so a task the model deliberately proposed as disabled stays
+   * that way. The fallback - no remembered proposal, because the page was
+   * reloaded somewhere between the chat step and here - enables everything,
+   * which is safe precisely here and nowhere else: the only tasks this
+   * agent has are the ones that proposal just created.
+   */
+  async function armDeferredTasks() {
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`);
+    if (!res.ok) return;
+    const config = (await res.json().catch(() => ({}))) as {
+      tasks?: (AgentTask & { prompt?: string; enabled?: number | boolean })[];
+    };
+    const rows = config.tasks ?? [];
+    if (rows.length === 0) return;
+    const wanted = new Map((proposedTasks ?? []).map((t) => [t.name, t.enabled]));
+    const tasks = rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      schedule: row.schedule,
+      timezone: row.timezone,
+      prompt: row.prompt ?? "",
+      enabled: wanted.get(row.name) ?? true,
+    }));
+    // Nothing to arm - every task was proposed disabled on purpose.
+    if (!tasks.some((t) => t.enabled)) return;
+    await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tasks }),
+    });
   }
 
   async function onSubmitName(e: React.FormEvent) {
@@ -590,6 +652,11 @@ export default function OnboardingPage() {
       method: "DELETE",
     }).catch(() => {});
     try {
+      // Before the tasks are read back below, so this card shows them in the
+      // state they will actually be in. Awaited, not fire-and-forget: a
+      // schedule that silently never armed is the bug this whole change is
+      // about, and it must not be replaced by a racier version of itself.
+      await armDeferredTasks();
       const configRes = await fetch(
         `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
       );
