@@ -1,35 +1,27 @@
 import { SignJWT } from "jose";
 import { createAuth } from "@/lib/auth";
+import { limitsForPlan, teamPlan } from "@/lib/plan";
 
 export const AGENT_TOKEN_TTL_SECONDS = 5 * 60;
 
 // Task 3 of the onboarding redesign: `apps/agent` never reads D1 directly
 // (CLAUDE.md), so the per-team agent-count ceiling has to arrive as a signed
 // claim on the capability token, sourced here where D1 access actually
-// lives. `organization` (schema.ts) has no plan-tier column yet - there is
-// no real billing feature to look up, and no way for a team to actually be
-// on a paid plan yet - so enforcing KB §11a.1's free-tier ceiling (1 agent)
-// right now would cap every team in existence, not just free ones. This map
-// exists so wiring in a real tier lookup later is a one-line change in
-// resolveMaxAgents, not a new mechanism.
-const PLAN_AGENT_LIMITS = {
-  free: 1,
-  pro: 5,
-  // A JWT payload round-trips through JSON, and `JSON.stringify(Infinity)`
-  // serializes to `null` - Number.MAX_SAFE_INTEGER is the practical
-  // "unlimited" value for this claim instead of the literal Infinity the
-  // plan sketch used.
-  scale: Number.MAX_SAFE_INTEGER,
-} as const satisfies Record<string, number>;
-
-// `teamId` is intentionally unused until a real plan-tier lookup exists -
-// kept as a parameter so call sites don't need to change when that lands.
-// Returns the `scale` (unlimited) ceiling rather than `free` until billing
-// exists: no cap should ship ahead of a plan system able to enforce one.
-// Swapping this back to a real per-team lookup (and back to `free` as the
-// unconfigured default) is the one-line change the comment above describes.
-function resolveMaxAgents(_teamId: string): number {
-  return PLAN_AGENT_LIMITS.scale;
+// lives.
+//
+// Sep 2026: this is now a real lookup. It used to return the `scale`
+// (unlimited) ceiling unconditionally, because there was no plan column to
+// read and capping every team at the free-tier 1 agent would have been worse
+// than not capping at all. `user.plan` (schema.ts) is that column, so the
+// "one-line change" the old comment promised is this - the tier map itself
+// moved to lib/plan.ts, which is shared with the member cap.
+//
+// One extra indexed D1 read per mint, on a path that already does a session
+// lookup and a role lookup. Proportionate, and deliberately not cached: a
+// stale ceiling here is a stale *authorisation*, and this token is only
+// valid for five minutes anyway.
+async function resolveMaxAgents(env: CloudflareEnv, teamId: string): Promise<number> {
+  return limitsForPlan(await teamPlan(env.DB, teamId)).maxAgents;
 }
 
 export type MintedAgentToken =
@@ -80,7 +72,7 @@ export async function signAgentToken(
   return new SignJWT({
     teamId: identity.teamId,
     role: identity.role,
-    maxAgents: resolveMaxAgents(identity.teamId),
+    maxAgents: await resolveMaxAgents(env, identity.teamId),
     // Literal default, not an import of apps/agent's PRIMARY_AGENT_NAME -
     // the two Workers deliberately share no code (CLAUDE.md), same reason
     // chat/page.tsx's own CURRENT_AGENT_NAME constant is a literal too.

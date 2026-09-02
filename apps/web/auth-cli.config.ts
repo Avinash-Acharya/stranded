@@ -20,6 +20,19 @@ const db = drizzle(new Database(":memory:"));
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "sqlite" }),
   emailAndPassword: { enabled: true },
+  // Schema-affecting, so it has to be here too: without it `auth:generate`
+  // regenerates `user` without the three plan columns and silently drops
+  // them. Values duplicated rather than imported from src/lib/plan.ts on
+  // purpose - this file is a standalone node/better-sqlite3 instance and
+  // must not pull in a module that types against D1. Keep in sync with
+  // src/lib/auth.ts by hand, like the rest of this file.
+  user: {
+    additionalFields: {
+      plan: { type: "string", required: false, input: false, defaultValue: "pro" },
+      planGrantedAt: { type: "date", required: false, input: false },
+      planNote: { type: "string", required: false, input: false },
+    },
+  },
   // Trap 1 (§14a.3): organization = our team. better-auth's own `teams`
   // sub-feature (groups inside an org) stays off — do not enable it.
   plugins: [

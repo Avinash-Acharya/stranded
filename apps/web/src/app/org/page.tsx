@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -33,6 +35,17 @@ export default function OrgPage() {
   const [connectCopyError, setConnectCopyError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // The team's people ceiling. Only the *limit* is taken from here - the
+  // usage is computed below from `org`, which this page already refetches
+  // after every invite and removal, so the count on screen can't lag behind
+  // the list it sits under.
+  const { data: teamPlan } = useQuery({
+    queryKey: ["team-plan"],
+    queryFn: fetchTeamPlan,
+    enabled: !!org,
+    staleTime: 60_000,
+  });
 
   useEffect(() => {
     return () => {
@@ -247,6 +260,17 @@ export default function OrgPage() {
   }
 
   const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
+  // Seat math, matching lib/plan.ts's seatsInUse: a pending invitation holds
+  // a seat, but only while it can still be accepted. An expired one is not
+  // costing the team anything, so it is listed below but not counted here.
+  const liveInvitations = pendingInvitations.filter(
+    (i) => !i.expiresAt || new Date(i.expiresAt).getTime() > Date.now(),
+  );
+  const memberCount = org.members?.length ?? 0;
+  const seatsUsed = memberCount + liveInvitations.length;
+  const maxMembers = teamPlan?.limits.maxMembers;
+  const seatsCapped = maxMembers !== undefined && !isUnlimited(maxMembers);
+  const atSeatLimit = seatsCapped && seatsUsed >= maxMembers;
   const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
   const canManageMembers = role === "owner" || role === "admin";
 
@@ -321,6 +345,16 @@ export default function OrgPage() {
             A team has one owner — whoever created it. Everyone else is an admin or a member.
           </p>
         )}
+        {/* Shown to everyone, not just admins: how full the team is isn't
+            privileged information about a team you're already in, and a
+            member who can see it can ask for a seat before an admin
+            discovers the cap by hitting it. */}
+        {seatsCapped && (
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+            {seatsUsed} of {maxMembers} seats used
+            {liveInvitations.length > 0 && ` (${liveInvitations.length} invited, not yet joined)`}.
+          </p>
+        )}
       </section>
 
       {pendingInvitations.length > 0 && (
@@ -371,6 +405,20 @@ export default function OrgPage() {
       <section>
         <SectionHeader label="Invite a member" />
         <Card className="p-6">
+          {/* At the cap the form goes away rather than staying live and
+              failing on submit. The server refuses it either way
+              (auth.ts's beforeCreateInvitation) - this is only about not
+              inviting someone to type an address that can't be accepted. */}
+          {atSeatLimit ? (
+            <div className="space-y-3">
+              <p className="font-mono text-xs leading-relaxed text-muted-foreground">
+                This team is full — {maxMembers} of {maxMembers} seats are taken
+                {liveInvitations.length > 0 &&
+                  `, including ${liveInvitations.length} invitation${liveInvitations.length === 1 ? "" : "s"} nobody has accepted yet`}
+                . Remove someone, or let an invitation expire, to free a seat.
+              </p>
+            </div>
+          ) : (
           <form onSubmit={onInvite} className="space-y-4">
             <div className="flex flex-col gap-4 sm:flex-row">
               <div className="flex-1">
@@ -401,7 +449,13 @@ export default function OrgPage() {
               </p>
             )}
             <Button type="submit">Invite</Button>
+            {seatsCapped && (
+              <p className="font-mono text-[11px] text-muted-foreground">
+                {maxMembers - seatsUsed} of {maxMembers} seats left.
+              </p>
+            )}
           </form>
+          )}
           {inviteResult && (
             <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-xs text-muted-foreground">
               Invited {inviteResult} — copy their link from Pending invitations above.

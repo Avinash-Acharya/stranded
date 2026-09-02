@@ -15,6 +15,28 @@ export const user = sqliteTable("user", {
     .default(false)
     .notNull(),
   image: text("image"),
+  // The subscription, recorded per account (Sep 2026). "free" | "pro" |
+  // "scale" - lib/plan.ts owns the tier list and what each one allows, and
+  // is the only module that should read these three columns.
+  //
+  // Not a better-auth table column by accident: it is declared in auth.ts's
+  // `user.additionalFields` AND in auth-cli.config.ts, so `npm run
+  // auth:generate` regenerates it instead of silently dropping it the way it
+  // would drop a column it has never heard of.
+  //
+  // Defaults to "pro" because that is currently true of every account and
+  // nobody is billed - see plan.ts. The default is the thing to change when
+  // billing ships, not the column.
+  plan: text("plan").notNull().default("pro"),
+  // When and why this plan was granted - the audit trail for a comp. Both
+  // nullable: a plan that arrived via the column default (every account
+  // today) has no explicit grant event, and "NULL means it was the default"
+  // is a more honest record than backfilling a timestamp nobody set.
+  planGrantedAt: integer("plan_granted_at", { mode: "timestamp_ms" }),
+  /** Free text, operator-written: "founding collaborator - comped, no
+   *  charge", a Dodo subscription id later, whatever explains the row. Never
+   *  parsed, never shown to the user. */
+  planNote: text("plan_note"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
     .notNull(),

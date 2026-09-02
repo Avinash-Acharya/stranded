@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 
 // Task 6 of the onboarding redesign: the real per-agent registry shape from
 // the now-real GET /api/team/agents (apps/agent's server.ts, step 2 of the
@@ -55,6 +56,17 @@ export default function AgentsPage() {
     refetchInterval: STAGE_POLL_MS,
   });
   const error = queryError instanceof Error ? queryError.message : null;
+  // The team's agent ceiling. Enforced in apps/agent (planAgentCreation,
+  // reading the maxAgents claim on the capability token) - this is only so
+  // the page can say how much room is left and stop offering a create it
+  // knows will be refused. Not polled with the agent list: a plan changes on
+  // a billing event, not on a five-second timer.
+  const { data: teamPlan } = useQuery({
+    queryKey: ["team-plan"],
+    queryFn: fetchTeamPlan,
+    enabled: !!org,
+    staleTime: 60_000,
+  });
   // Task 6 step 6: tracks which "Retry cleanup" button is mid-flight, so a
   // double-click can't fire the retry-destroy RPC twice for the same row.
   const [retrying, setRetrying] = useState<string | null>(null);
@@ -124,6 +136,14 @@ export default function AgentsPage() {
     ? [...agents].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
     : null;
 
+  // Only `active` agents count against the plan - the same predicate
+  // apps/agent's planAgentCreation uses, so archiving one really does free a
+  // slot and this page agrees with the server about that.
+  const activeAgents = agents?.filter((a) => a.status === "active").length ?? 0;
+  const maxAgents = teamPlan?.limits.maxAgents;
+  const agentsCapped = maxAgents !== undefined && !isUnlimited(maxAgents);
+  const atAgentLimit = agentsCapped && activeAgents >= maxAgents;
+
   return (
     <AppShell>
       <PageHeader
@@ -134,7 +154,16 @@ export default function AgentsPage() {
             <Button variant="outline" size="sm" onClick={() => refetch()}>
               Refresh
             </Button>
-            <Button size="sm" onClick={() => setShowNewAgent((v) => !v)}>
+            <Button
+              size="sm"
+              onClick={() => setShowNewAgent((v) => !v)}
+              disabled={atAgentLimit && !showNewAgent}
+              title={
+                atAgentLimit
+                  ? `This team's plan allows ${maxAgents} agents — archive one to add another.`
+                  : undefined
+              }
+            >
               {showNewAgent ? "Cancel" : "+ New agent"}
             </Button>
           </div>
@@ -142,6 +171,12 @@ export default function AgentsPage() {
       />
 
       <PageBody>
+      {agentsCapped && (
+        <p className="mb-6 font-mono text-[11px] text-muted-foreground">
+          {activeAgents} of {maxAgents} agents used
+          {atAgentLimit && " — archive one to add another"}.
+        </p>
+      )}
       {showNewAgent && (
         <Card className="mb-6 max-w-md p-6">
           <form onSubmit={createAgent} className="space-y-4">

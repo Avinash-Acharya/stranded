@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { userAlreadyOwnsATeam } from "./team-creation";
+import { DEFAULT_PLAN, seatsInUse, teamPlanSnapshot } from "./plan";
 import { capture as captureAnalytics, captureGroup } from "./analytics";
 
 /**
@@ -74,6 +75,22 @@ export function createAuth(env: CloudflareEnv) {
       google: {
         clientId: env.GOOGLE_CLIENT_ID,
         clientSecret: env.GOOGLE_CLIENT_SECRET,
+      },
+    },
+    // The per-account subscription (schema.ts's user.plan). Declared here so
+    // better-auth knows the column exists and `npm run auth:generate` keeps
+    // it - keep in sync with auth-cli.config.ts, which is what actually
+    // regenerates the schema.
+    //
+    // All three are `input: false`: these are operator-set, and without it
+    // better-auth would accept them as fields on a sign-up payload, which
+    // would let anyone hand themselves `scale` at the point of creating an
+    // account.
+    user: {
+      additionalFields: {
+        plan: { type: "string", required: false, input: false, defaultValue: DEFAULT_PLAN },
+        planGrantedAt: { type: "date", required: false, input: false },
+        planNote: { type: "string", required: false, input: false },
       },
     },
     // Trap 2, second half (§14a.3): don't point the rate limiter at KV —
@@ -171,6 +188,19 @@ export function createAuth(env: CloudflareEnv) {
         // `teamId` in every Durable Object name once Block 7 wires
         // resolveIdentity() to this.
         allowUserToCreateOrganization: true,
+        // People per team, from the team's plan (KB §11a.1: Pro is 10).
+        // better-auth checks this in exactly two places - accepting an
+        // invitation and adding a member directly (crud-invites.mjs,
+        // crud-members.mjs) - so this closes the *last* door, the one where
+        // a seat is actually consumed. It counts accepted members only; the
+        // beforeCreateInvitation hook below is what stops a team handing out
+        // more invitations than it has seats in the first place.
+        //
+        // Resolved from `organization`, never from the `user` argument: on
+        // the accept path that user is the *invitee*, whose own plan says
+        // nothing about the team they are joining.
+        membershipLimit: async (_user, organization) =>
+          (await teamPlanSnapshot(env.DB, organization.id)).limits.maxMembers,
         // No email infra this block — log the accept-invite link
         // server-side instead of sending real mail (Day-1's "boring beats
         // designed" ethos carried into early Day 2, §14b.2).
@@ -258,6 +288,24 @@ export function createAuth(env: CloudflareEnv) {
               throw new APIError("FORBIDDEN", {
                 message:
                   "A team has exactly one owner — the person who created it. Invite people as admin or member.",
+              });
+            }
+            // Seat check at *invite* time, counting live pending invitations
+            // as taken (plan.ts's seatsInUse). membershipLimit above already
+            // stops the team going over on accept, but only there - so
+            // without this an eleventh invitation sends happily and then
+            // bounces in the invitee's face, for a reason only the inviter
+            // can fix. Refuse it here, where the person causing it is the
+            // person reading the message.
+            const snapshot = await teamPlanSnapshot(env.DB, invitation.organizationId);
+            if (seatsInUse(snapshot.usage) >= snapshot.limits.maxMembers) {
+              const pending = snapshot.usage.pendingInvitations;
+              throw new APIError("FORBIDDEN", {
+                message:
+                  `This team is at its limit of ${snapshot.limits.maxMembers} people ` +
+                  `(${snapshot.usage.members} joined` +
+                  (pending > 0 ? `, ${pending} invited` : "") +
+                  `). Remove someone, or revoke a pending invitation, to free a seat.`,
               });
             }
           },

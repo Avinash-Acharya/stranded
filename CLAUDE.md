@@ -167,6 +167,47 @@ data between teams. In the initial build this is a stub returning a hardcoded
 `{ userId: "u_dev", teamId: "team_dev", role: "owner" }`; swapping in real better-auth later
 should require no other file to change.
 
+## Plans and limits — everyone is on comped Pro (Sep 2026)
+
+**Every account is created on the `pro` tier and nobody is charged.** The product is
+pre-revenue and what it wants from these first accounts is product-validation feedback, not
+money — so they are collaborators on the Pro tier, comped. The two ceilings are live and
+enforced; only the billing is absent.
+
+| | enforced ceiling | where it bites |
+|---|---|---|
+| Agents per team | **5** (active only — archiving frees a slot) | `apps/agent` `planAgentCreation()`, reading the `maxAgents` claim on the capability token |
+| People per team | **10** (members + live pending invitations) | `web` — better-auth `membershipLimit` on accept/add, and `beforeCreateInvitation` at invite time |
+
+The numbers are KB §11a.1's Pro row, not new ones. Free (1/1) and Scale (unlimited) exist in
+the map and are unreachable today because nothing writes a plan other than the default.
+
+**The subscription is a row, not a constant.** `user.plan` (+ `plan_granted_at`, `plan_note`)
+records it per account, so when billing ships the change is `DEFAULT_PLAN` → `"free"` plus a
+real write at checkout — every enforcement site already reads the column. `user.plan_note` is
+free text for the operator: *"founding collaborator — comped, no charge"*, a Dodo
+subscription id later, whatever explains the row.
+
+- **`src/lib/plan.ts` is the only module that reads those columns.** Tier list, limits map,
+  and the two resolvers. `src/lib/plan-client.ts` is its browser half (the wire shape and the
+  fetch) and holds no numbers — the UI shows what the server sent, so "8 of 10" and what
+  actually gets refused cannot drift.
+- **A team's plan is its *owner's* plan.** The grant lives on a person; every limit is
+  per-team; `member.role` containing `owner` is the bridge. Owner is not grantable
+  (`beforeUpdateMemberRole` / `beforeCreateInvitation`), so a Pro user cannot be invited into
+  a Free team to raise its ceiling. Resolved from the owner **membership**, deliberately not
+  `organization.created_by` — that column is NULL on every pre-migration row, the exact trap
+  that made the one-team-per-user cap bind nobody (see `team-creation.ts`).
+- **Pending invitations hold a seat.** better-auth only counts accepted members, so without
+  the invite-time check an eleventh invitation sends happily and then fails in the invitee's
+  face for a reason only the inviter can fix.
+- **`plan` / `plan_granted_at` / `plan_note` are `input: false`** in both `auth.ts` and
+  `auth-cli.config.ts` — without that, a sign-up payload could set its own tier. They must be
+  declared in *both* files or `npm run auth:generate` silently drops the columns.
+
+Migration `0006_lively_yellowjacket.sql` is additive (`ALTER TABLE user ADD ...`) and backfills
+every existing row to `pro` via the column default.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

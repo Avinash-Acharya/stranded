@@ -2363,6 +2363,15 @@ documentation index; treat as unverified.
 one thing that used to differ (a paid tool-aggregation tier) just makes the row honest
 instead of nominally different.
 
+**Shipped Sep 2026 — the Pro ceilings are live, the price is not.** Every account is
+created on `pro` and nobody is charged: the product is pre-revenue and wants product
+validation from its first users, who are being treated as collaborators. 5 agents and 10
+people per team are enforced exactly as this table says; the $29 is simply not collected
+yet. The grant is recorded per account in `user.plan` (D1) rather than assumed by a
+constant, so switching billing on is a default change plus a write at checkout, not a
+migration of the enforcement path. Implementation notes and the trap list live in
+`CLAUDE.md` ("Plans and limits"); the tier numbers stay owned by this table.
+
 ### 11a.2 Why unlimited runs, not a lower price
 
 - **$29 was never the objection.** Nobody declines at $29 who would accept at $19
