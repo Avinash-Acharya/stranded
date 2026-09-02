@@ -40,49 +40,11 @@ export default function OrgPage() {
     };
   }, []);
 
-  // Login always lands on /org regardless of whether this team ever
-  // finished onboarding (login/page.tsx's callbackURL is a fixed "/org") -
-  // signing out mid-onboarding and back in previously stranded a team here
-  // with no way back into the flow short of manually retyping /onboarding.
-  // "Onboarding incomplete" has no dedicated flag (no D1 column for it), so
-  // this reuses the same signal every other page already treats as "not set
-  // up yet" (agents/memory/activity's own "No agents yet - Add your keys"
-  // links): zero registered agents. Only checked for owner/admin - a plain
-  // member can't complete "Meet your agent" either way (POST
-  // /api/team/agent/primary is owner/admin-gated server-side), so bouncing
-  // one into a flow they can't finish would just trade one dead end for
-  // another.
+  // The "this team never finished setting up, send it back through the flow"
+  // check used to live here, because login lands on /org. It now lives in
+  // AppShell instead, so it covers every page rather than only the one people
+  // happen to arrive on - see the comment on SETUP_STATE_STALE_MS there.
   const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
-  const canOnboard = role === "owner" || role === "admin";
-  const [onboardingChecked, setOnboardingChecked] = useState(false);
-  const [needsOnboarding, setNeedsOnboarding] = useState(false);
-
-  useEffect(() => {
-    if (!org || !canOnboard) {
-      setOnboardingChecked(true);
-      return;
-    }
-    let cancelled = false;
-    fetch("/api/team/agents")
-      .then((res) => res.json() as Promise<{ agents?: unknown[] }>)
-      .then((data) => {
-        if (!cancelled) setNeedsOnboarding((data.agents?.length ?? 0) === 0);
-      })
-      .catch(() => {
-        // Best-effort - a failed check just leaves the team page showing,
-        // same as any other page's own /api/team/agents fetch failing.
-      })
-      .finally(() => {
-        if (!cancelled) setOnboardingChecked(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [org, canOnboard]);
-
-  useEffect(() => {
-    if (onboardingChecked && needsOnboarding) router.push("/onboarding");
-  }, [onboardingChecked, needsOnboarding, router]);
 
   if (sessionPending) return null;
   if (!session) {
@@ -224,7 +186,10 @@ export default function OrgPage() {
     }
   }
 
-  if (orgPending || (!org && orgsPending) || (org && canOnboard && !onboardingChecked) || needsOnboarding) {
+  // No onboarding term here any more: AppShell holds the render itself while
+  // it decides whether this team still needs the setup flow, so this page
+  // only has to wait for its own data.
+  if (orgPending || (!org && orgsPending)) {
     return (
       <AppShell>
         <p className="font-mono text-sm text-muted-foreground">Loading…</p>

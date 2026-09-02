@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { Menu, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "@/components/app/theme-toggle";
@@ -32,6 +33,46 @@ const NAV_ITEMS = [
 // WebSocket push) is more than a still-early, single-approval-type product
 // needs today.
 const APPROVAL_POLL_MS = 60_000;
+
+// A team that has no agent, or no LLM key, cannot do anything the app offers
+// - every page is a variation on "nothing here yet". So it is sent back
+// through the flow that fixes that, wherever it happens to be.
+//
+// This check used to live in /org alone, on the reasoning that /org is where
+// login lands. It is not where anyone *stays*: the same half-set-up team
+// reaching /agents, /chat or /connections by a link, a bookmark or the
+// sidebar got the empty version of that page and no route back into the flow
+// beyond noticing a small "Add your keys" button. Moved here it covers every
+// page in the app by construction, because every page in the app is inside
+// this shell.
+//
+// Two conditions, not one. Zero agents was the original signal; zero LLM keys
+// is the other half, and the one that was missed - a team whose stored key
+// stops being readable (which has happened: a rotated vault root key orphans
+// every wrapped credential) still has its agents, so the agent count alone
+// says everything is fine while nothing can actually run.
+//
+// `staleTime` is what keeps this from being a fetch per navigation - the
+// answer only changes when someone completes the flow, and the redirect
+// below is by definition the last thing that happens before they do.
+const SETUP_STATE_STALE_MS = 60_000;
+
+async function fetchAgentCount(): Promise<number> {
+  // Same query key as /overview and /agents use for the same endpoint, so on
+  // those pages this shares their cached result instead of duplicating the
+  // request.
+  const res = await fetch("/api/team/agents");
+  const data = (await res.json()) as { agents?: unknown[]; error?: string };
+  if (data.error) throw new Error(data.error);
+  return data.agents?.length ?? 0;
+}
+
+async function fetchLlmConfigCount(): Promise<number> {
+  const res = await fetch("/api/team/llm-configs");
+  const data = (await res.json()) as { configs?: unknown[]; error?: string };
+  if (data.error) throw new Error(data.error);
+  return data.configs?.length ?? 0;
+}
 
 function NavLinks({
   pathname,
@@ -134,7 +175,44 @@ export function AppShell({
   // just to skip the fetch for a role that would never see anything
   // actionable) - same role check /org already uses for its Danger Zone.
   const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
-  const canDecideApprovals = role === "owner" || role === "admin";
+  const isAdmin = role === "owner" || role === "admin";
+  const canDecideApprovals = isAdmin;
+
+  // Owner/admin only, and never on the flow itself. A member cannot finish
+  // onboarding either way (POST /api/team/agent/primary is owner/admin gated
+  // server-side), so bouncing one into it would trade an empty page for a
+  // dead end; excluding /onboarding is what stops the redirect looping.
+  const setupGateOn = !!org && isAdmin && !pathname.startsWith("/onboarding");
+
+  const { data: agentCount } = useQuery({
+    queryKey: ["team-agents-count"],
+    queryFn: fetchAgentCount,
+    enabled: setupGateOn,
+    staleTime: SETUP_STATE_STALE_MS,
+  });
+  const { data: llmConfigCount } = useQuery({
+    queryKey: ["team-llm-configs-count"],
+    queryFn: fetchLlmConfigCount,
+    enabled: setupGateOn,
+    staleTime: SETUP_STATE_STALE_MS,
+  });
+
+  // Both answers, or neither. Redirecting on the first one to arrive would
+  // bounce a fully set-up team off whatever page they opened, for as long as
+  // the second request was in flight. A failed fetch leaves its count
+  // undefined and so fails open - same best-effort posture as the polls
+  // above; a network hiccup must not eject somebody mid-task.
+  const needsSetup =
+    setupGateOn &&
+    agentCount !== undefined &&
+    llmConfigCount !== undefined &&
+    (agentCount === 0 || llmConfigCount === 0);
+
+  useEffect(() => {
+    // replace, not push: the half-set-up page they came from is not somewhere
+    // the back button should be able to return them to.
+    if (needsSetup) router.replace("/onboarding");
+  }, [needsSetup, router]);
 
   useEffect(() => {
     if (!org || !canDecideApprovals || hideNav) {
@@ -193,6 +271,10 @@ export function AppShell({
   if (org && ownUsername === null) {
     return <UsernameGate onSet={setOwnUsername} />;
   }
+
+  // Nothing, rather than one frame of a page whose every section would say
+  // "nothing here yet" before the redirect above takes effect.
+  if (needsSetup) return null;
 
   if (hideNav) {
     return (

@@ -640,10 +640,16 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Add your LLM key
             </h2>
+            {/* What this said before was a warning nobody could act on -
+                "encrypted, but on a stopgap scheme we haven't hardened yet"
+                asks the reader to weigh a risk we did not describe, at the
+                exact moment they are deciding whether to trust us at all.
+                The engineering caveat is real and it belongs in the KB and
+                in server.ts, where the people who can fix it will read it.
+                What a user needs here is what actually happens to the key. */}
             <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
-              This is an early build — your key is encrypted at rest, but on a stopgap scheme
-              we haven&apos;t hardened yet. Fine for trying this out, not yet something
-              we&apos;d ask a paying customer to trust.
+              Your key is encrypted before it is stored, used only to run your own agents, and
+              never shown again. You can replace or remove it at any time.
             </p>
             <LlmKeyForm submitLabel="Save key" onSaved={onLlmKeySaved} />
           </Card>

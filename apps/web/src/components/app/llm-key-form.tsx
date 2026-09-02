@@ -5,14 +5,26 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
+// "groq" is still in the union, and still accepted by the agent Worker, but
+// is no longer offered below. Dropping it from the type instead would break
+// the one thing that still needs it: rotating the key on a Groq config
+// somebody already saved, which opens this form with `providerLocked` and
+// that stored provider. You cannot pick it any more; an existing one keeps
+// working.
 export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "custom";
 
-// Mirrors apps/agent/src/server.ts's LLM_PROVIDERS defaults - only used here
-// to pre-fill the model field before "Load models" is ever clicked. No entry
-// for "custom" - there's no sensible default across arbitrary OpenAI-
-// compatible servers (Together, Fireworks, DeepSeek, Mistral, a self-hosted
-// vLLM/Ollama, ...).
-const DEFAULT_MODELS: Record<Exclude<LlmProvider, "custom">, string> = {
+const SELECTABLE_PROVIDERS: LlmProvider[] = ["anthropic", "openai", "openrouter", "custom"];
+
+// Which model to land on once a real list comes back, when the provider has
+// an obvious answer. This used to pre-fill the model field *before* any list
+// was fetched, which meant the form showed a hardcoded model name as though
+// it were a fact about the key you had just typed - and it could be one that
+// account cannot actually call. Now it is only ever a preference applied to
+// models the provider itself just returned; if it is not among them, the
+// first real entry wins. No entry for "custom": there is no sensible default
+// across arbitrary OpenAI-compatible servers (Together, Fireworks, DeepSeek,
+// Mistral, a self-hosted vLLM/Ollama, ...).
+const PREFERRED_MODELS: Partial<Record<LlmProvider, string>> = {
   anthropic: "claude-sonnet-5",
   openai: "gpt-5.6-terra",
   openrouter: "openai/gpt-oss-20b:free",
@@ -73,9 +85,8 @@ export function LlmKeyForm({
   const [apiKey, setApiKey] = useState("");
   const [baseURL, setBaseURL] = useState(initialBaseURL);
   const [models, setModels] = useState<string[] | null>(null);
-  const [selectedModel, setSelectedModel] = useState(
-    initialProvider === "custom" ? "" : DEFAULT_MODELS[initialProvider],
-  );
+  // Empty until a real list is loaded - see PREFERRED_MODELS.
+  const [selectedModel, setSelectedModel] = useState("");
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [showAllOpenRouterModels, setShowAllOpenRouterModels] = useState(false);
@@ -86,14 +97,17 @@ export function LlmKeyForm({
     setProvider(next);
     setModels(null);
     setModelsError(null);
-    setSelectedModel(next === "custom" ? "" : DEFAULT_MODELS[next]);
+    // A model list belongs to one provider's key. Keeping the old selection
+    // across a provider switch would submit a name the new key has never
+    // heard of.
+    setSelectedModel("");
     setShowAllOpenRouterModels(false);
   }
 
   // Fetches a real model list for the key someone just typed, before it's
-  // ever stored - so "which model" is a choice, not a hardcoded guess. If
-  // the pre-filled default isn't in the returned list, fall back to the
-  // first entry rather than leaving an invalid selection in place.
+  // ever stored - so "which model" is a choice, not a hardcoded guess. This
+  // is also the only way the model field appears at all: nothing is shown
+  // until a provider has answered for this specific key.
   async function onLoadModels() {
     setModelsError(null);
     setLoadingModels(true);
@@ -116,7 +130,13 @@ export function LlmKeyForm({
         ? data.models.filter((m) => m.endsWith(":free"))
         : data.models;
     if (!pool.includes(selectedModel)) {
-      setSelectedModel(pool[0] ?? data.models[0] ?? selectedModel);
+      const preferred = PREFERRED_MODELS[provider];
+      setSelectedModel(
+        (preferred && pool.includes(preferred) ? preferred : undefined) ??
+          pool[0] ??
+          data.models[0] ??
+          "",
+      );
     }
   }
 
@@ -168,7 +188,7 @@ export function LlmKeyForm({
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. Fast Groq"
+            placeholder="e.g. Cheap drafting model"
             required
           />
         </Field>
@@ -177,8 +197,14 @@ export function LlmKeyForm({
         <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
           Provider
         </span>
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-          {(["anthropic", "openai", "openrouter", "groq", "custom"] as LlmProvider[]).map((p) => (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {/* The stored provider is appended when it is one we no longer
+              offer (Groq), so rotating that config's key still shows what it
+              is instead of a row of buttons with nothing selected. */}
+          {(SELECTABLE_PROVIDERS.includes(provider)
+            ? SELECTABLE_PROVIDERS
+            : [...SELECTABLE_PROVIDERS, provider]
+          ).map((p) => (
             <button
               key={p}
               type="button"
@@ -228,15 +254,8 @@ export function LlmKeyForm({
         </>
       )}
 
-      {provider === "openrouter" && (
-        <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
-          Free to test, no card needed — a no-card OpenRouter key is capped at 50 requests/day,
-          so you may see a 429 if you run a lot of turns in one sitting. Some free models don&apos;t
-          support tool calls: if the agent doesn&apos;t use a connected tool, or a chat
-          just stops responding, try a different model from the list.
-        </p>
-      )}
-
+      {/* Groq is no longer selectable; this only ever renders for an existing
+          Groq config being rotated, where the limit is still worth knowing. */}
       {provider === "groq" && (
         <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
           Free Groq keys are capped per-model on tokens-per-minute, not just requests/day — a
@@ -247,7 +266,7 @@ export function LlmKeyForm({
         </p>
       )}
 
-      <div>
+      <div className="flex flex-wrap items-center gap-3">
         <Button
           type="button"
           variant="outline"
@@ -259,32 +278,65 @@ export function LlmKeyForm({
         >
           {loadingModels ? "Loading…" : "Load models"}
         </Button>
+        {!models && !modelsError && (
+          <span className="font-mono text-[11px] text-muted-foreground">
+            Then pick which one your agents use.
+          </span>
+        )}
       </div>
 
-      <Field label="Model">
-        {models ? (
-          <Select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>
-            {visibleModels.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </Select>
-        ) : (
-          <Input value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} required />
+      {/* The model picker does not exist until the provider has listed what
+          this key can actually call. Always mounted, so the reveal is a
+          transition on grid-template-rows rather than a jump; the contents
+          are only rendered once there is a list, so there is nothing
+          focusable inside the collapsed state. */}
+      <div
+        className={cn(
+          "grid transition-all duration-300 ease-out motion-reduce:transition-none",
+          models ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         )}
-      </Field>
+      >
+        <div className="overflow-hidden">
+          {models && (
+            <div className="min-h-0 space-y-3">
+              <Field label="Model">
+                <Select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>
+                  {visibleModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {provider === "openrouter" && (
+                <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-foreground/70">
+                  <input
+                    type="checkbox"
+                    checked={showAllOpenRouterModels}
+                    onChange={(e) => setShowAllOpenRouterModels(e.target.checked)}
+                    className="h-4 w-4 accent-black dark:accent-white"
+                  />
+                  Show all models
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
 
-      {provider === "openrouter" && models && (
-        <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-foreground/70">
-          <input
-            type="checkbox"
-            checked={showAllOpenRouterModels}
-            onChange={(e) => setShowAllOpenRouterModels(e.target.checked)}
-            className="h-4 w-4 accent-black dark:accent-white"
+      {/* An escape hatch, not a default: an OpenAI-compatible server that
+          does not implement /models would otherwise be impossible to save at
+          all, now that nothing is pre-filled. Empty, so it is still the
+          person's own answer and never a hardcoded guess. */}
+      {!models && modelsError && (
+        <Field label="Model">
+          <Input
+            value={selectedModel}
+            onChange={(e) => setSelectedModel(e.target.value)}
+            placeholder="Model name, exactly as your provider writes it"
+            required
           />
-          Show all models
-        </label>
+        </Field>
       )}
 
       {modelsError && (
@@ -297,7 +349,14 @@ export function LlmKeyForm({
           {error}
         </p>
       )}
-      <Button type="submit" disabled={submitting} className="w-full justify-center">
+      {/* Nothing to save until a model has been chosen from a real list (or
+          typed, in the fallback above) - there is no default to fall back
+          on any more. */}
+      <Button
+        type="submit"
+        disabled={submitting || !selectedModel}
+        className="w-full justify-center"
+      >
         {submitting ? "Checking…" : submitLabel}
       </Button>
     </form>
