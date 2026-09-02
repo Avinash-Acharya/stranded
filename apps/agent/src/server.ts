@@ -1613,6 +1613,52 @@ export class StrandedAgent extends Think<Env> {
   // handler that immediately awaits submitMessages(), so it gets the
   // survives-hibernation treatment currentUserId already needed (KB Block
   // 10) rather than repeating that bug in a new field.
+  // "The onboarding transcript is not the user's first real conversation."
+  //
+  // The wizard's Q&A (builder-mode questions, failed propose_config
+  // attempts) lands in the primary agent's own transcript, because
+  // onboarding chats with the real agent rather than a throwaway one. It was
+  // being wiped at the end of the wizard, from the browser - which only
+  // works if the browser gets there. It frequently does not: the connect
+  // step has a "Connections ->" link straight out of the flow, and every
+  // step can be abandoned by closing the tab. Both leave the Q&A sitting in
+  // the agent's history, where it becomes the opening of the user's first
+  // real chat AND prior context for every scheduled run.
+  //
+  // So the marker is set here, server-side, when the primary agent is
+  // created, and consumed by whoever opens the real chat first. No exit path
+  // can skip it, because no exit path is involved.
+  markTranscriptAsOnboarding(): void {
+    this.ensureAgentMetaReady();
+    this.sql`
+      INSERT INTO agent_meta (key, value) VALUES ('onboardingTranscript', '1')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  /**
+   * Consume the marker: if this agent's transcript is still onboarding's,
+   * clear it and say so. Idempotent and once-only - the read-then-delete
+   * idiom getAndClearCurrentRunKind above already uses.
+   *
+   * Deliberately consumed by the *chat page*, not by the wizard finishing:
+   * "has a human opened the real chat yet" is the question that decides
+   * whether a transcript is still onboarding's, and it is the only version
+   * of that question no abandoned wizard can leave unanswered. A team that
+   * finished onboarding cleanly consumes a marker over an already-empty
+   * transcript, which costs one deleted row and clears nothing.
+   */
+  async consumeOnboardingTranscript(): Promise<boolean> {
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`
+      SELECT value FROM agent_meta WHERE key = 'onboardingTranscript'
+    `;
+    if (!rows[0]) return false;
+    this.sql`DELETE FROM agent_meta WHERE key = 'onboardingTranscript'`;
+    await this.clearMessages();
+    return true;
+  }
+
   private setCurrentRunKind(kind: "approved" | undefined): void {
     this.ensureAgentMetaReady();
     if (kind === undefined) {
@@ -4182,6 +4228,11 @@ export default {
         /* isPrimary */ true,
         identity.userId,
       );
+      // Only on real creation, never on the idempotent early return above:
+      // re-running calibration against an existing agent must not re-arm a
+      // marker that would wipe a transcript someone is already using.
+      const primary = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${PRIMARY_AGENT_NAME}`);
+      await primary.markTranscriptAsOnboarding();
       return Response.json({ name: PRIMARY_AGENT_NAME, displayName: "Default Agent", created: true });
     }
 
@@ -4261,6 +4312,33 @@ export default {
         identity.userId,
       );
       return Response.json({ name: plan.name, displayName: plan.displayName, suffixed: plan.suffixed });
+    }
+
+    // The real chat's first load asks whether it is inheriting onboarding's
+    // transcript, and clears it if so - see consumeOnboardingTranscript.
+    // Any team member, deliberately: this fires on page load for whoever
+    // opens Chat first, and gating it to owner/admin would mean a member
+    // arriving first gets the wizard's Q&A as their opening screen and no
+    // way to be rid of it. It can only ever clear a transcript nobody has
+    // opened yet, which is why that is safe here and not for the
+    // owner/admin-gated DELETE /messages above.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/fresh-chat") &&
+      request.method === "POST"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "fresh-chat") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      return Response.json({ cleared: await agent.consumeOnboardingTranscript() });
     }
 
     // DELETE /api/team/agent/:name/messages - "Clear chat history" (chat

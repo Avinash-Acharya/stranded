@@ -463,6 +463,27 @@ export default function ChatClient() {
     return attempt;
   }
 
+  // Agents whose "is this still the onboarding transcript?" question has
+  // already been asked and answered in this browser session. The server side
+  // is once-only on its own (the marker is deleted when consumed), so this
+  // only avoids a redundant round trip when switching between agents.
+  const freshChatCheckedRef = useRef<Set<string>>(new Set());
+
+  // Ask before connecting, never after: the answer can clear the transcript,
+  // and a socket that is already open would have been handed the old
+  // messages a moment earlier and shown them. Failure is swallowed on
+  // purpose - a chat that opens with a stale transcript is bad, and a chat
+  // that will not open at all because this call failed is worse.
+  async function clearOnboardingTranscriptIfPending(name: string): Promise<void> {
+    if (freshChatCheckedRef.current.has(name)) return;
+    freshChatCheckedRef.current.add(name);
+    try {
+      await fetch(`/api/team/agent/${encodeURIComponent(name)}/fresh-chat`, { method: "POST" });
+    } catch {
+      // Ignored - see above.
+    }
+  }
+
   useEffect(() => {
     // No connection at all until there's a real agent to talk to - either
     // resolution is still pending or the picker needs to be shown instead
@@ -487,9 +508,18 @@ export default function ChatClient() {
     intentionalCloseRef.current = true;
     wsRef.current?.close();
     wsRef.current = null;
-    connect().catch(() => {});
+
+    // Sequenced, not parallel: connecting first would race the clear and
+    // could paint the onboarding Q&A for the instant before it lands.
+    let cancelled = false;
+    void (async () => {
+      await clearOnboardingTranscriptIfPending(agentName);
+      if (cancelled) return;
+      connect().catch(() => {});
+    })();
 
     return () => {
+      cancelled = true;
       // Marked intentional so unmounting (or switching agents) doesn't leave
       // a reconnect timer chasing a socket nobody is listening to.
       intentionalCloseRef.current = true;
