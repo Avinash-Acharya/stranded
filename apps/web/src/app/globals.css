@@ -25,14 +25,35 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-ink: var(--ink);
+  --color-paper: var(--paper);
+  --color-band: var(--band);
+  --color-band-foreground: var(--band-foreground);
+  --color-brut-shadow: var(--brut-shadow);
   --radius-sm: 0px;
   --radius-md: 0px;
   --radius-lg: 0px;
   --radius-xl: 0px;
 }
 
+/* The landing page's four surfaces, named instead of spelled out. It was
+   built in literal `bg-white` / `text-black` / `bg-black`, which cannot
+   follow a theme - so the marketing side stayed light while the product went
+   dark. These are the same four colors it was already using, so light mode
+   is byte-identical; only .dark below has anything new to say.
+
+   - ink    the type and rules drawn on the page
+   - paper  a card lifted off the page canvas (--page-bg)
+   - band   a full-bleed inverted section, and the small chips and buttons
+            that borrow its inversion; --band-foreground is what sits on it */
 :root {
   --page-bg: #f4f4f4;
+  --ink: #000;
+  --paper: #fff;
+  --band: #000;
+  --band-foreground: #fff;
+  --brut-shadow: #000;
+  --halo: #fff;
   --background: oklch(1 0 0);
   --foreground: oklch(0.147 0.004 49.25);
   --card: oklch(1 0 0);
@@ -65,6 +86,25 @@
    single source of truth. */
 .dark {
   --page-bg: #0a0a0a;
+  --ink: oklch(0.87 0.003 106.423);
+  --paper: oklch(0.2 0.005 49.25);
+  /* Deliberately NOT the straight inversion. A button or a chip can flip to
+     near-white and read as crisp; a full-bleed section cannot - at that size
+     oklch(0.87) is a wall of light in a dark room. So the band keeps its job
+     (a slab that is visibly not the page) by rising above the canvas rather
+     than inverting off it: 0.27 sits a clear step above both --page-bg and
+     the 0.2 cards, and ordinary foreground text reads on it. */
+  --band: oklch(0.27 0.005 49.25);
+  --band-foreground: oklch(0.87 0.003 106.423);
+  /* The signature hard offset shadow, the one thing that cannot just follow
+     --ink into dark mode. A cast shadow has to be darker than what it falls
+     on, and nothing is darker than a #0a0a0a page - but --ink at these sizes
+     (8-10px slabs down two whole edges of a card) is a strip of near-white
+     light, not a shadow. A mid grey reads as the lifted edge the effect is
+     actually drawing. Same reasoning card-hover-effect gives below for
+     dropping a pixel off its own dark-mode offset. */
+  --brut-shadow: oklch(0.42 0.005 49.25);
+  --halo: #0a0a0a;
   --background: oklch(0.16 0.005 49.25);
   --foreground: oklch(0.87 0.003 106.423);
   --card: oklch(0.2 0.005 49.25);
@@ -130,12 +170,12 @@ h6 {
    a literal white) and drops a pixel off the border/offset. */
 .card-hover-effect {
   border-width: 3px;
-  border-color: black;
-  box-shadow: 4px 4px 0px 0px rgb(0 0 0 / 100%);
+  border-color: var(--ink);
+  box-shadow: 4px 4px 0px 0px var(--brut-shadow);
   transition: all 0.2s ease;
 }
 .card-hover-effect:hover {
-  box-shadow: 8px 8px 0px 0px rgb(0 0 0 / 100%);
+  box-shadow: 8px 8px 0px 0px var(--brut-shadow);
   transform: translate(-4px, -4px);
 }
 .dark .card-hover-effect {
@@ -148,12 +188,15 @@ h6 {
 }
 
 /* Long-form legal/contact copy — same tokens as the rest of the product,
-   just without re-declaring heading/paragraph styles on every page. */
+   just without re-declaring heading/paragraph styles on every page. Every
+   color here goes through --ink so /terms and /privacy follow the theme;
+   they were literal `black` before, which is why those two pages read as
+   light-mode-only however the toggle was set. */
 .legal-content h2 {
   margin-top: 3rem;
   margin-bottom: 1rem;
   padding-bottom: 0.5rem;
-  border-bottom: 3px solid black;
+  border-bottom: 3px solid var(--ink);
   font-size: 1.375rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -171,7 +214,7 @@ h6 {
 .legal-content p {
   margin-bottom: 1rem;
   line-height: 1.75;
-  color: oklch(0.147 0.004 49.25 / 85%);
+  color: color-mix(in oklab, var(--ink) 85%, transparent);
 }
 .legal-content ul {
   margin: 0 0 1.25rem 1.25rem;
@@ -180,10 +223,10 @@ h6 {
 .legal-content li {
   margin-bottom: 0.5rem;
   line-height: 1.75;
-  color: oklch(0.147 0.004 49.25 / 85%);
+  color: color-mix(in oklab, var(--ink) 85%, transparent);
 }
 .legal-content a {
-  color: black;
+  color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -192,7 +235,7 @@ h6 {
 }
 .legal-content strong {
   font-weight: 700;
-  color: black;
+  color: var(--ink);
 }
 
 @keyframes ripple {

@@ -51,3 +51,40 @@ export function ThemeToggle({ className }: { className?: string }) {
     </button>
   );
 }
+
+/**
+ * The same switch, as a bare icon.
+ *
+ * The sidebar's labelled version needs a sidebar to live in; the landing
+ * page, the auth screens and the feedback board have no sidebar, and were
+ * the pages left with no way to change theme at all. Deliberately unstyled
+ * for color: it inherits `currentColor`, so it works inside the navbar's
+ * `mix-blend-difference` layer (where any explicit color would be wrong for
+ * half the page) as readily as on a plain background.
+ */
+export function ThemeToggleIcon({ className }: { className?: string }) {
+  const [isDark, setIsDark] = useState(true);
+
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains("dark"));
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const next = !isDark;
+        setIsDark(next);
+        applyTheme(next);
+      }}
+      className={cn(
+        "flex h-8 w-8 items-center justify-center transition-opacity duration-200 hover:opacity-60",
+        className,
+      )}
+      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+    >
+      {isDark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+    </button>
+  );
+}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { Reveal } from "./HarmonyComponents";
 
-const ACCENT = "#e11d48";
+const ACCENT = "var(--accent)";
 
 // TODO(kb §11a.6): re-verify these against the KB before launch — §11a.6 asks
 // for a price check before any pricing surface ships. Figures below are §11a.1
@@ -66,13 +66,13 @@ const tiers: Tier[] = [
 function TierColumn({ tier, index }: { tier: Tier; index: number }) {
   return (
     <div
-      className={`relative flex flex-col bg-white ${
-        index > 0 ? "border-t border-black md:border-l md:border-t-0" : ""
-      } ${tier.featured ? "md:shadow-[10px_10px_0_0_#000]" : ""}`}
+      className={`relative flex flex-col bg-paper ${
+        index > 0 ? "border-t border-ink md:border-l md:border-t-0" : ""
+      } ${tier.featured ? "md:shadow-[10px_10px_0_0_var(--brut-shadow)]" : ""}`}
     >
       <div
-        className={`border-b border-black px-6 py-7 md:px-8 md:py-9 ${
-          tier.featured ? "bg-black text-white" : ""
+        className={`border-b border-ink px-6 py-7 md:px-8 md:py-9 ${
+          tier.featured ? "bg-band text-band-foreground" : ""
         }`}
       >
         {/* Fixed height so the badge on the featured tier doesn't push its rows
@@ -100,7 +100,7 @@ function TierColumn({ tier, index }: { tier: Tier; index: number }) {
           </span>
           {tier.period && (
             <span
-              className={`font-mono text-sm ${tier.featured ? "text-white/50" : "text-black/40"}`}
+              className={`font-mono text-sm ${tier.featured ? "text-band-foreground/50" : "text-ink/40"}`}
             >
               {tier.period}
             </span>
@@ -109,7 +109,7 @@ function TierColumn({ tier, index }: { tier: Tier; index: number }) {
 
         <p
           className={`mt-3 text-sm font-light ${
-            tier.featured ? "italic text-white/70" : "text-black/55"
+            tier.featured ? "italic text-band-foreground/70" : "text-ink/55"
           }`}
         >
           {tier.sub}
@@ -120,14 +120,14 @@ function TierColumn({ tier, index }: { tier: Tier; index: number }) {
         {tier.rows.map(([label, value]) => (
           <div
             key={label}
-            className="flex items-baseline justify-between gap-4 border-b border-black/10 px-6 py-3.5 md:px-8"
+            className="flex items-baseline justify-between gap-4 border-b border-ink/10 px-6 py-3.5 md:px-8"
           >
-            <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.15em] text-black/40">
+            <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.15em] text-ink/40">
               {label}
             </span>
             <span
               className={`text-right text-sm ${
-                value === "Unlimited" ? "font-mono font-bold uppercase tracking-[0.1em]" : "font-light text-black/75"
+                value === "Unlimited" ? "font-mono font-bold uppercase tracking-[0.1em]" : "font-light text-ink/75"
               }`}
             >
               {value}
@@ -141,8 +141,8 @@ function TierColumn({ tier, index }: { tier: Tier; index: number }) {
           href="/signup"
           className={`block w-full border px-6 py-3 text-center font-mono text-xs font-bold uppercase tracking-widest transition-colors duration-200 ${
             tier.featured
-              ? "border-black bg-black text-white hover:bg-white hover:text-black"
-              : "border-black bg-transparent hover:bg-black hover:text-white"
+              ? "border-ink bg-ink text-paper hover:bg-paper hover:text-ink"
+              : "border-ink bg-transparent hover:bg-ink hover:text-paper"
           }`}
         >
           {tier.cta}
@@ -154,12 +154,12 @@ function TierColumn({ tier, index }: { tier: Tier; index: number }) {
 
 export function PricingSection() {
   return (
-    <section id="pricing" className="border-b border-black bg-[#f4f4f4] text-black">
+    <section id="pricing" className="border-b border-ink bg-[var(--page-bg)] text-ink">
       <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6 md:py-40 lg:px-8">
         <Reveal>
           <div className="mb-4 flex items-center gap-3">
-            <span className="h-1 w-1 bg-black" />
-            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-black/60">
+            <span className="h-1 w-1 bg-ink" />
+            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
               Pricing
             </span>
           </div>
@@ -170,13 +170,13 @@ export function PricingSection() {
             <span className="font-normal italic">Per team.</span>
           </h2>
 
-          <p className="mb-10 max-w-xl text-lg font-light leading-relaxed text-black/70 md:mb-16 md:text-xl">
+          <p className="mb-10 max-w-xl text-lg font-light leading-relaxed text-ink/70 md:mb-16 md:text-xl">
             No per-seat. No per-run. No meter running while you sleep.
           </p>
         </Reveal>
 
         <Reveal delay={150}>
-          <div className="grid border border-black md:grid-cols-3">
+          <div className="grid border border-ink md:grid-cols-3">
             {tiers.map((tier, i) => (
               <TierColumn key={tier.name} tier={tier} index={i} />
             ))}
@@ -185,37 +185,37 @@ export function PricingSection() {
       </div>
 
       {/* The argument, not the table. Second of three inverted bands. */}
-      <div className="bg-black px-6 py-20 text-white md:px-12 md:py-28">
+      <div className="bg-band px-6 py-20 text-band-foreground md:px-12 md:py-28">
         <div className="mx-auto max-w-4xl">
           <Reveal>
             {/* font-light for the same reason as the taxonomy band — see there. */}
             <div className="text-3xl font-light leading-[1.15] tracking-tight md:text-6xl">
-              <p className="text-white/40">n8n meters executions.</p>
-              <p className="text-white/40">Zapier meters tasks.</p>
-              <p className="text-white/40">Lindy won&rsquo;t publish a number.</p>
+              <p className="text-band-foreground/40">n8n meters executions.</p>
+              <p className="text-band-foreground/40">Zapier meters tasks.</p>
+              <p className="text-band-foreground/40">Lindy won&rsquo;t publish a number.</p>
               <p className="mt-4 font-normal italic">We charge $29.</p>
             </div>
           </Reveal>
 
           <Reveal delay={200}>
-            <div className="mt-14 grid gap-6 border-t border-white/15 pt-10 font-mono text-[11px] leading-relaxed tracking-wide text-white/45 md:mt-20 md:grid-cols-2 md:gap-x-12">
+            <div className="mt-14 grid gap-6 border-t border-band-foreground/15 pt-10 font-mono text-[11px] leading-relaxed tracking-wide text-band-foreground/45 md:mt-20 md:grid-cols-2 md:gap-x-12">
               <p>
-                <span className="text-white/80">Unlimited is bounded</span> by a loop policy — max
+                <span className="text-band-foreground/80">Unlimited is bounded</span> by a loop policy — max
                 steps, token ceiling, retry limits — plus a fair-use ceiling you will not reach. When
                 a cap halts something, we tell you which agent ate it.
               </p>
               <p>
-                <span className="text-white/80">Bring your own model key.</span> We never mark up
+                <span className="text-band-foreground/80">Bring your own model key.</span> We never mark up
                 inference, and we never put a third party&rsquo;s per-call meter underneath a flat
                 rate we published.
               </p>
               <p>
-                <span className="text-white/80">Nothing is created that you didn&rsquo;t create.</span>{" "}
+                <span className="text-band-foreground/80">Nothing is created that you didn&rsquo;t create.</span>{" "}
                 No seeded agent, no credential you didn&rsquo;t paste, no scheduled job you
                 didn&rsquo;t approve.
               </p>
               <p>
-                <span className="text-white/80">There is no egress charge</span> anywhere in this
+                <span className="text-band-foreground/80">There is no egress charge</span> anywhere in this
                 stack. That is the structural reason we can say unlimited at all.
               </p>
             </div>

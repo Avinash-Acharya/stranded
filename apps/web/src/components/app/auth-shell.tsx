@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 
 export function AuthShell({
   crossLinkHref,
@@ -12,7 +13,7 @@ export function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[#f4f4f4] dark:bg-[#0a0a0a] px-6 py-16 text-foreground">
+    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[var(--page-bg)] px-6 py-16 text-foreground">
       <div className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
 
       <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
@@ -22,13 +23,17 @@ export function AuthShell({
         </Link>
       </div>
 
-      <div className="fixed right-6 top-6 z-10 md:right-10 md:top-10">
+      <div className="fixed right-6 top-6 z-10 flex items-center gap-4 md:right-10 md:top-10">
         <Link
           href={crossLinkHref}
           className="font-mono text-xs uppercase tracking-widest text-foreground transition-opacity hover:opacity-60"
         >
           {crossLinkLabel}
         </Link>
+        {/* These screens are outside AppShell, so its sidebar toggle never
+            reaches them - and signing in was the one thing you had to do
+            before you could pick a theme. */}
+        <ThemeToggleIcon className="text-foreground" />
       </div>
 
       <div className="relative z-10 w-full max-w-sm">{children}</div>

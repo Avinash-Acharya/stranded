@@ -23,7 +23,7 @@ export default function Home() {
       {/* No horizontal padding here on purpose — the inverted black bands inside
           TaxonomySection, PricingSection and CtaSection are full-bleed, so each
           section owns its own gutter. */}
-      <main className="flex-grow bg-[#f4f4f4]">
+      <main className="flex-grow bg-[var(--page-bg)]">
         <AmnesiaSection />
         <TaxonomySection />
         <FeaturesSection />

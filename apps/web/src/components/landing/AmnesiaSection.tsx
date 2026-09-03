@@ -3,27 +3,28 @@
 import type { ReactNode } from "react";
 import { Reveal, useReveal } from "./HarmonyComponents";
 
-// The landing page opts out of the theme system entirely (it hardcodes
-// #f4f4f4/black while the rest of the app defaults to .dark), so the accent is
-// written literally rather than read from --accent, which would resolve to the
-// dark-mode variant here. This is the light-mode value of the token.
-const ACCENT = "#e11d48";
+// The landing page follows the theme now, so the accent goes back through
+// the token: --accent is the same #e11d48 in light, and the lighter rose the
+// rest of the product already uses in dark. It stays a `style` value rather
+// than a class because most of its uses are inline borderColor/backgroundColor
+// on elements that also carry a computed transform or opacity.
+const ACCENT = "var(--accent)";
 
 type TurnProps = { who: string; text: string; tone?: "speech" | "note"; dim?: boolean };
 
 function Turn({ who, text, tone = "speech", dim }: TurnProps) {
   return (
     <div className="flex gap-3">
-      <span className={`w-14 shrink-0 ${dim ? "text-black/25" : "text-black/40"}`}>{who}</span>
+      <span className={`w-14 shrink-0 ${dim ? "text-ink/25" : "text-ink/40"}`}>{who}</span>
       <span
         className={
           tone === "note"
             ? dim
-              ? "text-black/30"
-              : "text-black/45"
+              ? "text-ink/30"
+              : "text-ink/45"
             : dim
-              ? "text-black/50"
-              : "text-black"
+              ? "text-ink/50"
+              : "text-ink"
         }
       >
         {text}
@@ -36,7 +37,7 @@ function RunLabel({ children, dim }: { children: ReactNode; dim?: boolean }) {
   return (
     <p
       className={`mb-4 font-mono text-[10px] uppercase tracking-[0.2em] ${
-        dim ? "text-black/30" : "text-black/50"
+        dim ? "text-ink/30" : "text-ink/50"
       }`}
     >
       {children}
@@ -47,10 +48,10 @@ function RunLabel({ children, dim }: { children: ReactNode; dim?: boolean }) {
 /** Left: the agent everyone else ships. Deliberately low-contrast — it is the "before". */
 function WithoutPanel() {
   return (
-    <div className="flex h-full flex-col bg-white">
-      <div className="flex items-center justify-between border-b border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-black/50 md:px-6">
+    <div className="flex h-full flex-col bg-paper">
+      <div className="flex items-center justify-between border-b border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50 md:px-6">
         <span>Without Stranded</span>
-        <span className="text-black/25">no memory</span>
+        <span className="text-ink/25">no memory</span>
       </div>
 
       <div className="flex-1 space-y-8 p-5 font-mono text-[11px] leading-relaxed md:p-8 md:text-[13px]">
@@ -73,7 +74,7 @@ function WithoutPanel() {
         </div>
       </div>
 
-      <div className="border-t border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-black/40 md:px-6">
+      <div className="border-t border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/40 md:px-6">
         Asked again · 2 questions you already answered
       </div>
     </div>
@@ -85,10 +86,10 @@ function WithPanel() {
   const [railRef, railVisible] = useReveal();
 
   return (
-    <div className="relative flex h-full flex-col bg-white md:shadow-[10px_10px_0_0_#000]">
-      <div className="flex items-center justify-between border-b border-black bg-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-white md:px-6">
+    <div className="relative flex h-full flex-col bg-paper md:shadow-[10px_10px_0_0_var(--brut-shadow)]">
+      <div className="flex items-center justify-between border-b border-ink bg-band px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-band-foreground md:px-6">
         <span>With Stranded</span>
-        <span className="text-white/50">team memory</span>
+        <span className="text-band-foreground/50">team memory</span>
       </div>
 
       <div
@@ -152,7 +153,7 @@ function WithPanel() {
         </div>
       </div>
 
-      <div className="border-t border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-black md:px-6">
+      <div className="border-t border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink md:px-6">
         Asked zero questions
       </div>
     </div>
@@ -163,13 +164,13 @@ export function AmnesiaSection() {
   return (
     <section
       id="memory"
-      className="border-b border-black bg-[#f4f4f4] px-4 py-24 text-black sm:px-6 md:py-40 lg:px-8"
+      className="border-b border-ink bg-[var(--page-bg)] px-4 py-24 text-ink sm:px-6 md:py-40 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
           <div className="mb-4 flex items-center gap-3">
-            <span className="h-1 w-1 bg-black" />
-            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-black/60">
+            <span className="h-1 w-1 bg-ink" />
+            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
               The second run
             </span>
           </div>
@@ -182,8 +183,8 @@ export function AmnesiaSection() {
         </Reveal>
 
         <Reveal delay={150}>
-          <div className="grid items-stretch border border-black md:grid-cols-2">
-            <div className="border-b border-black md:border-b-0 md:border-r">
+          <div className="grid items-stretch border border-ink md:grid-cols-2">
+            <div className="border-b border-ink md:border-b-0 md:border-r">
               <WithoutPanel />
             </div>
             <WithPanel />
@@ -191,9 +192,9 @@ export function AmnesiaSection() {
         </Reveal>
 
         <Reveal delay={300}>
-          <p className="mx-auto mt-12 max-w-3xl text-center text-lg font-light leading-relaxed text-black/70 md:mt-16 md:text-xl">
+          <p className="mx-auto mt-12 max-w-3xl text-center text-lg font-light leading-relaxed text-ink/70 md:mt-16 md:text-xl">
             Ours remembers what your team decided last time —{" "}
-            <span className="italic text-black">and shows you who decided it.</span>
+            <span className="italic text-ink">and shows you who decided it.</span>
           </p>
         </Reveal>
       </div>

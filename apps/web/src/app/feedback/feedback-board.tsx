@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { Field, Input, Select } from "@/components/ui/input";
 import {
   BODY_MAX,
@@ -227,12 +228,15 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
               resolve against the board rather than the app, and the app's
               bare origin is the marketing landing page. backToAppUrl turns
               ?from= into the page this visit actually started on. */}
-          <a
-            href={backHref}
-            className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
-          >
-            ← Back to app
-          </a>
+          <div className="flex items-center gap-4">
+            <a
+              href={backHref}
+              className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
+            >
+              ← Back to app
+            </a>
+            <ThemeToggleIcon />
+          </div>
         </div>
       </header>
 

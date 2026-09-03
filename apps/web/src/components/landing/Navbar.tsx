@@ -6,6 +6,7 @@ import Image from "next/image";
 import { Menu, X } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { LinkButton } from "@/components/ui/button";
+import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { cn } from "@/lib/utils";
 
 // Root-relative so they still work from /contact, /privacy and /terms, which
@@ -50,7 +51,7 @@ export function Navbar() {
               alt=""
               width={38}
               height={38}
-              className="invert absolute border-0 outline-none"
+              className="invert dark:invert-0 absolute border-0 outline-none"
               aria-hidden="true"
             />
             <Image
@@ -58,16 +59,19 @@ export function Navbar() {
               alt="Stranded"
               width={32}
               height={32}
-              className="relative z-10 border-0 outline-none"
+              className="relative z-10 border-0 outline-none dark:invert"
             />
           </div>
-          <span className="font-mono text-lg font-bold uppercase tracking-[0.2em] text-black [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+          <span className="font-mono text-lg font-bold uppercase tracking-[0.2em] text-ink [text-shadow:-1px_-1px_0_var(--halo),1px_-1px_0_var(--halo),-1px_1px_0_var(--halo),1px_1px_0_var(--halo)]">
             Stranded
           </span>
         </Link>
       </div>
 
-      {/* Desktop nav — fixed corners, difference-blended over the whole page */}
+      {/* Desktop nav — fixed corners, difference-blended over the whole page.
+          The literal white/black below is not a missed token: mix-blend-difference
+          paints the inverse of whatever scrolls behind it, so this layer is
+          theme-correct by construction and a token would break it. */}
       <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white md:flex md:p-10">
         <div className="flex items-start justify-between">
           <div className="invisible flex items-center gap-3" aria-hidden="true">
@@ -87,33 +91,32 @@ export function Navbar() {
             ))}
           </div>
 
-          <div
-            className={cn(
-              "pointer-events-auto flex items-center gap-6",
-              sessionPending && "invisible",
-            )}
-          >
-            {session ? (
-              <Link href={APP_HOME}>
-                <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
-                  Open app
-                </button>
-              </Link>
-            ) : (
-              <>
-                <Link
-                  href="/login"
-                  className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
-                >
-                  Log in
-                </Link>
-                <Link href="/signup">
+          <div className="pointer-events-auto flex items-center gap-6">
+            <ThemeToggleIcon />
+
+            <div className={cn("flex items-center gap-6", sessionPending && "invisible")}>
+              {session ? (
+                <Link href={APP_HOME}>
                   <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
-                    Sign up
+                    Open app
                   </button>
                 </Link>
-              </>
-            )}
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+                  >
+                    Log in
+                  </Link>
+                  <Link href="/signup">
+                    <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                      Sign up
+                    </button>
+                  </Link>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </nav>
@@ -121,7 +124,7 @@ export function Navbar() {
       {/* Mobile nav */}
       <nav
         className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 md:hidden ${
-          mobileMenuOpen ? "bg-[#f4f4f4]" : ""
+          mobileMenuOpen ? "bg-[var(--page-bg)]" : ""
         }`}
       >
         <div className="flex items-center justify-between p-4">
@@ -132,7 +135,7 @@ export function Navbar() {
                 alt=""
                 width={30}
                 height={30}
-                className="invert absolute border-0 outline-none"
+                className="invert dark:invert-0 absolute border-0 outline-none"
                 aria-hidden="true"
               />
               <Image
@@ -140,38 +143,42 @@ export function Navbar() {
                 alt="Stranded"
                 width={24}
                 height={24}
-                className="relative z-10 border-0 outline-none"
+                className="relative z-10 border-0 outline-none dark:invert"
               />
             </div>
-            <span className="font-mono text-sm font-bold uppercase tracking-widest text-black [text-shadow:-1px_-1px_0_white,1px_-1px_0_white,-1px_1px_0_white,1px_1px_0_white]">
+            <span className="font-mono text-sm font-bold uppercase tracking-widest text-ink [text-shadow:-1px_-1px_0_var(--halo),1px_-1px_0_var(--halo),-1px_1px_0_var(--halo),1px_1px_0_var(--halo)]">
               Stranded
             </span>
           </Link>
 
-          <button
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            className="flex h-10 w-10 items-center justify-center text-black"
-            aria-label="Toggle menu"
-          >
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
+          <div className="flex items-center gap-1">
+            <ThemeToggleIcon className="text-ink" />
+
+            <button
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="flex h-10 w-10 items-center justify-center text-ink"
+              aria-label="Toggle menu"
+            >
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          </div>
         </div>
 
         {mobileMenuOpen && (
-          <div className="absolute left-0 right-0 top-full border-b border-black bg-[#f4f4f4]">
+          <div className="absolute left-0 right-0 top-full border-b border-ink bg-[var(--page-bg)]">
             <div className="flex flex-col space-y-6 p-6">
               {SECTION_LINKS.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
                   onClick={closeMobileMenu}
-                  className="font-mono text-sm uppercase tracking-widest text-black transition-opacity hover:opacity-60"
+                  className="font-mono text-sm uppercase tracking-widest text-ink transition-opacity hover:opacity-60"
                 >
                   {link.label}
                 </Link>
               ))}
 
-              <span aria-hidden className="h-px w-full bg-black/15" />
+              <span aria-hidden className="h-px w-full bg-ink/15" />
 
               {session ? (
                 <LinkButton href={APP_HOME} onClick={closeMobileMenu} className="w-full text-center">
@@ -183,7 +190,7 @@ export function Navbar() {
                     <Link
                       href="/login"
                       onClick={closeMobileMenu}
-                      className="font-mono text-sm text-black uppercase tracking-widest transition-opacity hover:opacity-60"
+                      className="font-mono text-sm text-ink uppercase tracking-widest transition-opacity hover:opacity-60"
                     >
                       Log in
                     </Link>

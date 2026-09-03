@@ -17,15 +17,15 @@ export default function ContactPage() {
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
       <Navbar />
 
-      <main className="flex-grow bg-[#f4f4f4] px-6 pb-24 pt-32 md:px-12 md:pt-48">
+      <main className="flex-grow bg-[var(--page-bg)] px-6 pb-24 pt-32 md:px-12 md:pt-48">
         <div className="mx-auto max-w-3xl">
-          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
             Get in touch
           </p>
           <h1 className="mb-4 text-4xl font-thin uppercase tracking-tight md:text-6xl">
             Contact <span className="italic font-normal">us</span>
           </h1>
-          <p className="mb-12 max-w-xl text-base leading-relaxed text-neutral-700">
+          <p className="mb-12 max-w-xl text-base leading-relaxed text-muted-foreground">
             Questions about {productName}, a bug to report, or something about your account or
             data — this is the fastest way to reach us.
           </p>
@@ -33,10 +33,10 @@ export default function ContactPage() {
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <Card hover className="p-6">
               <LifeBuoy className="mb-4 h-6 w-6" strokeWidth={1.5} />
-              <p className="mb-1 font-mono text-xs uppercase tracking-widest text-gray-500">
+              <p className="mb-1 font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 Support
               </p>
-              <p className="mb-3 text-sm text-neutral-700">
+              <p className="mb-3 text-sm text-muted-foreground">
                 Product questions, bugs, and account help.
               </p>
               <a
@@ -49,10 +49,10 @@ export default function ContactPage() {
 
             <Card hover className="p-6">
               <Mail className="mb-4 h-6 w-6" strokeWidth={1.5} />
-              <p className="mb-1 font-mono text-xs uppercase tracking-widest text-gray-500">
+              <p className="mb-1 font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 Legal &amp; privacy
               </p>
-              <p className="mb-3 text-sm text-neutral-700">
+              <p className="mb-3 text-sm text-muted-foreground">
                 Terms, privacy, and data requests.
               </p>
               <a

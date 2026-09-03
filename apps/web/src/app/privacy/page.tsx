@@ -152,7 +152,7 @@ export default function PrivacyPolicyPage() {
         <a href={`mailto:${legalEmail}`}>{legalEmail}</a> or use{" "}
         <Link href="/contact">the contact page</Link>.
       </p>
-      <p className="text-sm text-gray-500">
+      <p className="text-sm text-muted-foreground">
         General support: <a href={`mailto:${supportEmail}`}>{supportEmail}</a>
       </p>
     </LegalShell>

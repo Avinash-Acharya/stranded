@@ -56,14 +56,14 @@ export function Reveal({
 
 /**
  * Three concentric rippling rings behind hero content.
- * `tone` picks the ring color: "onLight" for the #f4f4f4 page, "onDark" for the
+ * `tone` picks the ring color: "onLight" for the page canvas, "onDark" for the
  * inverted closing band.
  */
 export function GeometricBg({ tone = "onLight" }: { tone?: "onLight" | "onDark" }) {
   const rings =
     tone === "onDark"
-      ? ["border-white/[0.14]", "border-white/[0.10]", "border-white/[0.07]"]
-      : ["border-black/10", "border-black/[0.08]", "border-black/5"];
+      ? ["border-band-foreground/[0.14]", "border-band-foreground/[0.10]", "border-band-foreground/[0.07]"]
+      : ["border-ink/10", "border-ink/[0.08]", "border-ink/5"];
 
   return (
     <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">

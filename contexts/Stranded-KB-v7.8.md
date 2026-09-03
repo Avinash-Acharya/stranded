@@ -3594,7 +3594,7 @@ vocabulary again, stop — it was a deliberate rejection, not an oversight.
 ### Tokens (`apps/web/src/app/globals.css`)
 
 - **Color** — OKLCH-based shadcn-style CSS variables (`--background`, `--foreground`,
-  `--primary`, `--muted`, `--border`, etc.), light mode only for now. Page background is a
+  `--primary`, `--muted`, `--border`, etc.). Page background is a
   flat `#f4f4f4`, not pure white. Text is near-black (`oklch(0.147 0.004 49.25)`), never a
   muted mid-tone directly on a muted background — that combination already failed a
   legibility pass once this session (see the "salvage" postmortem below) and is not worth
@@ -3613,6 +3613,42 @@ vocabulary again, stop — it was a deliberate rejection, not an oversight.
   `translate(-4px,-4px)` on hover. This is the brutalist equivalent of what `shadow-plank`
   was for the discarded salvage system — reach for it any time a card needs to read as
   "physically stacked on the page."
+
+### Both themes, every page (Sep 2026)
+
+"Light mode only for now" above is spent: the system runs light **and** dark, dark is the
+default, and every page carries a toggle. `ThemeScript` in the root layout puts `.dark` on
+`<html>` before first paint (no flash), `ThemeToggle` is the sidebar's labelled switch and
+`ThemeToggleIcon` the bare-icon one for the shells that have no sidebar — Navbar (landing,
+/contact, /terms, /privacy), AuthShell (login, signup, accept-invite, org/new) and the
+feedback board.
+
+The landing page used to opt out of all this, hardcoding `bg-white` / `text-black` /
+`bg-black` because it was "always light." Four named surfaces replace those literals, and
+they are the vocabulary for any new marketing-side page:
+
+| token | what it is | light | dark |
+|---|---|---|---|
+| `--ink` | type and rules drawn on the page | `#000` | `oklch(0.87 …)` |
+| `--paper` | a card lifted off the page canvas | `#fff` | `oklch(0.2 …)` |
+| `--band` / `--band-foreground` | a full-bleed inverted section, and the chips that borrow its inversion | `#000` / `#fff` | `oklch(0.27 …)` / `oklch(0.87 …)` |
+| `--brut-shadow` | the hard offset shadow | `#000` | `oklch(0.42 …)` |
+
+Two of those deliberately do **not** invert 1:1, and both are the same lesson at different
+sizes. A *button* or a chip can flip to near-white and read as crisp — that is what
+`--ink` / `--paper` are for. A *full-bleed band* cannot: at that size `oklch(0.87)` is a
+wall of light, so `--band` rises above the page canvas instead of inverting off it. Nor can
+an 8-10px offset shadow, which becomes a strip of light down two edges of every card rather
+than a shadow — hence `--brut-shadow`, a mid grey. `.card-hover-effect` solves the same
+problem its own way (3px, and the dimmed `--foreground`); it was tuned before this and is
+left alone.
+
+`Navbar`'s `mix-blend-difference` layer is the one place literal `white`/`black` is still
+correct — it paints the inverse of whatever scrolls behind it, so it is theme-correct by
+construction and a token would break it.
+
+Not covered: `apps/admin`, which is a standalone static HTML file with its own light-only
+palette and no access to these tokens.
 
 ### Signature interaction patterns (reference implementations live in
 `apps/web/src/components/landing/`)

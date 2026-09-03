@@ -4,7 +4,7 @@ import { type ReactNode, useRef } from "react";
 import { ArrowRight, Circle, Square, Triangle } from "lucide-react";
 import { motion, type MotionValue, useScroll, useTransform } from "motion/react";
 
-const ACCENT = "#e11d48";
+const ACCENT = "var(--accent)";
 
 /* ------------------------------------------------------------------ visuals */
 
@@ -18,20 +18,20 @@ function MemoryRules() {
 
   return (
     <div className="w-full">
-      <div className="border border-black bg-white">
+      <div className="border border-ink bg-paper">
         {rules.map(([rule, note], i) => (
           <div
             key={rule}
-            className="flex gap-4 border-b border-black px-4 py-3 last:border-b-0 md:px-5 md:py-4"
+            className="flex gap-4 border-b border-ink px-4 py-3 last:border-b-0 md:px-5 md:py-4"
           >
-            <span className="shrink-0 font-mono text-[11px] leading-5 text-black/35">
+            <span className="shrink-0 font-mono text-[11px] leading-5 text-ink/35">
               0{i + 1}
             </span>
             <div className="min-w-0">
               <p className="font-mono text-[11px] font-bold uppercase leading-5 tracking-[0.12em]">
                 {rule}
               </p>
-              <p className="mt-0.5 text-sm font-light leading-snug text-black/50">{note}</p>
+              <p className="mt-0.5 text-sm font-light leading-snug text-ink/50">{note}</p>
             </div>
           </div>
         ))}
@@ -57,21 +57,21 @@ function DurationLadder() {
 
   return (
     <div className="w-full">
-      <div className="border border-black bg-white">
+      <div className="border border-ink bg-paper">
         {rungs.map(([unit, what], i) => (
           <div
             key={unit}
-            className="flex items-center gap-4 border-b border-black px-4 py-3.5 last:border-b-0 md:px-5 md:py-4"
+            className="flex items-center gap-4 border-b border-ink px-4 py-3.5 last:border-b-0 md:px-5 md:py-4"
           >
             <span className="w-16 shrink-0 font-mono text-[11px] font-bold uppercase tracking-[0.12em] md:w-20">
               {unit}
             </span>
             <span
               aria-hidden
-              className="h-px shrink-0 bg-black/25"
+              className="h-px shrink-0 bg-ink/25"
               style={{ width: `${12 + i * 10}px` }}
             />
-            <span className="min-w-0 text-sm font-light leading-snug text-black/60 md:text-base">
+            <span className="min-w-0 text-sm font-light leading-snug text-ink/60 md:text-base">
               {what}
             </span>
           </div>
@@ -109,7 +109,7 @@ function ActivityLog() {
           <span
             key={chip}
             className={`border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] ${
-              i === 0 ? "border-black bg-black text-white" : "border-black/25 text-black/45"
+              i === 0 ? "border-ink bg-ink text-paper" : "border-ink/25 text-ink/45"
             }`}
           >
             {chip}
@@ -117,13 +117,13 @@ function ActivityLog() {
         ))}
       </div>
 
-      <div className="border border-black bg-white">
+      <div className="border border-ink bg-paper">
         {rows.map((row) => (
           <div
             key={row.detail}
-            className="flex items-baseline gap-3 border-b border-black px-4 py-3 font-mono text-[11px] last:border-b-0 md:px-5"
+            className="flex items-baseline gap-3 border-b border-ink px-4 py-3 font-mono text-[11px] last:border-b-0 md:px-5"
           >
-            <span className="w-14 shrink-0 uppercase tracking-[0.12em] text-black/35">
+            <span className="w-14 shrink-0 uppercase tracking-[0.12em] text-ink/35">
               {row.kind}
             </span>
             <span
@@ -132,8 +132,8 @@ function ActivityLog() {
             >
               {row.actor}
             </span>
-            <span className="min-w-0 flex-1 truncate text-black/60">{row.detail}</span>
-            <span className="shrink-0 text-black/30">{row.when}</span>
+            <span className="min-w-0 flex-1 truncate text-ink/60">{row.detail}</span>
+            <span className="shrink-0 text-ink/30">{row.when}</span>
           </div>
         ))}
       </div>
@@ -144,8 +144,8 @@ function ActivityLog() {
 function ApprovalGate() {
   return (
     <div className="w-full">
-      <div className="border border-black bg-white md:shadow-[8px_8px_0_0_#000]">
-        <div className="border-b border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-black/50 md:px-5">
+      <div className="border border-ink bg-paper md:shadow-[8px_8px_0_0_var(--brut-shadow)]">
+        <div className="border-b border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50 md:px-5">
           Agent wants to
         </div>
 
@@ -154,23 +154,23 @@ function ApprovalGate() {
           <p className="mt-1 font-mono text-2xl font-bold md:text-4xl">$5,140.00</p>
 
           <div className="mt-6 flex gap-3">
-            <span className="border border-black bg-black px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em] text-white">
+            <span className="border border-ink bg-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em] text-paper">
               Approve
             </span>
-            <span className="border border-black px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em]">
+            <span className="border border-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em]">
               Deny
             </span>
           </div>
         </div>
 
-        <div className="border-t border-black px-4 py-3 font-mono text-[10px] uppercase tracking-[0.12em] text-black/40 md:px-5">
+        <div className="border-t border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.12em] text-ink/40 md:px-5">
           waiting 6d · nothing is running · $0.00
         </div>
       </div>
 
-      <p className="mt-4 text-sm font-light leading-snug text-black/60 md:text-base">
+      <p className="mt-4 text-sm font-light leading-snug text-ink/60 md:text-base">
         Anyone can pop a confirm dialog. Knowing whether{" "}
-        <span className="italic text-black">this</span> person may approve $5,140 is the part that
+        <span className="italic text-ink">this</span> person may approve $5,140 is the part that
         matters.
       </p>
     </div>
@@ -266,40 +266,40 @@ function FeatureCard({
       className="absolute inset-0 flex items-center justify-center p-4 will-change-transform sm:p-8"
       style={{ y, scale, opacity, filter, zIndex }}
     >
-      {/* text-black explicitly: the page root carries `text-foreground`, which
+      {/* text-ink explicitly: the page root carries `text-foreground`, which
           resolves to the dark-mode token (pale grey) on this light-only page. */}
-      <div className="relative flex max-h-full min-h-[60vh] w-full max-w-6xl flex-col overflow-y-auto border border-black bg-white text-black md:min-h-[620px] md:overflow-visible">
+      <div className="relative flex max-h-full min-h-[60vh] w-full max-w-6xl flex-col overflow-y-auto border border-ink bg-paper text-ink md:min-h-[620px] md:overflow-visible">
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.05]"
           style={{
             backgroundImage:
-              "linear-gradient(#000 1px, transparent 1px), linear-gradient(90deg, #000 1px, transparent 1px)",
+              "linear-gradient(var(--ink) 1px, transparent 1px), linear-gradient(90deg, var(--ink) 1px, transparent 1px)",
             backgroundSize: "40px 40px",
           }}
         />
 
-        <div className="pointer-events-none absolute -right-6 -top-12 z-0 select-none text-[10rem] font-black leading-none text-black/5 md:-right-12 md:-top-24 md:text-[20rem]">
+        <div className="pointer-events-none absolute -right-6 -top-12 z-0 select-none text-[10rem] font-black leading-none text-ink/5 md:-right-12 md:-top-24 md:text-[20rem]">
           {index + 1}
         </div>
 
-        <div className="relative z-10 flex items-center justify-between p-4 text-black md:p-8 md:pb-4">
+        <div className="relative z-10 flex items-center justify-between p-4 text-ink md:p-8 md:pb-4">
           {feature.glyph}
         </div>
 
         <div className="relative z-10 grid flex-1 items-center gap-8 px-4 pb-4 md:grid-cols-2 md:gap-14 md:px-10 md:pb-8">
           <div>
             <div className="mb-5 flex items-center gap-3">
-              <span className="h-1 w-1 bg-black" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-black/60">
+              <span className="h-1 w-1 bg-ink" />
+              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
                 {feature.eyebrow}
               </span>
             </div>
 
-            <h3 className="mb-5 text-3xl font-black uppercase leading-[0.9] tracking-tighter text-black md:mb-7 md:text-6xl">
+            <h3 className="mb-5 text-3xl font-black uppercase leading-[0.9] tracking-tighter text-ink md:mb-7 md:text-6xl">
               {feature.title}
             </h3>
 
-            <p className="max-w-md text-base font-light leading-relaxed text-black/70 md:text-lg">
+            <p className="max-w-md text-base font-light leading-relaxed text-ink/70 md:text-lg">
               {feature.blurb}
             </p>
           </div>
@@ -312,7 +312,7 @@ function FeatureCard({
             {features.map((f, i) => (
               <div
                 key={f.title}
-                className={`h-1 w-1 ${i === index ? "bg-black" : "bg-black/15"}`}
+                className={`h-1 w-1 ${i === index ? "bg-ink" : "bg-ink/15"}`}
               />
             ))}
           </div>
@@ -335,7 +335,7 @@ export function FeaturesSection() {
     <section
       id="runs"
       ref={containerRef}
-      className="relative border-b border-black bg-[#f4f4f4]"
+      className="relative border-b border-ink bg-[var(--page-bg)]"
       style={{ height: `${features.length * 60}vh` }}
     >
       <div className="sticky top-0 flex h-screen flex-col overflow-hidden">
@@ -353,7 +353,7 @@ export function FeaturesSection() {
 
         <motion.div
           style={{ opacity: hintOpacity }}
-          className="pointer-events-none absolute bottom-8 left-1/2 flex -translate-x-1/2 animate-bounce flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-black opacity-40"
+          className="pointer-events-none absolute bottom-8 left-1/2 flex -translate-x-1/2 animate-bounce flex-col items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-ink opacity-40"
         >
           <span>Scroll to navigate</span>
           <ArrowRight className="h-4 w-4 rotate-90" strokeWidth={1} />

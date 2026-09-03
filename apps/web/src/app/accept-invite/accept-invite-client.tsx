@@ -18,7 +18,7 @@ export default function AcceptInviteClient() {
   if (!invitationId) {
     return (
       <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-        <p className="font-mono text-sm text-gray-600">Missing invitation id.</p>
+        <p className="font-mono text-sm text-muted-foreground">Missing invitation id.</p>
       </AuthShell>
     );
   }
@@ -26,13 +26,13 @@ export default function AcceptInviteClient() {
   if (!session) {
     return (
       <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">
+        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
           One step first
         </p>
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
           Sign up or log in
         </h1>
-        <p className="mb-6 font-mono text-sm text-gray-600">
+        <p className="mb-6 font-mono text-sm text-muted-foreground">
           Then come back to this link to join the team.
         </p>
         <div className="flex gap-3">
@@ -73,7 +73,7 @@ export default function AcceptInviteClient() {
 
   return (
     <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-gray-500">Invitation</p>
+      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">Invitation</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
       {error && (
         <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">

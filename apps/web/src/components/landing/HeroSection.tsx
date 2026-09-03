@@ -45,17 +45,17 @@ function RotatingWord() {
 
 export function HeroSection() {
   return (
-    <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden border-[12px] border-[#f4f4f4] bg-[#f4f4f4] text-black">
-      <div className="pointer-events-none fixed inset-0 z-30 m-3 border border-black" />
+    <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden border-[12px] border-[var(--page-bg)] bg-[var(--page-bg)] text-ink">
+      <div className="pointer-events-none fixed inset-0 z-30 m-3 border border-ink" />
 
       <GeometricBg />
 
       <div className="z-10 flex w-full flex-col items-center space-y-8 px-4 text-center">
         <Reveal delay={200}>
           <div className="flex justify-center gap-4">
-            <Triangle className="h-4 w-4 stroke-black" strokeWidth={2} />
-            <Square className="h-4 w-4 stroke-black" strokeWidth={2} />
-            <Circle className="h-4 w-4 stroke-black" strokeWidth={2} />
+            <Triangle className="h-4 w-4 stroke-ink" strokeWidth={2} />
+            <Square className="h-4 w-4 stroke-ink" strokeWidth={2} />
+            <Circle className="h-4 w-4 stroke-ink" strokeWidth={2} />
           </div>
         </Reveal>
 
@@ -71,24 +71,25 @@ export function HeroSection() {
         <Reveal delay={600}>
           {/* The only body-weight sans above the fold — this is the line that
               makes the hero legible as a product page rather than a poster. */}
-          <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-black/70 md:text-lg">
+          <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
             A fleet of background agents for your team, sharing one memory — what one of them
             learns, they all know. Flat price, no per-seat, no per-run. Bring your own model.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">
-            {/* Explicit black/white rather than the themed Button: the landing
-                page opts out of the theme system, and `bg-primary` resolves to
-                the dark-mode token here, which renders as pale grey on #f4f4f4. */}
+            {/* Hand-rolled rather than the themed Button so it can carry the
+                landing page's own weight and tracking. It runs on --ink /
+                --paper, so it inverts with the page like everything else -
+                the landing page no longer opts out of the theme system. */}
             <Link href="/signup" className="w-full md:w-auto">
-              <span className="block w-full border border-black bg-black px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-white transition-colors duration-200 hover:bg-transparent hover:text-black md:text-sm">
+              <span className="block w-full border border-ink bg-ink px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink md:text-sm">
                 Start free
               </span>
             </Link>
 
             <Link
               href="/login"
-              className="font-mono text-xs uppercase tracking-[0.15em] text-black/60 transition-colors duration-200 hover:text-black"
+              className="font-mono text-xs uppercase tracking-[0.15em] text-ink/60 transition-colors duration-200 hover:text-ink"
             >
               Log in
             </Link>
@@ -105,9 +106,9 @@ export function HeroSection() {
         delay={800}
         className="pb-safe absolute bottom-6 left-0 right-0 z-20 flex justify-center px-6 md:bottom-10"
       >
-        <p className="text-center font-mono text-[9px] uppercase tracking-[0.2em] text-gray-500 md:text-[11px] md:tracking-[0.3em]">
-          Bring your own model <span className="mx-2 text-black/25">·</span> Your own MCP servers
-          <span className="mx-2 text-black/25">·</span> No per-seat, no per-run
+        <p className="text-center font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground md:text-[11px] md:tracking-[0.3em]">
+          Bring your own model <span className="mx-2 text-ink/25">·</span> Your own MCP servers
+          <span className="mx-2 text-ink/25">·</span> No per-seat, no per-run
         </p>
       </Reveal>
     </section>

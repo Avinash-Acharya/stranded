@@ -44,6 +44,14 @@ system ("Modern-Brutalist" — OKLCH tokens, zero-radius, hard offset shadows, G
 type, `mix-blend-difference` nav) is closed and applies to every page, not just the
 landing page. Reference implementations live in `apps/web/src/components/landing/`.
 
+It runs **light and dark, dark by default, with a toggle on every page** — so never write a
+literal `bg-white` / `text-black` / `#f4f4f4` / `#000`. Product surfaces use the shadcn-style
+tokens (`bg-background`, `text-foreground`, `border-border`); the landing/marketing side uses
+`--ink`, `--paper`, `--band`/`--band-foreground`, `--page-bg` and `--brut-shadow`, which §14d
+defines. Two of those do not invert 1:1 and the reasons are written down there — read it
+before "fixing" them. The only correct literal `white`/`black` left in the codebase is inside
+`Navbar`'s `mix-blend-difference` layer.
+
 ## Stranded — what it is
 
 > Give your AI agents a shared memory and the ability to keep working after you close the

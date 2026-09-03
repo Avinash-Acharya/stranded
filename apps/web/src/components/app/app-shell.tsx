@@ -278,7 +278,7 @@ export function AppShell({
 
   if (hideNav) {
     return (
-      <div className="min-h-screen bg-[#f4f4f4] dark:bg-[#0a0a0a] text-foreground">
+      <div className="min-h-screen bg-[var(--page-bg)] text-foreground">
         <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-foreground bg-card px-4 py-3 sm:px-10">
           <div className="flex items-center gap-2">
             <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
@@ -297,7 +297,7 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-[#f4f4f4] dark:bg-[#0a0a0a] text-foreground md:flex">
+    <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card dark:border-r md:flex">
         <Link href="/org" className="flex items-center gap-3 border-b border-foreground/10 px-5 py-5">
