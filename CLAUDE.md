@@ -289,8 +289,26 @@ in `server.ts`.
 
 | | the manual step | the vars |
 |---|---|---|
-| Email | an Email Routing rule on a zone delivering to `stranded-agent` (adds MX records) | `EMAIL_DOMAIN` |
+| Email | an Email Routing catch-all delivering to an agent Worker — **done on preview, 5 Sep 2026** | `EMAIL_DOMAIN` |
 | Slack | a Slack app created at api.slack.com | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
+
+**The catch-all is the only way to route generated addresses, and a zone has exactly one.**
+Email Routing's named rules are literal-match with no wildcards, so an address nobody has typed
+into the dashboard can only arrive through the catch-all. `stranded.page`'s now points at
+`stranded-agent-preview` (it was previously *disabled, action: drop*). Consequences worth
+knowing before changing anything:
+
+- **Named rules still win.** `support@`, `contact@` and `stranded@` forward to their real
+  inboxes exactly as before. Only otherwise-unmatched mail reaches the Worker.
+- **Unmatched mail now bounces instead of vanishing.** It used to be dropped silently; it now
+  reaches `onEmail`, finds no route, and is rejected. That is a visible change to anyone who
+  mistypes an address at this domain.
+- **Preview and production cannot both serve agent mail on this domain.** One zone, one
+  catch-all. Moving it to production means repointing the catch-all *and* moving `EMAIL_DOMAIN`
+  out of `env.preview` in the same change — never adding it to both, which would hand
+  production users addresses whose mail goes to preview.
+- Reversible in one API call: `PUT /zones/{id}/email/routing/rules/catch_all` with
+  `{"enabled": false, "matchers":[{"type":"all"}], "actions":[{"type":"drop"}]}`.
 
 **Inbound email only. Sending is deliberately absent** — Cloudflare marks Email Sending as
 beta ("Email Sending Beta for outbound transactional emails"), so there is no `send_email`

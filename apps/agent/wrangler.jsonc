@@ -191,7 +191,24 @@
       "vars": {
         "ENVIRONMENT": "preview",
         "ENABLE_DEBUG_ROUTES": "false",
-        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
+        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu",
+        // The domain inbound agent mail is addressed at. A plain var, not a
+        // secret: it is a public domain name, and hiding it would only make
+        // the address the settings page prints harder to explain.
+        //
+        // PREVIEW ONLY, and that is a constraint rather than an oversight.
+        // Routing generated addresses needs Email Routing's catch-all, a zone
+        // has exactly one, and stranded.page's now points at
+        // `stranded-agent-preview`. So the two environments cannot both serve
+        // agent mail on this domain - moving it to production means
+        // repointing the catch-all and moving this var in the same change,
+        // never adding it here too. Production stays unset until then, which
+        // makes the whole feature report itself unavailable there rather than
+        // handing out addresses that bounce.
+        //
+        // The zone's named rules (support@, contact@, stranded@) still win
+        // over the catch-all, so real mail is untouched.
+        "EMAIL_DOMAIN": "stranded.page"
       },
       "durable_objects": {
         "bindings": [
