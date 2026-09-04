@@ -8,6 +8,8 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
+import { EmailTrigger } from "@/components/app/email-trigger";
+import { SlackTrigger } from "@/components/app/slack-trigger";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -584,6 +586,16 @@ export default function AgentEditPage() {
         <Card className="p-6">
           <SectionHeader label="Webhook trigger" />
           <WebhookTrigger agentName={name} canManage={canManage} />
+        </Card>
+
+        <Card className="p-6">
+          <SectionHeader label="Email trigger" />
+          <EmailTrigger agentName={name} canManage={canManage} />
+        </Card>
+
+        <Card className="p-6">
+          <SectionHeader label="Slack" />
+          <SlackTrigger agentName={name} canManage={canManage} />
         </Card>
 
         <Card className="p-6">

@@ -105,7 +105,103 @@ export class PlatformDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // ------------------------------------------------- inbound trigger routing
+    //
+    // Two triggers arrive with no team in the request at all. An email lands
+    // on the Worker's email() handler addressed to `a<token>@<domain>`, and a
+    // Slack event is a POST to one fixed URL carrying Slack's own workspace
+    // id. Both have to become `${teamId}:${agentName}` before anything else
+    // can happen, and neither carries a capability token to derive it from.
+    //
+    // So: a small global index, written when a human connects the channel and
+    // deleted when they disconnect. It lives here rather than in D1 because
+    // `agent` never reads D1 (CLAUDE.md), and here rather than KV because a
+    // stale read on this table routes someone's mail to the wrong team - the
+    // one thing this product must never do - and KV is eventually consistent
+    // by design.
+    //
+    // The cost is honest: a singleton Durable Object on the path of every
+    // inbound email and Slack event. It is one indexed SQLite read of a table
+    // with one row per connected channel, and the alternative (encoding the
+    // team in the address) does not survive mail systems that lowercase a
+    // local part or Slack, which chooses its own workspace ids.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS inbox_routes (
+        token      TEXT PRIMARY KEY,
+        team_id    TEXT NOT NULL,
+        agent_name TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `;
+    // Keyed by Slack's workspace id, so one workspace maps to exactly one
+    // agent. Re-installing into the same workspace overwrites rather than
+    // duplicating - Slack has no concept of two apps of ours in one place,
+    // and silently keeping the old row would route events at an agent the
+    // installer thinks they replaced.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS slack_routes (
+        slack_team_id TEXT PRIMARY KEY,
+        team_id       TEXT NOT NULL,
+        agent_name    TEXT NOT NULL,
+        created_at    TEXT NOT NULL
+      )
+    `;
     this.ready = true;
+  }
+
+  // --------------------------------------------------------------- routing
+  //
+  // Deliberately dumb: these store and return a mapping and make no decision.
+  // Whether the channel is enabled, whether the sender is allowed, whether the
+  // fire cap is blown - every one of those is the agent's own state and is
+  // checked in its own Durable Object, after routing. Putting any of it here
+  // would put one team's policy in a singleton shared by all of them.
+
+  async setInboxRoute(token: string, teamId: string, agentName: string): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO inbox_routes (token, team_id, agent_name, created_at)
+      VALUES (${token}, ${teamId}, ${agentName}, datetime('now'))
+      ON CONFLICT(token) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name
+    `;
+  }
+
+  async resolveInboxRoute(token: string): Promise<{ teamId: string; agentName: string } | null> {
+    this.ensureReady();
+    const row = this.sql<{ team_id: string; agent_name: string }>`
+      SELECT team_id, agent_name FROM inbox_routes WHERE token = ${token}
+    `[0];
+    return row ? { teamId: row.team_id, agentName: row.agent_name } : null;
+  }
+
+  /** Called on rotate and on agent destroy - a rotated token must stop routing immediately. */
+  async deleteInboxRoute(token: string): Promise<void> {
+    this.ensureReady();
+    this.sql`DELETE FROM inbox_routes WHERE token = ${token}`;
+  }
+
+  async setSlackRoute(slackTeamId: string, teamId: string, agentName: string): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO slack_routes (slack_team_id, team_id, agent_name, created_at)
+      VALUES (${slackTeamId}, ${teamId}, ${agentName}, datetime('now'))
+      ON CONFLICT(slack_team_id) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name
+    `;
+  }
+
+  async resolveSlackRoute(
+    slackTeamId: string,
+  ): Promise<{ teamId: string; agentName: string } | null> {
+    this.ensureReady();
+    const row = this.sql<{ team_id: string; agent_name: string }>`
+      SELECT team_id, agent_name FROM slack_routes WHERE slack_team_id = ${slackTeamId}
+    `[0];
+    return row ? { teamId: row.team_id, agentName: row.agent_name } : null;
+  }
+
+  async deleteSlackRoute(slackTeamId: string): Promise<void> {
+    this.ensureReady();
+    this.sql`DELETE FROM slack_routes WHERE slack_team_id = ${slackTeamId}`;
   }
 
   private async importRootKey(): Promise<CryptoKey> {

@@ -138,7 +138,7 @@ export function withProposeConfigIfLive(
   // tool anyway is what makes such a run fail outright (see isUnattendedRun's
   // comment in server.ts). Compared against undefined rather than each
   // literal so a third unattended kind cannot be added without this changing.
-  scheduledRunKind: "scheduled" | "webhook" | undefined,
+  scheduledRunKind: "scheduled" | "webhook" | "email" | "slack" | undefined,
   approvedRunKind: "approved" | undefined,
 ): ToolSet {
   if (scheduledRunKind !== undefined || approvedRunKind === "approved") return baseTools;

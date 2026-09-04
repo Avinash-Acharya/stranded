@@ -16,8 +16,10 @@ import { createWorkersAI } from "workers-ai-provider";
 import { asSchema, generateText, tool, type LanguageModel } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
-import { getAgentByName } from "agents";
+import { getAgentByName, routeAgentEmail } from "agents";
 import type { Connection, ConnectionContext } from "agents";
+import type { AgentEmail } from "agents/email";
+import PostalMime from "postal-mime";
 import {
   R2SkillProvider,
   type ContextProvider,
@@ -69,6 +71,41 @@ import {
   webhookSourceLabel,
   webhookUrl,
 } from "./agent-webhook";
+import {
+  buildEmailMessage,
+  EMAIL_DELIVERY_LOG_SIZE,
+  EMAIL_EVENT_RETENTION,
+  emailSourceLabel,
+  extractEmailEventId,
+  generateInboxToken,
+  htmlToText,
+  inboxAddress,
+  INBOX_FIRES_PER_HOUR,
+  isAutoReply,
+  MAX_EMAIL_RAW_BYTES,
+  parseAllowlist,
+  parseInboxToken,
+  senderAllowed,
+} from "./agent-email";
+import {
+  buildSlackMessage,
+  classifySlackEvent,
+  MAX_SLACK_BODY_BYTES,
+  SLACK_CALLBACK_PATH,
+  SLACK_DELIVERY_LOG_SIZE,
+  SLACK_EVENT_RETENTION,
+  SLACK_EVENTS_PATH,
+  SLACK_FIRES_PER_HOUR,
+  SLACK_STATE_TTL_SECONDS,
+  slackEventId,
+  signSlackState,
+  slackInstallUrl,
+  slackRedirectUri,
+  verifySlackState,
+  truncateReply,
+  verifySlackSignature,
+  type SlackEnvelope,
+} from "./agent-slack";
 import { debugRouteRefusal } from "./debug-routes";
 import { planAgentCreation, uniqueAgentName } from "./agent-naming";
 import {
@@ -172,6 +209,112 @@ export interface WebhookDelivery {
 export type WebhookResult =
   | { ok: true; status: 200 | 202; submissionId?: string; duplicate?: boolean }
   | { ok: false; status: 401 | 413 | 429; error: string };
+
+/** One row, id = 1 - this agent's own inbound email address. */
+interface InboxRow {
+  id: number;
+  token: string;
+  enabled: number;
+  allowlist: string | null;
+  created_at: string;
+  rotated_at: string | null;
+  last_fired_at: string | null;
+  fire_count: number;
+  window_started_at: number;
+  window_count: number;
+  tripped_at: string | null;
+  trip_reason: string | null;
+}
+
+export interface InboxSettings {
+  configured: boolean;
+  enabled: boolean;
+  /** Empty when EMAIL_DOMAIN is unset, which is how "not available here" reaches the UI. */
+  address: string;
+  /** One entry per line. Empty means any sender, which is the default. */
+  allowlist: string[];
+  lastFiredAt: string | null;
+  fireCount: number;
+  trippedAt: string | null;
+  tripReason: string | null;
+  hourlyLimit: number;
+  /** Whether the deployment has an inbound domain configured at all. */
+  available: boolean;
+  deliveries: Array<{
+    receivedAt: string;
+    status: number;
+    outcome: string;
+    source: string | null;
+  }>;
+}
+
+/** Everything the Worker's email() handler has already extracted from the message. */
+export interface InboundEmail {
+  from: string;
+  to: string;
+  subject: string;
+  body: string;
+  eventId: string;
+  source: string;
+  inReplyTo: string | null;
+  autoReply: boolean;
+}
+
+export type InboundEmailResult =
+  | { ok: true; duplicate?: boolean }
+  | { ok: false; reason: string; reject: boolean };
+
+/** One row, id = 1 - this agent's Slack connection. */
+interface SlackRow {
+  id: number;
+  slack_team_id: string;
+  slack_team_name: string | null;
+  bot_token: string;
+  bot_user_id: string | null;
+  enabled: number;
+  installed_at: string;
+  last_fired_at: string | null;
+  fire_count: number;
+  window_started_at: number;
+  window_count: number;
+  tripped_at: string | null;
+  trip_reason: string | null;
+}
+
+export interface SlackSettings {
+  connected: boolean;
+  enabled: boolean;
+  workspaceName: string | null;
+  installedAt: string | null;
+  lastFiredAt: string | null;
+  fireCount: number;
+  trippedAt: string | null;
+  tripReason: string | null;
+  hourlyLimit: number;
+  /** Whether the deployment has Slack app credentials at all. */
+  available: boolean;
+  /** Present only when a connect is possible and one is not already live. */
+  installUrl: string | null;
+  deliveries: Array<{
+    receivedAt: string;
+    status: number;
+    outcome: string;
+    source: string | null;
+  }>;
+}
+
+export interface SlackDelivery {
+  eventId: string;
+  channel: string;
+  threadTs: string;
+  text: string;
+  user: string;
+  isDm: boolean;
+}
+
+export type SlackResult =
+  | { ok: true; ignored?: string; duplicate?: boolean }
+  | { ok: false; reason: string };
 
 /**
  * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
@@ -862,6 +1005,14 @@ async function destroyAgent(
   name: string,
 ): Promise<DestroyAgentResult> {
   const team = await getAgentByName(env.TeamDO, teamId);
+  // Before anything else, and outside destroyRegisteredAgent's own sequence.
+  // The inbound email and Slack routes live in a *different* Durable Object,
+  // so the agent's destroy() cannot clear them, and a surviving route would
+  // resurrect this agent as an empty DO on the next message rather than
+  // failing - see releaseInboundRoutes(). Failing here is not a reason to
+  // stop a teardown, so it never throws.
+  const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
+  await agent.releaseInboundRoutes();
   return destroyRegisteredAgent(destroyDeps(env, team, teamId), name);
 }
 
@@ -1491,10 +1642,16 @@ export class StrandedAgent extends Think<Env> {
   // directly, because a post-approval turn can run for minutes across tool
   // calls - this codebase has already been burned once by trusting a plain
   // field to survive exactly that kind of gap (currentUserId, KB Block 10).
-  // "webhook" joins "scheduled" here rather than getting its own field: both
-  // are unattended runs nobody is sitting in front of, and isUnattendedRun()
-  // below is what actually consumes this.
-  currentRunKind?: "scheduled" | "webhook";
+  // "webhook", "email" and "slack" join "scheduled" here rather than each
+  // getting a field: they are all runs nobody is sitting in the app in front
+  // of, and isUnattendedRun() below is what actually consumes this.
+  //
+  // "slack" is the awkward one and is included deliberately. Somebody IS
+  // waiting - they just typed the message - but they are waiting in Slack,
+  // not in a chat window here, so every reason the flag exists still holds:
+  // there is no one on this side to answer a `propose_config` prompt, and a
+  // turn that stops to ask would hang rather than fail visibly.
+  currentRunKind?: "scheduled" | "webhook" | "email" | "slack";
 
   // Task 1 of the onboarding redesign: sibling to currentRunKind above, same
   // safety reasoning (plain field, set and read within one continuous
@@ -2218,6 +2375,722 @@ export class StrandedAgent extends Think<Env> {
     this.sql`
       DELETE FROM agent_webhook_deliveries WHERE id NOT IN (
         SELECT id FROM agent_webhook_deliveries ORDER BY received_at DESC LIMIT ${WEBHOOK_DELIVERY_LOG_SIZE}
+      )
+    `;
+  }
+
+  // ------------------------------------------------------------------ email
+  //
+  // The inbound email trigger. Same split as the webhook: everything
+  // decidable without a DO (token generation, address parsing, the sender
+  // allowlist, auto-reply detection, how an untrusted message is framed) is
+  // in agent-email.ts with its own tests; storage and the turn are here.
+  //
+  // INBOUND ONLY. Cloudflare marks outbound Email Sending as beta, so no
+  // `send_email` binding exists and the agent is told in its own prompt that
+  // it cannot reply. See agent-email.ts's header.
+  private agentEmailReady = false;
+  private ensureAgentEmailReady(): void {
+    if (this.agentEmailReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_inbox (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        token         TEXT NOT NULL,
+        enabled       INTEGER NOT NULL DEFAULT 0,
+        -- One sender rule per line. NULL/empty means any sender, which is the
+        -- default because the common case (forward a customer email here) has
+        -- no fixed sender.
+        allowlist     TEXT,
+        created_at    TEXT NOT NULL,
+        rotated_at    TEXT,
+        last_fired_at TEXT,
+        fire_count    INTEGER NOT NULL DEFAULT 0,
+        window_started_at INTEGER NOT NULL DEFAULT 0,
+        window_count      INTEGER NOT NULL DEFAULT 0,
+        tripped_at    TEXT,
+        trip_reason   TEXT
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_inbox_deliveries (
+        id          TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL,
+        status      INTEGER NOT NULL,
+        outcome     TEXT NOT NULL,
+        source      TEXT,
+        event_id    TEXT
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_inbox_events (
+        event_id    TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL
+      )
+    `;
+    this.agentEmailReady = true;
+  }
+
+  private getInboxRow(): InboxRow | null {
+    this.ensureAgentEmailReady();
+    return this.sql<InboxRow>`SELECT * FROM agent_inbox WHERE id = 1`[0] ?? null;
+  }
+
+  async getInboxSettings(): Promise<InboxSettings> {
+    const row = this.getInboxRow();
+    const domain = this.env.EMAIL_DOMAIN ?? "";
+    const deliveries = row
+      ? this.sql<{
+          received_at: string;
+          status: number;
+          outcome: string;
+          source: string | null;
+        }>`
+          SELECT received_at, status, outcome, source
+          FROM agent_inbox_deliveries ORDER BY received_at DESC LIMIT 20
+        `.map((d) => ({
+          receivedAt: d.received_at,
+          status: d.status,
+          outcome: d.outcome,
+          source: d.source,
+        }))
+      : [];
+
+    return {
+      configured: Boolean(row),
+      enabled: row?.enabled === 1,
+      // Empty rather than a broken address when no domain is configured. The
+      // UI reads `available` and offers nothing at all in that case, which is
+      // better than handing someone an address that silently bounces.
+      address: row && domain ? inboxAddress(row.token, domain) : "",
+      allowlist: parseAllowlist(row?.allowlist ?? null),
+      lastFiredAt: row?.last_fired_at ?? null,
+      fireCount: row?.fire_count ?? 0,
+      trippedAt: row?.tripped_at ?? null,
+      tripReason: row?.trip_reason ?? null,
+      hourlyLimit: INBOX_FIRES_PER_HOUR,
+      available: Boolean(domain),
+      deliveries,
+    };
+  }
+
+  /**
+   * Creates the address on first call; rotating afterwards kills the old one
+   * immediately. Both write the global routing index, because an address that
+   * is not in the index reaches nothing - there is no fallback lookup, by
+   * design, so a rotated token cannot keep working.
+   */
+  async rotateInbox(): Promise<InboxSettings> {
+    this.ensureAgentEmailReady();
+    const teamId = this.name.split(":")[0];
+    const agentName = this.name.slice(teamId.length + 1);
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+
+    const existing = this.getInboxRow();
+    const token = generateInboxToken();
+    const now = new Date().toISOString();
+    if (existing) {
+      // Delete the old route BEFORE the new one is written and the row
+      // updated: if this call dies halfway, an address that no longer works
+      // is a far better outcome than one that still routes after a rotation
+      // somebody performed precisely because it had leaked.
+      await platform.deleteInboxRoute(existing.token);
+      this.sql`UPDATE agent_inbox SET token = ${token}, rotated_at = ${now} WHERE id = 1`;
+    } else {
+      this.sql`
+        INSERT INTO agent_inbox (id, token, enabled, created_at, fire_count)
+        VALUES (1, ${token}, 0, ${now}, 0)
+      `;
+    }
+    await platform.setInboxRoute(token, teamId, agentName);
+    return this.getInboxSettings();
+  }
+
+  async setInboxEnabled(enabled: boolean): Promise<InboxSettings> {
+    this.ensureAgentEmailReady();
+    if (!this.getInboxRow()) await this.rotateInbox();
+    if (enabled) {
+      // Same breaker reset as the webhook's: a human who has looked at why it
+      // tripped gets a full hour back, not one more message and a re-trip.
+      this.sql`
+        UPDATE agent_inbox
+        SET enabled = 1, tripped_at = NULL, trip_reason = NULL,
+            window_started_at = 0, window_count = 0
+        WHERE id = 1
+      `;
+    } else {
+      this.sql`UPDATE agent_inbox SET enabled = 0 WHERE id = 1`;
+    }
+    return this.getInboxSettings();
+  }
+
+  async setInboxAllowlist(raw: string): Promise<InboxSettings> {
+    this.ensureAgentEmailReady();
+    if (!this.getInboxRow()) await this.rotateInbox();
+    // Normalized on write, so the stored value and what senderAllowed()
+    // matches against can never drift apart.
+    const cleaned = parseAllowlist(raw).join("\n");
+    this.sql`UPDATE agent_inbox SET allowlist = ${cleaned || null} WHERE id = 1`;
+    return this.getInboxSettings();
+  }
+
+  /** Called when the address is retired for good, so the index does not keep a dead route. */
+  async releaseInboxRoute(): Promise<void> {
+    const row = this.getInboxRow();
+    if (!row) return;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.deleteInboxRoute(row.token);
+  }
+
+  /**
+   * Both index entries, dropped before this agent is destroyed.
+   *
+   * This is not tidiness. The routing index lives in a different Durable
+   * Object, so destroy() cannot reach it - and a route left pointing at a
+   * destroyed agent does not fail, it RESURRECTS it: getAgentByName on a
+   * dead name creates a fresh, empty DO, which would then be sent a stranger's
+   * email as an unattended turn. Same trap agent-destroy.ts's header
+   * describes about probing a destroyed DO, in a place destroy() cannot see.
+   *
+   * Never throws: teardown must not be blocked by an index write, and the
+   * worst case if this fails is a route to an empty agent with no address
+   * enabled, which refuses the mail anyway.
+   */
+  async releaseInboundRoutes(): Promise<void> {
+    try {
+      await this.releaseInboxRoute();
+    } catch {
+      // Best effort - see above.
+    }
+    try {
+      await this.disconnectSlack();
+    } catch {
+      // Best effort - see above.
+    }
+  }
+
+  /**
+   * The SDK's inbound hook, reached via routeAgentEmail() in the Worker's
+   * email() handler. Parsing happens here rather than in the handler because
+   * this is where the raw message already is - `getRaw()` is on the bridge the
+   * SDK hands over - and because a message that never gets past the checks
+   * below should not have been parsed at all.
+   */
+  async onEmail(email: AgentEmail): Promise<void> {
+    const row = this.getInboxRow();
+    // No address, or switched off. Nothing is logged: the sender is not this
+    // customer's problem, and writing a row would let anyone who learns a
+    // retired address fill their delivery list.
+    if (!row || row.enabled !== 1) {
+      email.setReject("This address is not accepting mail.");
+      return;
+    }
+
+    const from = email.from;
+    const source = emailSourceLabel(from);
+    const subject = email.headers.get("subject") ?? "(no subject)";
+    const eventId = extractEmailEventId({
+      messageId: email.headers.get("message-id"),
+      from,
+      subject,
+      rawSize: email.rawSize,
+    });
+
+    // An auto-reply, a bounce or a mailing-list post. Dropped before anything
+    // costs money, and dropped SILENTLY - rejecting a bounce generates
+    // another bounce, which is how a mail loop starts.
+    if (isAutoReply(email.headers)) {
+      this.logEmailDelivery(eventId, source, 200, "ignored - automated message");
+      return;
+    }
+
+    if (!senderAllowed(from, parseAllowlist(row.allowlist))) {
+      // Visible in the settings list, for the same reason "wrong secret" is on
+      // the webhook: an allowlist that silently eats the mail somebody is
+      // waiting on is worse than no allowlist.
+      this.logEmailDelivery(eventId, source, 403, `sender not on the allowlist`);
+      email.setReject("This address does not accept mail from that sender.");
+      return;
+    }
+
+    if (email.rawSize > MAX_EMAIL_RAW_BYTES) {
+      this.logEmailDelivery(eventId, source, 413, "message too large");
+      email.setReject("Message too large.");
+      return;
+    }
+
+    const seen = this.sql<{ event_id: string }>`
+      SELECT event_id FROM agent_inbox_events WHERE event_id = ${eventId}
+    `;
+    if (seen.length > 0) {
+      // A redelivery down a second MX, or a greylist retry. Accepted and
+      // dropped: rejecting would make the sending system try harder.
+      this.logEmailDelivery(eventId, source, 200, "duplicate");
+      return;
+    }
+
+    // Caps, after the cheap checks and before anything is parsed or run. Same
+    // ordering argument as the webhook's: this bounds *spend*, and only a
+    // message that would actually run a turn can spend anything.
+    const nowMs = Date.now();
+    const window = evaluateRateWindow(
+      { windowStartedAt: row.window_started_at, count: row.window_count },
+      nowMs,
+      INBOX_FIRES_PER_HOUR,
+    );
+    this.sql`
+      UPDATE agent_inbox
+      SET window_started_at = ${window.next.windowStartedAt}, window_count = ${window.next.count}
+      WHERE id = 1
+    `;
+    if (!window.allowed) {
+      const reason = `exceeded ${INBOX_FIRES_PER_HOUR} messages in an hour`;
+      this.sql`
+        UPDATE agent_inbox
+        SET enabled = 0, tripped_at = ${new Date(nowMs).toISOString()}, trip_reason = ${reason}
+        WHERE id = 1
+      `;
+      this.logEmailDelivery(eventId, source, 429, `rate limited - ${reason}`);
+      email.setReject("This address is temporarily not accepting mail.");
+      return;
+    }
+
+    const teamId = this.name.split(":")[0];
+    const teamDo = await getAgentByName(this.env.TeamDO, teamId);
+    if (!(await teamDo.recordTriggerFire("email"))) {
+      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
+      this.logEmailDelivery(eventId, source, 429, `rate limited - ${reason}`);
+      email.setReject("This address is temporarily not accepting mail.");
+      return;
+    }
+
+    const parsed = await new PostalMime().parse(await email.getRaw());
+    // text/plain when there is one, otherwise the HTML stripped down. Neither
+    // is trusted; this only decides which bytes get fenced.
+    const body = parsed.text?.trim()
+      ? parsed.text
+      : parsed.html
+        ? htmlToText(parsed.html)
+        : "";
+
+    const now = new Date().toISOString();
+    this.sql`
+      INSERT INTO agent_inbox_events (event_id, received_at) VALUES (${eventId}, ${now})
+    `;
+    this.sql`
+      DELETE FROM agent_inbox_events WHERE event_id NOT IN (
+        SELECT event_id FROM agent_inbox_events ORDER BY received_at DESC LIMIT ${EMAIL_EVENT_RETENTION}
+      )
+    `;
+    this.sql`
+      UPDATE agent_inbox SET last_fired_at = ${now}, fire_count = fire_count + 1 WHERE id = 1
+    `;
+
+    this.currentRunKind = "email";
+    this.currentTaskName = `email:${source}`;
+
+    const text = buildEmailMessage({
+      from,
+      to: email.to,
+      subject: parsed.subject ?? subject,
+      body,
+      receivedAt: now,
+      inReplyTo: email.headers.get("in-reply-to"),
+    });
+
+    // The Message-ID becomes Think's idempotency key, so a redelivery that
+    // somehow gets past the table above still cannot open a second turn.
+    await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { idempotencyKey: eventId },
+    );
+    this.logEmailDelivery(eventId, source, 202, "accepted");
+  }
+
+  private logEmailDelivery(
+    eventId: string,
+    source: string,
+    status: number,
+    outcome: string,
+  ): void {
+    this.ensureAgentEmailReady();
+    this.sql`
+      INSERT INTO agent_inbox_deliveries (id, received_at, status, outcome, source, event_id)
+      VALUES (${crypto.randomUUID()}, ${new Date().toISOString()}, ${status}, ${outcome},
+              ${source}, ${eventId})
+    `;
+    this.sql`
+      DELETE FROM agent_inbox_deliveries WHERE id NOT IN (
+        SELECT id FROM agent_inbox_deliveries ORDER BY received_at DESC LIMIT ${EMAIL_DELIVERY_LOG_SIZE}
+      )
+    `;
+  }
+
+  // ------------------------------------------------------------------ slack
+  //
+  // The Slack trigger. agent-slack.ts holds everything decidable without a DO
+  // (signature verification, the replay window, which events are worth
+  // answering, how untrusted Slack text is framed); this holds the install,
+  // the token, the caps and the reply.
+  private agentSlackReady = false;
+  private ensureAgentSlackReady(): void {
+    if (this.agentSlackReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        slack_team_id   TEXT NOT NULL,
+        slack_team_name TEXT,
+        -- The workspace bot token. Kept in this agent's own DO SQLite, which
+        -- is where every other per-team secret this Worker holds already
+        -- lives, and never returned by getSlackSettings().
+        bot_token       TEXT NOT NULL,
+        -- Learned on the first event via auth.test and cached: classifying an
+        -- event needs to know which mention is ours, and asking Slack on every
+        -- delivery would put a network round trip inside the three-second ack.
+        bot_user_id     TEXT,
+        enabled         INTEGER NOT NULL DEFAULT 1,
+        installed_at    TEXT NOT NULL,
+        last_fired_at   TEXT,
+        fire_count      INTEGER NOT NULL DEFAULT 0,
+        window_started_at INTEGER NOT NULL DEFAULT 0,
+        window_count      INTEGER NOT NULL DEFAULT 0,
+        tripped_at      TEXT,
+        trip_reason     TEXT
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack_deliveries (
+        id          TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL,
+        status      INTEGER NOT NULL,
+        outcome     TEXT NOT NULL,
+        source      TEXT,
+        event_id    TEXT
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack_events (
+        event_id    TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL
+      )
+    `;
+    // Where to post the answer, once there is one.
+    //
+    // A row rather than a field, because the gap between accepting the message
+    // and finishing the turn is exactly the hibernation gap this codebase has
+    // already been burned by twice (see currentUserId). A FIFO queue rather
+    // than one slot, because two people can type before the first turn
+    // finishes and Think runs submissions in order - so the oldest pending
+    // reply belongs to the turn that just ended.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack_pending (
+        id         TEXT PRIMARY KEY,
+        queued_at  TEXT NOT NULL,
+        channel    TEXT NOT NULL,
+        thread_ts  TEXT NOT NULL
+      )
+    `;
+    this.agentSlackReady = true;
+  }
+
+  private getSlackRow(): SlackRow | null {
+    this.ensureAgentSlackReady();
+    return this.sql<SlackRow>`SELECT * FROM agent_slack WHERE id = 1`[0] ?? null;
+  }
+
+  async getSlackSettings(installUrl: string | null): Promise<SlackSettings> {
+    const row = this.getSlackRow();
+    const deliveries = row
+      ? this.sql<{
+          received_at: string;
+          status: number;
+          outcome: string;
+          source: string | null;
+        }>`
+          SELECT received_at, status, outcome, source
+          FROM agent_slack_deliveries ORDER BY received_at DESC LIMIT 20
+        `.map((d) => ({
+          receivedAt: d.received_at,
+          status: d.status,
+          outcome: d.outcome,
+          source: d.source,
+        }))
+      : [];
+    return {
+      connected: Boolean(row),
+      enabled: row?.enabled === 1,
+      workspaceName: row?.slack_team_name ?? null,
+      installedAt: row?.installed_at ?? null,
+      lastFiredAt: row?.last_fired_at ?? null,
+      fireCount: row?.fire_count ?? 0,
+      trippedAt: row?.tripped_at ?? null,
+      tripReason: row?.trip_reason ?? null,
+      hourlyLimit: SLACK_FIRES_PER_HOUR,
+      available: Boolean(this.env.SLACK_CLIENT_ID && this.env.SLACK_SIGNING_SECRET),
+      installUrl,
+      deliveries,
+    };
+  }
+
+  /** Called from the OAuth callback once Slack has handed back a bot token. */
+  async completeSlackInstall(install: {
+    slackTeamId: string;
+    slackTeamName: string | null;
+    botToken: string;
+    botUserId: string | null;
+  }): Promise<void> {
+    this.ensureAgentSlackReady();
+    const teamId = this.name.split(":")[0];
+    const agentName = this.name.slice(teamId.length + 1);
+    const now = new Date().toISOString();
+    const existing = this.getSlackRow();
+    if (existing && existing.slack_team_id !== install.slackTeamId) {
+      // Moving this agent to a different workspace: the old workspace must
+      // stop routing here, or events from it keep arriving at an agent nobody
+      // connected it to any more.
+      const platform = await getAgentByName(this.env.PlatformDO, "platform");
+      await platform.deleteSlackRoute(existing.slack_team_id);
+    }
+    this.sql`
+      INSERT INTO agent_slack
+        (id, slack_team_id, slack_team_name, bot_token, bot_user_id, enabled, installed_at, fire_count)
+      VALUES
+        (1, ${install.slackTeamId}, ${install.slackTeamName}, ${install.botToken},
+         ${install.botUserId}, 1, ${now}, 0)
+      ON CONFLICT(id) DO UPDATE SET
+        slack_team_id = excluded.slack_team_id,
+        slack_team_name = excluded.slack_team_name,
+        bot_token = excluded.bot_token,
+        bot_user_id = excluded.bot_user_id,
+        enabled = 1,
+        installed_at = excluded.installed_at,
+        tripped_at = NULL, trip_reason = NULL,
+        window_started_at = 0, window_count = 0
+    `;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.setSlackRoute(install.slackTeamId, teamId, agentName);
+  }
+
+  async setSlackEnabled(enabled: boolean): Promise<void> {
+    this.ensureAgentSlackReady();
+    if (!this.getSlackRow()) return;
+    if (enabled) {
+      this.sql`
+        UPDATE agent_slack
+        SET enabled = 1, tripped_at = NULL, trip_reason = NULL,
+            window_started_at = 0, window_count = 0
+        WHERE id = 1
+      `;
+    } else {
+      this.sql`UPDATE agent_slack SET enabled = 0 WHERE id = 1`;
+    }
+  }
+
+  /** Full disconnect: forget the token and stop routing. Re-connecting means a fresh install. */
+  async disconnectSlack(): Promise<void> {
+    const row = this.getSlackRow();
+    if (!row) return;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.deleteSlackRoute(row.slack_team_id);
+    this.sql`DELETE FROM agent_slack WHERE id = 1`;
+    this.sql`DELETE FROM agent_slack_pending`;
+  }
+
+  /**
+   * One Slack event, already signature-verified at the edge.
+   *
+   * Returns fast and never waits for the turn: Slack wants a 200 inside three
+   * seconds and retries the delivery otherwise, which is how one question
+   * becomes three answers.
+   */
+  async handleSlackEvent(envelope: SlackEnvelope): Promise<SlackResult> {
+    const row = this.getSlackRow();
+    if (!row || row.enabled !== 1) return { ok: false, reason: "not connected" };
+
+    const eventId = slackEventId(envelope);
+    const botUserId = row.bot_user_id ?? (await this.ensureSlackBotUserId(row.bot_token));
+    const decision = classifySlackEvent(envelope.event ?? {}, botUserId);
+    if (decision.kind === "ignore") {
+      // Not logged. Slack sends far more than it asks us to answer - every
+      // edit, every join, every one of our own replies coming back - and
+      // writing a row for each would bury the deliveries that matter.
+      return { ok: true, ignored: decision.reason };
+    }
+
+    const seen = this.sql<{ event_id: string }>`
+      SELECT event_id FROM agent_slack_events WHERE event_id = ${eventId}
+    `;
+    if (seen.length > 0) {
+      this.logSlackDelivery(eventId, decision.channel, 200, "duplicate");
+      return { ok: true, duplicate: true };
+    }
+
+    const nowMs = Date.now();
+    const window = evaluateRateWindow(
+      { windowStartedAt: row.window_started_at, count: row.window_count },
+      nowMs,
+      SLACK_FIRES_PER_HOUR,
+    );
+    this.sql`
+      UPDATE agent_slack
+      SET window_started_at = ${window.next.windowStartedAt}, window_count = ${window.next.count}
+      WHERE id = 1
+    `;
+    if (!window.allowed) {
+      const reason = `exceeded ${SLACK_FIRES_PER_HOUR} messages in an hour`;
+      this.sql`
+        UPDATE agent_slack
+        SET enabled = 0, tripped_at = ${new Date(nowMs).toISOString()}, trip_reason = ${reason}
+        WHERE id = 1
+      `;
+      this.logSlackDelivery(eventId, decision.channel, 429, `rate limited - ${reason}`);
+      // Told in the thread rather than dropped. Unlike a webhook provider,
+      // the other end of this is a person who would otherwise be waiting for
+      // an answer that is never coming.
+      await this.postToSlack(row.bot_token, decision.channel, decision.threadTs,
+        "I have hit my hourly message limit for this workspace and have paused. An owner or admin can turn me back on in Stranded.");
+      return { ok: false, reason };
+    }
+
+    const teamId = this.name.split(":")[0];
+    const teamDo = await getAgentByName(this.env.TeamDO, teamId);
+    if (!(await teamDo.recordTriggerFire("slack"))) {
+      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
+      this.logSlackDelivery(eventId, decision.channel, 429, `rate limited - ${reason}`);
+      await this.postToSlack(row.bot_token, decision.channel, decision.threadTs,
+        "This team has hit its hourly limit for automated runs. Try again shortly.");
+      return { ok: false, reason };
+    }
+
+    const now = new Date().toISOString();
+    this.sql`
+      INSERT INTO agent_slack_events (event_id, received_at) VALUES (${eventId}, ${now})
+    `;
+    this.sql`
+      DELETE FROM agent_slack_events WHERE event_id NOT IN (
+        SELECT event_id FROM agent_slack_events ORDER BY received_at DESC LIMIT ${SLACK_EVENT_RETENTION}
+      )
+    `;
+    this.sql`
+      UPDATE agent_slack SET last_fired_at = ${now}, fire_count = fire_count + 1 WHERE id = 1
+    `;
+    // Queued before the submission, not after: if the turn somehow completes
+    // first, an answer with nowhere to go is worse than a row that gets
+    // popped a moment later.
+    this.sql`
+      INSERT INTO agent_slack_pending (id, queued_at, channel, thread_ts)
+      VALUES (${crypto.randomUUID()}, ${now}, ${decision.channel}, ${decision.threadTs})
+    `;
+
+    this.currentRunKind = "slack";
+    this.currentTaskName = `slack:${decision.channel}`;
+
+    const text = buildSlackMessage({
+      text: decision.text,
+      user: decision.user,
+      channel: decision.channel,
+      isDm: decision.channel.startsWith("D"),
+      receivedAt: now,
+    });
+    await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { idempotencyKey: eventId },
+    );
+    this.logSlackDelivery(eventId, decision.channel, 202, "accepted");
+    return { ok: true };
+  }
+
+  /**
+   * Asks Slack who we are, once, and caches it.
+   *
+   * Needed because classifying an event means knowing which `<@U…>` is ours,
+   * and Slack does not put that in the event. `oauth.v2.access` does return
+   * `bot_user_id`, so this is only a fallback for an install that predates
+   * capturing it or one where Slack omitted it.
+   */
+  private async ensureSlackBotUserId(botToken: string): Promise<string | null> {
+    try {
+      const res = await fetch("https://slack.com/api/auth.test", {
+        method: "POST",
+        headers: { authorization: `Bearer ${botToken}` },
+      });
+      const data = await res.json<{ ok?: boolean; user_id?: string }>();
+      if (!data.ok || !data.user_id) return null;
+      this.sql`UPDATE agent_slack SET bot_user_id = ${data.user_id} WHERE id = 1`;
+      return data.user_id;
+    } catch {
+      // Classification falls back to "app_mention only", which is the safe
+      // direction: it answers less, never more.
+      return null;
+    }
+  }
+
+  /**
+   * Posts the finished answer back into the thread it came from. Called from
+   * onChatResponse, which is the only place that knows a turn ended.
+   */
+  async deliverSlackReply(answer: string): Promise<void> {
+    const row = this.getSlackRow();
+    if (!row) return;
+    const pending = this.sql<{ id: string; channel: string; thread_ts: string }>`
+      SELECT id, channel, thread_ts FROM agent_slack_pending ORDER BY queued_at ASC LIMIT 1
+    `[0];
+    if (!pending) return;
+    this.sql`DELETE FROM agent_slack_pending WHERE id = ${pending.id}`;
+    await this.postToSlack(
+      row.bot_token,
+      pending.channel,
+      pending.thread_ts,
+      truncateReply(answer, this.env.WEB_PUBLIC_URL),
+    );
+  }
+
+  private async postToSlack(
+    botToken: string,
+    channel: string,
+    threadTs: string,
+    text: string,
+  ): Promise<void> {
+    try {
+      const res = await fetch("https://slack.com/api/chat.postMessage", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${botToken}`,
+          "content-type": "application/json; charset=utf-8",
+        },
+        body: JSON.stringify({ channel, thread_ts: threadTs, text }),
+      });
+      // Slack answers 200 with `ok: false` for real failures (revoked token,
+      // not in channel, archived channel), so the HTTP status alone says
+      // nothing - this is the one Slack API detail worth checking explicitly.
+      const data = await res.json<{ ok?: boolean; error?: string }>();
+      if (!data.ok) {
+        this.logSlackDelivery(`post:${threadTs}`, channel, 502, `slack refused - ${data.error ?? "unknown"}`);
+      }
+    } catch (error) {
+      this.logSlackDelivery(
+        `post:${threadTs}`,
+        channel,
+        502,
+        `could not reach slack - ${error instanceof Error ? error.message : "unknown"}`,
+      );
+    }
+  }
+
+  private logSlackDelivery(
+    eventId: string,
+    channel: string,
+    status: number,
+    outcome: string,
+  ): void {
+    this.ensureAgentSlackReady();
+    this.sql`
+      INSERT INTO agent_slack_deliveries (id, received_at, status, outcome, source, event_id)
+      VALUES (${crypto.randomUUID()}, ${new Date().toISOString()}, ${status}, ${outcome},
+              ${channel}, ${eventId})
+    `;
+    this.sql`
+      DELETE FROM agent_slack_deliveries WHERE id NOT IN (
+        SELECT id FROM agent_slack_deliveries ORDER BY received_at DESC LIMIT ${SLACK_DELIVERY_LOG_SIZE}
       )
     `;
   }
@@ -3503,6 +4376,23 @@ export class StrandedAgent extends Think<Env> {
     const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
 
+    // The Slack half of the round trip. Everything else about a turn ends
+    // here on screen; a Slack turn has to end in the thread the question was
+    // asked in, and this is the only place that knows the turn is over.
+    //
+    // Awaited rather than handed to waitUntil: the answer is the whole point
+    // of the trigger, and a floating promise in a Durable Object can be
+    // cancelled the moment this returns. postToSlack never throws - it logs a
+    // refusal into the delivery list instead - so this cannot fail the turn.
+    //
+    // Deliberately not gated on `scheduledKind === "slack"`. A turn can be
+    // re-entered, and the pending row is what actually records that an answer
+    // is owed; keying on the run kind would drop the reply in exactly the
+    // cases the row exists to survive.
+    if (result.status !== "error") {
+      await this.deliverSlackReply(assistantText);
+    }
+
     // Live-caught (Aug 2026): every "user" bubble in the chat transcript was
     // labelled with the *viewing* member's own handle, so on a team with more
     // than one person everyone's messages read as if the reader had sent them
@@ -3700,6 +4590,32 @@ declare global {
     // since logos have a different lifecycle (edited/replaced ad hoc from
     // the admin page) than either.
     PLATFORM_ASSETS: R2Bucket;
+    // ---------------------------------------------------- inbound channels
+    //
+    // Every one of these is OPTIONAL, and absent means the channel is off
+    // rather than broken. That is the whole reason they are typed `?`: both
+    // integrations need a piece of configuration only a human can create - a
+    // zone with Email Routing pointed at this Worker, a Slack app registered
+    // at api.slack.com - and a deployment without them must still boot,
+    // still serve every other trigger, and tell the settings UI honestly
+    // that the channel is unavailable here.
+    //
+    // The domain inbound mail is addressed at, e.g. `agents.stranded.page`.
+    // Set it only once an Email Routing rule for that domain actually
+    // delivers to this Worker, because the settings page hands the address
+    // out the moment this exists.
+    EMAIL_DOMAIN?: string;
+    // Stranded's own Slack app. One app for every team - a workspace installs
+    // it and the install maps that workspace to one team's agent - so these
+    // are deployment-wide, not per-team, and the client secret and signing
+    // secret go in via `wrangler secret put`.
+    SLACK_CLIENT_ID?: string;
+    SLACK_CLIENT_SECRET?: string;
+    SLACK_SIGNING_SECRET?: string;
+    // Edge limiter for the one Slack URL the whole internet can POST to.
+    // Best-effort exactly like WEBHOOK_LIMITER - see the comment at the
+    // /hook/ route for what that does and does not buy.
+    SLACK_LIMITER?: RateLimit;
   }
 }
 
@@ -4054,6 +4970,164 @@ export default {
       );
     }
 
+    // ------------------------------------------------------------- slack in
+    //
+    // `POST /slack/events` - the single URL every connected workspace posts
+    // to. Unauthenticated by necessity (Slack cannot mint a capability token)
+    // but NOT unverified: Slack signs every request, so unlike the generic
+    // `/hook/` route this one proves the caller is Slack before doing
+    // anything at all.
+    //
+    // The order below is the one recorded in agent-webhook.ts's HMAC trap and
+    // it is the whole security argument here: verify the signature FIRST,
+    // then take the workspace from the SIGNED body, and only then route. The
+    // URL carries no team, no agent and no secret - there is nothing in it to
+    // trust - so there is no way to replay a validly-signed payload at
+    // somebody else's agent.
+    if (url.pathname === SLACK_EVENTS_PATH) {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
+      }
+      if (!env.SLACK_SIGNING_SECRET) {
+        // No Slack app configured for this deployment. 404, not 500: there is
+        // genuinely nothing here.
+        return new Response("Not found", { status: 404 });
+      }
+
+      // Best-effort edge shedding, exactly like WEBHOOK_LIMITER - see the
+      // /hook/ route for what that measurement showed it is and is not worth.
+      // Keyed on the whole route because the workspace is not yet known and
+      // will not be until the signature is verified; taking it from the
+      // unverified body to build a key would be trusting the body first.
+      if (env.SLACK_LIMITER) {
+        const limited = await env.SLACK_LIMITER.limit({ key: "slack-events" });
+        if (!limited.success) return new Response("Too many requests", { status: 429 });
+      }
+
+      const declared = Number(request.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declared) && declared > MAX_SLACK_BODY_BYTES) {
+        return new Response("Payload too large", { status: 413 });
+      }
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).length > MAX_SLACK_BODY_BYTES) {
+        return new Response("Payload too large", { status: 413 });
+      }
+
+      const verified = await verifySlackSignature({
+        signingSecret: env.SLACK_SIGNING_SECRET,
+        signature: request.headers.get("x-slack-signature"),
+        timestamp: request.headers.get("x-slack-request-timestamp"),
+        rawBody,
+        nowMs: Date.now(),
+      });
+      if (!verified.ok) return new Response("Unauthorized", { status: 401 });
+
+      let envelope: SlackEnvelope;
+      try {
+        envelope = JSON.parse(rawBody) as SlackEnvelope;
+      } catch {
+        return new Response("Bad request", { status: 400 });
+      }
+
+      // Slack's one-time endpoint check when the Request URL is saved. It is
+      // signed like everything else, so it is handled after verification
+      // rather than before.
+      if (envelope.type === "url_verification") {
+        return new Response(envelope.challenge ?? "", {
+          headers: { "content-type": "text/plain" },
+        });
+      }
+
+      // A retry of something we already acked. Slack retries on any non-200
+      // and on a slow response; answering 200 immediately is what stops one
+      // question becoming three. The per-agent dedupe table catches this too,
+      // but doing it here saves waking a Durable Object for it.
+      if (request.headers.get("x-slack-retry-num")) {
+        return new Response("", { status: 200, headers: { "x-slack-no-retry": "1" } });
+      }
+
+      const slackTeamId = envelope.team_id;
+      if (envelope.type !== "event_callback" || !slackTeamId) {
+        return new Response("", { status: 200 });
+      }
+
+      const platform = await getAgentByName(env.PlatformDO, "platform");
+      const route = await platform.resolveSlackRoute(slackTeamId);
+      // 200 even when nothing is connected. A workspace whose install was
+      // removed on our side keeps sending for a while, and any non-2xx makes
+      // Slack retry and eventually disable the subscription for everyone.
+      if (!route) return new Response("", { status: 200 });
+
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${route.teamId}:${route.agentName}`,
+      );
+      // waitUntil, not await: the turn is submitted rather than run, but the
+      // submission still crosses a DO boundary and Slack's budget is three
+      // seconds. The ack is the contract; the work is not.
+      ctx.waitUntil(agent.handleSlackEvent(envelope).then(() => undefined));
+      return new Response("", { status: 200 });
+    }
+
+    // Slack's OAuth redirect. An unauthenticated browser GET carrying only
+    // ?code and ?state - the same shape, and the same problem, as the vendor
+    // MCP callback above. `state` is the signed token minted by the
+    // authenticated settings route, and it is the only thing that says which
+    // team and agent this install belongs to.
+    if (url.pathname === SLACK_CALLBACK_PATH) {
+      const back = `${env.WEB_PUBLIC_URL.replace(/\/$/, "")}/agents`;
+      const fail = (why: string) =>
+        Response.redirect(`${back}?slack=error&reason=${encodeURIComponent(why)}`, 302);
+
+      if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET) return fail("not-configured");
+      const code = url.searchParams.get("code");
+      const state = url.searchParams.get("state");
+      if (!code || !state) return fail("cancelled");
+
+      const claims = await verifySlackState(state, env.AGENT_TOKEN_SECRET);
+      if (!claims) return fail("expired");
+
+      // Exchange happens server-side with the client secret, which is why the
+      // browser is only ever trusted to carry `code` and `state`.
+      const exchange = await fetch("https://slack.com/api/oauth.v2.access", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          client_id: env.SLACK_CLIENT_ID,
+          client_secret: env.SLACK_CLIENT_SECRET,
+          code,
+          redirect_uri: slackRedirectUri(env.AGENT_PUBLIC_URL),
+        }),
+      });
+      const data = await exchange.json<{
+        ok?: boolean;
+        error?: string;
+        access_token?: string;
+        bot_user_id?: string;
+        team?: { id?: string; name?: string };
+      }>();
+      // Slack answers 200 with ok:false on a real failure, so the status code
+      // alone proves nothing.
+      if (!data.ok || !data.access_token || !data.team?.id) {
+        return fail(data.error ?? "exchange-failed");
+      }
+
+      const agent = await getAgentByName(
+        env.StrandedAgent,
+        `${claims.teamId}:${claims.agentName}`,
+      );
+      await agent.completeSlackInstall({
+        slackTeamId: data.team.id,
+        slackTeamName: data.team.name ?? null,
+        botToken: data.access_token,
+        botUserId: data.bot_user_id ?? null,
+      });
+      return Response.redirect(
+        `${back}/${encodeURIComponent(claims.agentName)}?slack=connected`,
+        302,
+      );
+    }
+
     // Keeps the dynamic (admin-added) vendor overlay warm for every route
     // below that reads the catalog - findVendorMcpServer, vendorMcpServers/
     // dynamicVendors spreads in connectVendorMcpServer, /api/team/connections,
@@ -4389,6 +5463,125 @@ export default {
         default:
           return Response.json(
             { error: `action must be one of: enable, disable, rotate` },
+            { status: 400 },
+          );
+      }
+    }
+
+    // The inbound email trigger's settings. Same shape and the same gate as
+    // /webhook above: owner/admin on both verbs, because the GET hands back an
+    // address that is itself the credential.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/email") &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "email") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+
+      if (request.method === "GET") {
+        return Response.json(await agent.getInboxSettings());
+      }
+      if (!env.EMAIL_DOMAIN) {
+        return Response.json(
+          { error: "inbound email is not configured for this deployment" },
+          { status: 503 },
+        );
+      }
+      const body = await request
+        .json<{ action?: unknown; allowlist?: unknown }>()
+        .catch(() => ({ action: undefined, allowlist: undefined }));
+      switch (body.action) {
+        case "create":
+        case "rotate":
+          return Response.json(await agent.rotateInbox());
+        case "enable":
+          return Response.json(await agent.setInboxEnabled(true));
+        case "disable":
+          return Response.json(await agent.setInboxEnabled(false));
+        case "allowlist":
+          return Response.json(
+            await agent.setInboxAllowlist(
+              typeof body.allowlist === "string" ? body.allowlist : "",
+            ),
+          );
+        default:
+          return Response.json(
+            { error: "action must be one of: create, rotate, enable, disable, allowlist" },
+            { status: 400 },
+          );
+      }
+    }
+
+    // The Slack connection's settings. Owner/admin only, same reasoning again:
+    // connecting a workspace gives everyone in it a way to start turns on this
+    // team's agent.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/slack") &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "slack") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+
+      // The install link is minted here, on an authenticated request, and
+      // never by the client: it is what carries this team and this agent
+      // through Slack's consent screen, and the callback trusts it. Short
+      // lived for the same reason.
+      const installUrl = env.SLACK_CLIENT_ID
+        ? slackInstallUrl({
+            clientId: env.SLACK_CLIENT_ID,
+            state: await signSlackState({
+              teamId: identity.teamId,
+              agentName: name,
+              userId: identity.userId,
+              secret: env.AGENT_TOKEN_SECRET,
+            }),
+            redirectUri: slackRedirectUri(env.AGENT_PUBLIC_URL),
+          })
+        : null;
+
+      if (request.method === "GET") {
+        return Response.json(await agent.getSlackSettings(installUrl));
+      }
+      const body = await request.json<{ action?: unknown }>().catch(() => ({ action: undefined }));
+      switch (body.action) {
+        case "enable":
+          await agent.setSlackEnabled(true);
+          return Response.json(await agent.getSlackSettings(installUrl));
+        case "disable":
+          await agent.setSlackEnabled(false);
+          return Response.json(await agent.getSlackSettings(installUrl));
+        case "disconnect":
+          await agent.disconnectSlack();
+          return Response.json(await agent.getSlackSettings(installUrl));
+        default:
+          return Response.json(
+            { error: "action must be one of: enable, disable, disconnect" },
             { status: 400 },
           );
       }
@@ -4997,7 +6190,9 @@ export default {
         kindParam === "scheduled" ||
         kindParam === "system" ||
         kindParam === "config" ||
-        kindParam === "webhook"
+        kindParam === "webhook" ||
+        kindParam === "email" ||
+        kindParam === "slack"
           ? kindParam
           : null;
       const statusParam = params.get("status");
@@ -6032,5 +7227,50 @@ export default {
     const headers = new Headers(request.headers);
     headers.set("X-Stranded-User-Id", identity.userId);
     return agent.fetch(new Request(request, { headers }));
+  },
+
+  // ------------------------------------------------------------ inbound mail
+  //
+  // Cloudflare delivers a message here when an Email Routing rule on the
+  // configured zone points at this Worker. There is no HTTP request, no
+  // capability token and no team in anything the platform hands over - only
+  // the envelope - so the address itself carries the routing, and the token
+  // inside it is looked up in the global index (platform.ts).
+  //
+  // Routed through the SDK's `routeAgentEmail` with a resolver of our own
+  // rather than one of its built-ins: `createAddressBasedEmailResolver`
+  // derives an instance name from the local part directly, which would put a
+  // caller-chosen string into a Durable Object id, and none of the header- or
+  // reply-based resolvers apply to mail from a stranger. The resolver is the
+  // documented extension point for exactly this.
+  async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext) {
+    if (!env.EMAIL_DOMAIN) {
+      message.setReject("This address is not accepting mail.");
+      return;
+    }
+    await routeAgentEmail(message, env, {
+      resolver: async (email) => {
+        const token = parseInboxToken(email.to, env.EMAIL_DOMAIN!);
+        if (!token) return null;
+        const platform = await getAgentByName(env.PlatformDO, "platform");
+        const route = await platform.resolveInboxRoute(token);
+        if (!route) return null;
+        // `agentName` here is the SDK's word for the BINDING, not our agent's
+        // registry name - which is the instance id underneath it.
+        return {
+          agentName: "StrandedAgent",
+          agentId: `${route.teamId}:${route.agentName}`,
+        };
+      },
+      // Rejected rather than silently dropped. A person who mistypes an
+      // address, or writes to one that was rotated away, gets a bounce and
+      // knows; the SDK's default is a console warning nobody will ever read.
+      // The wording deliberately does not distinguish "no such address" from
+      // "not enabled" - this is reachable by anyone, and separating the two
+      // would turn bounce messages into an oracle for which addresses exist.
+      onNoRoute: async (email) => {
+        email.setReject("This address is not accepting mail.");
+      },
+    });
   },
 } satisfies ExportedHandler<Env>;

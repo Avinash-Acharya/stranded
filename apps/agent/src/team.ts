@@ -132,8 +132,12 @@ interface ActivityEntry {
   // rather than folded into it: on the Activity page "what did the schedule
   // do" and "what did an external system make us do" are different questions,
   // and the second is the one you go looking for after an integration
-  // misbehaves.
-  kind: "chat" | "scheduled" | "system" | "config" | "webhook";
+  // misbehaves. "email" and "slack" join it for the same reason and stay
+  // distinct from each other: "an agent ran because mail arrived" and "an
+  // agent ran because someone typed in Slack" are answers to different
+  // questions, and collapsing all three into one "external" kind would make
+  // the Type filter useless exactly when a channel is misbehaving.
+  kind: "chat" | "scheduled" | "system" | "config" | "webhook" | "email" | "slack";
   taskName?: string;
   agentName: string;
   runId: string;
@@ -798,16 +802,27 @@ export class TeamDO extends Agent<Env> {
   }
 
   /**
-   * The team-wide webhook fire cap, counted here because it is the only place
-   * that sees every agent's hooks at once - five agents each sitting just
-   * under their own per-hook cap would otherwise add up to five times the
-   * intended team ceiling.
+   * The team-wide cap on unattended trigger fires, counted here because this
+   * is the only place that sees every agent at once - five agents each sitting
+   * just under their own per-agent cap would otherwise add up to five times
+   * the intended team ceiling.
    *
-   * Returns whether this delivery is allowed, and counts it either way: the
-   * point is to bound spend across the team, and a refused delivery still
-   * proves the team is over.
+   * ONE COUNTER FOR EVERY TRIGGER, not one per kind. The thing being bounded
+   * is a team's monthly spend against a flat price, and spend does not care
+   * whether the turn was started by a webhook, an inbound email or a Slack
+   * mention. Separate counters would let a team run its ceiling three times
+   * over by using three channels, which is the exact arithmetic this cap
+   * exists to prevent.
+   *
+   * `kind` is recorded rather than keyed on, so the delivery log and any later
+   * question ("what is actually using the budget") has an answer without
+   * splitting the ceiling.
+   *
+   * Returns whether this fire is allowed, and counts it either way: the point
+   * is to bound spend across the team, and a refused fire still proves the
+   * team is over.
    */
-  async recordWebhookFire(): Promise<boolean> {
+  async recordTriggerFire(kind: "webhook" | "email" | "slack"): Promise<boolean> {
     this.ensureReady();
     this.sql`
       CREATE TABLE IF NOT EXISTS team_webhook_rate (
@@ -816,6 +831,14 @@ export class TeamDO extends Agent<Env> {
         count             INTEGER NOT NULL
       )
     `;
+    // Added after the table shipped (preview already had rows), same
+    // ALTER-and-swallow idiom as everywhere else here. The column is only for
+    // reading back what last consumed the budget; the ceiling is the row.
+    try {
+      this.sql`ALTER TABLE team_webhook_rate ADD COLUMN last_kind TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     const row = this.sql<{ window_started_at: number; count: number }>`
       SELECT window_started_at, count FROM team_webhook_rate WHERE id = 1
     `[0];
@@ -825,11 +848,17 @@ export class TeamDO extends Agent<Env> {
       TEAM_WEBHOOK_FIRES_PER_HOUR,
     );
     this.sql`
-      INSERT INTO team_webhook_rate (id, window_started_at, count)
-      VALUES (1, ${next.windowStartedAt}, ${next.count})
-      ON CONFLICT(id) DO UPDATE SET window_started_at = ${next.windowStartedAt}, count = ${next.count}
+      INSERT INTO team_webhook_rate (id, window_started_at, count, last_kind)
+      VALUES (1, ${next.windowStartedAt}, ${next.count}, ${kind})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}, last_kind = ${kind}
     `;
     return allowed;
+  }
+
+  /** The original name, kept so the webhook path reads the way it always did. */
+  async recordWebhookFire(): Promise<boolean> {
+    return this.recordTriggerFire("webhook");
   }
 
   async logActivity(entry: ActivityEntry): Promise<void> {

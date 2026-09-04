@@ -250,6 +250,9 @@ every existing row to `pro` via the column default.
 
 ### What can actually wake an agent (Sep 2026)
 
+Seven triggers exist in code. **Five are live; two need a human to finish a setup step
+only they can do** — see "Email and Slack" below before touching any marketing surface.
+
 Five triggers are built: a **schedule** (`agent_tasks` + `this.schedule`, 15-minute floor
 below), an **MCP call** from a coding agent (`/api/mcp/t/[team]`), a **person** in chat, an
 **approval** resuming a parked run (`runWorkflow("RUN_AGENT_APPROVAL")` → `runApprovedTurn`),
@@ -263,12 +266,80 @@ didn't create". Pure logic lives in `agent-webhook.ts` with its own tests; stora
 and the turn are in `StrandedAgent`. It returns 202 without waiting for the turn, because a
 provider that does not get a prompt 2xx retries, and that is how one push becomes three runs.
 
-**Email is not a trigger.** The IMAP tool is read-only and *polled* during a scheduled run —
-the agent checks a mailbox, nothing wakes it. `onEmail`/`routeAgentEmail` are not wired, and
-inbound mail would additionally need an Email Service routing rule. Do not describe email as
-a wake-up on any marketing surface until that changes. The landing page says **five** and the
-trigger list in `WorkflowSection.tsx` is the five that exist; it said six with email in it for
-two deploys before anyone noticed, which is why the real list is written down here.
+**Email used to not be a trigger; now it is, once a routing rule exists.** The IMAP tool is
+still read-only and *polled* during a scheduled run — that is a different thing and always was.
+`onEmail`/`routeAgentEmail` are now wired (below). Until an Email Routing rule actually
+delivers to the agent Worker, `EMAIL_DOMAIN` stays unset and the whole feature reports itself
+unavailable rather than half-working.
+
+**The landing page still says five, deliberately.** `WorkflowSection.tsx`'s trigger list is
+the list that works *for a customer today*, not the list that compiles. It said six with email
+in it for two deploys before anyone noticed, which is why the rule is written down: the copy
+moves when the setup step is done and the channel is verified end to end on preview, not when
+the code lands.
+
+### Email and Slack — built, not yet switched on (Sep 2026)
+
+Both follow the webhook's shape exactly, because it is the same job: a credential a human
+creates, an unattended turn, a delivery log, a fire cap, a breaker. Pure logic in
+`agent-email.ts` / `agent-slack.ts` with their own tests (100 unit tests); storage and the turn
+in `server.ts`.
+
+**Each needs one thing only a person can do, and both degrade to "unavailable" without it:**
+
+| | the manual step | the vars |
+|---|---|---|
+| Email | an Email Routing rule on a zone delivering to `stranded-agent` (adds MX records) | `EMAIL_DOMAIN` |
+| Slack | a Slack app created at api.slack.com | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
+
+**Inbound email only. Sending is deliberately absent** — Cloudflare marks Email Sending as
+beta ("Email Sending Beta for outbound transactional emails"), so there is no `send_email`
+binding, no `sendEmail`/`replyToEmail` call, and `buildEmailMessage()` tells the agent in its
+own prompt that it cannot reply so it does not offer to. Adding sending later is additive.
+
+- **The address is the credential.** There is no header an ordinary mail client can be made to
+  attach, so an unguessable local part is all there is: 26 lowercase base32 characters (~130
+  bits). Lowercase base32 rather than the webhook's base64url because mail systems lowercase
+  local parts in transit, which would destroy a mixed-case token. An optional sender allowlist
+  (an address, or `@domain`) is the answer once an address has leaked; empty means any sender,
+  which is the default because "forward a customer email here" has no fixed sender.
+- **Auto-replies, bounces and list mail are dropped before anything costs money**, and dropped
+  *silently* — rejecting a bounce generates another bounce. That guard ships now, before
+  sending exists, because the day it does is the day it is needed.
+
+**Slack is written here, not imported.** `agents@0.20.1` exports no Slack module — the docs'
+`SlackAgent` / `MyAgent.listen()` live in the example repo's own `src/slack.ts`. Two deliberate
+departures from that walkthrough: a workspace maps to a **Stranded team and one of its agents**
+(the example uses Slack's `team_id` as the DO id, which would give a workspace an agent with no
+team memory, credentials or plan), and **signatures are verified**.
+
+**Verifying Slack signatures does not reopen the no-HMAC webhook decision.** That decision is
+about a route accepting events from anything that can POST, where per-vendor HMAC is
+unachievable. Slack is one vendor with a published scheme. The trap in `agent-webhook.ts` is
+honoured: the workspace comes from the **signed body** (`team_id`), never the URL — the Slack
+URL carries no team, no agent and no secret, so there is nothing in it to replay against.
+Verification is over the **raw body**, never a re-serialized parse, and the timestamp window is
+what stops a captured delivery being replayed forever.
+
+**Both arrive with no team, so there is a routing index** (`inbox_routes` / `slack_routes` in
+`PlatformDO`). It is in a Durable Object rather than KV because a stale read routes someone's
+mail to the wrong team. The cost is a singleton DO on the path of every inbound message; the
+alternative (encoding the team in the address) does not survive a mail system that lowercases a
+local part. **A route left behind after an agent is destroyed does not fail — it resurrects the
+agent as an empty DO**, so `destroyAgent()` calls `releaseInboundRoutes()` before teardown.
+
+**One team-wide fire counter for every trigger, not one per kind** (`TeamDO.recordTriggerFire`).
+Spend does not care which channel started the turn, and three separate ceilings would let a team
+run its budget three times over. Per-agent caps differ by channel and the reasons are in the
+constants: email 30/hour (a human forwarding something; 30 is a mailing list or a loop), Slack
+120/hour (a *person is waiting*, and a cap that bites mid-conversation is a bug), webhook
+60/hour.
+
+**A Slack reply is owed after the turn, not during it.** `agent_slack_pending` is a FIFO of
+reply targets written at submit time and popped in `onChatResponse` — a row rather than a field
+because the gap between accepting a message and finishing a turn is exactly the hibernation gap
+this codebase has been burned by twice, and a queue rather than one slot because two people can
+type before the first turn finishes.
 
 **No signature verification, deliberately (Sep 2026).** Cloudflare's webhook guidance says to
 always verify signatures. We do not, and that is a decision rather than an oversight: it is
