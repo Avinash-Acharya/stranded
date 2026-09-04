@@ -53,6 +53,18 @@ import {
   writeAgentProfile,
 } from "./agent-config";
 import { agentNamesForFanout } from "./agent-fanout";
+import {
+  buildWebhookMessage,
+  extractEventId,
+  forwardableHeaders,
+  generateWebhookSecret,
+  MAX_WEBHOOK_BODY_BYTES,
+  readPresentedSecret,
+  timingSafeEqual,
+  WEBHOOK_EVENT_RETENTION,
+  webhookSourceLabel,
+  webhookUrl,
+} from "./agent-webhook";
 import { debugRouteRefusal } from "./debug-routes";
 import { planAgentCreation, uniqueAgentName } from "./agent-naming";
 import {
@@ -108,6 +120,39 @@ import { buildToolSet } from "./tools/registry";
 export { TeamDO } from "./team";
 export { PlatformDO } from "./platform";
 export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
+
+/** One row, id = 1 - this agent's own inbound webhook trigger. */
+interface WebhookRow {
+  id: number;
+  secret: string;
+  enabled: number;
+  created_at: string;
+  rotated_at: string | null;
+  last_fired_at: string | null;
+  fire_count: number;
+}
+
+export interface WebhookSettings {
+  configured: boolean;
+  enabled: boolean;
+  url: string;
+  /** Only ever leaves the DO through the owner/admin-gated settings route. */
+  secret: string | null;
+  lastFiredAt: string | null;
+  fireCount: number;
+}
+
+export interface WebhookDelivery {
+  secret: string | null;
+  eventId: string;
+  source: string;
+  rawBody: string;
+  headers: Record<string, string>;
+}
+
+export type WebhookResult =
+  | { ok: true; status: 200 | 202; submissionId?: string; duplicate?: boolean }
+  | { ok: false; status: 401 | 413; error: string };
 
 /**
  * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
@@ -1427,7 +1472,10 @@ export class StrandedAgent extends Think<Env> {
   // directly, because a post-approval turn can run for minutes across tool
   // calls - this codebase has already been burned once by trusting a plain
   // field to survive exactly that kind of gap (currentUserId, KB Block 10).
-  currentRunKind?: "scheduled";
+  // "webhook" joins "scheduled" here rather than getting its own field: both
+  // are unattended runs nobody is sitting in front of, and isUnattendedRun()
+  // below is what actually consumes this.
+  currentRunKind?: "scheduled" | "webhook";
 
   // Task 1 of the onboarding redesign: sibling to currentRunKind above, same
   // safety reasoning (plain field, set and read within one continuous
@@ -1714,8 +1762,14 @@ export class StrandedAgent extends Think<Env> {
   // which was not in request.tools" - propose_config is correctly absent
   // from an unattended run's tool set), and the whole scheduled run would
   // fail with an error instead of just running the task prompt normally.
+  // A webhook run counts here for exactly the reason the comment above gives
+  // for a scheduled one: an external POST can be the very first thing that
+  // ever runs on a brand-new agent, and if that turn were treated as attended
+  // the model would be told to call propose_config, the AI SDK would reject a
+  // tool that is correctly absent from an unattended tool set, and the whole
+  // run would fail instead of just doing the work.
   private isUnattendedRun(): boolean {
-    return this.currentRunKind === "scheduled" || this.hasApprovedRunKind();
+    return this.currentRunKind !== undefined || this.hasApprovedRunKind();
   }
 
   // Block 12: one mutable row per run_agent approval request - doubles as
@@ -1851,6 +1905,156 @@ export class StrandedAgent extends Think<Env> {
       INSERT INTO approval_audit (id, workflow_id, action_name, decision, requested_by, decided_by, reason)
       VALUES (${crypto.randomUUID()}, ${workflowId}, 'run_agent', 'expired', ${row.requested_by}, NULL, ${error})
     `;
+  }
+
+  // ---------------------------------------------------------------- webhook
+  //
+  // The inbound webhook trigger. Storage and the turn live here; everything
+  // decidable without a DO (secret generation, constant-time compare, event
+  // id, how an untrusted payload is framed) is in agent-webhook.ts with its
+  // own tests.
+  //
+  // Two tables, lazily created exactly like agent_meta / agent_profile above.
+  // `enabled` defaults to 0 and there is no secret until a human asks for
+  // one: KB's "nothing is created that you didn't create" applies to an
+  // internet-reachable trigger more than to anything else in this codebase.
+  private agentWebhookReady = false;
+  private ensureAgentWebhookReady(): void {
+    if (this.agentWebhookReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_webhook (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        secret        TEXT NOT NULL,
+        enabled       INTEGER NOT NULL DEFAULT 0,
+        created_at    TEXT NOT NULL,
+        rotated_at    TEXT,
+        last_fired_at TEXT,
+        fire_count    INTEGER NOT NULL DEFAULT 0
+      )
+    `;
+    // Delivery ids already handled, so a provider's retry does not become a
+    // second agent run. Pruned to the last WEBHOOK_EVENT_RETENTION on write -
+    // nothing else sweeps this table.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_webhook_events (
+        event_id    TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL
+      )
+    `;
+    this.agentWebhookReady = true;
+  }
+
+  private getWebhookRow(): WebhookRow | null {
+    this.ensureAgentWebhookReady();
+    return this.sql<WebhookRow>`SELECT * FROM agent_webhook WHERE id = 1`[0] ?? null;
+  }
+
+  /** Read-only view for the settings UI. Never returns the secret to a caller that did not ask to see it. */
+  async getWebhookSettings(): Promise<WebhookSettings> {
+    const row = this.getWebhookRow();
+    const teamId = this.name.split(":")[0];
+    const agentName = this.name.slice(teamId.length + 1);
+    return {
+      configured: Boolean(row),
+      enabled: row?.enabled === 1,
+      url: webhookUrl(this.env.AGENT_PUBLIC_URL, teamId, agentName),
+      secret: row?.secret ?? null,
+      lastFiredAt: row?.last_fired_at ?? null,
+      fireCount: row?.fire_count ?? 0,
+    };
+  }
+
+  /** Creates the hook on first call; rotating afterwards invalidates the old URL immediately. */
+  async rotateWebhookSecret(): Promise<WebhookSettings> {
+    this.ensureAgentWebhookReady();
+    const secret = generateWebhookSecret();
+    const now = new Date().toISOString();
+    const existing = this.getWebhookRow();
+    if (existing) {
+      this.sql`UPDATE agent_webhook SET secret = ${secret}, rotated_at = ${now} WHERE id = 1`;
+    } else {
+      this.sql`
+        INSERT INTO agent_webhook (id, secret, enabled, created_at, fire_count)
+        VALUES (1, ${secret}, 0, ${now}, 0)
+      `;
+    }
+    return this.getWebhookSettings();
+  }
+
+  async setWebhookEnabled(enabled: boolean): Promise<WebhookSettings> {
+    this.ensureAgentWebhookReady();
+    // Enabling before a secret exists would otherwise open a hook whose
+    // secret is the empty string - mint one instead of failing.
+    if (!this.getWebhookRow()) await this.rotateWebhookSecret();
+    this.sql`UPDATE agent_webhook SET enabled = ${enabled ? 1 : 0} WHERE id = 1`;
+    return this.getWebhookSettings();
+  }
+
+  /**
+   * The trigger itself. Called from the Worker's unauthenticated `/hook/...`
+   * route, which has done no authentication at all - exactly like
+   * `/mcp/callback`, its only job is getting the request to the right DO.
+   * Every check that matters happens here, against this agent's own storage.
+   *
+   * Returns fast and deliberately does not wait for the turn: submitMessages()
+   * resolves once the submission is accepted, and a webhook provider that does
+   * not get a prompt 2xx will retry, which is how one push becomes three runs.
+   */
+  async handleWebhook(delivery: WebhookDelivery): Promise<WebhookResult> {
+    const row = this.getWebhookRow();
+    // Same response for "no hook here" and "wrong secret". A distinguishable
+    // 404 would make this endpoint an oracle for which team/agent pairs
+    // exist, against an unauthenticated caller who can try as many as they
+    // like.
+    if (!row || row.enabled !== 1) return { ok: false, status: 401, error: "unauthorized" };
+    if (!row.secret || !delivery.secret) return { ok: false, status: 401, error: "unauthorized" };
+    if (!timingSafeEqual(delivery.secret, row.secret)) {
+      return { ok: false, status: 401, error: "unauthorized" };
+    }
+
+    const seen = this.sql<{ event_id: string }>`
+      SELECT event_id FROM agent_webhook_events WHERE event_id = ${delivery.eventId}
+    `;
+    if (seen.length > 0) {
+      // 200, not an error: the provider did nothing wrong, and telling it
+      // anything else invites another retry of a delivery already handled.
+      return { ok: true, status: 200, duplicate: true };
+    }
+
+    const now = new Date().toISOString();
+    this.sql`
+      INSERT INTO agent_webhook_events (event_id, received_at) VALUES (${delivery.eventId}, ${now})
+    `;
+    this.sql`
+      DELETE FROM agent_webhook_events WHERE event_id NOT IN (
+        SELECT event_id FROM agent_webhook_events ORDER BY received_at DESC LIMIT ${WEBHOOK_EVENT_RETENTION}
+      )
+    `;
+    this.sql`
+      UPDATE agent_webhook SET last_fired_at = ${now}, fire_count = fire_count + 1 WHERE id = 1
+    `;
+
+    // Same unattended-run attribution a scheduled fire sets, and set for the
+    // same reason - onChatResponse reads and clears both itself.
+    this.currentRunKind = "webhook";
+    this.currentTaskName = `webhook:${delivery.source}`;
+
+    const text = buildWebhookMessage({
+      source: delivery.source,
+      eventId: delivery.eventId,
+      rawBody: delivery.rawBody,
+      headers: delivery.headers,
+      receivedAt: now,
+    });
+
+    // The provider's own delivery id becomes Think's idempotency key, so a
+    // retry that somehow gets past the dedupe table above still cannot open a
+    // second turn.
+    const submission = await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { idempotencyKey: delivery.eventId },
+    );
+    return { ok: true, status: 202, submissionId: submission.submissionId };
   }
 
   // Shared by mcp-server.ts's run_agent tool: owner/admin call this directly
@@ -3596,6 +3800,70 @@ export default {
       });
     }
 
+    // The inbound webhook trigger: `POST /hook/<teamId>/<agentName>`.
+    //
+    // Unauthenticated by necessity and by design - GitHub, Stripe and a cron
+    // box on someone's laptop cannot mint a capability token. Same contract
+    // as /mcp/callback above: this block's only job is getting the request to
+    // the right Durable Object. Every check that decides whether anything
+    // happens - hook exists, hook is enabled, secret matches in constant
+    // time, delivery is not a duplicate - is inside handleWebhook(), against
+    // that agent's own storage.
+    //
+    // Deliberately NOT validated against the team registry the way the
+    // authenticated `:name` routes are. That check exists there to stop a
+    // stale or forged name lazily conjuring a live agent; here the same
+    // protection comes from the secret, and calling listAgents() first would
+    // hand an unauthenticated caller a timing oracle for which teams exist
+    // while adding a DO round trip to every hostile POST.
+    if (url.pathname.startsWith("/hook/")) {
+      if (request.method !== "POST") {
+        return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
+      }
+      const segments = url.pathname.slice("/hook/".length).split("/");
+      if (segments.length !== 2 || !segments[0] || !segments[1]) {
+        return new Response("Not found", { status: 404 });
+      }
+      const teamId = decodeURIComponent(segments[0]);
+      const agentName = decodeURIComponent(segments[1]);
+
+      // Read the body with a hard ceiling before it reaches a DO. This is the
+      // only route on this Worker anyone on the internet can POST to, so it
+      // must not be a way to make us allocate whatever the caller sends.
+      // Content-Length is a hint from an untrusted caller, so it is used as a
+      // cheap early out only - the real enforcement is the measured length.
+      const declared = Number(request.headers.get("content-length") ?? "0");
+      if (Number.isFinite(declared) && declared > MAX_WEBHOOK_BODY_BYTES) {
+        return new Response("Payload too large", { status: 413 });
+      }
+      const rawBody = await request.text();
+      if (new TextEncoder().encode(rawBody).length > MAX_WEBHOOK_BODY_BYTES) {
+        return new Response("Payload too large", { status: 413 });
+      }
+
+      const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
+      const result = await agent.handleWebhook({
+        secret: readPresentedSecret(request.headers, url),
+        eventId: extractEventId(request.headers, rawBody),
+        source: webhookSourceLabel(request.headers),
+        rawBody,
+        headers: forwardableHeaders(request.headers),
+      });
+
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: result.status });
+      }
+      // 202 for accepted work, 200 for a delivery already seen. Either way the
+      // provider gets a prompt 2xx and stops retrying - which is the whole
+      // reason this does not wait for the turn to finish.
+      return Response.json(
+        result.duplicate
+          ? { ok: true, duplicate: true }
+          : { ok: true, submissionId: result.submissionId },
+        { status: result.status },
+      );
+    }
+
     // Keeps the dynamic (admin-added) vendor overlay warm for every route
     // below that reads the catalog - findVendorMcpServer, vendorMcpServers/
     // dynamicVendors spreads in connectVendorMcpServer, /api/team/connections,
@@ -3881,6 +4149,59 @@ export default {
         currentStage: row.current_stage,
       }));
       return Response.json({ agents });
+    }
+
+    // The webhook trigger's settings, behind the same capability token as
+    // every other /api/team route. GET returns the URL, the secret and the
+    // fire counters; POST enables, disables or rotates.
+    //
+    // Owner/admin only on both verbs, unlike /config whose GET is open to any
+    // member. The GET here hands back a live credential that turns anyone who
+    // holds it into a caller who can start unattended runs on this team's
+    // agent - that is a different thing from reading a config form.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/webhook") &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "webhook") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+
+      // Registry check, unlike the unauthenticated /hook/ route above: this
+      // one is reached with a valid token, so the concern is the ordinary one
+      // every :name route has - never let a stale or forged name conjure a
+      // live agent as a side effect.
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+
+      if (request.method === "GET") {
+        return Response.json(await agent.getWebhookSettings());
+      }
+
+      const body = await request.json<{ action?: unknown }>().catch(() => ({ action: undefined }));
+      switch (body.action) {
+        case "enable":
+          return Response.json(await agent.setWebhookEnabled(true));
+        case "disable":
+          return Response.json(await agent.setWebhookEnabled(false));
+        case "rotate":
+          return Response.json(await agent.rotateWebhookSecret());
+        default:
+          return Response.json(
+            { error: `action must be one of: enable, disable, rotate` },
+            { status: 400 },
+          );
+      }
     }
 
     // Task 6: GET reads one agent's editable row (agent_profile/agent_tasks)
@@ -4485,7 +4806,8 @@ export default {
         kindParam === "chat" ||
         kindParam === "scheduled" ||
         kindParam === "system" ||
-        kindParam === "config"
+        kindParam === "config" ||
+        kindParam === "webhook"
           ? kindParam
           : null;
       const statusParam = params.get("status");

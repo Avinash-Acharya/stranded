@@ -40,7 +40,7 @@ type ActivityFacets = {
 };
 
 type Filters = {
-  kind: "" | "chat" | "scheduled" | "system" | "config";
+  kind: "" | "chat" | "scheduled" | "system" | "config" | "webhook";
   status: "" | "completed" | "error";
   agent: string;
   actor: string;
@@ -237,6 +237,7 @@ export default function ActivityPage() {
               <option value="">All types</option>
               <option value="chat">Chat</option>
               <option value="scheduled">Scheduled</option>
+              <option value="webhook">Webhook</option>
               <option value="config">Config change</option>
               <option value="system">System</option>
             </Select>

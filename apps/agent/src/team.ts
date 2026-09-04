@@ -127,7 +127,12 @@ interface ActivityEntry {
   // distinct from "system" because it has a real actor (identity.userId),
   // not the scheduler, and the Activity page's Type filter should be able to
   // isolate it from both chat turns and housekeeping noise.
-  kind: "chat" | "scheduled" | "system" | "config";
+  // "webhook" is a real Think turn like "scheduled", kept as its own kind
+  // rather than folded into it: on the Activity page "what did the schedule
+  // do" and "what did an external system make us do" are different questions,
+  // and the second is the one you go looking for after an integration
+  // misbehaves.
+  kind: "chat" | "scheduled" | "system" | "config" | "webhook";
   taskName?: string;
   agentName: string;
   runId: string;

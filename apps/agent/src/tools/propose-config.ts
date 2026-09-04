@@ -133,9 +133,14 @@ export const proposeConfigTool = tool({
 // and excludes `propose_config` if *either* says the turn is unattended.
 export function withProposeConfigIfLive(
   baseTools: ToolSet,
-  scheduledRunKind: "scheduled" | undefined,
+  // "webhook" joins "scheduled" here: an inbound webhook is an unattended run
+  // with nobody in the chair to answer a config proposal, and offering the
+  // tool anyway is what makes such a run fail outright (see isUnattendedRun's
+  // comment in server.ts). Compared against undefined rather than each
+  // literal so a third unattended kind cannot be added without this changing.
+  scheduledRunKind: "scheduled" | "webhook" | undefined,
   approvedRunKind: "approved" | undefined,
 ): ToolSet {
-  if (scheduledRunKind === "scheduled" || approvedRunKind === "approved") return baseTools;
+  if (scheduledRunKind !== undefined || approvedRunKind === "approved") return baseTools;
   return { ...baseTools, propose_config: proposeConfigTool };
 }

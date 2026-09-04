@@ -28,7 +28,9 @@ export interface ActivityRow {
 }
 
 export interface ActivityQueryInput {
-  kind?: "chat" | "scheduled" | "system" | "config" | null;
+  // Mirrors the write-side union on team.ts's logActivity - the Activity
+  // page's Type filter can only isolate a kind that exists in both.
+  kind?: "chat" | "scheduled" | "system" | "config" | "webhook" | null;
   status?: "completed" | "error" | null;
   agentName?: string | null;
   triggeredBy?: string | null;

@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { VendorConnections } from "@/components/app/vendor-connections";
+import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -578,6 +579,13 @@ export default function AgentEditPage() {
             server here still writes team-wide metadata/credentials, so any
             other agent's own card can connect the same one with a single
             click - see vendor-connections.tsx's own comment. */}
+        {/* Outside the edit <form> for the same reason vendor connections is:
+            its buttons act immediately rather than on Save. */}
+        <Card className="p-6">
+          <SectionHeader label="Webhook trigger" />
+          <WebhookTrigger agentName={name} canManage={canManage} />
+        </Card>
+
         <Card className="p-6">
           <SectionHeader label="Vendor connections" />
           <VendorConnections agentName={name} canManage={canManage} />

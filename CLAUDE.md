@@ -216,6 +216,32 @@ subscription id later, whatever explains the row.
 Migration `0006_lively_yellowjacket.sql` is additive (`ALTER TABLE user ADD ...`) and backfills
 every existing row to `pro` via the column default.
 
+### What can actually wake an agent (Sep 2026)
+
+Five triggers are built: a **schedule** (`agent_tasks` + `this.schedule`, 15-minute floor
+below), an **MCP call** from a coding agent (`/api/mcp/t/[team]`), a **person** in chat, an
+**approval** resuming a parked run (`runWorkflow("RUN_AGENT_APPROVAL")` → `runApprovedTurn`),
+and an inbound **webhook**.
+
+The webhook is `POST /hook/<teamId>/<agentName>` on the agent Worker — unauthenticated by
+necessity (GitHub cannot mint a capability token), so like `/mcp/callback` the route's only
+job is reaching the right Durable Object; `handleWebhook()` does every check that matters.
+Off by default with no secret until a human clicks Create, per "nothing is created that you
+didn't create". Pure logic lives in `agent-webhook.ts` with its own tests; storage, dedupe
+and the turn are in `StrandedAgent`. It returns 202 without waiting for the turn, because a
+provider that does not get a prompt 2xx retries, and that is how one push becomes three runs.
+
+**Email is not a trigger.** The IMAP tool is read-only and *polled* during a scheduled run —
+the agent checks a mailbox, nothing wakes it. `onEmail`/`routeAgentEmail` are not wired, and
+inbound mail would additionally need an Email Service routing rule. Do not describe email as
+a wake-up on any marketing surface until that changes.
+
+**A webhook payload is untrusted input reaching a model that holds this team's credentials**
+(KB §16). `buildWebhookMessage()` fences it and states it is data; do not "simplify" that
+framing away, and do not interpolate any caller-controlled string into a prompt outside the
+fence — `webhookSourceLabel()` exists because even a provider's event header needed
+normalizing first.
+
 ### The 15-minute schedule floor (Sep 2026)
 
 **A schedule fires at most every 15 minutes**, on every tier. Enforced in
