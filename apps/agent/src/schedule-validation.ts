@@ -27,6 +27,26 @@
 
 export type ScheduleValidationResult = { ok: true } | { ok: false; error: string };
 
+/**
+ * The floor on how often a schedule may fire. This one is *ours*, not
+ * Think's — Think's grammar happily accepts "every 1 minute" — so it lives
+ * apart from the copied-parser rules below and must not be folded into
+ * INTERVAL_RE.
+ *
+ * Closed at 15 minutes on the cost math: 15 min is 2,880 runs/month, about
+ * $0.14 per schedule and ~$0.69 for a team running the full five, which sits
+ * inside the $2.25/team budget with room left for webhooks and chat on top.
+ * That arithmetic assumes a ~30-second average turn; if real runs average 60s
+ * every number above doubles and this floor has to be re-argued, so verify it
+ * against production turns before anyone lowers it.
+ *
+ * Enforced on the write path only (`validateSchedule`), never on read or
+ * reconciliation: rows written before the floor existed keep running at
+ * whatever they say, and only fail when someone next edits them. Raising a
+ * floor is not a reason to silently stop a customer's job.
+ */
+export const MIN_SCHEDULE_INTERVAL_MINUTES = 15;
+
 // Bug found via live verification against a real `wrangler dev` Durable
 // Object (this repo has no @cloudflare/vitest-pool-workers, so no unit test
 // could have caught this): Think's real parser
@@ -111,6 +131,17 @@ export function validateSchedule(raw: string): ScheduleValidationResult {
     }
     if (count !== 1 && !unit.endsWith("s")) {
       return { ok: false, error: `use the plural unit for "${raw}" (e.g. "every ${count} ${unit}s")` };
+    }
+    // Our floor, not Think's - see MIN_SCHEDULE_INTERVAL_MINUTES. Hours are
+    // always above it, so only the minute forms are checked.
+    if (unit.startsWith("minute") && count < MIN_SCHEDULE_INTERVAL_MINUTES) {
+      return {
+        ok: false,
+        error:
+          `"${raw}" is too frequent - schedules run at most every ` +
+          `${MIN_SCHEDULE_INTERVAL_MINUTES} minutes (e.g. "every ${MIN_SCHEDULE_INTERVAL_MINUTES} minutes"). ` +
+          `Use a webhook if you need the agent to react sooner than that.`,
+      };
     }
     return { ok: true };
   }

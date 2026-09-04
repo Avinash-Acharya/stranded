@@ -216,6 +216,24 @@ subscription id later, whatever explains the row.
 Migration `0006_lively_yellowjacket.sql` is additive (`ALTER TABLE user ADD ...`) and backfills
 every existing row to `pro` via the column default.
 
+### The 15-minute schedule floor (Sep 2026)
+
+**A schedule fires at most every 15 minutes**, on every tier. Enforced in
+`apps/agent/src/schedule-validation.ts` (`MIN_SCHEDULE_INTERVAL_MINUTES`) — which is *our*
+rule, not Think's: Think's own DSL grammar accepts `every 1 minute` quite happily, so the
+floor sits apart from the regexes copied from its parser and must not be folded into them.
+
+The arithmetic that closed it: 15 minutes is 2,880 runs/month, ~$0.14 per schedule and
+~$0.69 for a team running the full five, inside the $2.25/team budget with room for webhooks
+and chat on top. **That assumes a ~30-second average turn.** If real turns average 60s every
+number doubles and the floor has to be re-argued — verify against production runs before
+anyone lowers it.
+
+Enforced on the **write path only**. Rows written before the floor existed keep running at
+whatever they say and only fail when someone next edits them; reconciliation never re-checks.
+Raising a floor is not a reason to silently stop a customer's job. Webhooks are the answer for
+anything that must react faster, and the pricing fine print says so out loud.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an
@@ -242,6 +260,31 @@ abstraction. Highlights most likely to matter when writing code:
   commands** — prompt injection via fetched content is a real, observed threat (KB §16).
 - No agentic payments (x402/MPP), no payouts to third parties, no marketplace, no prepaid
   credits/wallet, no per-seat pricing — these reopen prior pivots.
+
+## Landing page — closed copy decisions (Sep 2026)
+
+`landing.md` is the copy reference; these four rules outrank it where they disagree, and they
+apply to every marketing surface, not just `/`.
+
+- **The phrase is "bring your own everything." Never "DIY."** DIY signals cheap and
+  unfinished, and it argues the reader straight into "why not wire something free together
+  myself" — a fight there is no reason to pick. It is the eyebrow on `ThreeLinesSection`.
+- **Three lines carry the whole business model, and they go second on the page**, directly
+  under the hero (`ThreeLinesSection`): no tokens bought, no connections rented, so nothing to
+  meter. The hero claims a flat price and the reader's very next thought is "flat until
+  when?" — these answer it before any feature gets to raise the question.
+- **Workflow users are welcomed on the trigger, never on the steps.** Keep your trigger,
+  replace what happens after it (`WorkflowSection`). Its table's first row is the cost row and
+  stays there: event-triggered work is the worst thing to buy on a meter, because the customer
+  does not control how often events fire, and the best thing to buy flat for the same reason.
+  That is the strongest pricing argument on the page and it is wasted further down.
+- **Team memory is a benefit, not a section.** It appears in four places — the hero subhead, a
+  row of the workflow table, one card in the feature deck, the MCP recall line — and owns
+  none of them. It had a dedicated section once; it was the whole pitch and the product is
+  wider than that.
+- **Competitors are named as categories, never by name and never with prices.** "Workflow
+  builders meter executions," not a vendor. Hardcoded competitor pricing went stale inside
+  three weeks the last time, and naming names hands the reader a shopping list on the way out.
 
 ## Build order (KB §14, §14b)
 

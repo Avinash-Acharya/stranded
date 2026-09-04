@@ -5,19 +5,28 @@ import { Reveal } from "./HarmonyComponents";
 const ACCENT = "var(--accent)";
 
 // Left column is the workflow someone already runs; right is the same trigger
-// on Stranded. Row order is deliberate: the first two concede that neither the
-// trigger nor the steps have to change, so everything below reads as addition
-// rather than a rewrite. Cloudflare's own framing is the source of the
-// distinction — a workflow is linear and deterministic and runs to completion,
-// an agent is non-linear and decides its own steps
+// on Stranded. Cloudflare's own framing is the source of the distinction — a
+// workflow is linear and deterministic and runs to completion, an agent is
+// non-linear and decides its own steps
 // (developers.cloudflare.com/agents/concepts/workflows + /what-are-agents).
+//
+// Row order is closed and deliberate. Cost goes first: event-triggered work is
+// the worst thing to buy on a meter, because the customer does not control how
+// often the events fire, and it is the best thing to buy flat for exactly the
+// same reason. That is the strongest pricing argument on the page and it is
+// wasted at the bottom of a table. The two rows after it concede that neither
+// the trigger nor the steps have to change, so everything below reads as
+// addition rather than a rewrite.
 const CHANGES: [string, string][] = [
+  [
+    "Costs you per fire — and you don't control how often events fire",
+    "Costs the same in a quiet week and a bad one",
+  ],
   ["Fires on your trigger", "Fires on the same trigger"],
   ["Runs the steps you defined", "Still runs the steps you defined"],
   ["Breaks when the input doesn't match", "Handles the case you didn't plan for"],
   ["Forgets everything between runs", "Remembers what your team decided last time"],
   ["Retries you built and maintain", "Durable retries and recovery underneath"],
-  ["Costs you per execution", "Costs the same in a quiet week and a bad one"],
 ];
 
 const TRIGGERS: [string, string][] = [
@@ -90,6 +99,14 @@ export function WorkflowSection() {
             replaying the steps someone hardcoded in March, an agent reads what actually arrived,
             checks what your team already decided about it, and stops for a person before anything
             with consequences.
+          </p>
+
+          <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-12 md:text-xl">
+            <span className="text-ink">
+              Event-triggered work is the worst thing in the world to buy on a meter.
+            </span>{" "}
+            A bad week is exactly when the events fire hardest, and you do not get a say in it.
+            It is the best thing to buy flat, for the same reason.
           </p>
         </Reveal>
 

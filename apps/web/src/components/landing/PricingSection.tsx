@@ -189,10 +189,16 @@ export function PricingSection() {
         <div className="mx-auto max-w-4xl">
           <Reveal>
             {/* font-light for the same reason as the taxonomy band — see there. */}
+            {/* Categories, never names. A named competitor's pricing on your
+                own homepage goes stale in weeks - these three lines were
+                vendor-specific and one of them was wrong inside a month - and
+                it hands the visitor a shopping list on the way out. The shapes
+                are what is being argued with; they outlive whoever is currently
+                shipping them. */}
             <div className="text-3xl font-light leading-[1.15] tracking-tight md:text-6xl">
-              <p className="text-band-foreground/40">n8n meters executions.</p>
-              <p className="text-band-foreground/40">Zapier meters tasks.</p>
-              <p className="text-band-foreground/40">Lindy won&rsquo;t publish a number.</p>
+              <p className="text-band-foreground/40">Workflow builders meter executions.</p>
+              <p className="text-band-foreground/40">Automation tools meter tasks.</p>
+              <p className="text-band-foreground/40">Agent platforms won&rsquo;t publish a number.</p>
               <p className="mt-4 font-normal italic">We charge $29.</p>
             </div>
           </Reveal>
@@ -203,6 +209,11 @@ export function PricingSection() {
                 <span className="text-band-foreground/80">Unlimited is bounded</span> by a loop policy — max
                 steps, token ceiling, retry limits — plus a fair-use ceiling you will not reach. When
                 a cap halts something, we tell you which agent ate it.
+              </p>
+              <p>
+                <span className="text-band-foreground/80">Schedules run as often as every 15 minutes.</span>{" "}
+                That is the floor, and it is the same on every tier. Webhooks fire the moment they
+                arrive — if you need an agent to react sooner than fifteen minutes, that is the path.
               </p>
               <p>
                 <span className="text-band-foreground/80">Bring your own model key.</span> We never mark up

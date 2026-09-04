@@ -1,5 +1,6 @@
 import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
+import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
 import { WorkflowSection } from "@/components/landing/WorkflowSection";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
 import { ConnectSection } from "@/components/landing/ConnectSection";
@@ -23,6 +24,9 @@ export default function Home() {
           WorkflowSection, PricingSection and CtaSection are full-bleed, so each
           section owns its own gutter. */}
       <main className="flex-grow bg-[var(--page-bg)]">
+        {/* Second on the page on purpose — it answers "flat until when?" before
+            any feature gets a chance to raise the question. */}
+        <ThreeLinesSection />
         <WorkflowSection />
         <FeaturesSection />
         <ConnectSection />

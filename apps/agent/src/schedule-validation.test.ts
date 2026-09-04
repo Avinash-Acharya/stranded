@@ -3,8 +3,7 @@ import { scheduleAcceptsTimezone, validateSchedule } from "./schedule-validation
 
 describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)", () => {
   it.each([
-    "every 5 minutes",
-    "every 1 minute",
+    "every 15 minutes",
     "every 30 minutes",
     "every 2 hours",
     "every 1 hour",
@@ -56,6 +55,27 @@ describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)"
     expect(result.ok).toBe(false);
   });
 
+  // The 15-minute floor is ours, not Think's - Think's own grammar accepts
+  // "every 1 minute" quite happily. See MIN_SCHEDULE_INTERVAL_MINUTES for the
+  // cost arithmetic that closed it.
+  it.each(["every 1 minute", "every 5 minutes", "every 14 minutes"])(
+    "rejects %j as below the 15-minute floor",
+    (schedule) => {
+      const result = validateSchedule(schedule);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error).toContain("too frequent");
+        expect(result.error).toContain("every 15 minutes");
+      }
+    },
+  );
+
+  it("accepts exactly the floor, and every hour form above it", () => {
+    expect(validateSchedule("every 15 minutes")).toEqual({ ok: true });
+    expect(validateSchedule("every 1 hour")).toEqual({ ok: true });
+    expect(validateSchedule("every 3 hours")).toEqual({ ok: true });
+  });
+
   it("names the exact malformed string back in the error", () => {
     const result = validateSchedule("every blue moon");
     expect(result.ok).toBe(false);
@@ -72,6 +92,9 @@ describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)"
 // to, since agent_tasks.timezone is a NOT NULL column always present in
 // storage regardless of schedule kind.
 describe("scheduleAcceptsTimezone (Think rejects a timezone on interval schedules)", () => {
+  // Sub-floor fixtures on purpose: this function runs against *stored* rows,
+  // including ones written before the 15-minute floor existed, and those must
+  // still reconcile with the right timezone handling rather than crash.
   it.each(["every 1 minute", "every 5 minutes", "every 1 hour", "every 3 hours"])(
     "is false for interval schedule %j",
     (schedule) => {
