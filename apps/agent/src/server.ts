@@ -3995,8 +3995,23 @@ export default {
       // Edge limiter, before the body is read and before any DO is addressed.
       // Keyed per hook rather than per IP: the thing being protected is one
       // customer's agent, and a distributed flood at a single hook is the
-      // case an IP key would miss entirely. A caller over this gets 429 with
-      // no Durable Object woken at all.
+      // case an IP key would miss entirely.
+      //
+      // Best-effort, and deliberately relied on as such. Cloudflare documents
+      // this API as "permissive, eventually consistent, and intentionally
+      // designed to not be used as an accurate accounting system" - its
+      // counters are cached per machine and sync asynchronously, and its
+      // limits are per-colo, not global. Measured against the deployed
+      // preview: 80 simultaneous requests all passed, because they landed
+      // before the counters converged. It sheds sustained noise; it does not
+      // gate anything.
+      //
+      // So nothing that costs money depends on it. Spend requires an
+      // authenticated delivery, and those are bounded exactly by the per-hook
+      // window and the per-team counter inside the Durable Objects, both
+      // backed by real SQLite rows rather than a cache. What an unauthenticated
+      // flood can still buy is a DO wake and a failed secret check - no model
+      // call, no turn, and no delivery row unless the hook actually exists.
       const limited = await env.WEBHOOK_LIMITER.limit({ key: `${teamId}:${agentName}` });
       if (!limited.success) {
         return Response.json({ error: "too many requests" }, { status: 429 });

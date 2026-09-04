@@ -257,7 +257,16 @@ HMAC input and is never transmitted, so it can never be string-matched.)
 **Fire caps shipped with the trigger, not after it.** 60 accepted deliveries per hook per
 hour (exceeding it trips a breaker that disables the hook until a human re-enables), 200 per
 team per hour in `TeamDO.recordWebhookFire()`, and a `WEBHOOK_LIMITER` rate-limit binding at
-the Worker edge so an unauthenticated flood never wakes a Durable Object. 413 caps one body
+the Worker edge to shed sustained unauthenticated noise.
+
+**The edge limiter is best-effort and must never be the thing protecting spend.** Cloudflare
+documents that API as "permissive, eventually consistent, and intentionally designed to not be
+used as an accurate accounting system" — per-colo, with per-machine counters that sync
+asynchronously. Measured on deployed preview: **80 simultaneous requests all passed.** The
+exact bounds are the two DO-side counters, which are real SQLite rows; the limiter only sheds
+noise. Anything that costs money must sit behind the DO counters, never behind the binding.
+
+413 caps one body
 and dedupe catches identical retries; neither touches a misconfigured loop firing thousands of
 *distinct* deliveries against a $2.25/team budget. **This is the meter-under-a-flat-rate the
 product removed a vendor to avoid — do not add a webhook-shaped trigger without its cap in
