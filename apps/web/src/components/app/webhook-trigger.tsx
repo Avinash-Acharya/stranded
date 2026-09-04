@@ -13,6 +13,13 @@ import { Button } from "@/components/ui/button";
 // Nesting a control that mints a live credential inside a form whose Save
 // button writes something else invites turning the hook on by accident.
 
+type Delivery = {
+  receivedAt: string;
+  status: number;
+  outcome: string;
+  source: string | null;
+};
+
 type WebhookSettings = {
   configured: boolean;
   enabled: boolean;
@@ -20,6 +27,10 @@ type WebhookSettings = {
   secret: string | null;
   lastFiredAt: string | null;
   fireCount: number;
+  trippedAt: string | null;
+  tripReason: string | null;
+  hourlyLimit: number;
+  deliveries: Delivery[];
 };
 
 type Action = "enable" | "disable" | "rotate";
@@ -188,6 +199,57 @@ export function WebhookTrigger({
               <code className="text-foreground">X-Stranded-Webhook-Secret</code> — a URL ends up in
               more logs than a header does.
             </p>
+          </div>
+
+          {settings.trippedAt && (
+            <div className="border-2 border-amber-600 p-3 dark:border-amber-400">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                Turned off automatically
+              </p>
+              <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The cap
+                is {settings.hourlyLimit} deliveries an hour and exists so a stuck integration
+                can&apos;t run up your usage. Fix whatever is firing, then turn it back on.
+              </p>
+            </div>
+          )}
+
+          <div>
+            <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+              Recent deliveries
+            </label>
+            {settings.deliveries.length === 0 ? (
+              <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                Nothing has arrived yet. Refused deliveries show up here too — if you paste the
+                secret wrong, this is where you&apos;ll see it.
+              </p>
+            ) : (
+              <div className="mt-2 max-h-56 overflow-y-auto border border-border">
+                {settings.deliveries.map((d) => (
+                  <div
+                    key={`${d.receivedAt}-${d.outcome}`}
+                    className="flex items-baseline justify-between gap-3 border-b border-border px-3 py-2 font-mono text-[11px] last:border-b-0"
+                  >
+                    <span
+                      className={
+                        d.status >= 400
+                          ? "w-10 shrink-0 font-bold text-red-700 dark:text-red-400"
+                          : "w-10 shrink-0 font-bold text-green-700 dark:text-green-400"
+                      }
+                    >
+                      {d.status}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                      {d.outcome}
+                      {d.source ? ` · ${d.source}` : ""}
+                    </span>
+                    <span className="shrink-0 text-muted-foreground">
+                      {new Date(d.receivedAt).toLocaleTimeString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">

@@ -234,7 +234,36 @@ provider that does not get a prompt 2xx retries, and that is how one push become
 **Email is not a trigger.** The IMAP tool is read-only and *polled* during a scheduled run —
 the agent checks a mailbox, nothing wakes it. `onEmail`/`routeAgentEmail` are not wired, and
 inbound mail would additionally need an Email Service routing rule. Do not describe email as
-a wake-up on any marketing surface until that changes.
+a wake-up on any marketing surface until that changes. The landing page says **five** and the
+trigger list in `WorkflowSection.tsx` is the five that exist; it said six with email in it for
+two deploys before anyone noticed, which is why the real list is written down here.
+
+**No signature verification, deliberately (Sep 2026).** Cloudflare's webhook guidance says to
+always verify signatures. We do not, and that is a decision rather than an oversight: it is
+right for a Worker receiving one known vendor's events and unachievable for a product that
+accepts events from anything that can POST. n8n and Zapier both ship the same shape we do —
+an unguessable URL plus an optional shared secret. Real per-vendor HMAC is future work;
+`agent-webhook.ts` carries the trap to read before adding it (**a body signature does not
+authenticate the URL** — verify, then confirm the payload belongs to *this* hook, then route).
+Collect the shared secret now regardless, so HMAC lights up later with nobody reconfiguring.
+
+**The secret may travel in the query string** (`?key=`), because a great many systems accept
+a URL and nothing else. That is a real, accepted cost: query strings land in access logs,
+proxies and browser history in a way headers do not. `X-Stranded-Webhook-Secret` is offered
+alongside and is the better option wherever the caller can send headers. Not equivalent —
+documented, not forgotten. (GitHub specifically works via `?key=`: its own Secret field is
+HMAC input and is never transmitted, so it can never be string-matched.)
+
+**Fire caps shipped with the trigger, not after it.** 60 accepted deliveries per hook per
+hour (exceeding it trips a breaker that disables the hook until a human re-enables), 200 per
+team per hour in `TeamDO.recordWebhookFire()`, and a `WEBHOOK_LIMITER` rate-limit binding at
+the Worker edge so an unauthenticated flood never wakes a Durable Object. 413 caps one body
+and dedupe catches identical retries; neither touches a misconfigured loop firing thousands of
+*distinct* deliveries against a $2.25/team budget. **This is the meter-under-a-flat-rate the
+product removed a vendor to avoid — do not add a webhook-shaped trigger without its cap in
+the same commit.** The per-hook cap is checked *after* authentication on purpose: counting
+failed-auth attempts against the customer's budget would let anyone who knows the URL exhaust
+a working integration by spraying wrong secrets.
 
 **A webhook payload is untrusted input reaching a model that holds this team's credentials**
 (KB §16). `buildWebhookMessage()` fences it and states it is data; do not "simplify" that

@@ -1,5 +1,6 @@
 import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
+import { evaluateRateWindow, TEAM_WEBHOOK_FIRES_PER_HOUR } from "./agent-webhook";
 import {
   discoverOAuthServerInfo,
   refreshAuthorization,
@@ -794,6 +795,41 @@ export class TeamDO extends Agent<Env> {
       deleteKnowledgeEntry(this.sql.bind(this), key);
     }
     return { purged: keys.length };
+  }
+
+  /**
+   * The team-wide webhook fire cap, counted here because it is the only place
+   * that sees every agent's hooks at once - five agents each sitting just
+   * under their own per-hook cap would otherwise add up to five times the
+   * intended team ceiling.
+   *
+   * Returns whether this delivery is allowed, and counts it either way: the
+   * point is to bound spend across the team, and a refused delivery still
+   * proves the team is over.
+   */
+  async recordWebhookFire(): Promise<boolean> {
+    this.ensureReady();
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_webhook_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM team_webhook_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      TEAM_WEBHOOK_FIRES_PER_HOUR,
+    );
+    this.sql`
+      INSERT INTO team_webhook_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
   }
 
   async logActivity(entry: ActivityEntry): Promise<void> {

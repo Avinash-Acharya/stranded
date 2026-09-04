@@ -29,10 +29,16 @@ const CHANGES: [string, string][] = [
   ["Retries you built and maintain", "Durable retries and recovery underneath"],
 ];
 
+// Exactly the triggers that exist in the code, and no more. Email is
+// deliberately absent: IMAP is a tool the agent uses *inside* a scheduled run,
+// so the agent goes and looks - nothing wakes it. The strength of this section
+// is the clean line between those two things, and keeping a sixth bullet by
+// blurring it would cost more than the bullet is worth. Email becomes a
+// trigger the day `onEmail` ships and not before. See CLAUDE.md, which records
+// the real list precisely so this copy cannot outrun the code again.
 const TRIGGERS: [string, string][] = [
   ["Schedule", "nightly, hourly, every 15 min"],
   ["Webhook", "the one you already point somewhere"],
-  ["Email", "an address the agent watches"],
   ["MCP call", "your coding agent hands off a job"],
   ["A person", "chat, or a message in the app"],
   ["An approval", "the run resumes where it parked"],
@@ -145,7 +151,7 @@ export function WorkflowSection() {
           <div className="mt-10 grid gap-10 md:mt-16 md:grid-cols-2 md:gap-12">
             <div>
               <p className="mb-5 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50">
-                Six things can wake an agent
+                Five things can wake an agent
               </p>
 
               <div className="border border-ink bg-paper">

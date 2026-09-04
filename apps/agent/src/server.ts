@@ -55,12 +55,16 @@ import {
 import { agentNamesForFanout } from "./agent-fanout";
 import {
   buildWebhookMessage,
+  evaluateRateWindow,
   extractEventId,
   forwardableHeaders,
   generateWebhookSecret,
+  HOOK_FIRES_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
   readPresentedSecret,
+  TEAM_WEBHOOK_FIRES_PER_HOUR,
   timingSafeEqual,
+  WEBHOOK_DELIVERY_LOG_SIZE,
   WEBHOOK_EVENT_RETENTION,
   webhookSourceLabel,
   webhookUrl,
@@ -130,6 +134,10 @@ interface WebhookRow {
   rotated_at: string | null;
   last_fired_at: string | null;
   fire_count: number;
+  window_started_at: number;
+  window_count: number;
+  tripped_at: string | null;
+  trip_reason: string | null;
 }
 
 export interface WebhookSettings {
@@ -140,6 +148,17 @@ export interface WebhookSettings {
   secret: string | null;
   lastFiredAt: string | null;
   fireCount: number;
+  /** Set when the fire cap tripped the breaker; re-enabling clears both. */
+  trippedAt: string | null;
+  tripReason: string | null;
+  hourlyLimit: number;
+  /** Most recent deliveries, refusals included - the fix for silent failure. */
+  deliveries: Array<{
+    receivedAt: string;
+    status: number;
+    outcome: string;
+    source: string | null;
+  }>;
 }
 
 export interface WebhookDelivery {
@@ -152,7 +171,7 @@ export interface WebhookDelivery {
 
 export type WebhookResult =
   | { ok: true; status: 200 | 202; submissionId?: string; duplicate?: boolean }
-  | { ok: false; status: 401 | 413; error: string };
+  | { ok: false; status: 401 | 413 | 429; error: string };
 
 /**
  * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
@@ -1929,7 +1948,47 @@ export class StrandedAgent extends Think<Env> {
         created_at    TEXT NOT NULL,
         rotated_at    TEXT,
         last_fired_at TEXT,
-        fire_count    INTEGER NOT NULL DEFAULT 0
+        fire_count    INTEGER NOT NULL DEFAULT 0,
+        -- Fire cap state. A fixed window rolled forward lazily on the next
+        -- delivery (evaluateRateWindow) rather than by an alarm, so a quiet
+        -- hook costs nothing to keep counted.
+        window_started_at INTEGER NOT NULL DEFAULT 0,
+        window_count      INTEGER NOT NULL DEFAULT 0,
+        -- Circuit breaker. Set when the cap trips; the hook is disabled at the
+        -- same moment, so re-enabling is a deliberate human act and the
+        -- reason survives to be shown in the UI.
+        tripped_at    TEXT,
+        trip_reason   TEXT
+      )
+    `;
+    // The cap and breaker columns shipped after the table did (preview
+    // already had agent_webhook rows), and CREATE TABLE IF NOT EXISTS is a
+    // no-op against an existing table - same ALTER-and-swallow idiom
+    // ensureAgentProfileReady uses, for the same reason.
+    for (const alter of [
+      () => this.sql`ALTER TABLE agent_webhook ADD COLUMN window_started_at INTEGER NOT NULL DEFAULT 0`,
+      () => this.sql`ALTER TABLE agent_webhook ADD COLUMN window_count INTEGER NOT NULL DEFAULT 0`,
+      () => this.sql`ALTER TABLE agent_webhook ADD COLUMN tripped_at TEXT`,
+      () => this.sql`ALTER TABLE agent_webhook ADD COLUMN trip_reason TEXT`,
+    ]) {
+      try {
+        alter();
+      } catch {
+        // Column already exists - expected on every call after the first.
+      }
+    }
+    // Recent deliveries, rejections included. This is the answer to "I pasted
+    // the wrong secret and nothing happens" - without it a misconfigured hook
+    // fails silently forever and every setup mistake becomes a support
+    // ticket instead of a ten-second self-fix. Bounded and pruned on write.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_webhook_deliveries (
+        id          TEXT PRIMARY KEY,
+        received_at TEXT NOT NULL,
+        status      INTEGER NOT NULL,
+        outcome     TEXT NOT NULL,
+        source      TEXT,
+        event_id    TEXT
       )
     `;
     // Delivery ids already handled, so a provider's retry does not become a
@@ -1954,6 +2013,23 @@ export class StrandedAgent extends Think<Env> {
     const row = this.getWebhookRow();
     const teamId = this.name.split(":")[0];
     const agentName = this.name.slice(teamId.length + 1);
+    const deliveries = row
+      ? this.sql<{
+          received_at: string;
+          status: number;
+          outcome: string;
+          source: string | null;
+        }>`
+          SELECT received_at, status, outcome, source
+          FROM agent_webhook_deliveries ORDER BY received_at DESC LIMIT 20
+        `.map((d) => ({
+          receivedAt: d.received_at,
+          status: d.status,
+          outcome: d.outcome,
+          source: d.source,
+        }))
+      : [];
+
     return {
       configured: Boolean(row),
       enabled: row?.enabled === 1,
@@ -1961,6 +2037,10 @@ export class StrandedAgent extends Think<Env> {
       secret: row?.secret ?? null,
       lastFiredAt: row?.last_fired_at ?? null,
       fireCount: row?.fire_count ?? 0,
+      trippedAt: row?.tripped_at ?? null,
+      tripReason: row?.trip_reason ?? null,
+      hourlyLimit: HOOK_FIRES_PER_HOUR,
+      deliveries,
     };
   }
 
@@ -1986,7 +2066,19 @@ export class StrandedAgent extends Think<Env> {
     // Enabling before a secret exists would otherwise open a hook whose
     // secret is the empty string - mint one instead of failing.
     if (!this.getWebhookRow()) await this.rotateWebhookSecret();
-    this.sql`UPDATE agent_webhook SET enabled = ${enabled ? 1 : 0} WHERE id = 1`;
+    // Re-enabling is the breaker reset, and it clears the window with it: a
+    // human who has looked at why it tripped should get a full hour back
+    // rather than one more delivery and an instant re-trip.
+    if (enabled) {
+      this.sql`
+        UPDATE agent_webhook
+        SET enabled = 1, tripped_at = NULL, trip_reason = NULL,
+            window_started_at = 0, window_count = 0
+        WHERE id = 1
+      `;
+    } else {
+      this.sql`UPDATE agent_webhook SET enabled = 0 WHERE id = 1`;
+    }
     return this.getWebhookSettings();
   }
 
@@ -2006,9 +2098,18 @@ export class StrandedAgent extends Think<Env> {
     // 404 would make this endpoint an oracle for which team/agent pairs
     // exist, against an unauthenticated caller who can try as many as they
     // like.
-    if (!row || row.enabled !== 1) return { ok: false, status: 401, error: "unauthorized" };
-    if (!row.secret || !delivery.secret) return { ok: false, status: 401, error: "unauthorized" };
-    if (!timingSafeEqual(delivery.secret, row.secret)) {
+    if (!row || row.enabled !== 1) {
+      // Logged only when the hook exists: a POST at a team/agent pair that
+      // was never configured is internet noise, not this customer's problem,
+      // and writing it would let anyone fill their delivery list.
+      if (row) this.logDelivery(delivery, 401, row.tripped_at ? "tripped" : "disabled");
+      return { ok: false, status: 401, error: "unauthorized" };
+    }
+    if (!row.secret || !delivery.secret || !timingSafeEqual(delivery.secret, row.secret)) {
+      // The one that has to be visible. A customer who pasted the secret
+      // wrong sees "wrong secret" in the deliveries list and fixes it in ten
+      // seconds; without this the hook is silently dead forever.
+      this.logDelivery(delivery, 401, delivery.secret ? "wrong secret" : "no secret");
       return { ok: false, status: 401, error: "unauthorized" };
     }
 
@@ -2018,7 +2119,55 @@ export class StrandedAgent extends Think<Env> {
     if (seen.length > 0) {
       // 200, not an error: the provider did nothing wrong, and telling it
       // anything else invites another retry of a delivery already handled.
+      this.logDelivery(delivery, 200, "duplicate");
       return { ok: true, status: 200, duplicate: true };
+    }
+
+    // The fire cap, checked after authentication rather than before it. The
+    // spec put it first, but counting failed-auth attempts against the
+    // customer's own hourly budget would let anyone who knows the URL exhaust
+    // a working integration's quota by spraying wrong secrets. Unauthenticated
+    // floods are bounded by WEBHOOK_LIMITER at the Worker edge, before any of
+    // this runs; this cap exists to bound spend, and only an authenticated
+    // delivery can spend anything.
+    const nowMs = Date.now();
+    const hookWindow = evaluateRateWindow(
+      { windowStartedAt: row.window_started_at, count: row.window_count },
+      nowMs,
+      HOOK_FIRES_PER_HOUR,
+    );
+    this.sql`
+      UPDATE agent_webhook
+      SET window_started_at = ${hookWindow.next.windowStartedAt}, window_count = ${hookWindow.next.count}
+      WHERE id = 1
+    `;
+    if (!hookWindow.allowed) {
+      // Trip the breaker rather than just refusing for the rest of the hour.
+      // A hook over 60/hour is a loop or a stampede, and leaving it armed
+      // means it resumes spending the moment the window rolls. Disabling
+      // makes a human look at it, and the reason is kept so the UI can say
+      // what happened instead of just showing an off switch.
+      const reason = `exceeded ${HOOK_FIRES_PER_HOUR} deliveries in an hour`;
+      this.sql`
+        UPDATE agent_webhook
+        SET enabled = 0, tripped_at = ${new Date(nowMs).toISOString()}, trip_reason = ${reason}
+        WHERE id = 1
+      `;
+      this.logDelivery(delivery, 429, `rate limited — ${reason}`);
+      return { ok: false, status: 429, error: reason };
+    }
+
+    // Team-wide ceiling across every hook the team owns, so five agents
+    // cannot each sit just under their own cap. No breaker here: the
+    // condition is team-wide and tripping one arbitrary hook for it would be
+    // guessing at which integration misbehaved.
+    const teamId = this.name.split(":")[0];
+    const teamDo = await getAgentByName(this.env.TeamDO, teamId);
+    const teamAllowed = await teamDo.recordWebhookFire();
+    if (!teamAllowed) {
+      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} webhook deliveries in an hour`;
+      this.logDelivery(delivery, 429, `rate limited — ${reason}`);
+      return { ok: false, status: 429, error: reason };
     }
 
     const now = new Date().toISOString();
@@ -2054,7 +2203,23 @@ export class StrandedAgent extends Think<Env> {
       [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
       { idempotencyKey: delivery.eventId },
     );
+    this.logDelivery(delivery, 202, "accepted");
     return { ok: true, status: 202, submissionId: submission.submissionId };
+  }
+
+  /** Bounded, self-pruning record of what arrived and what we did with it. */
+  private logDelivery(delivery: WebhookDelivery, status: number, outcome: string): void {
+    this.ensureAgentWebhookReady();
+    this.sql`
+      INSERT INTO agent_webhook_deliveries (id, received_at, status, outcome, source, event_id)
+      VALUES (${crypto.randomUUID()}, ${new Date().toISOString()}, ${status}, ${outcome},
+              ${delivery.source}, ${delivery.eventId})
+    `;
+    this.sql`
+      DELETE FROM agent_webhook_deliveries WHERE id NOT IN (
+        SELECT id FROM agent_webhook_deliveries ORDER BY received_at DESC LIMIT ${WEBHOOK_DELIVERY_LOG_SIZE}
+      )
+    `;
   }
 
   // Shared by mcp-server.ts's run_agent tool: owner/admin call this directly
@@ -3826,6 +3991,16 @@ export default {
       }
       const teamId = decodeURIComponent(segments[0]);
       const agentName = decodeURIComponent(segments[1]);
+
+      // Edge limiter, before the body is read and before any DO is addressed.
+      // Keyed per hook rather than per IP: the thing being protected is one
+      // customer's agent, and a distributed flood at a single hook is the
+      // case an IP key would miss entirely. A caller over this gets 429 with
+      // no Durable Object woken at all.
+      const limited = await env.WEBHOOK_LIMITER.limit({ key: `${teamId}:${agentName}` });
+      if (!limited.success) {
+        return Response.json({ error: "too many requests" }, { status: 429 });
+      }
 
       // Read the body with a hard ceiling before it reaches a DO. This is the
       // only route on this Worker anyone on the internet can POST to, so it

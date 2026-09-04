@@ -33,9 +33,81 @@ export const MAX_WEBHOOK_BODY_BYTES = 64 * 1024;
  */
 export const WEBHOOK_EVENT_RETENTION = 500;
 
+/**
+ * Fire caps. These ship with the trigger rather than after it, and the reason
+ * is the whole pricing argument: a per-unit meter underneath a published flat
+ * rate is the thing this product removed a vendor to avoid, and an uncapped
+ * webhook is exactly that meter, self-inflicted.
+ *
+ * 413 caps one body and the dedupe table catches identical retries. Neither
+ * touches the case that actually costs money: a misconfigured CI loop firing
+ * thousands of *distinct* deliveries, every one passing the secret check,
+ * every one legitimately unique, every one waking a Durable Object and
+ * calling a model against a $2.25/team monthly budget.
+ *
+ * Numbers are per rolling hour and deliberately far above real traffic - a
+ * busy repo's push webhook is single-digit fires per hour, and a hook doing
+ * more than one a minute sustained is a loop or a stampede, not a workflow.
+ */
+export const HOOK_FIRES_PER_HOUR = 60;
+export const TEAM_WEBHOOK_FIRES_PER_HOUR = 200;
+export const RATE_WINDOW_MS = 60 * 60 * 1000;
+
+/** Deliveries kept for the settings page's "recent deliveries" list, rejections included. */
+export const WEBHOOK_DELIVERY_LOG_SIZE = 50;
+
+export interface RateWindow {
+  windowStartedAt: number;
+  count: number;
+}
+
+/**
+ * One fixed window, evaluated without a timer or a background sweep: the
+ * window rolls forward lazily on the next request, so a hook that goes quiet
+ * costs nothing to keep counted.
+ *
+ * Fixed rather than sliding on purpose. A sliding window needs the individual
+ * timestamps retained, and the only thing that buys here is smoother
+ * behaviour at the boundary - irrelevant when the limit is 60x above normal
+ * traffic and the consequence of a boundary burst is one extra window's worth
+ * of fires, not a bill.
+ */
+export function evaluateRateWindow(
+  state: RateWindow | null,
+  nowMs: number,
+  limit: number,
+  windowMs: number = RATE_WINDOW_MS,
+): { next: RateWindow; allowed: boolean } {
+  if (!state || nowMs - state.windowStartedAt >= windowMs) {
+    return { next: { windowStartedAt: nowMs, count: 1 }, allowed: true };
+  }
+  const count = state.count + 1;
+  return { next: { ...state, count }, allowed: count <= limit };
+}
+
 export type WebhookVerdict =
   | { ok: true }
   | { ok: false; status: 401 | 403 | 404 | 413; error: string };
+
+/**
+ * WHEN REAL PER-VENDOR HMAC IS ADDED, READ THIS FIRST.
+ *
+ * A body signature authenticates the *body*. It does not authenticate the
+ * URL, a path segment, or any header the signature does not cover. So the
+ * order has to be: verify the signature, then confirm the payload actually
+ * belongs to *this* hook, and only then route. Verifying a signature and
+ * trusting the URL's team/agent because the signature passed would let anyone
+ * holding a validly-signed payload from their own account replay it at
+ * someone else's hook.
+ *
+ * Signature verification is deliberately NOT implemented today, and that is a
+ * decision rather than an oversight (see CLAUDE.md). Cloudflare's own webhook
+ * guidance says always verify signatures, which is right for a Worker that
+ * receives one vendor's events and unachievable for a product that accepts
+ * events from anything that can POST. n8n and Zapier both ship the same
+ * shape: an unguessable URL plus an optional shared secret. Do not "fix" this
+ * by bolting generic verification on - it can only be done per vendor.
+ */
 
 /** base64url, no padding - safe in a URL query string and in a header. */
 export function generateWebhookSecret(

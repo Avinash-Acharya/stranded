@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   buildWebhookMessage,
+  evaluateRateWindow,
   extractEventId,
   forwardableHeaders,
   generateWebhookSecret,
+  HOOK_FIRES_PER_HOUR,
+  RATE_WINDOW_MS,
   readPresentedSecret,
+  TEAM_WEBHOOK_FIRES_PER_HOUR,
   timingSafeEqual,
   webhookPath,
   webhookSourceLabel,
@@ -226,6 +230,56 @@ describe("webhookSourceLabel", () => {
 
   it("caps the length", () => {
     expect(webhookSourceLabel(h({ "x-github-event": "a".repeat(200) })).length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("evaluateRateWindow (the fire cap)", () => {
+  const T0 = 1_000_000;
+
+  it("opens a window on the first fire", () => {
+    const { next, allowed } = evaluateRateWindow(null, T0, 3);
+    expect(allowed).toBe(true);
+    expect(next).toEqual({ windowStartedAt: T0, count: 1 });
+  });
+
+  it("allows exactly up to the limit and refuses the one after", () => {
+    let state = evaluateRateWindow(null, T0, 3).next;
+    expect(evaluateRateWindow(state, T0 + 1, 3).allowed).toBe(true);
+    state = evaluateRateWindow(state, T0 + 1, 3).next;
+    expect(evaluateRateWindow(state, T0 + 2, 3).allowed).toBe(true);
+    state = evaluateRateWindow(state, T0 + 2, 3).next;
+    const fourth = evaluateRateWindow(state, T0 + 3, 3);
+    expect(fourth.allowed).toBe(false);
+    expect(fourth.next.count).toBe(4);
+  });
+
+  it("keeps refusing for the rest of the window", () => {
+    let state: ReturnType<typeof evaluateRateWindow>["next"] = { windowStartedAt: T0, count: 99 };
+    for (const offset of [1, 100, RATE_WINDOW_MS - 1]) {
+      const result = evaluateRateWindow(state, T0 + offset, 3);
+      expect(result.allowed).toBe(false);
+      state = result.next;
+    }
+  });
+
+  it("rolls forward once the window has fully elapsed", () => {
+    const spent = { windowStartedAt: T0, count: 500 };
+    const result = evaluateRateWindow(spent, T0 + RATE_WINDOW_MS, 3);
+    expect(result.allowed).toBe(true);
+    expect(result.next).toEqual({ windowStartedAt: T0 + RATE_WINDOW_MS, count: 1 });
+  });
+
+  it("does not roll forward one millisecond early", () => {
+    const spent = { windowStartedAt: T0, count: 500 };
+    expect(evaluateRateWindow(spent, T0 + RATE_WINDOW_MS - 1, 3).allowed).toBe(false);
+  });
+
+  it("ships caps that are generous against real webhook traffic", () => {
+    // A guard on the constants themselves: these exist to stop a runaway
+    // loop, not to ration normal use, and quietly tightening them would turn
+    // a safety net into a product limit.
+    expect(HOOK_FIRES_PER_HOUR).toBeGreaterThanOrEqual(60);
+    expect(TEAM_WEBHOOK_FIRES_PER_HOUR).toBeGreaterThanOrEqual(HOOK_FIRES_PER_HOUR);
   });
 });
 
