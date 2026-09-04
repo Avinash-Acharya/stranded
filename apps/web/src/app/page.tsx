@@ -1,7 +1,6 @@
 import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
-import { AmnesiaSection } from "@/components/landing/AmnesiaSection";
-import { TaxonomySection } from "@/components/landing/TaxonomySection";
+import { WorkflowSection } from "@/components/landing/WorkflowSection";
 import { FeaturesSection } from "@/components/landing/FeaturesSection";
 import { ConnectSection } from "@/components/landing/ConnectSection";
 import { PricingSection } from "@/components/landing/PricingSection";
@@ -11,7 +10,7 @@ import { Footer } from "@/components/landing/Footer";
 export const metadata = {
   title: "Stranded — background agents for your whole team",
   description:
-    "A fleet of background AI agents sharing one team memory. They keep working after you close the terminal, and remember what your team decided — and who decided it. Flat price, no per-seat, no per-run, bring your own model.",
+    "A fleet of background AI agents for your team and their coding agent, sharing one memory. Keep the workflow trigger you already have; bring your own model keys and your own MCP servers. Flat price, no per-seat, no per-run.",
 };
 
 export default function Home() {
@@ -21,11 +20,10 @@ export default function Home() {
       <HeroSection />
 
       {/* No horizontal padding here on purpose — the inverted black bands inside
-          TaxonomySection, PricingSection and CtaSection are full-bleed, so each
+          WorkflowSection, PricingSection and CtaSection are full-bleed, so each
           section owns its own gutter. */}
       <main className="flex-grow bg-[var(--page-bg)]">
-        <AmnesiaSection />
-        <TaxonomySection />
+        <WorkflowSection />
         <FeaturesSection />
         <ConnectSection />
         <PricingSection />

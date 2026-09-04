@@ -12,8 +12,8 @@ import { cn } from "@/lib/utils";
 // Root-relative so they still work from /contact, /privacy and /terms, which
 // share this navbar but do not contain these sections.
 const SECTION_LINKS = [
-  { href: "/#memory", label: "Memory" },
-  { href: "/#runs", label: "Runs" },
+  { href: "/#workflows", label: "Workflows" },
+  { href: "/#features", label: "Features" },
   { href: "/#pricing", label: "Pricing" },
 ] as const;
 

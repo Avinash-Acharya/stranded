@@ -72,8 +72,8 @@ export function HeroSection() {
           {/* The only body-weight sans above the fold — this is the line that
               makes the hero legible as a product page rather than a poster. */}
           <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            A fleet of background agents for your team, sharing one memory — what one of them
-            learns, they all know. Flat price, no per-seat, no per-run. Bring your own model.
+            A fleet of background agents for your team and their coding agent, sharing one memory.
+            Flat price, no per-seat, no per-run.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">

@@ -8,6 +8,120 @@ const ACCENT = "var(--accent)";
 
 /* ------------------------------------------------------------------ visuals */
 
+function ModelShelf() {
+  // Providers, never model names: a card claiming a specific model id goes
+  // stale the week after it ships, and the point of the card is that the list
+  // is not ours to keep.
+  const rows: [string, string][] = [
+    ["Anthropic", "your key"],
+    ["OpenAI", "your key"],
+    ["OpenRouter", "your key"],
+    ["Anything OpenAI-compatible", "your endpoint"],
+  ];
+
+  return (
+    <div className="w-full">
+      <div className="border border-ink bg-paper">
+        {rows.map(([provider, how]) => (
+          <div
+            key={provider}
+            className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3.5 font-mono text-[11px] last:border-b-0 md:px-5"
+          >
+            <span className="font-bold uppercase tracking-[0.12em]">{provider}</span>
+            <span className="text-right text-ink/45">{how}</span>
+          </div>
+        ))}
+      </div>
+
+      <p
+        className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
+        style={{ color: ACCENT }}
+      >
+        + no markup on inference · no model held behind a tier
+      </p>
+    </div>
+  );
+}
+
+function ServerRack() {
+  const rows: [string, string][] = [
+    ["acme-internal", "6 tools"],
+    ["github", "14 tools"],
+    ["linear", "9 tools"],
+    ["+ add server", "any MCP endpoint"],
+  ];
+
+  return (
+    <div className="w-full">
+      <div className="border border-ink bg-paper">
+        <div className="border-b border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50 md:px-5">
+          Connected · available to every agent
+        </div>
+
+        {rows.map(([server, count], i) => (
+          <div
+            key={server}
+            className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3.5 font-mono text-[11px] last:border-b-0 md:px-5"
+          >
+            <span
+              className={
+                i === rows.length - 1
+                  ? "uppercase tracking-[0.12em] text-ink/40"
+                  : "font-bold tracking-[0.05em]"
+              }
+            >
+              {server}
+            </span>
+            <span className="text-right text-ink/45">{count}</span>
+          </div>
+        ))}
+      </div>
+
+      <p
+        className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
+        style={{ color: ACCENT }}
+      >
+        + open server, your own token, or OAuth
+      </p>
+    </div>
+  );
+}
+
+function MeterOff() {
+  const rows: [string, string][] = [
+    ["Runs", "not counted"],
+    ["Successful executions", "not counted"],
+    ["Steps", "not counted"],
+    ["Teammates", "not counted"],
+    ["Agents", "not counted"],
+    ["Credits", "none to expire"],
+  ];
+
+  return (
+    <div className="w-full">
+      <div className="border border-ink bg-paper">
+        {rows.map(([what, how]) => (
+          <div
+            key={what}
+            className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3 font-mono text-[11px] last:border-b-0 md:px-5 md:py-3.5"
+          >
+            <span className="font-bold uppercase tracking-[0.12em] text-ink/60">{what}</span>
+            <span className="text-right text-ink/40">{how}</span>
+          </div>
+        ))}
+      </div>
+
+      <div
+        className="mt-3 inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
+        style={{ borderColor: ACCENT, color: ACCENT }}
+      >
+        <span className="h-[6px] w-[6px]" style={{ backgroundColor: ACCENT }} />
+        One price · per team · it does not move
+      </div>
+    </div>
+  );
+}
+
 function MemoryRules() {
   const rules: [string, string][] = [
     ["Extract only durable facts", "will this still be true next week?"],
@@ -89,89 +203,33 @@ function DurationLadder() {
   );
 }
 
-function ActivityLog() {
-  const rows: { kind: string; actor: string; detail: string; when: string }[] = [
-    { kind: "chat", actor: "avinash", detail: "billing-bot", when: "09:14" },
-    { kind: "task", actor: "scheduler", detail: "triage-bot · digest", when: "03:00" },
-    { kind: "config", actor: "maya", detail: "triage-bot · tools changed", when: "yesterday" },
-    {
-      kind: "memory",
-      actor: "system",
-      detail: "evicted “use the staging url” · unused 41d",
-      when: "2d",
-    },
+function Handoff() {
+  const lines: { from: string; to?: string; text: string; dim?: boolean }[] = [
+    { from: "you", to: "claude code", text: "port the billing module off the old schema" },
+    { from: "claude code", to: "stranded", text: "run the 40-minute migration dry-run" },
+    { from: "stranded", text: "queued · agent “migrations” · close the terminal", dim: true },
+    { from: "stranded", to: "claude code", text: "dry-run clean. 2 warnings attached." },
   ];
 
   return (
     <div className="w-full">
-      <div className="mb-3 flex flex-wrap gap-2">
-        {["all", "chat", "task", "config"].map((chip, i) => (
-          <span
-            key={chip}
-            className={`border px-2 py-1 font-mono text-[10px] uppercase tracking-[0.12em] ${
-              i === 0 ? "border-ink bg-ink text-paper" : "border-ink/25 text-ink/45"
-            }`}
-          >
-            {chip}
-          </span>
+      <div className="border border-ink bg-band p-4 font-mono text-[11px] leading-relaxed text-band-foreground md:p-5 md:text-xs">
+        {lines.map((line) => (
+          <p key={line.text} className="mb-2 last:mb-0">
+            <span className="text-band-foreground/40">
+              {line.from}
+              {line.to ? ` › ${line.to}` : ""}:{" "}
+            </span>
+            <span className={line.dim ? "text-band-foreground/55" : ""}>{line.text}</span>
+          </p>
         ))}
       </div>
 
-      <div className="border border-ink bg-paper">
-        {rows.map((row) => (
-          <div
-            key={row.detail}
-            className="flex items-baseline gap-3 border-b border-ink px-4 py-3 font-mono text-[11px] last:border-b-0 md:px-5"
-          >
-            <span className="w-14 shrink-0 uppercase tracking-[0.12em] text-ink/35">
-              {row.kind}
-            </span>
-            <span
-              className="w-20 shrink-0 truncate"
-              style={{ color: row.actor === "system" ? undefined : ACCENT }}
-            >
-              {row.actor}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-ink/60">{row.detail}</span>
-            <span className="shrink-0 text-ink/30">{row.when}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ApprovalGate() {
-  return (
-    <div className="w-full">
-      <div className="border border-ink bg-paper md:shadow-[8px_8px_0_0_var(--brut-shadow)]">
-        <div className="border-b border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50 md:px-5">
-          Agent wants to
-        </div>
-
-        <div className="px-4 py-6 md:px-5 md:py-8">
-          <p className="font-mono text-lg leading-tight md:text-2xl">refund INV-2291</p>
-          <p className="mt-1 font-mono text-2xl font-bold md:text-4xl">$5,140.00</p>
-
-          <div className="mt-6 flex gap-3">
-            <span className="border border-ink bg-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em] text-paper">
-              Approve
-            </span>
-            <span className="border border-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em]">
-              Deny
-            </span>
-          </div>
-        </div>
-
-        <div className="border-t border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.12em] text-ink/40 md:px-5">
-          waiting 6d · nothing is running · $0.00
-        </div>
-      </div>
-
-      <p className="mt-4 text-sm font-light leading-snug text-ink/60 md:text-base">
-        Anyone can pop a confirm dialog. Knowing whether{" "}
-        <span className="italic text-ink">this</span> person may approve $5,140 is the part that
-        matters.
+      <p
+        className="mt-3 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
+        style={{ color: ACCENT }}
+      >
+        + one MCP url · works on day one · no agent to build first
       </p>
     </div>
   );
@@ -190,27 +248,53 @@ interface Feature {
 const features: Feature[] = [
   {
     glyph: <Triangle strokeWidth={1.5} className="h-10 w-10 md:h-14 md:w-14" />,
-    eyebrow: "Shared memory",
-    title: "Memory With A Name On It",
+    eyebrow: "Any model, your key",
+    title: "Your Key. Your Ceiling.",
     blurb:
-      "Every agent your team runs reads and writes one memory. Facts, not transcripts — and each one knows where it came from.",
-    visual: <MemoryRules />,
+      "Anthropic, OpenAI, OpenRouter, anything OpenAI-compatible. Run the expensive model on the hard job and a cheap one on the daily digest. We never mark up inference and we hold no model back — what you can reach is your provider's business, not ours.",
+    visual: <ModelShelf />,
   },
   {
     glyph: <Square strokeWidth={1.5} className="h-10 w-10 md:h-14 md:w-14" />,
-    eyebrow: "Background execution",
-    title: "Close The Laptop",
+    eyebrow: "Any MCP server",
+    title: "Plug In Anything",
     blurb:
-      "Each agent is a durable identity, not a running process. They hibernate when idle and wake on the event — so a job that takes three days costs nothing while it waits.",
-    visual: <DurationLadder />,
+      "Not the integrations we picked — the ones you actually use, including the internal tool you built last quarter that will never appear on anyone's app directory. If it speaks MCP, every agent on your team can use it today.",
+    visual: <ServerRack />,
   },
   {
     glyph: <Circle strokeWidth={1.5} className="h-10 w-10 md:h-14 md:w-14" />,
-    eyebrow: "Activity & attribution",
-    title: "Ask It What It Did",
+    eyebrow: "Flat price",
+    title: "No Meter Anywhere",
     blurb:
-      "Every run, every config change, every eviction — logged against a real person, not “the system.” Filter it, search it, page back through it.",
-    visual: <ActivityLog />,
+      "Not runs. Not successful executions. Not steps. Not teammates. Not agents. Not credits that expire at the end of the month. One price for the whole team, and it does not move when you use the product more.",
+    visual: <MeterOff />,
+  },
+  {
+    glyph: (
+      <div className="flex items-center gap-2">
+        <Triangle strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
+        <Square strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
+      </div>
+    ),
+    eyebrow: "Workflows, upgraded",
+    title: "Runs For Days",
+    blurb:
+      "Keep the trigger you already have. Underneath it: durable retries, steps that never re-run once they are done, and a job that can park for a week waiting on a person without burning anything.",
+    visual: <DurationLadder />,
+  },
+  {
+    glyph: (
+      <div className="flex items-center gap-2">
+        <Square strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
+        <Circle strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
+      </div>
+    ),
+    eyebrow: "Claude Code, Cursor, Codex",
+    title: "Hands That Keep Working",
+    blurb:
+      "Connect Stranded as an MCP server and your coding agent gets somewhere to put the long job. It runs on our infrastructure, keeps going after you close the terminal, and reports back into the session.",
+    visual: <Handoff />,
   },
   {
     glyph: (
@@ -220,11 +304,11 @@ const features: Feature[] = [
         <Circle strokeWidth={1.5} className="h-7 w-7 md:h-9 md:w-9" />
       </div>
     ),
-    eyebrow: "Approvals & permissions",
-    title: "It Asks First",
+    eyebrow: "Shared memory",
+    title: "Memory With A Name On It",
     blurb:
-      "The gate waits for a person with the authority to open it — and it can wait for months without anything running.",
-    visual: <ApprovalGate />,
+      "Every agent your team runs reads and writes one memory. Facts, not transcripts — and each one carries who decided it, when, and on which run.",
+    visual: <MemoryRules />,
   },
 ];
 
@@ -333,7 +417,7 @@ export function FeaturesSection() {
 
   return (
     <section
-      id="runs"
+      id="features"
       ref={containerRef}
       className="relative border-b border-ink bg-[var(--page-bg)]"
       style={{ height: `${features.length * 60}vh` }}
