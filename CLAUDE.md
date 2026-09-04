@@ -175,6 +175,38 @@ data between teams. In the initial build this is a stub returning a hardcoded
 `{ userId: "u_dev", teamId: "team_dev", role: "owner" }`; swapping in real better-auth later
 should require no other file to change.
 
+## Signing up does not create a team (Sep 2026)
+
+**Checked in code, not assumed.** There is no `user.create` hook that makes an organization —
+the only call sites for `organization.create` are `/org/new` and nothing else. A new account
+has zero teams until a person either creates one or accepts an invitation. So an invitee ends
+up with exactly **one** membership, which `auth.ts`'s `session.create.before` hook activates
+automatically. The invitee path is not broken.
+
+**The multi-team path was.** That hook only auto-picks when `memberships.length === 1`, and
+refusing to guess for two or more is correct — dropping someone into the wrong team's memory
+unannounced is the worst failure this product has. But the "cannot guess" case had nowhere to
+land: every `/api/team/*` route answers `400 no active organization`, and `/agents`, `/chat`,
+`/memory` and the rest each rendered their own broken empty state with no route back. Only
+`/org` handled it, and only because login happens to default there — a bookmark, a `?next=`,
+or the sidebar got the dead end instead.
+
+Reproduced before fixing: two accounts each owning a team, one invited into the other,
+then a fresh session → `activeOrganizationId` NULL → 400 on all three team routes.
+
+The gate now lives in **`AppShell`**, beside the setup gate and for the same reason: every
+authenticated page is inside that shell, so covering it there covers it by construction. No
+active team → `router.replace("/org")`, where the picker says why they were moved.
+
+**There is no "last team" memory, deliberately.** Sign-out deletes the session row, so a
+previous-session lookup would work after an expiry and not after a sign-out — a half-working
+guess is worse than asking. If this needs fixing later it is a column on `user`, not a
+heuristic.
+
+The MCP half of this was already solved differently: `selectMcpTeam()` (`lib/mcp-team.ts`)
+gives a person in several teams one endpoint per team, `/api/mcp/t/{slug}`, because an MCP
+client holds a long-lived token and cannot be asked to pick.
+
 ## Plans and limits — everyone is on comped Pro (Sep 2026)
 
 **Every account is created on the `pro` tier and nobody is charged.** The product is

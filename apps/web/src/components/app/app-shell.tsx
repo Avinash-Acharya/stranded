@@ -161,7 +161,7 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { data: session } = authClient.useSession();
-  const { data: org } = authClient.useActiveOrganization();
+  const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
   // undefined = not checked yet (or nothing to check - no active org),
@@ -170,6 +170,33 @@ export function AppShell({
   // (same "best-effort" spirit as the approvals poll below), so this only
   // ever blocks on a real, confirmed answer from the server.
   const [ownUsername, setOwnUsername] = useState<string | null | undefined>(undefined);
+
+  // A signed-in session can have no active team at all, and until now that
+  // was a dead end on every page except /org.
+  //
+  // better-auth only auto-picks a team when the user has exactly one
+  // membership (auth.ts's session hook). For someone in two or more it
+  // deliberately refuses to guess - dropping a person into the wrong team's
+  // memory unannounced is worse than asking them - so their next login after
+  // joining a second team starts with nothing active. Every /api/team/*
+  // route then answers 400 "no active organization", and /agents, /chat,
+  // /memory and the rest each rendered their own broken empty state with no
+  // route back. Reproduced Sep 2026 with two teams and a fresh session.
+  //
+  // /org is the one page that already handles it: it lists the teams and
+  // activates the one that gets clicked. So this sends them there, for the
+  // same reason and by the same mechanism as the setup gate above - every
+  // page in the app is inside this shell, so covering it here covers it
+  // everywhere rather than only where people happen to land.
+  //
+  // Waits for `orgPending`: `org` is null for the first render of a perfectly
+  // normal session too, and redirecting on that would bounce everyone to /org
+  // on every navigation.
+  const needsTeam = !!session && !orgPending && !org && !pathname.startsWith("/org");
+
+  useEffect(() => {
+    if (needsTeam) router.replace("/org");
+  }, [needsTeam, router]);
 
   // Only owner/admin can ever decide an approval (server-gated too, this is
   // just to skip the fetch for a role that would never see anything
@@ -273,8 +300,9 @@ export function AppShell({
   }
 
   // Nothing, rather than one frame of a page whose every section would say
-  // "nothing here yet" before the redirect above takes effect.
-  if (needsSetup) return null;
+  // "nothing here yet" before the redirect above takes effect. Same for the
+  // no-active-team case, whose pages would flash a 400.
+  if (needsSetup || needsTeam) return null;
 
   if (hideNav) {
     return (

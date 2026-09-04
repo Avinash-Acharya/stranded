@@ -224,9 +224,16 @@ export default function OrgPage() {
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
             {orgs.length > 1 ? "Multiple teams" : "Your teams"}
           </p>
-          <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
+          <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
             Pick a team
           </h1>
+          {/* Most people arrive here redirected out of /agents or /chat by
+              AppShell, with no idea why they were moved. Say it. */}
+          <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+            {orgs.length > 1
+              ? "You're in more than one team, so Stranded won't guess which one to open. Pick one — the switcher in the sidebar changes it later."
+              : "Open your team to carry on."}
+          </p>
           <div className="space-y-3">
             {orgs.map((o) => (
               <button
