@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   VendorMcpOAuthProvider,
+  saveStaticOAuthClient,
   ASSUMED_TOKEN_LIFETIME_SECONDS,
   brokenVendorIdsFromKeys,
 } from "./mcp-oauth-provider";
@@ -207,5 +208,94 @@ describe("brokenVendorIdsFromKeys", () => {
         "",
       ]),
     ).toEqual([]);
+  });
+});
+
+// A storage two provider instances share, the way one team's TeamDO storage
+// is shared by every instance that ever reads it.
+function sharedStorage() {
+  const data = new Map<string, unknown>();
+  return {
+    get: (key: string) => Promise.resolve(data.get(key)),
+    put: (key: string, value: unknown) => {
+      data.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (keys: string | string[]) => {
+      for (const k of Array.isArray(keys) ? keys : [keys]) data.delete(k);
+      return Promise.resolve(true);
+    },
+    list: () => Promise.resolve(new Map(data)),
+  } as unknown as DurableObjectStorage;
+}
+
+// The regression that produced "connect it, reload the page, it says
+// authenticating again, every time" (5 Sep 2026). The connecting instance has
+// the client in memory (server.ts's pendingOAuthClients); the next instance
+// does not, because that Map does not survive eviction. Everything the base
+// class stores is keyed by clientId, so without recovering it the token is
+// looked for under a key built from an unset value and comes back undefined -
+// and an SDK that sees no token starts a new consent flow.
+describe("VendorMcpOAuthProvider on an instance that did not do the connect", () => {
+  /** What server.ts does at connect time: stash in memory, and durably. */
+  async function connectOn(storage: DurableObjectStorage) {
+    const provider = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {
+      github: { clientId: "Iv1.real", clientSecret: "s" },
+    });
+    provider.serverId = "github";
+    await saveStaticOAuthClient(storage, "github", { clientId: "Iv1.real", clientSecret: "s" });
+    await provider.saveTokens({ access_token: "a", refresh_token: "r", token_type: "bearer" });
+    return provider;
+  }
+
+  /** A later instance: same storage, empty in-memory map. */
+  function reloadOn(storage: DurableObjectStorage) {
+    const provider = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {});
+    provider.serverId = "github";
+    return provider;
+  }
+
+  it("still finds the token the connecting instance saved", async () => {
+    const storage = sharedStorage();
+    await connectOn(storage);
+    expect(await reloadOn(storage).tokens()).toMatchObject({ access_token: "a" });
+  });
+
+  it("writes the refreshed token to the same key, not a second one", async () => {
+    // A refresh runs on TeamDO, on whichever instance is awake - if it saved
+    // under a different key the connect instance's token would go stale and
+    // never be replaced.
+    const storage = sharedStorage();
+    await connectOn(storage);
+    const later = reloadOn(storage);
+    await later.saveTokens({ access_token: "b", refresh_token: "r2", token_type: "bearer" });
+    expect(await reloadOn(storage).tokens()).toMatchObject({ access_token: "b" });
+  });
+
+  it("recovers the client information too", async () => {
+    const storage = sharedStorage();
+    await connectOn(storage);
+    expect(await reloadOn(storage).clientInformation()).toMatchObject({ client_id: "Iv1.real" });
+  });
+
+  it("reads and writes the broken mark under the recovered client", async () => {
+    const storage = sharedStorage();
+    await connectOn(storage);
+    await reloadOn(storage).markBroken();
+    expect(await reloadOn(storage).isBroken()).toBe(true);
+    // And a real reconnect clears it, wherever it runs.
+    await connectOn(storage);
+    expect(await reloadOn(storage).isBroken()).toBe(false);
+  });
+
+  it("answers safely for a vendor that was never connected at all", async () => {
+    // Nothing stashed, nothing stored: no throw, no false positive.
+    const storage = sharedStorage();
+    const fresh = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {});
+    fresh.serverId = "sentry";
+    expect(await fresh.tokens()).toBeUndefined();
+    expect(await fresh.isBroken()).toBe(false);
+    await expect(fresh.markBroken()).resolves.toBeUndefined();
+    expect(await fresh.needsProactiveRefresh()).toBe(false);
   });
 });

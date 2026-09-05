@@ -436,6 +436,30 @@ whatever they say and only fail when someone next edits them; reconciliation nev
 Raising a floor is not a reason to silently stop a customer's job. Webhooks are the answer for
 anything that must react faster, and the pricing fine print says so out loud.
 
+## The OAuth token was never lost, only mislaid (5 Sep 2026)
+
+**Symptom:** connect GitHub, it says `ready`; reload the page, it says `authenticating`; every
+time, and only reconnecting appeared to fix it. Same root cause as the silent tool failures.
+
+Everything `DurableObjectOAuthClientProvider` stores is keyed by **clientId** — `tokens()` is
+literally `if (!this._clientId_) return undefined`. The only thing that ever set it on
+`VendorMcpOAuthProvider` was the synchronous `set serverId` hook reading `staticClients`, which
+comes from `server.ts`'s `pendingOAuthClients`: **an in-memory Map that does not survive DO
+eviction.** So the instance that finished the consent flow could read its own token and the very
+next instance could not. The SDK saw no token, concluded the server needed authorizing, and the
+badge fell back to `authenticating`. Reconnecting "worked" only because it repopulated the map.
+
+`saveStaticOAuthClient` had been durably recording `serverId -> clientId` at connect time all
+along — it was just only ever consulted by `clientInformation()`. Every clientId-keyed path
+(`tokens`, `saveTokens`, `isBroken`, `markBroken`) now recovers through one `ensureClientId()`.
+
+**The base class's getters throw rather than return undefined when unset**, which is why
+`peek()` exists — do not "simplify" it into a truthiness check.
+
+Reproduced first, as a test that fails without the fix: two provider instances over one storage,
+the second constructed with an empty static map, exactly as a reload does it. Those tests are in
+`mcp-oauth-provider.test.ts` and are the regression guard.
+
 ## A failed tool call is written down (Sep 2026)
 
 **A vendor connection whose OAuth grant dies now says so.** Before this it did not, and the

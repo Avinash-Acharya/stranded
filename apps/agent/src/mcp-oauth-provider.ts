@@ -149,12 +149,67 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     return client?.scopes?.length ? { ...base, scope: client.scopes.join(" ") } : base;
   }
 
+  // The base class's getters throw rather than return undefined when their
+  // backing field is unset, so every "is it set yet?" read goes through here.
+  private peek(read: () => string): string | undefined {
+    try {
+      return read();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * Make sure `clientId` is set before anything keyed by it is read or written.
+   *
+   * LIVE-CAUGHT 2026-09-05, and the cause of "connect it, reload the page,
+   * it says authenticating again, every time". Everything the base class
+   * stores is keyed by clientId - `tokens()` is literally
+   * `if (!this._clientId_) return undefined` - and the only thing that ever
+   * set it on this subclass was the synchronous `set serverId` hook reading
+   * `staticClients`, which comes from server.ts's `pendingOAuthClients`: an
+   * in-memory Map that does not survive DO eviction. So the instance that
+   * completed the consent flow could read its own token, and the very next
+   * instance could not. The token was never lost; it was being looked for
+   * under a key built from an unset clientId. The SDK saw no token, decided
+   * the server needed authorizing, and the badge went back to
+   * "authenticating" - which is exactly what reconnecting appeared to fix,
+   * because reconnecting repopulates the in-memory map.
+   *
+   * `saveStaticOAuthClient` has been durably recording serverId -> clientId
+   * at connect time all along; it was simply only ever consulted by
+   * `clientInformation()`. Every clientId-keyed path now recovers through
+   * this instead of that one method.
+   */
+  private async ensureClientId(): Promise<string | undefined> {
+    const known = this.peek(() => this.clientId);
+    if (known) return known;
+    const serverId = this.peek(() => this.serverId);
+    if (!serverId) return undefined;
+    const client =
+      this.staticClients[serverId] ??
+      ((await this.storage.get(staticClientKey(serverId))) as StaticOAuthClient | undefined);
+    if (!client) return undefined;
+    this.clientId = client.clientId;
+    return client.clientId;
+  }
+
+  // Overridden purely so the lookup key can be built at all on a fresh
+  // instance - see ensureClientId(). Without this the base implementation
+  // short-circuits to undefined and the caller concludes it must start a new
+  // consent flow.
+  async tokens(context?: Parameters<DurableObjectOAuthClientProvider["tokens"]>[0]) {
+    await this.ensureClientId();
+    if (!this.peek(() => this.clientId)) return undefined;
+    return super.tokens(context);
+  }
+
   async clientInformation() {
-    const serverId = this.serverId;
+    const serverId = this.peek(() => this.serverId);
     let client = serverId ? this.staticClients[serverId] : undefined;
     // Fallback for exactly the "fresh instance, empty pendingOAuthClients"
-    // case this class's own top comment now documents - the in-memory map
-    // above only ever has this vendor's entry on the same DO instance that
+    // case this class's own top comment documents - the in-memory map above
+    // only ever has this vendor's entry on the same DO instance that
     // initiated the connect.
     if (!client && serverId) {
       client = (await this.storage.get(staticClientKey(serverId))) as StaticOAuthClient | undefined;
@@ -198,6 +253,9 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     tokens: StoredOAuthTokens,
     context?: Parameters<DurableObjectOAuthClientProvider["saveTokens"]>[1],
   ) {
+    // Same reason as tokens(): the write key is built from clientId, and on a
+    // fresh instance nothing has set it yet.
+    await this.ensureClientId();
     await super.saveTokens(
       { ...tokens, obtained_at: Date.now() } as StoredOAuthTokens,
       context,
@@ -240,11 +298,16 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     return `${this.keyPrefix(this.clientId)}/broken`;
   }
 
+  // Both of these are keyed by clientId too, and both are reachable from a
+  // fresh instance (afterToolCall's recordToolFailure, the Connections read),
+  // so both resolve it first and no-op rather than throw when they cannot.
   async isBroken(): Promise<boolean> {
+    if (!(await this.ensureClientId())) return false;
     return !!(await this.storage.get(this.brokenKey()));
   }
 
   async markBroken(): Promise<void> {
+    if (!(await this.ensureClientId())) return;
     await this.storage.put(this.brokenKey(), true);
   }
 }
