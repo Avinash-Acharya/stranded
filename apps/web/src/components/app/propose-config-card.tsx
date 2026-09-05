@@ -276,7 +276,7 @@ export function ProposeConfigCard({
   return (
     <Card className="my-2 border-2 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+        <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
           Proposed configuration
         </span>
         {state === "saved" && <Badge tone="ok">Saved</Badge>}
@@ -296,7 +296,7 @@ export function ProposeConfigCard({
       </ul>
 
       {unconnected.length > 0 && (
-        <p className="mb-3 border border-amber-600 dark:border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 font-mono text-[11px] leading-relaxed text-amber-800 dark:text-amber-300">
+        <p className="mb-3 border border-warn-line bg-warn-soft px-3 py-2 font-mono text-[11px] leading-relaxed text-warn">
           Needs {unconnected.map((p) => p.label).join(", ")} connected before this will work —{" "}
           <Link href="/connections" className="underline">
             connect it
@@ -306,7 +306,7 @@ export function ProposeConfigCard({
       )}
 
       {(input.connections ?? []).length > 0 && (
-        <ul className="mb-3 space-y-1 border-l-2 border-foreground/10 pl-3 font-mono text-[11px] text-foreground/70">
+        <ul className="mb-3 space-y-1 border-l-2 border-border pl-3 font-mono text-[11px] text-foreground/70">
           {(input.connections ?? []).map((c) => (
             <li key={c.label}>
               {c.label}
@@ -318,7 +318,7 @@ export function ProposeConfigCard({
       )}
 
       {input.tasks.length > 0 && (
-        <ul className="mb-3 space-y-1 border-l-2 border-foreground/10 pl-3 font-mono text-[11px] text-foreground/70">
+        <ul className="mb-3 space-y-1 border-l-2 border-border pl-3 font-mono text-[11px] text-foreground/70">
           {input.tasks.map((t, i) => (
             <li key={t.id ?? i}>
               {t.name} — {t.schedule} ({t.timezone}){t.enabled ? "" : " — disabled"}
@@ -328,21 +328,21 @@ export function ProposeConfigCard({
       )}
 
       <details className="mb-3">
-        <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
           Raw proposal
         </summary>
-        <pre className="mt-2 max-h-64 overflow-auto border border-foreground/10 bg-foreground/[0.03] p-2 font-mono text-[11px] leading-relaxed">
+        <pre className="rounded-lg mt-2 max-h-64 overflow-auto border border-border bg-foreground/[0.03] p-2 font-mono text-[11px] leading-relaxed">
           {JSON.stringify(input, null, 2)}
         </pre>
       </details>
 
       {state === "error" && error && (
-        <p role="alert" className="mb-3 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}
       {state === "saved" && (
-        <p className="mb-3 font-mono text-xs text-green-700 dark:text-green-400">
+        <p className="mb-3 font-mono text-xs text-ok">
           Saved{savedName ? ` to ${savedName}` : ""}. Reload{" "}
           <a href={`/agents/${encodeURIComponent(savedName ?? currentAgentName)}`} className="underline">
             the agent page

@@ -64,7 +64,7 @@ export function UsernameGate({ onSet }: { onSet: (username: string) => void }) {
             />
           </Field>
           {error && (
-            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
               {error}
             </p>
           )}

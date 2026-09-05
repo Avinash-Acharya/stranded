@@ -108,7 +108,7 @@ export default function MemoryPage() {
       </p>
 
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error instanceof Error ? error.message : "Something went wrong — try again."}
         </p>
       )}
@@ -122,14 +122,14 @@ export default function MemoryPage() {
 
       {entries && entries.length > 0 && (
         <Card>
-          <ul className="divide-y divide-foreground/10">
+          <ul className="divide-y divide-border">
             {entries.map((e) => (
               <li key={e.key} className="flex items-start justify-between gap-4 px-6 py-4">
                 <div className="min-w-0">
                   <p className="font-mono text-sm">
                     <span className="font-bold">{e.key}</span>: {e.content}
                   </p>
-                  <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                     written by <ActorLabel actorId={e.written_by} members={members} /> ·{" "}
                     {e.agent_name} · run {e.run_id} · {e.created_at}
                   </p>
@@ -144,7 +144,7 @@ export default function MemoryPage() {
                     type="button"
                     disabled={deleteOne.isPending && deleteOne.variables === e.key}
                     onClick={() => onDeleteOne(e.key)}
-                    className="shrink-0 font-mono text-[11px] uppercase tracking-widest text-red-700 dark:text-red-400 underline-offset-4 hover:underline disabled:opacity-50"
+                    className="shrink-0 font-mono text-[11px] uppercase tracking-widest text-err underline-offset-4 hover:underline disabled:opacity-50"
                   >
                     {deleteOne.isPending && deleteOne.variables === e.key ? "Deleting…" : "Delete"}
                   </button>

@@ -309,7 +309,7 @@ export default function AgentEditPage() {
 
       {loading && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
       {loadError && (
-        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {loadError}
         </p>
       )}
@@ -328,7 +328,7 @@ export default function AgentEditPage() {
         <PageBody width="narrow">
         <div className="space-y-6">
         {!canManage && (
-          <p className="border border-foreground/20 bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+          <p className="rounded-lg border border-border bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
             You can see how this agent is set up. Changing its configuration, model, or
             connections is owner/admin only.
           </p>
@@ -448,7 +448,7 @@ export default function AgentEditPage() {
             {tasks.length === 0 && <p className="font-mono text-xs text-muted-foreground">No tasks configured.</p>}
             <div className="space-y-4">
               {tasks.map((t) => (
-                <div key={t._key} className="border border-foreground/10 p-4">
+                <div key={t._key} className="rounded-lg border border-border p-4">
                   <div className="mb-3 grid gap-3 sm:grid-cols-2">
                     <Field label="Task name">
                       <Input
@@ -493,7 +493,7 @@ export default function AgentEditPage() {
                     <button
                       type="button"
                       onClick={() => setTasks((p) => p.filter((x) => x._key !== t._key))}
-                      className="font-mono text-xs uppercase tracking-widest text-red-700 dark:text-red-400 underline-offset-4 hover:underline"
+                      className="font-mono text-xs uppercase tracking-widest text-err underline-offset-4 hover:underline"
                     >
                       Remove
                     </button>
@@ -504,11 +504,11 @@ export default function AgentEditPage() {
           </Card>
 
           {saveError && (
-            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
               {saveError}
             </p>
           )}
-          {saved && <p className="font-mono text-xs text-green-700 dark:text-green-400">Saved.</p>}
+          {saved && <p className="font-mono text-xs text-ok">Saved.</p>}
           <div className="flex flex-wrap items-center gap-3">
             {/* PATCH /api/team/agent/:name/config and DELETE
                 /api/team/agent/:name are both owner/admin gated server-side
@@ -526,21 +526,20 @@ export default function AgentEditPage() {
           </div>
 
           {canManage && !isPrimary && (
-            <Card className="border-red-700 dark:border-red-400 p-6">
+            <Card className="border-err-line p-6">
               <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
               <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
                 Permanently tears this agent down: its data is archived to storage, then its
                 Durable Object is destroyed. This can&apos;t be undone.
               </p>
               {archiveError && (
-                <p role="alert" className="mb-3 font-mono text-xs text-red-700 dark:text-red-400">
+                <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                   {archiveError}
                 </p>
               )}
               <Button
                 type="button"
-                variant="outline"
-                className="border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
+                variant="danger"
                 disabled={archiving}
                 onClick={onArchive}
               >
@@ -557,7 +556,7 @@ export default function AgentEditPage() {
               puzzle out - the only way to remove this agent is offboarding
               the whole team. */}
           {isPrimary && (
-            <Card className="border-foreground/10 bg-foreground/[0.02] p-6">
+            <Card className="border-border bg-sunken p-6">
               <p className="mb-1 font-sans text-lg font-bold">Can&apos;t be deleted on its own</p>
               <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
                 This is the team&apos;s primary agent - chat, approvals, and scheduled tasks all

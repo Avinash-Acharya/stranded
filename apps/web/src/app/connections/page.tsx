@@ -245,7 +245,7 @@ export default function ConnectionsPage() {
       />
 
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}
@@ -253,7 +253,7 @@ export default function ConnectionsPage() {
       {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
       {loaded && !canManage && (
-        <p className="mb-8 border border-foreground/20 bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+        <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
           You can see what this team has connected. Adding, changing, or removing a connection
           or model key is owner/admin only.
         </p>
@@ -345,7 +345,7 @@ export default function ConnectionsPage() {
                             </Select>
                           </Field>
                           {modelChoiceError[config.id] && (
-                            <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                               {modelChoiceError[config.id]}
                             </p>
                           )}
@@ -364,7 +364,7 @@ export default function ConnectionsPage() {
                         </form>
                       )}
                       {!modelChoiceLoading && !modelChoices[config.id] && modelChoiceError[config.id] && (
-                        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                           {modelChoiceError[config.id]}
                         </p>
                       )}
@@ -396,7 +396,7 @@ export default function ConnectionsPage() {
                             type="button"
                             disabled={llmDeleting === config.id}
                             onClick={() => deleteLlmConfig(config.id)}
-                            className="font-mono text-xs uppercase tracking-widest text-red-700 dark:text-red-400 underline-offset-4 hover:underline"
+                            className="font-mono text-xs uppercase tracking-widest text-err underline-offset-4 hover:underline"
                           >
                             {llmDeleting === config.id ? "Removing…" : "Remove"}
                           </button>
@@ -495,7 +495,7 @@ export default function ConnectionsPage() {
                 <Card key={p.id} className="p-6">
                   <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
                   {p.warning && (
-                    <p className="mb-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       {p.warning}
                     </p>
                   )}
@@ -512,7 +512,7 @@ export default function ConnectionsPage() {
                       </Field>
                     ))}
                     {submitError[p.id] && (
-                      <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                         {submitError[p.id]}
                       </p>
                     )}

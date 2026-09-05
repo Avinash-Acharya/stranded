@@ -336,24 +336,24 @@ export function FleetGraph({
           >
             <div
               ref={registerNode(TEAM_NODE)}
-              className="border-2 border-foreground bg-card p-4 shadow-[4px_4px_0px_0px_var(--color-foreground)]"
+              className="rounded-lg border border-border-strong bg-card p-4 shadow-[4px_4px_0px_0px_var(--color-foreground)]"
             >
               <div className="mb-3 flex items-center gap-3">
                 <IconChip icon={Building2} />
                 <div className="min-w-0">
                   <p className="truncate font-sans text-base font-bold">{orgName}</p>
-                  <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Team</p>
+                  <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Team</p>
                 </div>
               </div>
 
-              <div className="mb-3 flex items-center gap-2 border-t border-foreground/10 pt-3">
+              <div className="mb-3 flex items-center gap-2 border-t border-border pt-3">
                 <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 {llmLabel ? (
                   <span className="truncate font-mono text-xs text-foreground/80">{llmLabel}</span>
                 ) : connections ? (
                   <button
                     onClick={() => router.push("/connections")}
-                    className="font-mono text-xs text-amber-600 underline-offset-4 hover:underline"
+                    className="font-mono text-xs text-warn underline-offset-4 hover:underline"
                   >
                     No LLM key — connect one
                   </button>
@@ -396,7 +396,7 @@ export function FleetGraph({
                           <p className="font-sans text-base font-bold leading-tight">{a.displayName}</p>
                           {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </div>
-                        <p className="truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                        <p className="truncate font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                           {a.name}
                         </p>
                       </div>
@@ -404,33 +404,33 @@ export function FleetGraph({
 
                     <div className="mb-2">{statusBadge}</div>
 
-                    <div className="mb-2 flex items-center gap-1.5 border-t border-foreground/10 pt-2 font-mono text-[10px] text-muted-foreground">
+                    <div className="mb-2 flex items-center gap-1.5 border-t border-border pt-2 font-mono text-[11px] text-muted-foreground">
                       <Cpu className="h-3 w-3 shrink-0" />
                       <span>Model: team default</span>
                     </div>
 
                     {cfg === "loading" && (
-                      <p className="font-mono text-[10px] text-muted-foreground/70">Loading schedule…</p>
+                      <p className="font-mono text-[11px] text-muted-foreground/70">Loading schedule…</p>
                     )}
                     {cfg && cfg !== "loading" && cfg !== "error" && (
                       <div className="space-y-1">
                         {cfg.tasks.length === 0 && (
-                          <p className="font-mono text-[10px] text-muted-foreground/70">No scheduled tasks</p>
+                          <p className="font-mono text-[11px] text-muted-foreground/70">No scheduled tasks</p>
                         )}
                         {cfg.tasks.slice(0, 3).map((t) => (
-                          <div key={t.id} className="flex items-center gap-1.5 font-mono text-[10px] text-foreground/70">
+                          <div key={t.id} className="flex items-center gap-1.5 font-mono text-[11px] text-foreground/70">
                             <Clock className="h-3 w-3 shrink-0 text-muted-foreground/70" />
                             <span
                               className={cn(
                                 "h-1.5 w-1.5 shrink-0 rounded-full",
-                                t.enabled ? "bg-green-700 dark:bg-green-400" : "bg-gray-300 dark:bg-gray-600",
+                                t.enabled ? "bg-ok" : "bg-muted-foreground/40",
                               )}
                             />
                             <span className="truncate">{t.schedule}</span>
                           </div>
                         ))}
                         {cfg.tasks.length > 3 && (
-                          <p className="font-mono text-[10px] text-muted-foreground/70">+{cfg.tasks.length - 3} more</p>
+                          <p className="font-mono text-[11px] text-muted-foreground/70">+{cfg.tasks.length - 3} more</p>
                         )}
                       </div>
                     )}
@@ -442,7 +442,7 @@ export function FleetGraph({
             <div ref={registerNode(ADD_NODE)}>
               <button
                 onClick={onAddAgent}
-                className="flex w-full items-center justify-center gap-2 border-2 border-dashed border-foreground/30 bg-transparent p-4 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
+                className="flex w-full items-center justify-center gap-2 border-2 border-dashed border-border-strong bg-transparent p-4 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
               >
                 <Plus className="h-4 w-4" />
                 Add agent
@@ -485,7 +485,7 @@ export function FleetGraph({
               const usedBy = agents.filter((a) => agentVendors(a.name).some((v) => v.id === id));
               return (
                 <div key={id} ref={registerNode(vendorNode(id))}>
-                  <div className="w-full border-2 border-foreground bg-card p-4 text-left shadow-[4px_4px_0px_0px_var(--color-foreground)]">
+                  <div className="rounded-lg w-full border border-border-strong bg-card p-4 text-left shadow-[4px_4px_0px_0px_var(--color-foreground)]">
                     <div className="mb-2 flex items-center gap-3">
                       <IconChip icon={Cable} />
                       <p className="truncate font-sans text-sm font-bold">{vendorLabels.get(id) ?? id}</p>

@@ -76,7 +76,7 @@ export default function AcceptInviteClient() {
       <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">Invitation</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}

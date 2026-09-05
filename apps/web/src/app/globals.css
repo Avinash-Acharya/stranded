@@ -9,10 +9,18 @@
 @theme inline {
   --font-sans: var(--font-lato);
   --font-mono: var(--font-geist-mono);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  /* One step above --card, and one step below it. The dark theme used to
+     have exactly two surface values, which is why a card, a list row, an
+     inset well and an input were all the same grey rectangle and only a
+     border told them apart. These are the steps that let a nested thing
+     look nested and a field look recessed. */
+  --color-elevated: var(--elevated);
+  --color-sunken: var(--sunken);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -21,26 +29,97 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-line: var(--accent-line);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
+  /* --border used to be one near-white at 55% doing duty as both hairline
+     and 2px structural rule, so it was simultaneously too loud for one job
+     and too quiet for the other. Two tokens, two jobs: --border separates,
+     --border-strong is the heavy rule that is part of the look. */
+  --color-border-strong: var(--border-strong);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  /* Status, as a triple each (text / tinted fill / line) instead of every
+     call site hand-picking `text-green-700 dark:text-green-400`. With the
+     accent these are the only hues in the product, and they are only ever
+     allowed to mean status. */
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-ok-line: var(--ok-line);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-line: var(--warn-line);
+  --color-err: var(--err);
+  --color-err-soft: var(--err-soft);
+  --color-err-line: var(--err-line);
+  /* An alias of the accent rather than a fifth hue: a few call sites want
+     "informational, not a problem", and inventing a blue for them would put
+     another colour on the page carrying no new meaning. */
+  --color-info: var(--accent);
+  --color-info-soft: var(--accent-soft);
+  --color-info-line: var(--accent-line);
+
   --color-ink: var(--ink);
   --color-paper: var(--paper);
   --color-band: var(--band);
   --color-band-foreground: var(--band-foreground);
   --color-brut-shadow: var(--brut-shadow);
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
+
+  /* Softened, not rounded. See the note below. */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 10px;
+
+  --shadow-hard: var(--elev-hard);
+  --shadow-hard-lg: var(--elev-hard-lg);
 }
 
-/* The landing page's four surfaces, named instead of spelled out. It was
-   built in literal `bg-white` / `text-black` / `bg-black`, which cannot
-   follow a theme - so the marketing side stayed light while the product went
-   dark. These are the same four colors it was already using, so light mode
-   is byte-identical; only .dark below has anything new to say.
+/* ---------------------------------------------------------------------------
+   MODERN-BRUTALIST, FIXED - NOT REPLACED (Sep 2026)
+
+   The system KB 14d closed is intact: the neutral palette, the near-black /
+   near-white inverted primary, the mono uppercase labels, and the hard
+   offset shadow. A first pass at this work swapped all four for a violet
+   brand hue, 14px corners and blurred elevation, and the owner rejected it
+   on sight - correctly. It was a different product wearing this one's copy.
+   If you are here to "modernise" this file, that has been tried.
+
+   What was wrong was never the style. It was three things, all fixed here
+   without changing the style:
+
+     1. Dark mode was hard to read. --muted-foreground sat at 0.64 against a
+        #0a0a0a page while most of the app's secondary copy is 10-11px mono,
+        and --foreground was dimmed to 0.87 on top of that.
+     2. Nothing could be told apart. Two surface values in the whole dark
+        theme, and one border token that glowed rather than separated.
+     3. Nothing was colour-coded, so scanning a page meant reading it.
+
+   RADIUS: 2-6px, not 0 and not 14. Sharp corners are called "the single most
+   load-bearing brutalist tell" in 14d, and a 3px corner still reads as sharp
+   at arm's length - it just stops looking like it was cut with a knife. Do
+   not take it past ~8px; that is the change that got rejected.
+
+   COLOUR, and how little of it there is. Four hues exist in the whole
+   product and none of them is a brand fill:
+
+     --accent      the existing rose, unchanged. Active nav, focus, the one
+                   place a link has to look like a link. The primary button
+                   is still the inverted near-black slab it always was.
+     ok/warn/err   status only. A green thing on this page is a working
+                   thing, never a decorative one.
+
+   DISTINCTNESS comes from surface and edge, not from hue: --page-bg <
+   --sunken < --card < --elevated, a hairline --border between them, the
+   heavy --border-strong where a rule is structural, and the hard offset
+   shadow on anything meant to sit on top of the page.
+   --------------------------------------------------------------------------- */
+
+/* The landing page's four surfaces, named instead of spelled out.
 
    - ink    the type and rules drawn on the page
    - paper  a card lifted off the page canvas (--page-bg)
@@ -54,144 +133,242 @@
   --band-foreground: #fff;
   --brut-shadow: #000;
   --halo: #fff;
+
   --background: oklch(1 0 0);
   --foreground: oklch(0.147 0.004 49.25);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.147 0.004 49.25);
+  /* Above and below the card. Light mode had room for these all along; it
+     is dark mode that had nowhere to put a second surface. */
+  --elevated: oklch(0.985 0.001 106.423);
+  --sunken: oklch(0.955 0.001 106.424);
+
   --primary: oklch(0.216 0.006 56.043);
   --primary-foreground: oklch(0.985 0.001 106.423);
   --secondary: oklch(0.97 0.001 106.424);
   --secondary-foreground: oklch(0.216 0.006 56.043);
   --muted: oklch(0.97 0.001 106.424);
-  --muted-foreground: oklch(0.553 0.013 58.071);
+  /* Was 0.553. Most of this app's secondary copy is 10-11px mono, which
+     needs more contrast than a paragraph does, not less. */
+  --muted-foreground: oklch(0.46 0.011 58.071);
   --accent: hsl(346.8 77.2% 49.8%);
   --accent-foreground: oklch(0.985 0.001 106.423);
+  --accent-soft: hsl(346.8 77.2% 49.8% / 8%);
+  --accent-line: hsl(346.8 77.2% 49.8% / 35%);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.147 0.004 49.25 / 90%);
-  --input: oklch(0.147 0.004 49.25 / 90%);
+
+  /* The hard black rule is the light theme's structural line and stays at
+     full strength; --border is the new quieter one, for separating things
+     inside a card, which previously had to borrow the heavy one. */
+  --border: oklch(0.147 0.004 49.25 / 22%);
+  --border-strong: oklch(0.147 0.004 49.25 / 90%);
+  --input: oklch(0.147 0.004 49.25 / 55%);
   --ring: oklch(0.216 0.006 56.043);
+
+  --ok: oklch(0.47 0.13 158);
+  --ok-soft: oklch(0.47 0.13 158 / 10%);
+  --ok-line: oklch(0.47 0.13 158 / 32%);
+  --warn: oklch(0.52 0.13 72);
+  --warn-soft: oklch(0.52 0.13 72 / 12%);
+  --warn-line: oklch(0.52 0.13 72 / 34%);
+  --err: oklch(0.52 0.2 27);
+  --err-soft: oklch(0.52 0.2 27 / 9%);
+  --err-line: oklch(0.52 0.2 27 / 32%);
+
+  /* The signature hard offset shadow, as tokens so cards and the two
+     landing-page call sites agree on it. */
+  --elev-hard: 3px 3px 0 0 var(--brut-shadow);
+  --elev-hard-lg: 6px 6px 0 0 var(--brut-shadow);
 }
 
 /* Dark is the default theme (see ThemeScript) - the same OKLCH scale walked
-   the other direction: page canvas darkest, card surfaces one step up,
+   the other direction: page canvas darkest, card surfaces stepping up,
    foreground/background inverted so every "invert to system color"
    component (Button, IconChip, the active nav pill) flips correctly for
-   free. Foreground is dimmed to 0.87, not a blazing 0.95/pure white - a
-   near-black page can't absorb the same near-white a near-white page
-   absorbs black, so the light-mode values don't just transpose 1:1. Border/
-   input opacity drops further still (55%, was 88%) so structural lines read
-   as "findable" rather than "glowing." card-hover-effect (the one genuinely
-   loud element, by design) recolors off this same dimmed foreground via
-   var() instead of a literal white, so tuning the value above stays the
-   single source of truth. */
+   free.
+
+   The Sep 2026 readability pass changed four numbers and added two
+   surfaces. Foreground 0.87 -> 0.92 and muted-foreground 0.64 -> 0.75: the
+   old values came from the true observation that a near-black page cannot
+   absorb the same near-white a near-white page absorbs black - but that is
+   about full-bleed slabs, not about 11px body copy, which was being asked
+   to carry the page at reduced contrast. The dimming belongs on the band,
+   the shadow and the borders, and that is where it is now. Border and input
+   drop from 55% to 20%/40% so a structural line reads as findable rather
+   than as glowing. --sunken and --elevated are new. */
 .dark {
   --page-bg: #0a0a0a;
-  --ink: oklch(0.87 0.003 106.423);
+  --ink: oklch(0.92 0.003 106.423);
   --paper: oklch(0.2 0.005 49.25);
   /* Deliberately NOT the straight inversion. A button or a chip can flip to
      near-white and read as crisp; a full-bleed section cannot - at that size
-     oklch(0.87) is a wall of light in a dark room. So the band keeps its job
+     oklch(0.9) is a wall of light in a dark room. So the band keeps its job
      (a slab that is visibly not the page) by rising above the canvas rather
-     than inverting off it: 0.27 sits a clear step above both --page-bg and
-     the 0.2 cards, and ordinary foreground text reads on it. */
+     than inverting off it. */
   --band: oklch(0.27 0.005 49.25);
-  --band-foreground: oklch(0.87 0.003 106.423);
-  /* The signature hard offset shadow, the one thing that cannot just follow
-     --ink into dark mode. A cast shadow has to be darker than what it falls
-     on, and nothing is darker than a #0a0a0a page - but --ink at these sizes
-     (8-10px slabs down two whole edges of a card) is a strip of near-white
-     light, not a shadow. A mid grey reads as the lifted edge the effect is
-     actually drawing. Same reasoning card-hover-effect gives below for
-     dropping a pixel off its own dark-mode offset. */
+  --band-foreground: oklch(0.92 0.003 106.423);
+  /* The hard offset shadow, the one thing that cannot follow --ink into
+     dark mode. A cast shadow has to be darker than what it falls on and
+     nothing is darker than a #0a0a0a page - but --ink at these sizes is a
+     strip of near-white light down two edges of every card, not a shadow.
+     A mid grey reads as the lifted edge the effect is actually drawing. */
   --brut-shadow: oklch(0.42 0.005 49.25);
   --halo: #0a0a0a;
+
   --background: oklch(0.16 0.005 49.25);
-  --foreground: oklch(0.87 0.003 106.423);
-  --card: oklch(0.2 0.005 49.25);
-  --card-foreground: oklch(0.87 0.003 106.423);
-  --primary: oklch(0.87 0.003 106.423);
+  --foreground: oklch(0.92 0.003 106.423);
+  --card: oklch(0.205 0.005 49.25);
+  --card-foreground: oklch(0.92 0.003 106.423);
+  --elevated: oklch(0.25 0.005 49.25);
+  --sunken: oklch(0.17 0.005 49.25);
+
+  --primary: oklch(0.92 0.003 106.423);
   --primary-foreground: oklch(0.16 0.005 49.25);
   --secondary: oklch(0.27 0.005 49.25);
-  --secondary-foreground: oklch(0.87 0.003 106.423);
+  --secondary-foreground: oklch(0.92 0.003 106.423);
   --muted: oklch(0.24 0.005 49.25);
-  --muted-foreground: oklch(0.64 0.014 58.071);
-  --accent: hsl(346.8 70% 58%);
+  --muted-foreground: oklch(0.75 0.012 58.071);
+  --accent: hsl(346.8 72% 62%);
   --accent-foreground: oklch(0.16 0.005 49.25);
+  --accent-soft: hsl(346.8 72% 62% / 14%);
+  --accent-line: hsl(346.8 72% 62% / 40%);
   --destructive: oklch(0.65 0.22 27.325);
-  --border: oklch(0.87 0.003 106.423 / 55%);
-  --input: oklch(0.87 0.003 106.423 / 55%);
-  --ring: oklch(0.87 0.003 106.423);
+
+  --border: oklch(0.92 0.003 106.423 / 20%);
+  --border-strong: oklch(0.92 0.003 106.423 / 40%);
+  --input: oklch(0.92 0.003 106.423 / 40%);
+  --ring: oklch(0.92 0.003 106.423);
+
+  --ok: oklch(0.8 0.15 162);
+  --ok-soft: oklch(0.8 0.15 162 / 13%);
+  --ok-line: oklch(0.8 0.15 162 / 34%);
+  --warn: oklch(0.84 0.14 82);
+  --warn-soft: oklch(0.84 0.14 82 / 13%);
+  --warn-line: oklch(0.84 0.14 82 / 34%);
+  --err: oklch(0.72 0.18 22);
+  --err-soft: oklch(0.72 0.18 22 / 14%);
+  --err-line: oklch(0.72 0.18 22 / 36%);
+
+  --elev-hard: 3px 3px 0 0 var(--brut-shadow);
+  --elev-hard-lg: 6px 6px 0 0 var(--brut-shadow);
 }
 
 body {
   background-color: var(--page-bg);
   color: var(--color-foreground);
   font-family: var(--font-sans), sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  font-family: var(--font-sans), sans-serif;
-  letter-spacing: -0.02em;
+/* In @layer base on purpose. Unlayered CSS beats *every* layered rule, and
+   Tailwind puts its utilities in @layer utilities - so as a bare selector
+   this quietly overrode `font-mono` and `tracking-*` on every heading in the
+   app. That is why SectionHeader's mono uppercase labels were rendering as
+   tight sans: the utilities were there and losing. */
+@layer base {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-sans), sans-serif;
+    letter-spacing: -0.02em;
+  }
+
+  /* Controls get the (small) radius by default rather than every call site
+     remembering. An explicit `rounded-*` utility still wins. */
+  button,
+  input,
+  textarea,
+  select {
+    border-radius: var(--radius-md);
+  }
 }
 
-/* Modern-Brutalist scrollbar — boxy, sharp, on-brand. */
+/* One focus treatment for the whole app, drawn outside the element so it
+   never shifts layout. Keyboard only - :focus-visible, not :focus - so
+   clicking a button does not light it up. */
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent-line);
+}
+
+/* Scrollbar - boxy and on-brand, but recessive. The old one drew a
+   full-strength foreground thumb inside a bordered track, which put a bright
+   white bar down the side of every scrollable panel in dark mode. */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--color-background);
-  border: 1px solid var(--color-border);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-foreground);
+  background: color-mix(in oklab, var(--color-foreground) 28%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
   border-radius: 0;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-primary);
+  background: color-mix(in oklab, var(--color-foreground) 45%, transparent);
+  background-clip: content-box;
 }
+::-webkit-scrollbar-corner,
 ::-webkit-scrollbar-button {
   display: none;
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-foreground) var(--color-background);
+  scrollbar-color: color-mix(in oklab, var(--color-foreground) 28%, transparent) transparent;
 }
 
-/* Hard offset shadow that grows + lifts on hover — the signature brutalist
-   tell. Recolored in dark mode, and toned down with it: full-strength pure
-   white at this size read as glowing rather than crisp, so dark mode both
-   uses the same dimmed foreground token every other border uses (instead of
-   a literal white) and drops a pixel off the border/offset. */
+/* Hard offset shadow that grows and lifts on hover - the signature
+   brutalist tell, kept. What changed is that it now sits on a card that is
+   a distinct *surface* from the page behind it, so the shadow is one of
+   three things separating a card from its background instead of the only
+   one. Corners follow the global radius. */
 .card-hover-effect {
-  border-width: 3px;
+  border-width: 2px;
   border-color: var(--ink);
-  box-shadow: 4px 4px 0px 0px var(--brut-shadow);
-  transition: all 0.2s ease;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-hard);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease;
 }
 .card-hover-effect:hover {
-  box-shadow: 8px 8px 0px 0px var(--brut-shadow);
-  transform: translate(-4px, -4px);
+  box-shadow: var(--elev-hard-lg);
+  transform: translate(-3px, -3px);
 }
+/* Dark mode both uses the dimmed border token every other rule uses (rather
+   than a literal white) and drops a pixel, because full-strength white at
+   this size reads as glowing rather than crisp. */
 .dark .card-hover-effect {
-  border-width: 2px;
-  border-color: var(--color-foreground);
-  box-shadow: 3px 3px 0px 0px var(--color-foreground);
-}
-.dark .card-hover-effect:hover {
-  box-shadow: 6px 6px 0px 0px var(--color-foreground);
+  border-width: 1px;
+  border-color: var(--color-border-strong);
 }
 
-/* Long-form legal/contact copy — same tokens as the rest of the product,
+/* The hover lift is decoration, and someone who has asked their OS for less
+   movement should get none of it. */
+@media (prefers-reduced-motion: reduce) {
+  .card-hover-effect,
+  .card-hover-effect:hover {
+    transform: none;
+  }
+  .animate-ripple {
+    animation: none;
+  }
+}
+
+/* Long-form legal/contact copy - same tokens as the rest of the product,
    just without re-declaring heading/paragraph styles on every page. Every
-   color here goes through --ink so /terms and /privacy follow the theme;
-   they were literal `black` before, which is why those two pages read as
-   light-mode-only however the toggle was set. */
+   color here goes through --ink so /terms and /privacy follow the theme. */
 .legal-content h2 {
   margin-top: 3rem;
   margin-bottom: 1rem;
@@ -214,7 +391,7 @@ h6 {
 .legal-content p {
   margin-bottom: 1rem;
   line-height: 1.75;
-  color: color-mix(in oklab, var(--ink) 85%, transparent);
+  color: color-mix(in oklab, var(--ink) 88%, transparent);
 }
 .legal-content ul {
   margin: 0 0 1.25rem 1.25rem;
@@ -223,7 +400,7 @@ h6 {
 .legal-content li {
   margin-bottom: 0.5rem;
   line-height: 1.75;
-  color: color-mix(in oklab, var(--ink) 85%, transparent);
+  color: color-mix(in oklab, var(--ink) 88%, transparent);
 }
 .legal-content a {
   color: var(--ink);

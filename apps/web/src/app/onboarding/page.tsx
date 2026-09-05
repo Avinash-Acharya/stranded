@@ -91,13 +91,13 @@ function Stepper({ current }: { current: StepperKey }) {
           <div className="flex flex-col items-center gap-2">
             <div
               className={cn(
-                "flex h-9 w-9 items-center justify-center border-2 border-foreground font-mono text-xs font-bold",
+                "rounded-lg flex h-9 w-9 items-center justify-center border border-border-strong font-mono text-xs font-bold",
                 i <= currentIndex ? "bg-foreground text-background" : "bg-card text-foreground",
               )}
             >
               {String(i + 1).padStart(2, "0")}
             </div>
-            <span className="hidden font-mono text-[10px] uppercase tracking-widest text-muted-foreground sm:block">
+            <span className="hidden font-mono text-[11px] uppercase tracking-widest text-muted-foreground sm:block">
               {s.label}
             </span>
           </div>
@@ -366,17 +366,17 @@ function OnboardingChat({
             </p>
           )}
           {status === "error" && displayMessages.length === 0 && (
-            <p className="p-6 font-mono text-sm text-red-700 dark:text-red-400">
+            <p className="p-6 font-mono text-sm text-err">
               Couldn't connect — sending a message will retry.
             </p>
           )}
-          <div className="divide-y divide-foreground/10">
+          <div className="divide-y divide-border">
             {displayMessages.map((m) => (
               <div
                 key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
@@ -408,7 +408,7 @@ function OnboardingChat({
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   assistant
                 </p>
                 <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
@@ -436,7 +436,7 @@ function OnboardingChat({
             page reload. */}
         <button
           type="submit"
-          className="border-2 border-foreground bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-border-strong bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>
@@ -761,7 +761,7 @@ export default function OnboardingPage() {
                 />
               </Field>
               {nameError && (
-                <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                   {nameError}
                 </p>
               )}
@@ -787,10 +787,10 @@ export default function OnboardingPage() {
 
             <div className="space-y-5">
               {neededTools.map((provider) => (
-                <div key={provider.id} className="border border-foreground/10 p-4">
+                <div key={provider.id} className="rounded-lg border border-border p-4">
                   <p className="mb-3 font-sans text-base font-bold">{provider.label}</p>
                   {provider.warning && (
-                    <p className="mb-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       {provider.warning}
                     </p>
                   )}
@@ -807,7 +807,7 @@ export default function OnboardingPage() {
                       </Field>
                     ))}
                     {toolError[provider.id] && (
-                      <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                         {toolError[provider.id]}
                       </p>
                     )}
@@ -831,7 +831,7 @@ export default function OnboardingPage() {
                 recommendation never flashes as "not one-click" while the
                 catalog is still loading. */}
             {!connectLoading && (
-              <div className="mt-8 border-t border-foreground/10 pt-6">
+              <div className="mt-8 border-t border-border pt-6">
                 <VendorConnections
                   agentName={PRIMARY_AGENT_NAME}
                   canManage
@@ -841,7 +841,7 @@ export default function OnboardingPage() {
               </div>
             )}
 
-            <div className="mt-8 flex items-center justify-between border-t border-foreground/10 pt-4">
+            <div className="mt-8 flex items-center justify-between border-t border-border pt-4">
               <button
                 onClick={() => void enterMeetStep()}
                 className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
@@ -867,14 +867,14 @@ export default function OnboardingPage() {
               </p>
             )}
             {meetError && (
-              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                 {meetError}
               </p>
             )}
 
             {!meetLoading && !meetError && task && (
-              <div className="mb-6 border border-foreground/10 bg-foreground/[0.03] p-4 text-left">
-                <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              <div className="rounded-lg mb-6 border border-border bg-foreground/[0.03] p-4 text-left">
+                <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                   Scheduled
                 </p>
                 <p className="mb-4 font-sans text-lg">
@@ -891,7 +891,7 @@ export default function OnboardingPage() {
                   </p>
                 )}
                 {runState === "error" && (
-                  <p role="alert" className="mt-4 font-mono text-xs text-red-700 dark:text-red-400">
+                  <p role="alert" className="mt-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                     Something went wrong — try again.
                   </p>
                 )}
@@ -915,7 +915,7 @@ export default function OnboardingPage() {
               </p>
             )}
 
-            <div className="border-t border-foreground/10 pt-6">
+            <div className="border-t border-border pt-6">
               <p className="mb-3 font-mono text-xs uppercase tracking-widest text-muted-foreground">
                 Want to change what it does, or add another job?
               </p>

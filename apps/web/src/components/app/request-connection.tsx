@@ -39,7 +39,7 @@ export function RequestConnection({ className }: { className?: string }) {
   return (
     <div
       className={
-        "flex flex-wrap items-center justify-between gap-4 border border-dashed border-foreground/30 bg-foreground/[0.015] px-5 py-4 " +
+        "rounded-lg flex flex-wrap items-center justify-between gap-4 border border-dashed border-border-strong bg-sunken px-5 py-4 " +
         (className ?? "")
       }
     >

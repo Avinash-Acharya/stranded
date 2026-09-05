@@ -5,7 +5,19 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Menu, X } from "lucide-react";
+import {
+  Activity,
+  Bot,
+  Brain,
+  LayoutDashboard,
+  MessageSquare,
+  Menu,
+  Plug,
+  ShieldCheck,
+  Users,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UsernameGate } from "@/components/app/username-gate";
@@ -13,15 +25,25 @@ import { TeamSwitcher } from "@/components/app/team-switcher";
 import { feedbackUrl } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS = [
-  { href: "/overview", label: "Overview" },
-  { href: "/org", label: "Team" },
-  { href: "/agents", label: "Agents" },
-  { href: "/connections", label: "Connections" },
-  { href: "/chat", label: "Chat" },
-  { href: "/memory", label: "Memory" },
-  { href: "/activity", label: "Activity" },
-  { href: "/approvals", label: "Approvals" },
+// Each destination owns an icon. The sidebar was eight identical lines of
+// uppercase mono, distinguishable only by reading them; a glyph is what
+// makes a row findable at a glance.
+//
+// Deliberately not eight colours. The nav is where "add some colour" is
+// most tempting and where a palette turns into a toy fastest - shape does
+// the work, and the active row still inverts to the solid slab, which is
+// this system's own way of saying "here".
+type NavItem = { href: string; label: string; icon: LucideIcon };
+
+const NAV_ITEMS: NavItem[] = [
+  { href: "/overview", label: "Overview", icon: LayoutDashboard },
+  { href: "/org", label: "Team", icon: Users },
+  { href: "/agents", label: "Agents", icon: Bot },
+  { href: "/connections", label: "Connections", icon: Plug },
+  { href: "/chat", label: "Chat", icon: MessageSquare },
+  { href: "/memory", label: "Memory", icon: Brain },
+  { href: "/activity", label: "Activity", icon: Activity },
+  { href: "/approvals", label: "Approvals", icon: ShieldCheck },
 ];
 
 // KB §14c item 12: nothing previously signalled an owner/admin that a new
@@ -86,26 +108,34 @@ function NavLinks({
   return (
     <>
       {NAV_ITEMS.map((item) => {
-        const active = pathname === item.href;
+        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         const badge = item.href === "/approvals" && pendingApprovals > 0 ? pendingApprovals : null;
+        const Icon = item.icon;
         return (
           <Link
             key={item.href}
             href={item.href}
             onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
             className={cn(
-              "flex items-center justify-between border-l-2 px-4 py-3 font-mono text-xs uppercase tracking-widest transition-colors",
+              "group flex items-center gap-3 border-l-2 px-4 py-2.5",
+              "font-mono text-[11px] uppercase tracking-widest transition-colors",
               active
-                ? "border-foreground bg-foreground text-background"
-                : "border-transparent text-foreground hover:bg-foreground/5",
+                ? "border-foreground bg-foreground font-bold text-background"
+                : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
-            <span>{item.label}</span>
+            <Icon className="h-4 w-4 shrink-0" />
+            <span className="flex-1 truncate">{item.label}</span>
+            {/* The one place the accent appears in the shell. A count that
+                means "someone is blocked on you" is exactly the thing worth
+                spending the product's only colour on. */}
             {badge !== null && (
               <span
                 className={cn(
-                  "ml-2 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-bold normal-case tracking-normal",
-                  active ? "bg-card text-foreground" : "bg-foreground text-background",
+                  "ml-1 flex h-[18px] min-w-[18px] items-center justify-center px-1.5",
+                  "font-sans text-[11px] font-bold normal-case tracking-normal",
+                  active ? "bg-background text-foreground" : "bg-accent text-white",
                 )}
                 aria-label={`${badge} pending approval${badge === 1 ? "" : "s"}`}
               >
@@ -135,10 +165,10 @@ function NavLinks({
           from: pathname,
         })}
         onClick={onNavigate}
-        className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-3 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+        className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         <span>Feedback</span>
-        <span aria-hidden className="ml-2 text-[10px]">
+        <span aria-hidden className="ml-2 text-[11px]">
           ↗
         </span>
       </a>
@@ -307,14 +337,14 @@ export function AppShell({
   if (hideNav) {
     return (
       <div className="min-h-screen bg-[var(--page-bg)] text-foreground">
-        <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-foreground bg-card px-4 py-3 sm:px-10">
+        <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 sm:px-10 dark:border-b">
           <div className="flex items-center gap-2">
             <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
             <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
           </div>
           <button
             onClick={onSignOut}
-            className="border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+            className="rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
           >
             Sign out
           </button>
@@ -327,8 +357,11 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card dark:border-r md:flex">
-        <Link href="/org" className="flex items-center gap-3 border-b border-foreground/10 px-5 py-5">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex dark:border-r">
+        <Link
+          href="/org"
+          className="flex items-center gap-3 border-b border-border px-5 py-5 transition-colors hover:bg-muted"
+        >
           <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
@@ -336,24 +369,24 @@ export function AppShell({
           <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} />
         )}
 
-        <nav className="flex-1 py-4">
+        <nav className="flex-1 overflow-y-auto py-4">
           <NavLinks pathname={pathname} pendingApprovals={pendingApprovals} />
         </nav>
 
-        <div className="border-t border-foreground/10 p-5">
-          <p className="mb-3 truncate font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <div className="border-t border-border p-4">
+          <p className="mb-3 truncate px-1 font-mono text-[11px] tracking-wide text-muted-foreground">
             {session?.user?.email}
           </p>
           <ThemeToggle className="mb-2" />
           <button
             onClick={onSignOut}
-            className="w-full border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+            className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
           >
             Sign out
           </button>
         </div>
 
-        <div className="flex items-center justify-center gap-4 border-t border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <div className="flex items-center justify-center gap-4 border-t border-border px-5 py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
           <Link href="/contact" className="hover:text-foreground">
             Contact
           </Link>
@@ -367,7 +400,7 @@ export function AppShell({
       </aside>
 
       {/* Mobile top bar */}
-      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-foreground bg-card px-4 py-3 md:hidden">
+      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 md:hidden dark:border-b">
         <Link href="/org" className="flex items-center gap-2">
           <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
@@ -380,14 +413,14 @@ export function AppShell({
           {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           {!mobileOpen && pendingApprovals > 0 && (
             <span
-              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-foreground"
+              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent"
               aria-label={`${pendingApprovals} pending approval${pendingApprovals === 1 ? "" : "s"}`}
             />
           )}
         </button>
       </div>
       {mobileOpen && (
-        <div className="fixed inset-x-0 top-[49px] z-30 border-b border-foreground bg-card md:hidden">
+        <div className="fixed inset-x-0 top-[49px] z-30 border-b-2 border-foreground bg-card md:hidden dark:border-b">
           {org && (
             <TeamSwitcher
               activeOrgId={org.id}
@@ -402,16 +435,16 @@ export function AppShell({
               pendingApprovals={pendingApprovals}
             />
           </nav>
-          <div className="border-t border-foreground/10 p-4">
+          <div className="border-t border-border p-4">
             <ThemeToggle className="mb-2" />
             <button
               onClick={onSignOut}
-              className="w-full border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest hover:bg-foreground hover:text-background"
+              className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
             >
               Sign out
             </button>
           </div>
-          <div className="flex items-center justify-center gap-4 border-t border-foreground/10 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <div className="flex items-center justify-center gap-4 border-t border-border py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
             <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
               Contact
             </Link>
@@ -438,18 +471,37 @@ export function AppShell({
 // below it is. Weight (bold, not thin) plus a hairline rule carries the
 // hierarchy instead of raw size - same brutalist family (uppercase Lato,
 // tight tracking), just scaled to "software chrome," not "marketing moment."
-export function PageHeader({ eyebrow, title, action }: { eyebrow: string; title: string; action?: ReactNode }) {
+export function PageHeader({
+  eyebrow,
+  title,
+  description,
+  action,
+}: {
+  eyebrow: string;
+  title: string;
+  // Was: pages that wanted a line of orientation under the title wrote their
+  // own paragraph, at four different sizes across four pages.
+  description?: ReactNode;
+  action?: ReactNode;
+}) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b-2 border-foreground pb-5 dark:border-b">
-      <div>
-        <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
-          {eyebrow}
-        </p>
-        <h1 className="font-sans text-[26px] font-bold uppercase leading-none tracking-tight sm:text-[30px]">
-          {title}
-        </h1>
+    <div className="mb-8 border-b-2 border-foreground pb-5 dark:border-b">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0">
+          <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+            {eyebrow}
+          </p>
+          <h1 className="font-sans text-[26px] font-bold uppercase leading-none tracking-tight sm:text-[30px]">
+            {title}
+          </h1>
+          {description && (
+            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+              {description}
+            </p>
+          )}
+        </div>
+        {action}
       </div>
-      {action}
     </div>
   );
 }
@@ -481,7 +533,7 @@ export function PageBody({
 
 // Replaces five different ad hoc h2 treatments that had accumulated across
 // pages (font-sans text-xl bold on Approvals, font-mono text-xs bold on Org,
-// font-mono text-[10px] on Connections, a bare span on the agent edit form,
+// font-mono text-[11px] on Connections, a bare span on the agent edit form,
 // font-sans text-lg bold on that same page's vendor/prompt-footprint cards)
 // for the exact same job: labeling a subsection under a page that already
 // has its own PageHeader.
@@ -496,10 +548,10 @@ export function SectionHeader({
 }) {
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-foreground">
         {label}
         {count !== undefined && (
-          <span className="flex h-4 min-w-4 items-center justify-center bg-foreground px-1 font-mono text-[10px] font-bold text-background">
+          <span className="flex h-[18px] min-w-[18px] items-center justify-center bg-foreground px-1.5 font-mono text-[11px] font-bold tabular-nums text-background">
             {count}
           </span>
         )}
@@ -516,8 +568,8 @@ export function SectionHeader({
 // look broken next to a page that has real data.
 export function EmptyState({ message, action }: { message: string; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center gap-4 border border-dashed border-foreground/25 bg-foreground/[0.015] px-6 py-14 text-center">
-      <p className="font-mono text-sm text-muted-foreground">{message}</p>
+    <div className="flex flex-col items-center gap-4 rounded-lg border border-dashed border-border-strong bg-sunken px-6 py-14 text-center">
+      <p className="max-w-md text-sm leading-relaxed text-muted-foreground">{message}</p>
       {action}
     </div>
   );

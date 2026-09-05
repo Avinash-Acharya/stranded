@@ -3,6 +3,11 @@ import Link from "next/link";
 import Image from "next/image";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 
+// The first screen anyone sees. The inset frame stays - it is the landing
+// page's own device and this is the page directly after it. What was missing
+// is that the form floated loose in the middle of that frame with no surface
+// underneath, so there was nothing on screen to act on. It sits on a
+// bordered panel with the signature offset shadow now.
 export function AuthShell({
   crossLinkHref,
   crossLinkLabel,
@@ -13,8 +18,8 @@ export function AuthShell({
   children: ReactNode;
 }) {
   return (
-    <main className="relative flex min-h-screen flex-col items-center justify-center bg-[var(--page-bg)] px-6 py-16 text-foreground">
-      <div className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
+    <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[var(--page-bg)] px-6 py-16 text-foreground">
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
 
       <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
         <Link href="/" className="flex items-center gap-3">
@@ -36,7 +41,9 @@ export function AuthShell({
         <ThemeToggleIcon className="text-foreground" />
       </div>
 
-      <div className="relative z-10 w-full max-w-sm">{children}</div>
+      <div className="relative z-10 w-full max-w-sm rounded-lg border-2 border-foreground bg-card p-8 shadow-hard-lg">
+        {children}
+      </div>
 
       <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
         <Link href="/contact" className="transition-opacity hover:opacity-60">

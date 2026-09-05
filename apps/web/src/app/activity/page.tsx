@@ -303,8 +303,8 @@ export default function ActivityPage() {
           </Field>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-foreground/10 pt-3">
-          <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
             {facets ? `Kept for ${facets.retentionDays} days, then deleted automatically.` : ""}
           </p>
           {hasActiveFilters && (
@@ -316,7 +316,7 @@ export default function ActivityPage() {
       </Card>
 
       {activityQuery.isError && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {(activityQuery.error as Error).message}
         </p>
       )}

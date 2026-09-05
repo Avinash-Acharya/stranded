@@ -216,10 +216,10 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b-2 border-foreground">
+      <header className="border-b border-border-strong">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-5 sm:px-6">
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
               Stranded
             </p>
             <h1 className="font-sans text-2xl font-thin uppercase tracking-tight">Feedback</h1>
@@ -309,7 +309,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                       somebody who picked "Connection" inside the composer
                       never passed that button. */}
                   {kind === "connection" && (
-                    <p className="border border-foreground/20 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       Name the tool and we will add it within {CONNECTION_TURNAROUND}.
                     </p>
                   )}
@@ -333,7 +333,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                     />
                   </Field>
                   {submitError && (
-                    <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                    <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                       {submitError}
                     </p>
                   )}
@@ -345,7 +345,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
             )}
 
             {error && (
-              <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+              <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                 {error}
               </p>
             )}
@@ -376,7 +376,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                         "flex h-6 w-6 items-center justify-center border transition-colors",
                         post.myVote > 0
                           ? "border-foreground bg-foreground text-background"
-                          : "border-foreground/25 hover:bg-foreground hover:text-background",
+                          : "border-border-strong hover:bg-foreground hover:text-background",
                       )}
                     >
                       <ChevronUp className="h-3.5 w-3.5" />
@@ -392,7 +392,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                         "flex h-6 w-6 items-center justify-center border transition-colors",
                         post.myVote < 0
                           ? "border-foreground bg-foreground text-background"
-                          : "border-foreground/25 hover:bg-foreground hover:text-background",
+                          : "border-border-strong hover:bg-foreground hover:text-background",
                       )}
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
@@ -417,7 +417,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                         {post.body}
                       </p>
                     )}
-                    <p className="mt-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                    <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                       {post.authorName ?? "someone"} · {timeAgo(post.createdAt)}
                     </p>
                   </div>

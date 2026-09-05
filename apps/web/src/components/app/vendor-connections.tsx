@@ -358,17 +358,17 @@ export function VendorConnections({
   return (
     <div className="space-y-6">
       {oauthConnected && (
-        <p className="border border-green-700 dark:border-green-400 bg-green-50 dark:bg-green-950/40 px-3 py-2 font-mono text-xs text-green-700 dark:text-green-400">
+        <p className="border border-ok-line bg-ok-soft px-3 py-2 font-mono text-xs text-ok">
           Connected.
         </p>
       )}
       {oauthCallbackError && (
-        <p role="alert" className="border border-red-700 dark:border-red-400 bg-red-50 dark:bg-red-950/40 px-3 py-2 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="border border-err-line bg-err-soft px-3 py-2 font-mono text-xs text-err">
           Connecting failed: {oauthCallbackError}
         </p>
       )}
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}
@@ -376,7 +376,7 @@ export function VendorConnections({
 
       {loaded && (recommended?.length ?? 0) > 0 && (
         <div>
-          <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
             What your agent asked for
           </h3>
           <div className="space-y-3">
@@ -438,14 +438,14 @@ export function VendorConnections({
                     </div>
                   </div>
                   {!match && (
-                    <p className="mt-3 border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mt-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
                       Not one of this deployment&rsquo;s one-click vendors — paste its MCP server
                       URL below and Stranded works out whether it needs nothing, a token, or an
                       OAuth app.
                     </p>
                   )}
                   {match && vendorError[match.id] && (
-                    <p role="alert" className="mt-2 font-mono text-xs text-red-700 dark:text-red-400">
+                    <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                       {vendorError[match.id]}
                     </p>
                   )}
@@ -459,7 +459,7 @@ export function VendorConnections({
       {loaded && (
         <>
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
               Connected
             </h3>
             {connectedB.length === 0 && (
@@ -493,17 +493,17 @@ export function VendorConnections({
                         {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
                       </div>
                       {v.broken && (
-                        <p className="mt-1 max-w-md font-mono text-xs leading-relaxed text-red-700 dark:text-red-400">
+                        <p className="mt-1 max-w-md font-mono text-xs leading-relaxed text-err">
                           This connection&apos;s access expired and couldn&apos;t be renewed, so
                           every call to it is being refused. Reconnecting takes a few seconds and
                           keeps everything else about the agent as it is.
                         </p>
                       )}
                       {v.error && (
-                        <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">{v.error}</p>
+                        <p className="mt-1 max-w-md font-mono text-xs text-err">{v.error}</p>
                       )}
                       {vendorError[v.id] && (
-                        <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">
+                        <p className="mt-1 max-w-md font-mono text-xs text-err">
                           {vendorError[v.id]}
                         </p>
                       )}
@@ -539,7 +539,7 @@ export function VendorConnections({
           </div>
 
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
               Available vendors
             </h3>
             {/* The whole catalog used to be listed right here, underneath
@@ -582,7 +582,7 @@ export function VendorConnections({
       >
         <div className="space-y-8">
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
               Available vendors
             </h3>
             {availableB.length === 0 && (
@@ -623,7 +623,7 @@ export function VendorConnections({
                         />
                       </Field>
                       {oauthAppError[v.id] && (
-                        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                           {oauthAppError[v.id]}
                         </p>
                       )}
@@ -644,7 +644,7 @@ export function VendorConnections({
                           </Badge>
                         )}
                         {v.error && (
-                          <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">{v.error}</p>
+                          <p className="mt-1 max-w-md font-mono text-xs text-err">{v.error}</p>
                         )}
                       </div>
                     </div>
@@ -685,7 +685,7 @@ export function VendorConnections({
                         )}
                       </div>
                       {vendorError[v.id] && (
-                        <p role="alert" className="mt-2 font-mono text-xs text-red-700 dark:text-red-400">
+                        <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                           {vendorError[v.id]}
                         </p>
                       )}
@@ -700,7 +700,7 @@ export function VendorConnections({
               it's dropped entirely rather than shown disabled. */}
           {canManage && (
           <div>
-            <h3 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
               Custom MCP server
             </h3>
             {!customFormOpen && (
@@ -730,7 +730,7 @@ export function VendorConnections({
                 </Field>
 
                 <div>
-                  <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                     auth
                   </p>
                   <div className="flex gap-2">
@@ -775,14 +775,14 @@ export function VendorConnections({
                 )}
 
                 {customAuthMode === "oauth" && (
-                  <div className="space-y-3 border border-foreground/10 bg-foreground/[0.02] p-3">
+                  <div className="rounded-lg space-y-3 border border-border bg-sunken p-3">
                     {callbackUrl && (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                        <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                           redirect uri
                         </p>
                         <div className="flex items-center gap-2">
-                          <code className="flex-1 break-all border border-foreground/20 bg-card px-2 py-1.5 font-mono text-xs">
+                          <code className="rounded-lg flex-1 break-all border border-border bg-card px-2 py-1.5 font-mono text-xs">
                             {callbackUrl}
                           </code>
                           <Button
@@ -828,10 +828,10 @@ export function VendorConnections({
                       <p className="font-mono text-xs text-muted-foreground">Checking supported scopes…</p>
                     ) : probedScopes && probedScopes.length > 0 ? (
                       <div>
-                        <p className="mb-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                        <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                           scopes (set by this server)
                         </p>
-                        <p className="border border-foreground/20 bg-card px-2 py-1.5 font-mono text-xs">
+                        <p className="rounded-lg border border-border bg-card px-2 py-1.5 font-mono text-xs">
                           {probedScopes.join(", ")}
                         </p>
                       </div>
@@ -848,7 +848,7 @@ export function VendorConnections({
                 )}
 
                 {customError && (
-                  <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+                  <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                     {customError}
                   </p>
                 )}

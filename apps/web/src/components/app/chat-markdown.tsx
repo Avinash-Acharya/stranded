@@ -38,11 +38,11 @@ const MARKDOWN_COMPONENTS: Components = {
     </h3>
   ),
   blockquote: ({ children }) => (
-    <blockquote className="mb-2 border-l-2 border-foreground/20 pl-3 text-foreground/70 italic last:mb-0">
+    <blockquote className="mb-2 border-l-2 border-border pl-3 text-foreground/70 italic last:mb-0">
       {children}
     </blockquote>
   ),
-  hr: () => <hr className="my-3 border-foreground/10" />,
+  hr: () => <hr className="my-3 border-border" />,
   code: ({ className, children }) =>
     // remark/rehype tag fenced-block code with a `language-*` class; inline
     // code has none - that's the one signal available here to tell them
@@ -51,22 +51,22 @@ const MARKDOWN_COMPONENTS: Components = {
     className ? (
       <code className={cn("font-mono text-[13px]", className)}>{children}</code>
     ) : (
-      <code className="bg-foreground/5 px-1 py-0.5 font-mono text-[13px]">{children}</code>
+      <code className="bg-muted px-1 py-0.5 font-mono text-[13px]">{children}</code>
     ),
   pre: ({ children }) => (
-    <pre className="mb-2 overflow-x-auto border border-foreground/10 bg-foreground/[0.04] p-3 last:mb-0">
+    <pre className="rounded-lg mb-2 overflow-x-auto border border-border bg-foreground/[0.04] p-3 last:mb-0">
       {children}
     </pre>
   ),
   table: ({ children }) => (
     <div className="mb-2 overflow-x-auto last:mb-0">
-      <table className="border-collapse border border-foreground/10">{children}</table>
+      <table className="rounded-lg border-collapse border border-border">{children}</table>
     </div>
   ),
   th: ({ children }) => (
-    <th className="border border-foreground/10 px-2 py-1 text-left font-bold">{children}</th>
+    <th className="rounded-lg border border-border px-2 py-1 text-left font-bold">{children}</th>
   ),
-  td: ({ children }) => <td className="border border-foreground/10 px-2 py-1">{children}</td>,
+  td: ({ children }) => <td className="rounded-lg border border-border px-2 py-1">{children}</td>,
 };
 
 export function ChatMarkdown({ text }: { text: string }) {

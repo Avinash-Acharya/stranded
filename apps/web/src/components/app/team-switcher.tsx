@@ -66,7 +66,7 @@ export function TeamSwitcher({
   // the sidebar had before rather than a control that does nothing.
   if (orgs && orgs.length < 2 && canCreate === false) {
     return (
-      <p className="border-b border-foreground/10 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+      <p className="border-b border-border px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
         {activeOrgName}
       </p>
     );
@@ -89,18 +89,29 @@ export function TeamSwitcher({
   }
 
   return (
-    <div className="border-b border-foreground/10">
+    <div className="border-b border-border">
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-5 py-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
+        className="flex w-full items-center justify-between gap-2 px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        <span className="truncate">{activeOrgName}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          {/* A team is now identifiable at a glance by its initial, which is
+              the only thing that fits in a 240px sidebar and still tells two
+              similarly-named teams apart. */}
+          <span
+            aria-hidden
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-xs bg-foreground font-sans text-[11px] font-bold text-background"
+          >
+            {activeOrgName.trim().charAt(0).toUpperCase()}
+          </span>
+          <span className="truncate">{activeOrgName}</span>
+        </span>
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
 
       {open && (
-        <div className="border-t border-foreground/10 bg-foreground/[0.02] py-1">
+        <div className="border-t border-border bg-sunken py-1">
           {orgs?.map((o) => {
             const active = o.id === activeOrgId;
             return (
@@ -109,8 +120,8 @@ export function TeamSwitcher({
                 onClick={() => onSwitch(o.id)}
                 disabled={switchingId !== null}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 px-5 py-2 text-left font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background disabled:opacity-50",
-                  active && "font-bold",
+                  "flex w-full items-center justify-between gap-2 px-5 py-2 text-left font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-muted disabled:opacity-50",
+                  active ? "font-bold text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span className="truncate">{o.name}</span>
@@ -131,14 +142,14 @@ export function TeamSwitcher({
             <Link
               href="/org/new"
               onClick={onNavigate}
-              className="flex w-full items-center gap-2 border-t border-foreground/10 px-5 py-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-foreground hover:text-background"
+              className="flex w-full items-center gap-2 border-t border-border px-5 py-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Plus className="h-3 w-3 shrink-0" />
               <span>New team</span>
             </Link>
           )}
           {error && (
-            <p role="alert" className="px-5 py-2 font-mono text-[10px] text-red-700 dark:text-red-400">
+            <p role="alert" className="px-5 py-2 font-mono text-[11px] text-err">
               {error}
             </p>
           )}

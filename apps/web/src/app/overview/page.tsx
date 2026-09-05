@@ -6,6 +6,8 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
 import { Button, LinkButton } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { Bot, CalendarClock, Zap, type LucideIcon } from "lucide-react";
 
 // Split out of /agents (Aug 2026): the graph used to live behind a toggle on
 // the agents list page - this is that same fleet graph promoted to its own
@@ -86,7 +88,7 @@ export default function OverviewPage() {
           wide diagram, and the cap was narrower than the diagram. */}
       <PageBody width="full">
         {error && (
-          <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+          <p role="alert" className="mb-4 rounded-lg border border-err-line bg-err-soft px-3 py-2 font-mono text-xs text-err">
             {error}
           </p>
         )}
@@ -104,10 +106,13 @@ export default function OverviewPage() {
             round trip. */}
         {sorted && sorted.length > 0 && (
           <>
-            <div className="mb-8 grid grid-cols-3 divide-x divide-foreground border-2 border-foreground">
-              <StatTile label="Agents" value={activeCount} />
-              <StatTile label="Scheduled tasks" value={taskCount} />
-              <StatTile label="Running now" value={runningCount} />
+            {/* Still one bordered strip cut into thirds. What each cell
+                gains is a glyph, so the three numbers are told apart by
+                shape rather than only by reading their labels. */}
+            <div className="mb-8 grid grid-cols-1 divide-y divide-border border-2 border-foreground sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:border">
+              <StatTile label="Agents" value={activeCount} icon={Bot} />
+              <StatTile label="Scheduled tasks" value={taskCount} icon={CalendarClock} />
+              <StatTile label="Running now" value={runningCount} icon={Zap} live={runningCount > 0} />
             </div>
 
             {/* Creating an agent is /agents' job, not this page's - the
@@ -121,13 +126,34 @@ export default function OverviewPage() {
   );
 }
 
-function StatTile({ label, value }: { label: string; value: number }) {
+function StatTile({
+  label,
+  value,
+  icon: Icon,
+  // The only tile that is ever allowed to be coloured, and only when the
+  // number is not zero: "something is running right now" is a live state,
+  // which is what the status colours are for.
+  live = false,
+}: {
+  label: string;
+  value: number;
+  icon: LucideIcon;
+  live?: boolean;
+}) {
   return (
-    <div className="bg-card px-6 py-5">
-      <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
-        {label}
-      </p>
-      <p className="font-sans text-3xl font-bold tabular-nums leading-none">{value}</p>
+    <div className="flex items-center gap-4 bg-card px-6 py-5">
+      <Icon
+        className={cn("h-5 w-5 shrink-0", live ? "text-ok" : "text-muted-foreground")}
+        aria-hidden
+      />
+      <div className="min-w-0">
+        <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+          {label}
+        </p>
+        <p className={cn("font-sans text-3xl font-bold tabular-nums leading-none", live && "text-ok")}>
+          {value}
+        </p>
+      </div>
     </div>
   );
 }

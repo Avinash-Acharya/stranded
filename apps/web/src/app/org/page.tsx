@@ -242,7 +242,7 @@ export default function OrgPage() {
                   await authClient.organization.setActive({ organizationId: o.id });
                   void refetch();
                 }}
-                className="block w-full border-2 border-foreground bg-card px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+                className="rounded-lg block w-full border border-border-strong bg-card px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
               >
                 {o.name}
               </button>
@@ -295,7 +295,7 @@ export default function OrgPage() {
       <section>
         <SectionHeader label="Members" count={org.members?.length ?? 0} />
         <Card>
-          <ul className="divide-y divide-foreground/10">
+          <ul className="divide-y divide-border">
             {org.members?.map((m) => (
               <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
                 <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
@@ -318,9 +318,8 @@ export default function OrgPage() {
                       {confirmRemoveId === m.id ? (
                         <div className="flex items-center gap-2">
                           <Button
-                            variant="outline"
+                            variant="danger"
                             size="sm"
-                            className="border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
                             disabled={removingId === m.id}
                             onClick={() => onRemoveMember(m.id)}
                           >
@@ -342,7 +341,7 @@ export default function OrgPage() {
             ))}
           </ul>
           {(removeError || roleError) && (
-            <p role="alert" className="border-t border-foreground/10 px-6 py-3 font-mono text-xs text-red-700 dark:text-red-400">
+            <p role="alert" className="border-t border-border px-6 py-3 font-mono text-xs text-err">
               {removeError || roleError}
             </p>
           )}
@@ -368,7 +367,7 @@ export default function OrgPage() {
         <section>
           <SectionHeader label="Pending invitations" count={pendingInvitations.length} />
           <Card>
-            <ul className="divide-y divide-foreground/10">
+            <ul className="divide-y divide-border">
               {pendingInvitations.map((i) => (
                 <li key={i.id} className="flex items-center justify-between gap-4 px-6 py-3">
                   <span className="truncate font-mono text-sm">{i.email}</span>
@@ -378,7 +377,7 @@ export default function OrgPage() {
                       onClick={() => onCopyInvite(i.id)}
                       aria-label={`Copy invite link for ${i.email}`}
                       title="Copy invite link"
-                      className="flex h-7 w-7 items-center justify-center border border-foreground/25 transition-colors hover:bg-foreground hover:text-background"
+                      className="rounded-lg flex h-7 w-7 items-center justify-center border border-border-strong transition-colors hover:bg-foreground hover:text-background"
                     >
                       {copiedInviteId === i.id ? (
                         <Check className="h-3.5 w-3.5" />
@@ -396,7 +395,7 @@ export default function OrgPage() {
             {copyError && (
               <p
                 role="alert"
-                className="border-t border-foreground/10 px-6 py-3 font-mono text-xs text-red-700 dark:text-red-400"
+                className="border-t border-border px-6 py-3 font-mono text-xs text-err"
               >
                 {copyError}
               </p>
@@ -451,7 +450,7 @@ export default function OrgPage() {
               </div>
             </div>
             {error && (
-              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                 {error}
               </p>
             )}
@@ -464,7 +463,7 @@ export default function OrgPage() {
           </form>
           )}
           {inviteResult && (
-            <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-xs text-muted-foreground">
+            <p className="mt-4 border-t border-border pt-4 font-mono text-xs text-muted-foreground">
               Invited {inviteResult} — copy their link from Pending invitations above.
             </p>
           )}
@@ -483,7 +482,7 @@ export default function OrgPage() {
             memory. Each member runs it themselves and keeps their own permissions.
           </p>
           <div className="flex items-start gap-2">
-            <code className="min-w-0 flex-1 overflow-x-auto whitespace-pre border-2 border-foreground bg-foreground/5 p-3 font-mono text-xs">
+            <code className="rounded-lg min-w-0 flex-1 overflow-x-auto whitespace-pre border border-border-strong bg-muted p-3 font-mono text-xs">
               {connectCommand}
             </code>
             <button
@@ -491,7 +490,7 @@ export default function OrgPage() {
               onClick={onCopyConnect}
               aria-label="Copy connect command"
               title="Copy connect command"
-              className="flex h-9 w-9 shrink-0 items-center justify-center border border-foreground/25 transition-colors hover:bg-foreground hover:text-background"
+              className="rounded-lg flex h-9 w-9 shrink-0 items-center justify-center border border-border-strong transition-colors hover:bg-foreground hover:text-background"
             >
               {copiedConnect ? (
                 <Check className="h-3.5 w-3.5" />
@@ -502,7 +501,7 @@ export default function OrgPage() {
             </button>
           </div>
           {connectCopyError && (
-            <p role="alert" className="mt-3 font-mono text-xs text-red-700 dark:text-red-400">
+            <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
               {connectCopyError}
             </p>
           )}
@@ -510,9 +509,9 @@ export default function OrgPage() {
       </section>
 
       {isOwner && (
-        <section className="border-t-2 border-red-700 dark:border-red-400/30 pt-10">
-          <SectionHeader label={<span className="text-red-700 dark:text-red-400">Danger zone</span>} />
-          <Card className="border-red-700 dark:border-red-400 p-6">
+        <section className="border-t-2 border-err-line/30 pt-10">
+          <SectionHeader label={<span className="text-err">Danger zone</span>} />
+          <Card className="border-err-line p-6">
             <p className="mb-4 font-mono text-xs text-foreground/70">
               Permanently deletes this team: archives its data, removes every member, and
               destroys its agents. This cannot be undone.
@@ -524,13 +523,13 @@ export default function OrgPage() {
               />
             </Field>
             {offboardError && (
-              <p role="alert" className="mt-3 font-mono text-xs text-red-700 dark:text-red-400">
+              <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                 {offboardError}
               </p>
             )}
             <Button
-              variant="outline"
-              className="mt-4 border-red-700 dark:border-red-400 text-red-700 dark:text-red-400 hover:bg-red-700 dark:hover:bg-red-500 hover:text-background"
+              variant="danger"
+              className="mt-4"
               disabled={offboardConfirm !== org.name || offboarding}
               onClick={onOffboard}
             >

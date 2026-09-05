@@ -40,9 +40,28 @@ verbatim as the spec. Per the KB itself: "When it proposes a flexible abstractio
 These decisions are closed; a coding agent does not get to reopen them at 11pm."
 
 **When asked to build or style any UI:** feed the agent §14d first. The visual design
-system ("Modern-Brutalist" — OKLCH tokens, zero-radius, hard offset shadows, Geist/Lato
+system ("Modern-Brutalist" — OKLCH tokens, near-zero radius, hard offset shadows, Geist/Lato
 type, `mix-blend-difference` nav) is closed and applies to every page, not just the
 landing page. Reference implementations live in `apps/web/src/components/landing/`.
+
+**This system has already survived one attempt to replace it (Sep 2026).** Asked to fix
+dark-mode legibility and "use more colours", a pass swapped the neutral palette for a violet
+brand hue, made 14px corners, replaced the hard offset shadow with blurred elevation and made
+the primary button a coloured fill. It was rejected on sight as generic. What was actually
+wrong was never the style — it was contrast, surface layering and the total absence of
+colour-coding, and all three are fixable inside the system:
+
+- **Radius is 2–6px, not 0 and not 14.** A 3px corner still reads as sharp; it just stops
+  looking like it was cut with a knife. Do not take it past ~8px.
+- **The primary button is still the inverted near-black/near-white slab.** No brand fill.
+- **Four hues exist in the whole product.** `--accent` (the existing rose, for the one thing
+  on a screen worth a colour) and `--ok`/`--warn`/`--err`, which are only ever allowed to mean
+  status. There is deliberately no per-section colour scheme; the sidebar distinguishes its
+  eight destinations with **icons**, because a nav palette turns into a toy fastest.
+- **Elements are told apart by surface and edge, not hue:** `--page-bg` < `--sunken` <
+  `--card` < `--elevated`, a quiet `--border` between them, the heavy `--border-strong` where
+  a rule is structural, and the hard offset shadow on anything sitting on top of the page.
+  Before this the dark theme had *two* surface values, which is why everything looked alike.
 
 It runs **light and dark, dark by default, with a toggle on every page** — so never write a
 literal `bg-white` / `text-black` / `#f4f4f4` / `#000`. Product surfaces use the shadcn-style
@@ -51,6 +70,11 @@ tokens (`bg-background`, `text-foreground`, `border-border`); the landing/market
 defines. Two of those do not invert 1:1 and the reasons are written down there — read it
 before "fixing" them. The only correct literal `white`/`black` left in the codebase is inside
 `Navbar`'s `mix-blend-difference` layer.
+
+Status colour goes through the tokens too: `text-err` / `bg-err-soft` / `border-err-line` and
+the `ok` / `warn` equivalents, **never** a `text-red-700 dark:text-red-400` literal — there
+were 59 of that one pair alone, so dark mode could only ever be tuned by find-and-replace.
+`Badge`'s `tone` prop and `Button`'s `danger` variant already spend them correctly.
 
 ## Stranded — what it is
 

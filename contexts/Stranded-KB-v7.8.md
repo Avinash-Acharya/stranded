@@ -3599,9 +3599,13 @@ vocabulary again, stop — it was a deliberate rejection, not an oversight.
   muted mid-tone directly on a muted background — that combination already failed a
   legibility pass once this session (see the "salvage" postmortem below) and is not worth
   re-litigating on a different palette.
-- **Radius is zero, everywhere.** `--radius-sm/md/lg/xl` all resolve to `0px`. Sharp corners
-  on every card, button, input, and image are the single most load-bearing "brutalist" tell
-  — do not let a component library's rounded default slip through unstyled.
+- **Radius is near zero, everywhere** — `2px`/`3px`/`4px`/`6px`/`8px` for
+  `--radius-xs/sm/md/lg/xl`. It was a flat `0px` until Sep 2026; the owner asked for the
+  edge taken off because the product read as cold, and a 3px corner still reads as sharp at
+  arm's length. This is the *one* number in this section that moved, and it moved by three
+  pixels. **Do not take it past ~8px** — a 14px-corner version of this system was built and
+  rejected on sight (below). Sharp corners remain the most load-bearing "brutalist" tell;
+  do not let a component library's rounded default slip through unstyled either.
 - **Type** — `next/font/google`: **Geist** (`--font-geist-sans`), **Geist Mono**
   (`--font-geist-mono`), **Lato** (`--font-lato`, weights 100–900 incl. italic). Body copy
   and headings run on Lato/sans; labels, nav, buttons, and captions run on Geist Mono,
@@ -3649,6 +3653,67 @@ construction and a token would break it.
 
 Not covered: `apps/admin`, which is a standalone static HTML file with its own light-only
 palette and no access to these tokens.
+
+### The legibility and separation pass (Sep 2026) — and the rewrite that was rejected
+
+The owner's report: dark mode was "really unreadable", elements were "really hard to
+differentiate", and the whole thing looked "boring and unwelcoming due to its sharp
+corners". The first attempt at that answered the last complaint and ignored the first two:
+it introduced a violet brand hue, made `--primary` a coloured fill, took radius to 14px,
+replaced the hard offset shadow with blurred elevation, gave each of the eight sidebar
+destinations its own colour, and shifted every neutral to a violet cast. It was rejected
+mid-build — **"you changed the whole theme, now it looks like generic AI slop"** — and the
+follow-up was explicit: *very few colours, and the elements should look distinct.*
+
+That is written down because the mistake is an easy one to repeat: the three complaints
+sound like a request for a new visual language and are in fact three fixable defects inside
+this one.
+
+**1. Dark mode was hard to read, and it was a number, not a style.**
+`--muted-foreground` was `oklch(0.64)` against a `#0a0a0a` page while most of the app's
+secondary copy is 10–11px mono, and `--foreground` was dimmed to `0.87` on top of that. The
+dimming came from a true observation — a near-black page cannot absorb the same near-white a
+near-white page absorbs black — but that is about *full-bleed slabs*, not about body copy.
+Foreground is `0.92` and muted-foreground `0.75` now; the dimming stays where it belongs, on
+`--band`, `--brut-shadow` and the borders. All 10px type in the product went to 11px in the
+same pass.
+
+**2. Nothing could be told apart, because the dark theme had two surface values.**
+A card, a list row, an inset well and an input were the same grey rectangle and a border did
+all the work — a border that was itself a near-white at 55% opacity, so it glowed rather than
+separated. Now there are four surfaces (`--page-bg` < `--sunken` < `--card` < `--elevated`)
+and two border tokens: `--border` (quiet, separates things inside a card) and
+`--border-strong` (the heavy structural rule that is part of the look). Fields sit on
+`--sunken`, a step *below* the card containing them, which is what makes a field read as
+something you type into.
+
+**3. Nothing was colour-coded, so scanning a page meant reading it.** The fix is four hues
+in the entire product, and the discipline is that none of them is decorative:
+
+| token | what it may mean |
+|---|---|
+| `--accent` (the existing rose, unchanged) | the one thing on a screen worth a colour — a pending-approval count, a link that has to look like a link |
+| `--ok` / `--warn` / `--err` | status, and only status. Each is a triple: the text colour, a `-soft` tint and a `-line` border |
+
+`--info` is an **alias of `--accent`**, not a fifth hue: a handful of call sites want
+"informational, not a problem", and inventing a blue for them would put another colour on
+the page carrying no new meaning.
+
+**The sidebar gets icons, not colours.** Eight destinations previously distinguishable only
+by reading eight lines of identical uppercase mono now carry a `lucide` glyph each. The
+rejected version gave each of them a hue instead; a nav palette is where "add some colour"
+turns into a toy fastest. The active row still inverts to the solid slab.
+
+**What did not change, and must not:** the neutral OKLCH palette and its hues, `--primary`
+as the inverted near-black/near-white slab (a coloured primary button was the single most
+"generic" thing about the rejected pass), the hard offset shadow, the mono-uppercase label
+convention, and the landing page — whose tokens are byte-identical in light mode.
+
+**One real bug was found by the same pass.** `h1`–`h6` carried an unlayered
+`font-family: var(--font-sans)` rule. Unlayered CSS beats *every* layered rule and Tailwind
+puts its utilities in `@layer utilities`, so that selector silently overrode `font-mono` and
+`tracking-*` on every heading in the app — which is why `SectionHeader`'s mono uppercase
+labels had been rendering as tight sans. It is in `@layer base` now.
 
 ### Signature interaction patterns (reference implementations live in
 `apps/web/src/components/landing/`)

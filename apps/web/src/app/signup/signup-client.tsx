@@ -40,7 +40,7 @@ export default function SignupClient() {
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Sign up</h1>
 
       {error && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}

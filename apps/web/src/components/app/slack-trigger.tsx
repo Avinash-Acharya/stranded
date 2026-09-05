@@ -145,7 +145,7 @@ export function SlackTrigger({
             // callback trusts - so it is minted per page load, server-side.
             <a
               href={settings.installUrl}
-              className="inline-flex items-center border-2 border-foreground bg-foreground px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-background transition-colors hover:bg-background hover:text-foreground"
+              className="rounded-lg inline-flex items-center border border-border-strong bg-foreground px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-background transition-colors hover:bg-background hover:text-foreground"
             >
               Add to Slack
             </a>
@@ -177,8 +177,8 @@ export function SlackTrigger({
           </p>
 
           {settings.trippedAt && (
-            <div className="border-2 border-amber-600 p-3 dark:border-amber-400">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+            <div className="rounded-lg border border-warn-line bg-warn-soft p-3.5">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
                 Turned off automatically
               </p>
               <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
@@ -199,7 +199,7 @@ export function SlackTrigger({
                 isn&apos;t in the channel, this is where you&apos;ll see it.
               </p>
             ) : (
-              <div className="mt-2 max-h-56 overflow-y-auto border border-border">
+              <div className="rounded-lg mt-2 max-h-56 overflow-y-auto border border-border">
                 {settings.deliveries.map((d) => (
                   <div
                     key={`${d.receivedAt}-${d.outcome}`}
@@ -208,8 +208,8 @@ export function SlackTrigger({
                     <span
                       className={
                         d.status >= 400
-                          ? "w-10 shrink-0 font-bold text-red-700 dark:text-red-400"
-                          : "w-10 shrink-0 font-bold text-green-700 dark:text-green-400"
+                          ? "w-10 shrink-0 font-bold text-err"
+                          : "w-10 shrink-0 font-bold text-ok"
                       }
                     >
                       {d.status}

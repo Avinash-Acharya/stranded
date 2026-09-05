@@ -189,7 +189,7 @@ export default function AgentsPage() {
               />
             </Field>
             {createError && (
-              <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
                 {createError}
               </p>
             )}
@@ -199,7 +199,7 @@ export default function AgentsPage() {
               </Button>
             </div>
           </form>
-          <p className="mt-4 border-t border-foreground/10 pt-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-4 border-t border-border pt-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
             Prefer to talk it through instead? Start a new conversation in{" "}
             <button
               type="button"
@@ -215,7 +215,7 @@ export default function AgentsPage() {
       )}
 
       {(error || actionError) && (
-        <p role="alert" className="mb-4 font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {actionError ?? error}
         </p>
       )}
@@ -235,7 +235,7 @@ export default function AgentsPage() {
           // /agents/:name for a row this state (its DO may not exist).
           if (a.status === "destroying") {
             return (
-              <Card key={a.name} className="border-amber-600 dark:border-amber-400 p-6">
+              <Card key={a.name} className="border-warn-line p-6">
                 <p className="font-sans text-lg font-bold">{a.displayName}</p>
                 <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                   {a.name}

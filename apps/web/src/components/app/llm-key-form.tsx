@@ -176,7 +176,7 @@ export function LlmKeyForm({
           this works, and nothing in the product said it anywhere: a team
           that picks a cheap, small model and then finds the agent
           "unreliable" has diagnosed the wrong component. */}
-      <p className="border border-foreground/20 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+      <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
         <span className="font-bold uppercase tracking-widest">Worth knowing.</span> How well your
         agents actually work — how reliably they use tools, follow instructions, and finish a job
         unattended — depends far more on the model you pick here than on anything else in
@@ -194,7 +194,7 @@ export function LlmKeyForm({
         </Field>
       )}
       <div>
-        <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
           Provider
         </span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -211,8 +211,8 @@ export function LlmKeyForm({
               disabled={providerLocked}
               onClick={() => onProviderChange(p)}
               className={cn(
-                "border-2 border-foreground px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
-                provider === p ? "bg-foreground text-background" : "bg-card text-foreground hover:bg-foreground/5",
+                "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                provider === p ? "bg-foreground text-background" : "bg-card text-foreground hover:bg-muted",
                 providerLocked && provider !== p && "cursor-not-allowed opacity-40",
               )}
             >
@@ -221,7 +221,7 @@ export function LlmKeyForm({
           ))}
         </div>
         {providerLocked && (
-          <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
             This key belongs to a {provider} config and can&apos;t switch providers here - add a
             separate key for a different provider instead (a named one, if this is your default -
             it can&apos;t be removed, but any agent can point its Model setting at a different key).
@@ -244,12 +244,12 @@ export function LlmKeyForm({
               required
             />
           </Field>
-          <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+          <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
             Any OpenAI-compatible endpoint (Together, Fireworks, DeepSeek, Mistral, xAI, ...) - the
             base URL your provider&apos;s own docs give for their Chat Completions API, e.g.{" "}
-            <code className="bg-foreground/5 px-1">https://api.provider.com/v1</code>. A local server
+            <code className="bg-muted px-1">https://api.provider.com/v1</code>. A local server
             (Ollama, LM Studio) only works while running this app locally too - Cloudflare&apos;s
-            production edge can&apos;t reach your machine&apos;s <code className="bg-foreground/5 px-1">localhost</code>.
+            production edge can&apos;t reach your machine&apos;s <code className="bg-muted px-1">localhost</code>.
           </p>
         </>
       )}
@@ -257,11 +257,11 @@ export function LlmKeyForm({
       {/* Groq is no longer selectable; this only ever renders for an existing
           Groq config being rotated, where the limit is still worth knowing. */}
       {provider === "groq" && (
-        <p className="border border-foreground/10 bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+        <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
           Free Groq keys are capped per-model on tokens-per-minute, not just requests/day — a
           turn that pulls back a lot of tool data (e.g. a long issue list) can trip a
           smaller model&apos;s limit outright (&quot;Request too large&quot;). Limits vary by
-          model — check <code className="bg-foreground/5 px-1">console.groq.com/settings/limits</code>{" "}
+          model — check <code className="bg-muted px-1">console.groq.com/settings/limits</code>{" "}
           for your key, or try a different model from the list if you hit this.
         </p>
       )}
@@ -340,12 +340,12 @@ export function LlmKeyForm({
       )}
 
       {modelsError && (
-        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {modelsError}
         </p>
       )}
       {error && (
-        <p role="alert" className="font-mono text-xs text-red-700 dark:text-red-400">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
           {error}
         </p>
       )}

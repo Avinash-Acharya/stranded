@@ -828,7 +828,7 @@ export default function ChatClient() {
                     <p className="font-sans text-sm font-bold">{a.displayName}</p>
                     {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                   </div>
-                  <p className="mb-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                     {a.name}
                   </p>
                   <p className="font-mono text-xs text-foreground/70">
@@ -884,7 +884,7 @@ export default function ChatClient() {
             actually produces. This covers every not-open state, says which
             one it is, and always offers the one thing that helps. */}
         {status !== "open" && status !== "connecting" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-foreground/15 bg-foreground/[0.03] px-5 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-strong/15 bg-foreground/[0.03] px-5 py-3">
             <p className="font-mono text-xs text-foreground/80">
               {status === "reconnecting"
                 ? "Connection dropped — reconnecting…"
@@ -914,7 +914,7 @@ export default function ChatClient() {
             use, rather than the whole page growing forever). */}
         <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
           {hasEarlierMessages && (
-            <div className="border-b border-foreground/10 p-3 text-center">
+            <div className="border-b border-border p-3 text-center">
               <button
                 type="button"
                 onClick={loadEarlier}
@@ -924,13 +924,13 @@ export default function ChatClient() {
               </button>
             </div>
           )}
-          <div className="divide-y divide-foreground/10">
+          <div className="divide-y divide-border">
             {windowedMessages.map((m) => (
               <div
                 key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-foreground/[0.02]")}
+                className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
                 <div className="font-mono text-sm leading-relaxed">
@@ -969,7 +969,7 @@ export default function ChatClient() {
                 {m.parts.some(
                   (p) => p.type === "tool-set_context" && p.state === "output-available",
                 ) && (
-                  <p className="mt-2 block w-fit border border-foreground/20 bg-foreground/[0.03] px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-foreground/70">
+                  <p className="rounded-lg mt-2 block w-fit border border-border bg-foreground/[0.03] px-2 py-1 font-mono text-[11px] uppercase tracking-widest text-foreground/70">
                     Updated memory
                   </p>
                 )}
@@ -977,13 +977,13 @@ export default function ChatClient() {
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   assistant
                 </p>
                 <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground/70">
                   {/* A moving dot, so a stalled render and a slow model
                       don't look identical. */}
-                  <span className="inline-block h-2 w-2 animate-pulse bg-foreground/50" />
+                  <span className="inline-block h-2 w-2 animate-pulse bg-muted0" />
                   {stage ?? "Thinking…"}
                   {turnStartedAt !== null && (
                     <span className="tabular-nums text-muted-foreground/60">
@@ -1006,16 +1006,16 @@ export default function ChatClient() {
                 reads as the answer to what was just sent. */}
             {turnError && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-widest text-red-700 dark:text-red-400">
+                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-err">
                   failed
                 </p>
-                <p className="font-mono text-sm leading-relaxed text-red-700 dark:text-red-400">
+                <p className="font-mono text-sm leading-relaxed text-err">
                   {turnError}
                 </p>
                 <button
                   type="button"
                   onClick={() => setTurnError(null)}
-                  className="mt-2 font-mono text-[10px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 >
                   Dismiss
                 </button>
@@ -1047,7 +1047,7 @@ export default function ChatClient() {
             disabling here would just be a dead end requiring a page reload. */}
         <button
           type="submit"
-          className="border-2 border-foreground bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-border-strong bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>

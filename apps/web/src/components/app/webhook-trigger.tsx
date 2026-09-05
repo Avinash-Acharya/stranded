@@ -182,7 +182,7 @@ export function WebhookTrigger({
               POST to
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap rounded-none border border-border bg-muted px-3 py-2 font-mono text-[11px]">
+              <code className="rounded-lg min-w-0 flex-1 overflow-x-auto whitespace-nowrap border border-border bg-muted px-3 py-2 font-mono text-[11px]">
                 {revealed ? fullUrl : `${settings.url}?key=${"•".repeat(12)}`}
               </code>
               <Button type="button" variant="outline" size="sm" onClick={() => setRevealed((v) => !v)}>
@@ -202,8 +202,8 @@ export function WebhookTrigger({
           </div>
 
           {settings.trippedAt && (
-            <div className="border-2 border-amber-600 p-3 dark:border-amber-400">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+            <div className="rounded-lg border border-warn-line bg-warn-soft p-3.5">
+              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
                 Turned off automatically
               </p>
               <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
@@ -224,7 +224,7 @@ export function WebhookTrigger({
                 secret wrong, this is where you&apos;ll see it.
               </p>
             ) : (
-              <div className="mt-2 max-h-56 overflow-y-auto border border-border">
+              <div className="rounded-lg mt-2 max-h-56 overflow-y-auto border border-border">
                 {settings.deliveries.map((d) => (
                   <div
                     key={`${d.receivedAt}-${d.outcome}`}
@@ -233,8 +233,8 @@ export function WebhookTrigger({
                     <span
                       className={
                         d.status >= 400
-                          ? "w-10 shrink-0 font-bold text-red-700 dark:text-red-400"
-                          : "w-10 shrink-0 font-bold text-green-700 dark:text-green-400"
+                          ? "w-10 shrink-0 font-bold text-err"
+                          : "w-10 shrink-0 font-bold text-ok"
                       }
                     >
                       {d.status}
