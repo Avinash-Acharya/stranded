@@ -436,6 +436,50 @@ whatever they say and only fail when someone next edits them; reconciliation nev
 Raising a floor is not a reason to silently stop a customer's job. Webhooks are the answer for
 anything that must react faster, and the pricing fine print says so out loud.
 
+## A failed tool call is written down (Sep 2026)
+
+**A vendor connection whose OAuth grant dies now says so.** Before this it did not, and the
+gap was found the hard way: a GitHub connection 401'd on every call for an unknown length of
+time while `/activity` stayed empty, the Connections badge stayed green, and the only record
+anywhere was an OTel span reading `"error": "Error"` with no message. Reconnecting by hand was
+the only thing that fixed it, and nothing said that was what to do.
+
+Three separate holes, all now closed:
+
+- **`afterToolCall` discarded its context.** It took `_ctx` and only pushed a stage label, so
+  every failed tool call in the product's history went unrecorded. Think hands that hook a
+  discriminated `ctx.success` / `ctx.error`. It now writes an activity row for *every* failure.
+- **A mid-turn 401 never marked the connection broken.** `markBroken()` had exactly one caller,
+  the catch inside `doRefreshVendorOAuthConnection` — the *proactive* path. A grant that died
+  between two wakes is found the other way round: the MCP SDK's transport hits a 401, re-auths,
+  fails (`client/middleware.js`), and throws. `recordToolFailure` now marks it, so the next wake
+  stops re-attempting a dead token.
+- **The broken mark was invisible.** `isBroken()` was read in one place, `needsProactiveRefresh`'s
+  own gate. `/api/team/connections` now reports `broken` per vendor and the card offers Reconnect.
+
+**Only an auth failure marks a connection broken, and that line is the point.** A tool that
+fails because the model asked for a repository that does not exist must never disable a working
+connection; `isAuthFailure()` is deliberately narrow, matching phrases the SDK and OAuth servers
+actually emit rather than guessing. Its tests are the specification — read them before widening it.
+
+**`broken` is deliberately not folded into `connected`.** The connection really is live and its
+tools really are advertised to the model; what is dead is the grant. Reporting it as
+disconnected would move the card into "Available vendors" and lose the difference between
+"never set up" and "set up, and stopped working" — different problems, different copy.
+
+**Nothing in `recordToolFailure` may throw.** It runs inside the turn, and a logging failure
+that killed a turn would be worse than the silence it replaces. The whole body is in a
+`try`/`catch` that swallows.
+
+Related: `needsProactiveRefresh` no longer gives up when a vendor omits `expires_in`. It applies
+`ASSUMED_TOKEN_LIFETIME_SECONDS` (8h, GitHub's user-to-server lifetime) instead. Safe because
+the check above it already requires a `refresh_token`, and a genuinely non-expiring token is
+issued without one.
+
+**The span is not the place a human finds this out, and never will be.** `storeMessages` /
+`storeTools` stay off (KB §9d.2, third-party PII), so the trace can only ever say that
+*something* errored. That is exactly why the activity row exists.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

@@ -57,6 +57,53 @@ export async function saveStaticOAuthClient(
   await storage.put(staticClientKey(serverId), client);
 }
 
+// What to assume a token's lifetime is when the vendor did not say.
+//
+// This used to be a hard `if (!tokens.expires_in) return false`, which meant
+// a grant that omitted expires_in was never proactively refreshed at all -
+// its death could only ever be discovered reactively, mid-turn, by a 401
+// that (before Sep 2026) nothing recorded. That is the worst of both: no
+// refresh and no report.
+//
+// Assuming a lifetime is safe specifically because needsProactiveRefresh
+// already requires a refresh_token before it gets here. A token that genuinely never expires is
+// issued without one (a classic GitHub OAuth App token, for instance), so it
+// returns false at that check and never reaches this. If a vendor
+// bothered to issue a refresh_token, its access token expires; the only
+// question is when.
+//
+// Eight hours is GitHub's user-to-server lifetime, and at the 75% default it
+// means at most one refresh every six hours per vendor - real churn, but
+// bounded and nothing like the every-wake treadmill a flat time-before-expiry
+// window would cause.
+export const ASSUMED_TOKEN_LIFETIME_SECONDS = 8 * 60 * 60;
+
+// Which vendors a set of storage keys says are broken.
+//
+// The base provider's keyPrefix is `/${clientName}/${serverId}/${clientId}`
+// (node_modules/agents/dist/mcp/do-oauth-client-provider.js), so a broken mark
+// lands at `/${clientName}/${serverId}/${clientId}/broken`. Reading the vendor
+// back out of that shape is the one assumption TeamDO's
+// listBrokenVendorConnections rests on, so it lives here - next to brokenKey(),
+// which is what writes it - and is tested rather than assumed.
+//
+// Ignores anything that does not match exactly. A key layout change upstream
+// should make this report nothing, never guess a wrong vendor: a spurious
+// "needs reconnecting" on a working connection would send someone to redo an
+// OAuth flow for no reason.
+export function brokenVendorIdsFromKeys(keys: Iterable<string>): string[] {
+  const ids = new Set<string>();
+  for (const key of keys) {
+    const parts = key.split("/");
+    // ["", clientName, serverId, clientId, "broken"]
+    if (parts.length !== 5) continue;
+    if (parts[0] !== "" || parts[4] !== "broken") continue;
+    if (!parts[1] || !parts[2] || !parts[3]) continue;
+    ids.add(parts[2]);
+  }
+  return [...ids];
+}
+
 export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
   constructor(
     storage: DurableObjectStorage,
@@ -176,8 +223,8 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
     const tokens = (await this.tokens()) as
       | (StoredOAuthTokens & { obtained_at?: number })
       | undefined;
-    if (!tokens?.refresh_token || !tokens.expires_in) return false;
-    const lifetimeMs = tokens.expires_in * 1000;
+    if (!tokens?.refresh_token) return false;
+    const lifetimeMs = (tokens.expires_in ?? ASSUMED_TOKEN_LIFETIME_SECONDS) * 1000;
     const elapsedMs = Date.now() - (tokens.obtained_at ?? 0);
     return elapsedMs >= elapsedFraction * lifetimeMs;
   }

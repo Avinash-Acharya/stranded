@@ -123,6 +123,7 @@ import { resolveIdentity } from "./identity";
 import { stageLabelForTool } from "./agent-stage";
 import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
 import { envelopeEvent } from "./mcp-analytics";
+import { describeToolFailure } from "./agent-tool-failure";
 import {
   MAX_RETENTION_DAYS,
   MIN_RETENTION_DAYS,
@@ -3385,12 +3386,57 @@ export class StrandedAgent extends Think<Env> {
     await this.pushStage(stageLabelForTool(ctx.toolName));
   }
 
-  async afterToolCall(_ctx: ToolCallResultContext): Promise<void> {
+  async afterToolCall(ctx: ToolCallResultContext): Promise<void> {
     // Back to a generic "thinking" label - the model resumes generating
     // immediately after a tool result, and the chat UI's own "Thinking…"
     // fallback already covers the plain (no tool call at all) case, so this
     // only needs to clear whatever specific label beforeToolCall set.
     await this.pushStage("Thinking…");
+    if (!ctx.success) await this.recordToolFailure(ctx.toolName, ctx.error);
+  }
+
+  // A failed tool call, written down.
+  //
+  // This hook used to take `_ctx` and discard it, which is how a GitHub
+  // connection whose grant had died could 401 on every single call while the
+  // Connections page stayed green and /activity stayed empty. The only record
+  // was an OTel span reading "Error" with no message - storeMessages and
+  // storeTools are off by design (KB §9d.2) and stay off, so the span can
+  // never be the place a human finds this out.
+  //
+  // Two things happen here and they are deliberately different in kind: the
+  // activity row is written for *every* failure, and the connection is marked
+  // broken only for an auth failure. A tool that fails because the model asked
+  // for a repository that does not exist must not disable a working
+  // connection; a tool that fails because the grant is dead will fail
+  // identically on every future wake until a human reconnects it, and that is
+  // worth stopping (KB §9 rule 4: on genuine failure, stop cleanly).
+  //
+  // Nothing in here may throw. This runs inside the turn, and a logging
+  // failure that killed a turn would be a worse bug than the silence it
+  // replaces.
+  private async recordToolFailure(toolName: string, error: unknown): Promise<void> {
+    try {
+      const notice = describeToolFailure(toolName, error, Object.keys(this.getMcpServers().servers));
+      const teamId = this.name.split(":")[0];
+      const agentName = this.name.split(":")[1] ?? this.name;
+      const team = await getAgentByName(this.env.TeamDO, teamId);
+      await team.logActivity({
+        kind: "system",
+        taskName: notice.vendorId ? `mcp:${notice.vendorId}` : "tool",
+        agentName,
+        runId: crypto.randomUUID(),
+        triggeredBy: "scheduler",
+        userText: "",
+        assistantText: notice.text,
+        status: "error",
+      });
+      if (notice.isAuth && notice.vendorId) {
+        await team.markVendorConnectionBroken(notice.vendorId);
+      }
+    } catch {
+      // Swallowed on purpose - see the doc comment above.
+    }
   }
 
   async configureSession(session: Session) {
@@ -7055,6 +7101,13 @@ export default {
       // benefit (e.g. showing its own disconnect copy), not by any
       // difference in how connection state is read.
       const customRows = await team.listCustomMcpServers();
+      // The third silent-failure gap (Sep 2026): a connection whose OAuth
+      // grant has died stays `ready` here forever. The SDK's state only moves
+      // at connect time, so a token that 401s on every single call never
+      // changes it - the badge said "Connected" while nothing worked. The
+      // broken mark is the only durable record that this happened, and until
+      // now nothing read it outside needsProactiveRefresh's own gate.
+      const brokenVendors = new Set(await team.listBrokenVendorConnections());
       const bucketB = await Promise.all(
         [
           ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
@@ -7112,6 +7165,14 @@ export default {
             // verbatim rather than replacing it with a generic message, per
             // the bucket-B build note.
             error: server?.error ?? null,
+            // Deliberately separate from `connected` rather than folded into
+            // it: the connection object really is live and its tools really
+            // are advertised to the model - what is dead is the grant behind
+            // it. Reporting it as disconnected would move it into "Available
+            // vendors" and lose the distinction between "never set up" and
+            // "set up, and stopped working", which are different problems
+            // with different copy.
+            broken: brokenVendors.has(id),
             needsOAuthApp,
             hasOAuthApp,
           };

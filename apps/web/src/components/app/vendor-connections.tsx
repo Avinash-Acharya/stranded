@@ -35,6 +35,10 @@ type BucketBEntry = {
   label: string;
   connected: boolean;
   state: string | null;
+  // Live and advertising its tools, but its OAuth grant is dead - every call
+  // 401s. Separate from `connected` on purpose: "never set up" and "set up,
+  // and stopped working" need different copy and different buttons.
+  broken?: boolean;
   authUrl: string | null;
   error?: string | null;
   isCustom?: boolean;
@@ -473,25 +477,61 @@ export function VendorConnections({
                     <div>
                       <p className="font-sans text-base font-bold">{v.label}</p>
                       <div className="mt-1 flex items-center gap-2">
-                        <Badge tone={v.state === "connected" || v.state === "ready" ? "ok" : v.state === "failed" ? "err" : "wait"}>
-                          {v.state ?? "connected"}
+                        <Badge
+                          tone={
+                            v.broken
+                              ? "err"
+                              : v.state === "connected" || v.state === "ready"
+                                ? "ok"
+                                : v.state === "failed"
+                                  ? "err"
+                                  : "wait"
+                          }
+                        >
+                          {v.broken ? "needs reconnecting" : (v.state ?? "connected")}
                         </Badge>
                         {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
                       </div>
+                      {v.broken && (
+                        <p className="mt-1 max-w-md font-mono text-xs leading-relaxed text-red-700 dark:text-red-400">
+                          This connection&apos;s access expired and couldn&apos;t be renewed, so
+                          every call to it is being refused. Reconnecting takes a few seconds and
+                          keeps everything else about the agent as it is.
+                        </p>
+                      )}
                       {v.error && (
                         <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">{v.error}</p>
+                      )}
+                      {vendorError[v.id] && (
+                        <p className="mt-1 max-w-md font-mono text-xs text-red-700 dark:text-red-400">
+                          {vendorError[v.id]}
+                        </p>
                       )}
                     </div>
                   </div>
                   {canManage && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={disconnecting === v.id}
-                      onClick={() => disconnectBucketB(v.id)}
-                    >
-                      {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
-                    </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {v.broken && (
+                        // Same call the Connect button makes - connectVendor
+                        // clears the stale connection first, so this is a real
+                        // re-consent rather than a retry of a dead grant.
+                        <Button
+                          size="sm"
+                          disabled={connectingVendor === v.id}
+                          onClick={() => connectBucketB(v.id)}
+                        >
+                          {connectingVendor === v.id ? "Reconnecting…" : "Reconnect"}
+                        </Button>
+                      )}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={disconnecting === v.id}
+                        onClick={() => disconnectBucketB(v.id)}
+                      >
+                        {disconnecting === v.id ? "Disconnecting…" : "Disconnect"}
+                      </Button>
+                    </div>
                   )}
                 </Card>
               ))}

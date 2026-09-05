@@ -30,7 +30,11 @@ import {
   stampRetrieved,
   STAMP_LIMIT,
 } from "./knowledge-decay";
-import { UNUSED_CALLBACK_URL, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import {
+  UNUSED_CALLBACK_URL,
+  VendorMcpOAuthProvider,
+  brokenVendorIdsFromKeys,
+} from "./mcp-oauth-provider";
 import { getPlatformSecret } from "./platform";
 import * as teamAgents from "./team-agents";
 import type { TeamAgentRow } from "./team-agents";
@@ -1235,6 +1239,77 @@ export class TeamDO extends Agent<Env> {
     return promise;
   }
 
+  // The provider for a vendor's stored OAuth grant, or null when this team
+  // has no client credentials for it. Extracted from
+  // doRefreshVendorOAuthConnection (its comment above still explains the
+  // secretSource branch) so markVendorConnectionBroken can build the *same*
+  // provider: the broken mark is keyed by clientId, because it deliberately
+  // lives beside the token it describes (see markBroken()), so knowing which
+  // client the grant belongs to is not optional.
+  private async vendorOAuthProvider(serverId: string): Promise<VendorMcpOAuthProvider | null> {
+    const server = findVendorMcpServer(serverId);
+    let clientId: string | undefined;
+    let clientSecret: string | null | undefined;
+    let scopes: string[] | undefined;
+    if (server && server.auth.type === "oauth-registered" && server.auth.secretSource === "platform") {
+      // Same clientIdEnvVar/clientId fallback as connectVendor in server.ts -
+      // see mcp-servers.ts's VendorAuth comment.
+      clientId = server.auth.clientId
+        ?? (server.auth.clientIdEnvVar
+          ? (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
+          : undefined);
+      clientSecret = await getPlatformSecret(this.env, serverId);
+    } else {
+      const app = await this.getOAuthAppCredential(serverId);
+      clientId = app?.clientId;
+      clientSecret = app?.clientSecret;
+      scopes = app?.scopes;
+    }
+    if (!clientId || !clientSecret) return null;
+    const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
+      [serverId]: { clientId, clientSecret, scopes },
+    });
+    provider.serverId = serverId;
+    return provider;
+  }
+
+  // The reactive half of KB §9 rule 4, and the half that was missing: until
+  // now markBroken() had exactly one caller, the catch inside
+  // doRefreshVendorOAuthConnection, so only a *proactive* refresh failure was
+  // ever recorded. A grant that died between two wakes is discovered the
+  // other way round - the MCP SDK's transport hits a 401 mid-turn, re-auths,
+  // fails, and throws - and nothing wrote that down, so every later wake
+  // re-attempted the identical dead token and the Connections page stayed
+  // green. Called from the agent DO's afterToolCall (server.ts).
+  //
+  // Idempotent, and safe to call for a vendor whose credentials this team no
+  // longer has: no provider means nothing to mark.
+  async markVendorConnectionBroken(serverId: string): Promise<void> {
+    this.ensureReady();
+    await ensureDynamicVendorsLoaded(this.env);
+    const provider = await this.vendorOAuthProvider(serverId);
+    if (!provider) return;
+    if (await provider.isBroken()) return;
+    await provider.markBroken();
+  }
+
+  // Which vendors are currently marked broken, for the Connections screen.
+  //
+  // Read by listing rather than by asking each vendor in turn: answering per
+  // vendor would mean resolving every vendor's client credentials first (a
+  // PlatformDO round trip each) just to compute a storage key. The keys are
+  // `/${clientName}/${serverId}/${clientId}/broken` (the base provider's
+  // keyPrefix, verified in node_modules/agents/dist/mcp/do-oauth-client-provider.js),
+  // and this DO's own name is the clientName every one of them was written
+  // under, so one prefixed list answers it for every vendor at once.
+  async listBrokenVendorConnections(): Promise<string[]> {
+    this.ensureReady();
+    const entries = await this.ctx.storage.list({ prefix: `/${this.name}/` });
+    const marked: string[] = [];
+    for (const [key, value] of entries) if (value) marked.push(key);
+    return brokenVendorIdsFromKeys(marked);
+  }
+
   private async doRefreshVendorOAuthConnection(
     serverId: string,
     serverUrl: string,
@@ -1255,29 +1330,8 @@ export class TeamDO extends Agent<Env> {
     // method already runs on the TeamDO instance that owns it. A serverId
     // with no catalog match (a custom server) is always "team" - there's no
     // other place a custom server's client id/secret could come from.
-    const server = findVendorMcpServer(serverId);
-    let clientId: string | undefined;
-    let clientSecret: string | null | undefined;
-    let scopes: string[] | undefined;
-    if (server && server.auth.type === "oauth-registered" && server.auth.secretSource === "platform") {
-      // Same clientIdEnvVar/clientId fallback as connectVendor in server.ts -
-      // see mcp-servers.ts's VendorAuth comment.
-      clientId = server.auth.clientId
-        ?? (server.auth.clientIdEnvVar
-          ? (this.env as unknown as Record<string, string | undefined>)[server.auth.clientIdEnvVar]
-          : undefined);
-      clientSecret = await getPlatformSecret(this.env, serverId);
-    } else {
-      const app = await this.getOAuthAppCredential(serverId);
-      clientId = app?.clientId;
-      clientSecret = app?.clientSecret;
-      scopes = app?.scopes;
-    }
-    if (!clientId || !clientSecret) return;
-    const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
-      [serverId]: { clientId, clientSecret, scopes },
-    });
-    provider.serverId = serverId;
+    const provider = await this.vendorOAuthProvider(serverId);
+    if (!provider) return;
     if (!(await provider.needsProactiveRefresh(elapsedFraction))) return;
     const tokens = await provider.tokens();
     const clientInformation = await provider.clientInformation();
