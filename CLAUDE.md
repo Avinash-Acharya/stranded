@@ -296,11 +296,25 @@ still read-only and *polled* during a scheduled run — that is a different thin
 delivers to the agent Worker, `EMAIL_DOMAIN` stays unset and the whole feature reports itself
 unavailable rather than half-working.
 
-**The landing page still says five, deliberately.** `WorkflowSection.tsx`'s trigger list is
-the list that works *for a customer today*, not the list that compiles. It said six with email
-in it for two deploys before anyone noticed, which is why the rule is written down: the copy
-moves when the setup step is done and the channel is verified end to end on preview, not when
-the code lands.
+**The landing page now says seven, and two of them are a debt (6 Sep 2026).**
+`WorkflowSection.tsx`'s trigger list used to be the list that worked *for a customer today*,
+not the list that compiles — it said six with email in it for two deploys before anyone
+noticed, and the rule written down after that was "the copy moves when the setup step is done
+and the channel is verified end to end, not when the code lands."
+
+The owner overrode that rule deliberately, having been told first that **email cannot work in
+production** (the zone's single catch-all points at the preview agent and `EMAIL_DOMAIN` is
+only set under `env.preview`) and that **Slack works nowhere yet** (no app has a Request URL).
+The page promises both anyway. So:
+
+- **This is not a decision that cleared; it is a promise that has to be caught up with.** Two
+  setup steps make the page true — repoint the catch-all at `stranded-agent` and move
+  `EMAIL_DOMAIN` out of `env.preview` in the same change (never both), and create the
+  production Slack app with its own three secrets.
+- **Do not "correct" the landing copy back to five.** It is deliberate and it is the owner's
+  call. Close the gap from the other end.
+- The old rule still holds for every *future* channel: an eighth trigger goes on the page when
+  it is verified end to end, not when it compiles.
 
 ### Email and Slack — built, not yet switched on (Sep 2026)
 

@@ -87,41 +87,6 @@ function ServerRack() {
   );
 }
 
-function MeterOff() {
-  const rows: [string, string][] = [
-    ["Runs", "not counted"],
-    ["Successful executions", "not counted"],
-    ["Steps", "not counted"],
-    ["Teammates", "not counted"],
-    ["Agents", "not counted"],
-    ["Credits", "none to expire"],
-  ];
-
-  return (
-    <div className="w-full">
-      <div className="border border-ink bg-paper">
-        {rows.map(([what, how]) => (
-          <div
-            key={what}
-            className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3 font-mono text-[11px] last:border-b-0 md:px-5 md:py-3.5"
-          >
-            <span className="font-bold uppercase tracking-[0.12em] text-ink/60">{what}</span>
-            <span className="text-right text-ink/40">{how}</span>
-          </div>
-        ))}
-      </div>
-
-      <div
-        className="mt-3 inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
-        style={{ borderColor: ACCENT, color: ACCENT }}
-      >
-        <span className="h-[6px] w-[6px]" style={{ backgroundColor: ACCENT }} />
-        One price · per team · it does not move
-      </div>
-    </div>
-  );
-}
-
 function MemoryRules() {
   const rules: [string, string][] = [
     ["Extract only durable facts", "will this still be true next week?"],
@@ -157,48 +122,6 @@ function MemoryRules() {
       >
         + every fact carries who · when · which agent · which run
       </p>
-    </div>
-  );
-}
-
-function DurationLadder() {
-  const rungs: [string, string][] = [
-    ["Seconds", "answers inside the request"],
-    ["Minutes", "holds the line open"],
-    ["Hours", "hands the job off, hibernates"],
-    ["Days", "sleeps. wakes when the job reports back."],
-  ];
-
-  return (
-    <div className="w-full">
-      <div className="border border-ink bg-paper">
-        {rungs.map(([unit, what], i) => (
-          <div
-            key={unit}
-            className="flex items-center gap-4 border-b border-ink px-4 py-3.5 last:border-b-0 md:px-5 md:py-4"
-          >
-            <span className="w-16 shrink-0 font-mono text-[11px] font-bold uppercase tracking-[0.12em] md:w-20">
-              {unit}
-            </span>
-            <span
-              aria-hidden
-              className="h-px shrink-0 bg-ink/25"
-              style={{ width: `${12 + i * 10}px` }}
-            />
-            <span className="min-w-0 text-sm font-light leading-snug text-ink/60 md:text-base">
-              {what}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      <div
-        className="mt-3 inline-flex items-center gap-2 border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.12em] md:text-[11px]"
-        style={{ borderColor: ACCENT, color: ACCENT }}
-      >
-        <span className="h-[6px] w-[6px]" style={{ backgroundColor: ACCENT }} />
-        Asleep · $0.00
-      </div>
     </div>
   );
 }
@@ -251,7 +174,7 @@ const features: Feature[] = [
     eyebrow: "Any model, your key",
     title: "Your Key. Your Ceiling.",
     blurb:
-      "Anthropic, OpenAI, OpenRouter, anything OpenAI-compatible. Run the expensive model on the hard job and a cheap one on the daily digest. We never mark up inference and we hold no model back — what you can reach is your provider's business, not ours.",
+      "Anthropic, OpenAI, OpenRouter, anything OpenAI-compatible. Expensive model on the hard job, cheap one on the daily digest. No markup, no model held behind a tier.",
     visual: <ModelShelf />,
   },
   {
@@ -259,29 +182,8 @@ const features: Feature[] = [
     eyebrow: "Any MCP server",
     title: "Plug In Anything",
     blurb:
-      "Not the integrations we picked — the ones you actually use, including the internal tool you built last quarter that will never appear on anyone's app directory. If it speaks MCP, every agent on your team can use it today.",
+      "Not the integrations we picked — the ones you actually use, including the internal tool that will never appear on anyone's app directory. If it speaks MCP, every agent on your team has it.",
     visual: <ServerRack />,
-  },
-  {
-    glyph: <Circle strokeWidth={1.5} className="h-10 w-10 md:h-14 md:w-14" />,
-    eyebrow: "Flat price",
-    title: "No Meter Anywhere",
-    blurb:
-      "Not runs. Not successful executions. Not steps. Not teammates. Not agents. Not credits that expire at the end of the month. One price for the whole team, and it does not move when you use the product more.",
-    visual: <MeterOff />,
-  },
-  {
-    glyph: (
-      <div className="flex items-center gap-2">
-        <Triangle strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
-        <Square strokeWidth={1.5} className="h-8 w-8 md:h-11 md:w-11" />
-      </div>
-    ),
-    eyebrow: "Workflows, upgraded",
-    title: "Runs For Days",
-    blurb:
-      "Keep the trigger you already have. Underneath it: durable retries, steps that never re-run once they are done, and a job that can park for a week waiting on a person without burning anything.",
-    visual: <DurationLadder />,
   },
   {
     glyph: (
@@ -293,7 +195,7 @@ const features: Feature[] = [
     eyebrow: "Claude Code, Cursor, Codex",
     title: "Hands That Keep Working",
     blurb:
-      "Connect Stranded as an MCP server and your coding agent gets somewhere to put the long job. It runs on our infrastructure, keeps going after you close the terminal, and reports back into the session.",
+      "Connect Stranded as an MCP server and your coding agent gets somewhere to put the long job. It keeps running after you close the terminal, and reports back into the session.",
     visual: <Handoff />,
   },
   {
@@ -307,7 +209,7 @@ const features: Feature[] = [
     eyebrow: "Shared memory",
     title: "Memory With A Name On It",
     blurb:
-      "Every agent your team runs reads and writes one memory. Facts, not transcripts — and each one carries who decided it, when, and on which run.",
+      "Every agent your team runs reads and writes one memory. Facts, not transcripts — each carrying who decided it, when, and on which run.",
     visual: <MemoryRules />,
   },
 ];

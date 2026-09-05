@@ -14,31 +14,39 @@ const ACCENT = "var(--accent)";
 // the worst thing to buy on a meter, because the customer does not control how
 // often the events fire, and it is the best thing to buy flat for exactly the
 // same reason. That is the strongest pricing argument on the page and it is
-// wasted at the bottom of a table. The two rows after it concede that neither
-// the trigger nor the steps have to change, so everything below reads as
-// addition rather than a rewrite.
+// wasted at the bottom of a table. The row after it concedes that nothing you
+// already built has to change, so everything below reads as addition rather
+// than a rewrite.
+//
+// Cut from six rows to four (Sep 2026) - nobody reads row five of a table
+// making one point. "Runs the steps you defined" folded into the trigger row,
+// and durable retries moved to the feature deck, which has a whole card for it.
 const CHANGES: [string, string][] = [
   [
-    "Costs you per fire — and you don't control how often events fire",
+    "Costs you per fire — and you don't pick how often events fire",
     "Costs the same in a quiet week and a bad one",
   ],
-  ["Fires on your trigger", "Fires on the same trigger"],
-  ["Runs the steps you defined", "Still runs the steps you defined"],
+  ["Fires on your trigger, runs your steps", "Same trigger, same steps"],
   ["Breaks when the input doesn't match", "Handles the case you didn't plan for"],
   ["Forgets everything between runs", "Remembers what your team decided last time"],
-  ["Retries you built and maintain", "Durable retries and recovery underneath"],
 ];
 
-// Exactly the triggers that exist in the code, and no more. Email is
-// deliberately absent: IMAP is a tool the agent uses *inside* a scheduled run,
-// so the agent goes and looks - nothing wakes it. The strength of this section
-// is the clean line between those two things, and keeping a sixth bullet by
-// blurring it would cost more than the bullet is worth. Email becomes a
-// trigger the day `onEmail` ships and not before. See CLAUDE.md, which records
-// the real list precisely so this copy cannot outrun the code again.
+// All seven triggers that exist in the code. Five of them work for a customer
+// today; email and Slack are built and tested but each still needs one manual
+// setup step in production - an Email Routing catch-all pointed at the
+// production agent, and a production Slack app with its own Request URL.
+//
+// Listing them anyway is the owner's call, made knowingly on 6 Sep 2026 after
+// being told neither works in production yet. THIS IS A DEBT, NOT A DECISION
+// THAT CLEARED: until those two steps are done, the page promises something a
+// visitor cannot use. See CLAUDE.md - the previous version of this comment
+// said email was "deliberately absent", which was the rule that kept the copy
+// honest the last time it drifted.
 const TRIGGERS: [string, string][] = [
   ["Schedule", "nightly, hourly, every 15 min"],
   ["Webhook", "the one you already point somewhere"],
+  ["Email", "forward it a thread, CC it on one"],
+  ["Slack", "mention it, or DM it"],
   ["MCP call", "your coding agent hands off a job"],
   ["A person", "chat, or a message in the app"],
   ["An approval", "the run resumes where it parked"],
@@ -84,7 +92,7 @@ function ApprovalGate() {
 export function WorkflowSection() {
   return (
     <section id="workflows" className="border-b border-ink bg-[var(--page-bg)] text-ink">
-      <div className="mx-auto max-w-6xl px-4 py-24 sm:px-6 md:py-40 lg:px-8">
+      <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-28 lg:px-8">
         <Reveal>
           <div className="mb-4 flex items-center gap-3">
             <span className="h-1 w-1 bg-ink" />
@@ -99,20 +107,20 @@ export function WorkflowSection() {
             <span className="font-normal italic">Change what happens next.</span>
           </h2>
 
-          <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-16 md:text-xl">
-            Something happens — a webhook, a schedule, an email, a message from your coding agent.
-            That part stays exactly as you built it. What changes is the next second: instead of
-            replaying the steps someone hardcoded in March, an agent reads what actually arrived,
-            checks what your team already decided about it, and stops for a person before anything
-            with consequences.
+          {/* Was two paragraphs of ~110 words. The trigger stays, the next
+              second changes, and it costs the same either way - that is the
+              whole argument and it does not need the long version. */}
+          <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-12 md:text-xl">
+            Your trigger stays exactly as you built it. What changes is the next second: instead of
+            replaying steps someone hardcoded in March, an agent reads what actually arrived and
+            stops for a person before anything with consequences.
           </p>
 
           <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-12 md:text-xl">
             <span className="text-ink">
               Event-triggered work is the worst thing in the world to buy on a meter.
             </span>{" "}
-            A bad week is exactly when the events fire hardest, and you do not get a say in it.
-            It is the best thing to buy flat, for the same reason.
+            A bad week is when the events fire hardest, and you don&rsquo;t get a say in it.
           </p>
         </Reveal>
 
@@ -151,7 +159,7 @@ export function WorkflowSection() {
           <div className="mt-10 grid gap-10 md:mt-16 md:grid-cols-2 md:gap-12">
             <div>
               <p className="mb-5 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50">
-                Five things can wake an agent
+                Seven things can wake an agent
               </p>
 
               <div className="border border-ink bg-paper">
@@ -167,11 +175,10 @@ export function WorkflowSection() {
               </div>
 
               <p className="mt-4 text-sm font-light leading-relaxed text-ink/60 md:text-base">
-                Two of those nobody else has.{" "}
-                <span className="text-ink">Another AI can trigger your background agent</span> —
-                your coding agent hands off a job mid-task and keeps working. And{" "}
-                <span className="text-ink">the approval is itself a trigger</span> — a run parks for
-                days waiting on a person and picks up exactly where it stopped.
+                Two of those nobody else has:{" "}
+                <span className="text-ink">another AI can wake your agent</span>, and{" "}
+                <span className="text-ink">an approval is itself a trigger</span> — a run parks for
+                days waiting on a person, then picks up where it stopped.
               </p>
             </div>
 
@@ -181,8 +188,7 @@ export function WorkflowSection() {
 
         <Reveal delay={350}>
           <p className="mx-auto mt-14 max-w-3xl text-center text-lg font-light leading-relaxed text-ink/70 md:mt-20 md:text-xl">
-            If all you ever need is a fixed sequence with no judgement in it, a plain workflow tool
-            is fine and you should use one.{" "}
+            Need a fixed sequence with no judgement in it? Use a workflow tool.{" "}
             <span className="italic text-ink">
               The moment a step needs &ldquo;it depends&rdquo; — that&rsquo;s the wall, and
               that&rsquo;s where we start.
@@ -193,7 +199,7 @@ export function WorkflowSection() {
 
       {/* One of three inverted bands on the page. These are what give the
           mix-blend-difference navbar something to invert against. */}
-      <div className="bg-band px-6 py-20 text-band-foreground md:px-12 md:py-28">
+      <div className="bg-band px-6 py-16 text-band-foreground md:px-12 md:py-20">
         <div className="mx-auto max-w-4xl">
           <Reveal>
             {/* font-light, not font-thin: reversed out of black, 100-weight Lato
