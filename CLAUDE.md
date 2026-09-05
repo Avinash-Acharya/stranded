@@ -310,6 +310,23 @@ knowing before changing anything:
 - Reversible in one API call: `PUT /zones/{id}/email/routing/rules/catch_all` with
   `{"enabled": false, "matchers":[{"type":"all"}], "actions":[{"type":"drop"}]}`.
 
+**Slack gets a second app for production, not a moved URL.** A Slack app has exactly one
+Event Subscriptions Request URL and Slack ships no dev/staging sandbox, so one app cannot serve
+both Workers. This is *not* the email catch-all constraint repeated: a zone has one catch-all
+and no more, whereas nothing stops an account having two Slack apps. The preview app
+(`11991344153638.12021668141120`, created 5 Sep 2026) stays; production gets its own app with
+its own three secrets.
+
+Repointing the one app's URL instead would look like it worked and quietly orphan every
+install: `slack_routes` lives in `PlatformDO`, and the two environments are separate Workers
+with separate Durable Object namespaces, so production's index would be empty and every event
+would land as an unconnected workspace — answered 200 and dropped. Reconnecting means
+installing again through production's own **Add to Slack** button, because that link is what
+carries the signed team/agent state. Name the apps so a workspace holding both can tell the
+bots apart, and note that only the production app is the one to submit if the app is ever
+distributed publicly. Redirect URLs, unlike the Request URL, are a list — but sharing them
+across environments buys nothing once the events can only go one place.
+
 **Inbound email only. Sending is deliberately absent** — Cloudflare marks Email Sending as
 beta ("Email Sending Beta for outbound transactional emails"), so there is no `send_email`
 binding, no `sendEmail`/`replyToEmail` call, and `buildEmailMessage()` tells the agent in its
