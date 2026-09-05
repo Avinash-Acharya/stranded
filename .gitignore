@@ -3,7 +3,7 @@ node_modules
 .dev.vars
 dist
 worker-configuration.d.ts
-.claude/settings.local.json
+.claude/
 .open-next
 .next
 *.tsbuildinfo
