@@ -327,8 +327,17 @@ in `server.ts`.
 
 | | the manual step | the vars |
 |---|---|---|
-| Email | an Email Routing catch-all delivering to an agent Worker — **done on preview, 5 Sep 2026** | `EMAIL_DOMAIN` |
-| Slack | a Slack app created at api.slack.com | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
+| Email | an Email Routing catch-all delivering to an agent Worker — **preview 5 Sep 2026; production pending, see below** | `EMAIL_DOMAIN` |
+| Slack | a Slack app created at api.slack.com — **preview app 5 Sep, production app 6 Sep 2026** | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
+
+**Production state, 6 Sep 2026.** Both production Slack apps' secrets are set on
+`stranded-agent` (all three), and `EMAIL_DOMAIN` has moved from `env.preview` to the top
+level of `apps/agent/wrangler.jsonc`. **Two steps remain, in this order:** deploy production
+(the var has to be live before anything routes to it), then repoint the zone catch-all from
+`stranded-agent-preview` to `stranded-agent`. Reversing that order bounces real mail in the
+window between. Preview's `EMAIL_DOMAIN` is now unset on purpose — one zone, one catch-all,
+so only one environment can serve agent mail, and setting the var in both is the specific
+mistake that hands preview users addresses delivered to production.
 
 **The catch-all is the only way to route generated addresses, and a zone has exactly one.**
 Email Routing's named rules are literal-match with no wildcards, so an address nobody has typed
