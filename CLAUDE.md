@@ -274,8 +274,10 @@ every existing row to `pro` via the column default.
 
 ### What can actually wake an agent (Sep 2026)
 
-Seven triggers exist in code. **Five are live; two need a human to finish a setup step
-only they can do** — see "Email and Slack" below before touching any marketing surface.
+Seven triggers exist in code and **all seven are live in production as of 6 Sep 2026** —
+schedule, MCP call, a person in chat, an approval, webhook, email and Slack. Email and Slack
+were the last two, and each needed a manual step that is now done; see "Email and Slack"
+below for what those were and what is still unverified.
 
 Five triggers are built: a **schedule** (`agent_tasks` + `this.schedule`, 15-minute floor
 below), an **MCP call** from a coding agent (`/api/mcp/t/[team]`), a **person** in chat, an
@@ -296,27 +298,24 @@ still read-only and *polled* during a scheduled run — that is a different thin
 delivers to the agent Worker, `EMAIL_DOMAIN` stays unset and the whole feature reports itself
 unavailable rather than half-working.
 
-**The landing page now says seven, and two of them are a debt (6 Sep 2026).**
+**The landing page says seven, and as of 6 Sep 2026 that is true (it briefly was not).**
 `WorkflowSection.tsx`'s trigger list used to be the list that worked *for a customer today*,
 not the list that compiles — it said six with email in it for two deploys before anyone
 noticed, and the rule written down after that was "the copy moves when the setup step is done
 and the channel is verified end to end, not when the code lands."
 
-The owner overrode that rule deliberately, having been told first that **email cannot work in
-production** (the zone's single catch-all points at the preview agent and `EMAIL_DOMAIN` is
-only set under `env.preview`) and that **Slack works nowhere yet** (no app has a Request URL).
-The page promises both anyway. So:
+The copy went to seven *before* either channel worked in production — the owner's call, made
+knowingly. The gap was then closed from the other end within the hour: the production Slack
+app was created and its secrets set, `EMAIL_DOMAIN` moved to the top level, production was
+deployed, and the zone catch-all was repointed at `stranded-agent`. So:
 
-- **This is not a decision that cleared; it is a promise that has to be caught up with.** Two
-  setup steps make the page true — repoint the catch-all at `stranded-agent` and move
-  `EMAIL_DOMAIN` out of `env.preview` in the same change (never both), and create the
-  production Slack app with its own three secrets.
-- **Do not "correct" the landing copy back to five.** It is deliberate and it is the owner's
-  call. Close the gap from the other end.
-- The old rule still holds for every *future* channel: an eighth trigger goes on the page when
-  it is verified end to end, not when it compiles.
+- **Do not "correct" the landing copy back to five.** All seven are real now.
+- **The rule that copy follows verification still stands for the eighth trigger.** It was
+  overridden here with the risk stated and a same-day plan to make it true, which is a
+  different thing from the earlier drift, where the page claimed email for two deploys because
+  nobody noticed.
 
-### Email and Slack — built, not yet switched on (Sep 2026)
+### Email and Slack — switched on in production (6 Sep 2026)
 
 Both follow the webhook's shape exactly, because it is the same job: a credential a human
 creates, an unattended turn, a delivery log, a fire cap, a breaker. Pure logic in
@@ -327,22 +326,32 @@ in `server.ts`.
 
 | | the manual step | the vars |
 |---|---|---|
-| Email | an Email Routing catch-all delivering to an agent Worker — **preview 5 Sep 2026; production pending, see below** | `EMAIL_DOMAIN` |
+| Email | an Email Routing catch-all delivering to an agent Worker — **preview 5 Sep, moved to production 6 Sep 2026** | `EMAIL_DOMAIN` |
 | Slack | a Slack app created at api.slack.com — **preview app 5 Sep, production app 6 Sep 2026** | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
 
-**Production state, 6 Sep 2026.** Both production Slack apps' secrets are set on
-`stranded-agent` (all three), and `EMAIL_DOMAIN` has moved from `env.preview` to the top
-level of `apps/agent/wrangler.jsonc`. **Two steps remain, in this order:** deploy production
-(the var has to be live before anything routes to it), then repoint the zone catch-all from
-`stranded-agent-preview` to `stranded-agent`. Reversing that order bounces real mail in the
-window between. Preview's `EMAIL_DOMAIN` is now unset on purpose — one zone, one catch-all,
-so only one environment can serve agent mail, and setting the var in both is the specific
-mistake that hands preview users addresses delivered to production.
+**Production state, 6 Sep 2026 — both live.** All three Slack secrets are set on
+`stranded-agent`, `EMAIL_DOMAIN` sits at the top level of `apps/agent/wrangler.jsonc`,
+production is deployed, and the zone catch-all points at `stranded-agent`. The ordering that
+was followed matters if this is ever moved again: **the var ships first, the catch-all is
+repointed second** — reversed, unmatched mail reaches a Worker with no email handler and
+bounces in the window between.
+
+**Preview's `EMAIL_DOMAIN` is now unset and preview no longer serves agent mail.** One zone,
+one catch-all, so only one environment can have it; setting the var in both is the specific
+mistake that hands preview users addresses whose mail is delivered to production.
+
+**What is verified, and what is not.** Production's `/slack/events` was proved live by
+signing a real `url_verification` challenge with the production signing secret (200, challenge
+echoed; a wrong signature gets 401). The email path is **verified only as far as the routing
+rule** — an actual message crossing MX → Worker → `onEmail` → a turn has still never been
+observed on any environment. Send one to a created production agent address before believing
+the landing page on this point.
 
 **The catch-all is the only way to route generated addresses, and a zone has exactly one.**
 Email Routing's named rules are literal-match with no wildcards, so an address nobody has typed
 into the dashboard can only arrive through the catch-all. `stranded.page`'s now points at
-`stranded-agent-preview` (it was previously *disabled, action: drop*). Consequences worth
+`stranded-agent` (it was *disabled, action: drop* until 5 Sep 2026, then
+`stranded-agent-preview` for a day). Consequences worth
 knowing before changing anything:
 
 - **Named rules still win.** `support@`, `contact@` and `stranded@` forward to their real

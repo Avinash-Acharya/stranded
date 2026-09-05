@@ -31,17 +31,23 @@ const CHANGES: [string, string][] = [
   ["Forgets everything between runs", "Remembers what your team decided last time"],
 ];
 
-// All seven triggers that exist in the code. Five of them work for a customer
-// today; email and Slack are built and tested but each still needs one manual
-// setup step in production - an Email Routing catch-all pointed at the
-// production agent, and a production Slack app with its own Request URL.
+// All seven triggers that exist in the code, and as of 6 Sep 2026 all seven
+// work in production. Email and Slack were the last two: each needed a manual
+// step outside the repo - the zone's Email Routing catch-all repointed at
+// `stranded-agent`, and a production Slack app with its own Request URL and
+// its own three secrets.
 //
-// Listing them anyway is the owner's call, made knowingly on 6 Sep 2026 after
-// being told neither works in production yet. THIS IS A DEBT, NOT A DECISION
-// THAT CLEARED: until those two steps are done, the page promises something a
-// visitor cannot use. See CLAUDE.md - the previous version of this comment
-// said email was "deliberately absent", which was the rule that kept the copy
-// honest the last time it drifted.
+// This list went to seven a few hours before either was true, deliberately
+// and with the risk stated, and was then made true the same day. The rule it
+// overrode still governs an eighth trigger: a channel goes on this page when
+// it is verified end to end, not when it compiles. The version of this
+// comment before that said email was "deliberately absent" - that was the
+// rule doing its job, after the page claimed email for two deploys because
+// nobody noticed.
+//
+// Still unverified at the time of writing: a real message actually crossing
+// MX -> Worker -> onEmail -> a turn. The routing rule is right; nobody has
+// watched an email go all the way through.
 const TRIGGERS: [string, string][] = [
   ["Schedule", "nightly, hourly, every 15 min"],
   ["Webhook", "the one you already point somewhere"],
