@@ -205,29 +205,30 @@ export function PricingSection() {
 
           <Reveal delay={200}>
             <div className="mt-14 grid gap-6 border-t border-band-foreground/15 pt-10 font-mono text-[11px] leading-relaxed tracking-wide text-band-foreground/45 md:mt-20 md:grid-cols-2 md:gap-x-12">
+              {/* Five commitments, and all five stay — they are the fine print
+                  a flat price has to publish. What went is the second sentence
+                  each one had explaining the first. */}
               <p>
                 <span className="text-band-foreground/80">Unlimited is bounded</span> by a loop policy — max
-                steps, token ceiling, retry limits — plus a fair-use ceiling you will not reach. When
-                a cap halts something, we tell you which agent ate it.
+                steps, token ceiling, retry limits — and a fair-use ceiling you will not reach. If a
+                cap halts something, we name the agent that ate it.
               </p>
               <p>
-                <span className="text-band-foreground/80">Schedules run as often as every 15 minutes.</span>{" "}
-                That is the floor, and it is the same on every tier. Webhooks fire the moment they
-                arrive — if you need an agent to react sooner than fifteen minutes, that is the path.
+                <span className="text-band-foreground/80">Schedules run every 15 minutes at the fastest,</span>{" "}
+                on every tier. Need faster? Webhooks fire the moment they arrive.
               </p>
               <p>
-                <span className="text-band-foreground/80">Bring your own model key.</span> We never mark up
-                inference, and we never put a third party&rsquo;s per-call meter underneath a flat
-                rate we published.
+                <span className="text-band-foreground/80">Bring your own model key.</span> No markup on
+                inference, and no third party&rsquo;s per-call meter under a price we published.
               </p>
               <p>
                 <span className="text-band-foreground/80">Nothing is created that you didn&rsquo;t create.</span>{" "}
-                No seeded agent, no credential you didn&rsquo;t paste, no scheduled job you
-                didn&rsquo;t approve.
+                No seeded agent, no credential you didn&rsquo;t paste, no job you didn&rsquo;t
+                approve.
               </p>
               <p>
-                <span className="text-band-foreground/80">There is no egress charge</span> anywhere in this
-                stack. That is the structural reason we can say unlimited at all.
+                <span className="text-band-foreground/80">No egress charge</span> anywhere in this stack —
+                the structural reason unlimited is sayable at all.
               </p>
             </div>
           </Reveal>

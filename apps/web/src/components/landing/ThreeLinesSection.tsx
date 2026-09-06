@@ -77,13 +77,12 @@ export function ThreeLinesSection() {
         </Reveal>
 
         <Reveal delay={300}>
+          {/* Was ~50 words restating the three lines directly above it. The
+              rows make the argument; this only has to land the conclusion. */}
           <p className="mx-auto mt-12 max-w-3xl text-center text-lg font-light leading-relaxed text-ink/70 md:mt-16 md:text-xl">
-            Everyone else charges per task, per execution, per credit or per head — because
-            something underneath them is charging <span className="italic">them</span>. We took both
-            meters out.{" "}
-            <span className="italic text-ink">
-              That&rsquo;s why unlimited is a promise here and not a marketing word.
-            </span>
+            Everyone else meters because something underneath them meters{" "}
+            <span className="italic">them</span>.{" "}
+            <span className="italic text-ink">Unlimited here is structural, not marketing.</span>
           </p>
         </Reveal>
       </div>

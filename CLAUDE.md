@@ -712,6 +712,15 @@ apply to every marketing surface, not just `/`.
 - **Competitors are named as categories, never by name and never with prices.** "Workflow
   builders meter executions," not a vendor. Hardcoded competitor pricing went stale inside
   three weeks the last time, and naming names hands the reader a shopping list on the way out.
+- **A mock UI earns its space by saying what the copy cannot.** The page was cut again in Sep
+  2026 for reading as a story rather than a list of benefits, and the thing that went was a
+  fabricated approval card — a $5,140 refund, an Approve/Deny pair, and forty words explaining
+  it — sitting next to a trigger list that already said an approval is a trigger and a parked
+  run costs nothing. Same pass: the provider names were dropped from a feature blurb printed
+  beside a table of the same providers, and the workflow-vs-agent taxonomy band lost the two
+  lines that defined the words and kept the one that says what you get. **Say a thing once.**
+  Where two elements make the same point, the stronger one stays and the other goes — do not
+  keep both and shorten them.
 
 ## Build order (KB §14, §14b)
 

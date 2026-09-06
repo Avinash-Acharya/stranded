@@ -58,42 +58,11 @@ const TRIGGERS: [string, string][] = [
   ["An approval", "the run resumes where it parked"],
 ];
 
-/** The pause a workflow tool does not really have: a gate with a person behind it. */
-function ApprovalGate() {
-  return (
-    <div className="w-full">
-      <div className="border border-ink bg-paper md:shadow-[8px_8px_0_0_var(--brut-shadow)]">
-        <div className="border-b border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50 md:px-5">
-          Agent wants to
-        </div>
-
-        <div className="px-4 py-6 md:px-5 md:py-8">
-          <p className="font-mono text-lg leading-tight md:text-2xl">refund INV-2291</p>
-          <p className="mt-1 font-mono text-2xl font-bold md:text-4xl">$5,140.00</p>
-
-          <div className="mt-6 flex gap-3">
-            <span className="border border-ink bg-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em] text-paper">
-              Approve
-            </span>
-            <span className="border border-ink px-5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.15em]">
-              Deny
-            </span>
-          </div>
-        </div>
-
-        <div className="border-t border-ink px-4 py-3 font-mono text-[10px] uppercase tracking-[0.12em] text-ink/40 md:px-5">
-          waiting 6d · nothing is running · $0.00
-        </div>
-      </div>
-
-      <p className="mt-4 text-sm font-light leading-snug text-ink/60 md:text-base">
-        Anyone can pop a confirm dialog. Knowing whether{" "}
-        <span className="italic text-ink">this</span> person may approve $5,140 — and holding the
-        run for six days until they answer — is the part that matters.
-      </p>
-    </div>
-  );
-}
+// The mocked approval card that used to sit beside the trigger list is gone
+// (Sep 2026). It was a fabricated screenshot of a $5,140 refund plus 40 words
+// explaining it, to make a point the trigger list already makes in six: an
+// approval is itself a trigger, and a parked run costs nothing. A diagram
+// earns its space by saying something the copy cannot; that one restated it.
 
 export function WorkflowSection() {
   return (
@@ -113,20 +82,14 @@ export function WorkflowSection() {
             <span className="font-normal italic">Change what happens next.</span>
           </h2>
 
-          {/* Was two paragraphs of ~110 words. The trigger stays, the next
-              second changes, and it costs the same either way - that is the
-              whole argument and it does not need the long version. */}
+          {/* Was two paragraphs of ~110 words, then one of ~55. The meter
+              paragraph went entirely: it is row one of the table below, and
+              making the same point twice in twenty lines is the padding this
+              page was cut for. */}
           <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-12 md:text-xl">
-            Your trigger stays exactly as you built it. What changes is the next second: instead of
-            replaying steps someone hardcoded in March, an agent reads what actually arrived and
-            stops for a person before anything with consequences.
-          </p>
-
-          <p className="mb-10 max-w-2xl text-lg font-light leading-relaxed text-ink/70 md:mb-12 md:text-xl">
-            <span className="text-ink">
-              Event-triggered work is the worst thing in the world to buy on a meter.
-            </span>{" "}
-            A bad week is when the events fire hardest, and you don&rsquo;t get a say in it.
+            Keep the trigger. Replace what happens after it: an agent reads what actually arrived
+            instead of replaying steps someone hardcoded in March, and stops for a person before
+            anything with consequences.
           </p>
         </Reveal>
 
@@ -162,45 +125,35 @@ export function WorkflowSection() {
         </Reveal>
 
         <Reveal delay={250}>
-          <div className="mt-10 grid gap-10 md:mt-16 md:grid-cols-2 md:gap-12">
-            <div>
-              <p className="mb-5 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50">
-                Seven things can wake an agent
-              </p>
+          <div className="mt-10 md:mt-16">
+            <p className="mb-5 font-mono text-[10px] uppercase tracking-[0.2em] text-ink/50">
+              Seven things can wake an agent
+            </p>
 
-              <div className="border border-ink bg-paper">
-                {TRIGGERS.map(([name, how]) => (
-                  <div
-                    key={name}
-                    className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3.5 font-mono text-[11px] last:border-b-0 md:px-5"
-                  >
-                    <span className="font-bold uppercase tracking-[0.12em]">{name}</span>
-                    <span className="text-right text-ink/45">{how}</span>
-                  </div>
-                ))}
-              </div>
-
-              <p className="mt-4 text-sm font-light leading-relaxed text-ink/60 md:text-base">
-                Two of those nobody else has:{" "}
-                <span className="text-ink">another AI can wake your agent</span>, and{" "}
-                <span className="text-ink">an approval is itself a trigger</span> — a run parks for
-                days waiting on a person, then picks up where it stopped.
-              </p>
+            <div className="border border-ink bg-paper">
+              {TRIGGERS.map(([name, how]) => (
+                <div
+                  key={name}
+                  className="flex items-baseline justify-between gap-4 border-b border-ink px-4 py-3.5 font-mono text-[11px] last:border-b-0 md:px-5"
+                >
+                  <span className="font-bold uppercase tracking-[0.12em]">{name}</span>
+                  <span className="text-right text-ink/45">{how}</span>
+                </div>
+              ))}
             </div>
 
-            <ApprovalGate />
+            <p className="mt-4 text-sm font-light leading-relaxed text-ink/60 md:text-base">
+              Two of those nobody else has:{" "}
+              <span className="text-ink">another AI can wake your agent</span>, and{" "}
+              <span className="text-ink">an approval is itself a trigger</span> — a run parks for
+              days waiting on a person, then picks up where it stopped.
+            </p>
           </div>
         </Reveal>
 
-        <Reveal delay={350}>
-          <p className="mx-auto mt-14 max-w-3xl text-center text-lg font-light leading-relaxed text-ink/70 md:mt-20 md:text-xl">
-            Need a fixed sequence with no judgement in it? Use a workflow tool.{" "}
-            <span className="italic text-ink">
-              The moment a step needs &ldquo;it depends&rdquo; — that&rsquo;s the wall, and
-              that&rsquo;s where we start.
-            </span>
-          </p>
-        </Reveal>
+        {/* The centred "use a workflow tool, we start at 'it depends'" line
+            stood here and said what the band below says twenty pixels later.
+            The band is the stronger of the two, so the paragraph went. */}
       </div>
 
       {/* One of three inverted bands on the page. These are what give the
@@ -215,11 +168,11 @@ export function WorkflowSection() {
               Deterministic where you want it.{" "}
               <span className="font-normal italic">Judgement where you need it.</span>
             </p>
+            {/* The two definitional lines above this one ("a workflow is
+                linear", "an agent is non-linear") taught a taxonomy nobody
+                came here to learn. Only the line that says what you get
+                survives. */}
             <p className="mt-8 font-mono text-[11px] uppercase leading-relaxed tracking-[0.2em] text-band-foreground/65 md:text-xs">
-              A workflow is linear. It runs to completion.
-              <br />
-              An agent is non-linear. It decides its own steps and wakes on events.
-              <br />
               Stranded runs both — one flat price, one memory underneath.
             </p>
           </Reveal>

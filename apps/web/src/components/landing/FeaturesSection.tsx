@@ -173,8 +173,10 @@ const features: Feature[] = [
     glyph: <Triangle strokeWidth={1.5} className="h-10 w-10 md:h-14 md:w-14" />,
     eyebrow: "Any model, your key",
     title: "Your Key. Your Ceiling.",
+    // The provider list lives in ModelShelf, eighteen inches to the right of
+    // this sentence. Naming them twice is the padding, not the point.
     blurb:
-      "Anthropic, OpenAI, OpenRouter, anything OpenAI-compatible. Expensive model on the hard job, cheap one on the daily digest. No markup, no model held behind a tier.",
+      "Expensive model on the hard job, cheap one on the daily digest. No markup, and no model held behind a tier.",
     visual: <ModelShelf />,
   },
   {
@@ -182,7 +184,7 @@ const features: Feature[] = [
     eyebrow: "Any MCP server",
     title: "Plug In Anything",
     blurb:
-      "Not the integrations we picked — the ones you actually use, including the internal tool that will never appear on anyone's app directory. If it speaks MCP, every agent on your team has it.",
+      "Not the integrations we picked — the ones you use, including the internal tool that will never be in anyone's app directory. If it speaks MCP, every agent has it.",
     visual: <ServerRack />,
   },
   {
