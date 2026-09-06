@@ -146,6 +146,70 @@ to prevent. `apps/admin` is excluded by default: it is **one Worker for both env
 so shipping it during a preview run also changes what production operators see. Add
 `--with-admin` deliberately.
 
+### Two branches, and the Workers Builds config that deploys them (6 Sep 2026)
+
+**There are exactly two branches and there is no third.** `preview` is where work lands;
+`main` is production. A production release is a merge of `preview` into `main` — not a
+separate act, which is the point.
+
+```
+preview  ──►  stranded-agent-preview + stranded-web-preview
+main     ──►  stranded-agent         + stranded-web
+```
+
+Deploys run in **Cloudflare Workers Builds** (repo connected per Worker in the dashboard),
+so a push is a release. `scripts/deploy.mjs` is still the right way to ship by hand and is
+what a laptop should use — but it is no longer the only path to production, so everything it
+guaranteed has to be re-established or knowingly given up. It ran typecheck, tests, agent
+before web, a typed confirmation for production, and post-deploy health checks. **Workers
+Builds does none of that by itself.** The build commands below put typecheck and tests back;
+ordering, the confirmation and the health checks are given up deliberately.
+
+**The default build command is wrong for every Worker here.** Workers Builds proposes
+`npx wrangler deploy`, and taking it would break this repo in two separate ways — so set all
+four explicitly. Root directory stays the **repo root** for all of them: this is an npm
+workspaces monorepo and install has to run at the top.
+
+| Worker | branch | build command | deploy command |
+|---|---|---|---|
+| `stranded-agent` | `main` | `npx tsc --noEmit -p apps/agent && npm run test -w apps/agent` | `npx wrangler deploy -c apps/agent/wrangler.jsonc` |
+| `stranded-agent-preview` | `preview` | same | `npx wrangler deploy -c apps/agent/wrangler.jsonc --env preview` |
+| `stranded-web` | `main` | `npx tsc --noEmit -p apps/web && npm run test -w apps/web` | `npm run deploy -w apps/web` |
+| `stranded-web-preview` | `preview` | same | `npm run deploy:preview -w apps/web` |
+
+The two ways the default breaks it, both silent:
+
+- **`wrangler deploy` with no `--env` is production.** Production is the top level of
+  `wrangler.jsonc` and preview is `env.preview`, so a `preview`-branch build running the
+  default command deploys the preview branch **to production**. This is precisely the mistake
+  `deploy.mjs` was written to make impossible, arriving through a different door. Every
+  preview row above carries `--env preview`; if you add a Worker, that flag is the first
+  thing to check and the last thing to remove.
+- **`web` is not a `wrangler deploy` at all.** It is
+  `opennextjs-cloudflare build && opennextjs-cloudflare deploy` (apps/web's own scripts).
+  Bare `wrangler deploy` would ship whatever `.open-next/worker.js` happened to be lying
+  around, or nothing. Call the npm script; never inline the wrangler command.
+
+**Do not connect `apps/admin`.** It is one Worker serving both environments through its own
+environment picker, so a build on either branch changes what production operators see.
+`deploy.mjs` excludes it behind `--with-admin` for the same reason. It stays hand-deployed.
+
+**Nothing orders agent before web any more.** Both Workers for a branch build in parallel.
+That is safe while both already exist and the binding names do not move, because `web`'s
+`AGENT` service binding resolves per request — but a change that renames a binding, or a
+brand-new Worker, has to be pushed as two commits or deployed by hand. `deploy.mjs` still
+gets this right; reach for it when the shape changes.
+
+**D1 migrations were never in the deploy path and still are not.** `npm run db:migrate:remote`
+(production) and `db:migrate:preview` are separate, manual, and run *before* the code that
+needs them. A push that expects a new column will fail on a database that has not had it
+applied.
+
+**Merging `preview` into `main` now deploys production with no confirmation.** The typed
+confirmation that used to stand between a person and a production release is gone once this
+is wired. If that turns out to be too sharp an edge, the fix is a required PR review on
+`main`, not a build-command guard.
+
 Hostnames: `stranded.page` + `feedback.stranded.page` → `stranded-web`;
 `preview.stranded.page` → `stranded-web-preview`. Custom domains are attached through the
 Cloudflare API, **not** a `routes` block — declaring a hostname already attached elsewhere
