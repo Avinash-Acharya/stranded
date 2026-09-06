@@ -28,9 +28,16 @@ export default function NewOrgPage() {
   useEffect(() => {
     let cancelled = false;
     fetch("/api/team/can-create")
-      .then((res) => res.json() as Promise<{ canCreate?: boolean }>)
+      .then(async (res) => {
+        // Only a 200 carries an answer. Reading `canCreate` off a non-ok body
+        // defaulted it to false, so a 401 - the route's own answer for "no
+        // session yet" - rendered "You already have a team" at someone who
+        // has none, which is both wrong and a dead end.
+        if (!res.ok) return { canCreate: true };
+        return (await res.json()) as { canCreate?: boolean };
+      })
       .then((data) => {
-        if (!cancelled) setCanCreate(data.canCreate ?? false);
+        if (!cancelled) setCanCreate(data.canCreate ?? true);
       })
       .catch(() => {
         // Fail open here, unlike the switcher: this page was navigated to
@@ -69,11 +76,18 @@ export default function NewOrgPage() {
     router.push("/onboarding");
   }
 
+  // This page is only ever reached with a session, so the corner offers the
+  // way out of the account rather than the way into it - see auth-shell.tsx.
+  async function onSignOut() {
+    await authClient.signOut();
+    router.push("/login");
+  }
+
   if (canCreate === null) return null;
 
   if (canCreate === false) {
     return (
-      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+      <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
         <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
           One team per person
         </p>
@@ -92,7 +106,7 @@ export default function NewOrgPage() {
   }
 
   return (
-    <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+    <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
       <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">One more thing</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Create a team</h1>
 

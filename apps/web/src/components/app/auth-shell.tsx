@@ -8,15 +8,25 @@ import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 // is that the form floated loose in the middle of that frame with no surface
 // underneath, so there was nothing on screen to act on. It sits on a
 // bordered panel with the signature offset shadow now.
+// Not every screen in this shell is a *signed-out* screen. /org's "no team
+// yet" and /org/new are reached with a perfectly good session, and offering
+// them "Log in" in the corner is how this shell came to be mistaken for the
+// login page (Sep 2026 - see the comment on /org's no-team screen). Those
+// pass `onCrossLinkClick` instead and get a button, because the only useful
+// escape when you are already signed in is signing out.
 export function AuthShell({
   crossLinkHref,
   crossLinkLabel,
+  onCrossLinkClick,
   children,
 }: {
-  crossLinkHref: string;
+  crossLinkHref?: string;
   crossLinkLabel: string;
+  onCrossLinkClick?: () => void;
   children: ReactNode;
 }) {
+  const crossLinkClass =
+    "font-mono text-xs uppercase tracking-widest text-foreground transition-opacity hover:opacity-60";
   return (
     <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[var(--page-bg)] px-6 py-16 text-foreground">
       <div aria-hidden className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
@@ -29,12 +39,15 @@ export function AuthShell({
       </div>
 
       <div className="fixed right-6 top-6 z-10 flex items-center gap-4 md:right-10 md:top-10">
-        <Link
-          href={crossLinkHref}
-          className="font-mono text-xs uppercase tracking-widest text-foreground transition-opacity hover:opacity-60"
-        >
-          {crossLinkLabel}
-        </Link>
+        {onCrossLinkClick ? (
+          <button type="button" onClick={onCrossLinkClick} className={crossLinkClass}>
+            {crossLinkLabel}
+          </button>
+        ) : (
+          <Link href={crossLinkHref ?? "/"} className={crossLinkClass}>
+            {crossLinkLabel}
+          </Link>
+        )}
         {/* These screens are outside AppShell, so its sidebar toggle never
             reaches them - and signing in was the one thing you had to do
             before you could pick a theme. */}

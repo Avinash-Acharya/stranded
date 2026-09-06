@@ -180,6 +180,13 @@ export default function OrgPage() {
     void refetch();
   }
 
+  // The escape hatch on the two screens below. Both are reached *signed in*,
+  // so the useful action is leaving this account, not logging into it again.
+  async function onSignOut() {
+    await authClient.signOut();
+    router.push("/login");
+  }
+
   async function onOffboard() {
     setOffboarding(true);
     setOffboardError(null);
@@ -220,7 +227,7 @@ export default function OrgPage() {
     // picker, and only a user with zero teams sees the create screen.
     if (orgs && orgs.length > 0) {
       return (
-        <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+        <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
             {orgs.length > 1 ? "Multiple teams" : "Your teams"}
           </p>
@@ -252,16 +259,38 @@ export default function OrgPage() {
       );
     }
     return (
-      <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
+      // Live-caught (6 Sep 2026): this is the *first* screen a brand-new
+      // account sees, and it was reported as "Google login is broken on
+      // production - it sends me back to the login page." It never did. The
+      // production database is a different, empty one, so a person with teams
+      // on preview arrives here with none; and this screen was the login
+      // screen's own shell, centred card and all, captioned "Almost there"
+      // with "Log in" offered in the corner. Nothing on it said the sign-in
+      // had worked, so it read as a bounce - and /org/new was never once
+      // opened on production.
+      //
+      // So it says, in order: you are signed in, as whom, and what is left to
+      // do. Sign out replaces the "Log in" cross-link (auth-shell.tsx) - the
+      // only reason to leave this screen sideways is being the wrong person.
+      <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
         <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-          Almost there
+          You&rsquo;re signed in
         </p>
-        <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
-          No active team yet
+        <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
+          One last step
         </h1>
+        <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+          Stranded keeps memory, agents and history per team, so there has to be a team before
+          there is anything to open. Yours takes one field.
+        </p>
         <LinkButton href="/org/new" className="w-full justify-center">
-          Create one
+          Create your team
         </LinkButton>
+        {session?.user?.email && (
+          <p className="mt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            {session.user.email}
+          </p>
+        )}
       </AuthShell>
     );
   }

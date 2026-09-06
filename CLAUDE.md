@@ -231,6 +231,43 @@ The MCP half of this was already solved differently: `selectMcpTeam()` (`lib/mcp
 gives a person in several teams one endpoint per team, `/api/mcp/t/{slug}`, because an MCP
 client holds a long-lived token and cannot be asked to pick.
 
+### "Google login is broken on production" was the no-team screen (6 Sep 2026)
+
+**Reported:** preview signs in fine, production "doesn't hit the backend after you choose the
+account" and "sends me back to the login page." **None of that was happening.** Worth reading
+before debugging the next auth report, because every instinct here pointed at the wrong layer.
+
+What the production logs and D1 actually showed:
+
+- The callback ran and a session row was written (`session.created_at`), so Google's redirect
+  URI, the client id/secret and the state exchange were all fine.
+- On that same page load `/api/auth/organization/list` and `get-full-organization` returned
+  **200**. Both return **401** with no session — so the cookie was set, sent and accepted.
+  *That pair is the cheapest proof a session is real; `get-session` returns 200 either way and
+  tells you nothing.*
+- `stranded-control-prod` held users but **zero `organization` and zero `member` rows**, and
+  `/org/new` had never once been requested. Nobody had ever created a team on production.
+
+The account had teams on *preview*, whose D1 is a different database, so on production it was a
+brand-new account landing on `/org`'s no-team screen. That screen was `AuthShell` — the login
+page's own centred card, frame and logo — captioned "Almost there / No active team yet", with
+**"Log in" in the corner**. Nothing on it said the sign-in had worked. It reads as a bounce, and
+the `GET /login?_rsc=` in the logs right after each `/org` load is just Next prefetching that
+corner link, not a redirect.
+
+- **`AuthShell` is used by signed-out *and* signed-in screens.** The signed-in ones (`/org`
+  no-team, `/org` pick-a-team, `/org/new`) now pass `onCrossLinkClick` and get **Sign out** —
+  the only useful sideways exit when you are already authenticated. Offering "Log in" to
+  someone who just logged in is what made this unfalsifiable from the user's side.
+- **The no-team screen leads with "You're signed in"** and shows the account's email, because
+  the first job of the first screen after a sign-in is to confirm the sign-in.
+- `/org/new` read `canCreate` off a non-ok body, so a 401 rendered "You already have a team"
+  at someone with none. Non-ok now fails open, matching what its own comment always claimed.
+
+**Production and preview do not share a database.** A person with teams on preview is a new
+user on production, and that is not a bug — but it means preview can never exercise the
+first-run path. Test onboarding on production with an account that has no team there.
+
 ## Plans and limits — everyone is on comped Pro (Sep 2026)
 
 **Every account is created on the `pro` tier and nobody is charged.** The product is
