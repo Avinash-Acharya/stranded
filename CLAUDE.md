@@ -295,29 +295,54 @@ The MCP half of this was already solved differently: `selectMcpTeam()` (`lib/mcp
 gives a person in several teams one endpoint per team, `/api/mcp/t/{slug}`, because an MCP
 client holds a long-lived token and cannot be asked to pick.
 
-### "Google login is broken on production" was the no-team screen (6 Sep 2026)
+### "Google login is broken on production" — a shadowed cookie, and one wrong diagnosis (6 Sep 2026)
 
 **Reported:** preview signs in fine, production "doesn't hit the backend after you choose the
-account" and "sends me back to the login page." **None of that was happening.** Worth reading
-before debugging the next auth report, because every instinct here pointed at the wrong layer.
+account" and "sends me back to the login page."
 
-What the production logs and D1 actually showed:
+**The first diagnosis in this file was wrong, and the wrong version stood here for several
+hours.** It claimed the sign-in worked and the user was merely looking at a confusing no-team
+screen, citing `/api/auth/organization/list` and `get-full-organization` returning **200** as
+proof the session was real. Those endpoints had in fact returned **401 on every single call
+production ever served** — 8 of 8 across 20 hours, never one 200. The redirect to `/login` was
+real. Read the paragraph below on how to check this properly; the technique is sound, it was
+the reading of it that was invented.
 
-- The callback ran and a session row was written (`session.created_at`), so Google's redirect
-  URI, the client id/secret and the state exchange were all fine.
-- On that same page load `/api/auth/organization/list` and `get-full-organization` returned
-  **200**. Both return **401** with no session — so the cookie was set, sent and accepted.
-  *That pair is the cheapest proof a session is real; `get-session` returns 200 either way and
-  tells you nothing.*
-- `stranded-control-prod` held users but **zero `organization` and zero `member` rows**, and
-  `/org/new` had never once been requested. Nobody had ever created a team on production.
+**Root cause: two session cookies, and better-auth reads the wrong one.** Before `6c268cf`
+(31 Aug, the feedback board's subdomain) production set its session cookie **host-only** — no
+`Domain` attribute. That commit enabled `crossSubDomainCookies`, so it now sets
+`Domain=.stranded.page`. A browser that signed in before 31 Aug holds **both**, sends both, and
+`cookies/index.mjs`'s `getCookie` takes the first match — the stale one. It never self-heals:
+each new sign-in writes a fresh session row and updates the *other* cookie, which is why the
+`session` table fills up with valid rows that nothing can use.
 
-The account had teams on *preview*, whose D1 is a different database, so on production it was a
-brand-new account landing on `/org`'s no-team screen. That screen was `AuthShell` — the login
-page's own centred card, frame and logo — captioned "Almost there / No active team yet", with
-**"Log in" in the corner**. Nothing on it said the sign-in had worked. It reads as a bounce, and
-the `GET /login?_rsc=` in the logs right after each `/org` load is just Next prefetching that
-corner link, not a redirect.
+- **Preview was immune by accident.** `02903b7` renamed preview's cookie to `stranded-preview`
+  to stop it colliding with production's on the shared parent domain. A brand-new name has no
+  legacy twin, so preview could never reproduce this — the single reason "works on preview,
+  not production" was so misleading here.
+- **It follows the cookie jar, not the account.** Two different accounts 401'd from the
+  affected profile; a third signed in cleanly in incognito minutes later. That is the test:
+  **incognito**, not another account.
+- **New users were never affected**, so this needed no code fix — only clearing the cookies.
+  The blast radius was browsers that signed in before 31 Aug, all of which were the owner's.
+- **The trap re-arms on any change to the session cookie's name, `Domain` or `Path`.** Next
+  time it takes out every logged-in user at once, silently, with no way for them to work out
+  why. Treat such a change as a breaking migration, never a config tweak.
+
+**How to actually tell whether a session is real.** `get-session` returns 200 with a null body
+either way and tells you nothing. `organization/list` and `get-full-organization` return 401
+with no session — but so does everything else, so a 401 alone only says "no session", not why.
+The decisive step is a **status-code breakdown over time**, not a single page load:
+`query_worker_observability`, `view: "calculations"`, grouped by `$metadata.trigger` **and**
+`$workers.event.response.status`. Eight 401s and zero 200s is a broken environment; a mix is a
+broken browser. Checking one request would have shown the same 401 and proved nothing.
+
+Real UI problems were also found and fixed on the way, and they stand on their own — the first
+screen after a sign-in genuinely was unreadable, it just was not the cause. At the time
+`stranded-control-prod` held users but **zero `organization` and zero `member` rows**, so every
+successful sign-in did land on `/org`'s no-team screen, which was `AuthShell` — the login page's
+own centred card, frame and logo — captioned "Almost there / No active team yet" with **"Log in"
+in the corner**:
 
 - **`AuthShell` is used by signed-out *and* signed-in screens.** The signed-in ones (`/org`
   no-team, `/org` pick-a-team, `/org/new`) now pass `onCrossLinkClick` and get **Sign out** —
