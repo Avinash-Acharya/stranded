@@ -147,6 +147,7 @@ export default function ApprovalsPage() {
       <PageHeader
         eyebrow="Human in the loop"
         title="Approvals"
+        description="Where an agent stops and asks before doing something with consequences. A parked run waits for days and costs nothing."
         action={
           <Button variant="outline" size="sm" onClick={() => approvalsQuery.refetch()}>
             Refresh
@@ -165,7 +166,12 @@ export default function ApprovalsPage() {
       {approvals && (
         <section className="mb-10">
           <SectionHeader label="Run requests" count={approvals.length} />
-          {approvals.length === 0 && <EmptyState message="Nothing pending." />}
+          {approvals.length === 0 && (
+            <EmptyState
+              title="Nothing waiting on you"
+              message="When an agent stops short of something with consequences, it parks the run and asks here. A parked run costs nothing and will wait for days."
+            />
+          )}
           <div className="space-y-4">
             {approvals.map((a) => {
               const input = JSON.parse(a.input_json) as { text: string };
@@ -204,7 +210,12 @@ export default function ApprovalsPage() {
       {memoryConflicts && (
         <section>
           <SectionHeader label="Memory conflicts" count={memoryConflicts.length} />
-          {memoryConflicts.length === 0 && <EmptyState message="Nothing pending." />}
+          {memoryConflicts.length === 0 && (
+            <EmptyState
+              title="No conflicts"
+              message="If an unattended run tries to overwrite something a person wrote into memory, it stops and asks here instead of quietly winning."
+            />
+          )}
           <div className="space-y-4">
             {memoryConflicts.map((c) => (
               <Card key={c.id} hover className="p-6">

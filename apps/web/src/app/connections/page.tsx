@@ -269,6 +269,7 @@ export default function ConnectionsPage() {
       <PageHeader
         eyebrow="Tools"
         title="Connections"
+        description="The model keys your agents think with, and the MCP servers they act through. Both are yours — nothing here is rented or resold."
         action={
           <Button
             variant="outline"

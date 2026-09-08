@@ -110,6 +110,7 @@ export default function MemoryPage() {
       <PageHeader
         eyebrow="Team memory"
         title="Memory"
+        description="What your agents have learned and agreed on, shared by all of them. Facts, not transcripts — each one carrying who decided it and when."
         action={
           canManageMemory && entries && entries.length > 0 ? (
             <Button
@@ -137,10 +138,13 @@ export default function MemoryPage() {
       {isLoading && !error && <SkeletonRows count={4} />}
       {entries?.length === 0 && (
         <EmptyState
+          title="Nothing remembered yet"
           message={
             hasKeys && hasAgents
-              ? "No memory yet. It fills in as agents write facts during runs."
-              : "No memory yet."
+              ? "This is the memory every agent on your team reads and writes — decisions, preferences, facts worth keeping. It fills itself in as agents run; you never have to write it by hand."
+              : hasKeys
+                ? "This is the shared memory your agents read and write. It stays empty until an agent exists to fill it."
+                : "This is the shared memory your agents read and write. Add a model key and it starts filling itself in."
           }
           action={
             !hasKeys ? (

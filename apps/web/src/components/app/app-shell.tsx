@@ -566,11 +566,31 @@ export function SectionHeader({
 // "intentionally empty" rather than as a solid card that's just missing its
 // content, and the taller py gives an empty section enough presence to not
 // look broken next to a page that has real data.
-export function EmptyState({ message, action }: { message: string; action?: ReactNode }) {
+export function EmptyState({
+  message,
+  // An empty page is the most common first thing a new person sees, and until
+  // now every one of them said only what was missing - "No agents yet.",
+  // "Nothing pending." That is a status report, and a status report is a dead
+  // end: it never says what the page is for, why it is empty, or what to press.
+  //
+  // So `title` is the state, `message` is what the page does for you once it
+  // isn't empty, and `action` is the way out. A page that cannot fill in all
+  // three probably does not need to exist.
+  title,
+  icon,
+  action,
+}: {
+  message: ReactNode;
+  title?: string;
+  icon?: ReactNode;
+  action?: ReactNode;
+}) {
   return (
-    <div className="flex flex-col items-center gap-4 rounded-lg border border-dashed border-border-strong bg-sunken px-6 py-14 text-center">
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border-strong bg-sunken px-6 py-14 text-center">
+      {icon && <div className="mb-1 text-muted-foreground/50">{icon}</div>}
+      {title && <p className="text-base font-semibold text-foreground">{title}</p>}
       <p className="max-w-md text-sm leading-relaxed text-muted-foreground">{message}</p>
-      {action}
+      {action && <div className="mt-2">{action}</div>}
     </div>
   );
 }

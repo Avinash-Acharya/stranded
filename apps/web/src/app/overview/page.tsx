@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
+import { GettingStarted } from "@/components/app/getting-started";
 import { SkeletonFleetGraph, SkeletonStatRail } from "@/components/ui/skeleton";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -73,6 +74,7 @@ export default function OverviewPage() {
       <PageHeader
         eyebrow="Fleet"
         title="Overview"
+        description="What your fleet is doing right now — who is running, what is scheduled, and how it all connects."
         action={
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             Refresh
@@ -88,6 +90,14 @@ export default function OverviewPage() {
             {error}
           </p>
         )}
+        {/* Above the graph and outside the loading gate: this is the first
+            screen after login and the checklist is the whole point of it
+            until there is a fleet to look at. */}
+        {sorted && (
+          <GettingStarted
+            state={{ hasKeys, hasAgents: sorted.length > 0, hasTasks: taskCount > 0 }}
+          />
+        )}
         {!sorted && !error && (
           <>
             <SkeletonStatRail />
@@ -96,12 +106,13 @@ export default function OverviewPage() {
         )}
         {sorted?.length === 0 && (
           <EmptyState
-            message="No agents yet."
+            title="Your fleet is empty"
+            message="Once you have an agent, this page shows what each one is doing, what woke it, and how they connect. The checklist above is the shortest way there."
             action={
               hasKeys ? (
-                <LinkButton href="/agents">+ New agent</LinkButton>
+                <LinkButton href="/agents/new">+ New agent</LinkButton>
               ) : (
-                <LinkButton href="/onboarding">Add your keys</LinkButton>
+                <LinkButton href="/connections">Add a model key</LinkButton>
               )
             }
           />

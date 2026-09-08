@@ -105,6 +105,7 @@ export default function AgentsPage() {
       <PageHeader
         eyebrow="Fleet"
         title="Agents"
+        description="Each one keeps working after you close the terminal. They share your team’s memory and can be woken seven different ways."
         action={
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -146,7 +147,8 @@ export default function AgentsPage() {
       {!sorted && !error && <SkeletonCardGrid count={3} />}
       {sorted?.length === 0 && (
         <EmptyState
-          message="No agents yet."
+          title="No agents yet"
+          message="An agent is a job that keeps running after you close the terminal — on a schedule, a webhook, an email, a Slack message, or a hand-off from your coding agent. Setup takes about two minutes."
           action={
             hasKeys ? (
               <LinkButton href="/agents/new">+ New agent</LinkButton>

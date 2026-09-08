@@ -229,6 +229,7 @@ export default function ActivityPage() {
       <PageHeader
         eyebrow="Log"
         title="Activity"
+        description="Every run, every tool call, every failure — including the quiet ones. The first place to look when something did not happen."
         action={
           <Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>
             Refresh
@@ -344,7 +345,12 @@ export default function ActivityPage() {
       {activityQuery.isPending && <SkeletonEntries count={4} />}
       {!activityQuery.isPending && entries.length === 0 && (
         <EmptyState
-          message={hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}
+          title={hasActiveFilters ? "Nothing matches these filters" : "No runs yet"}
+          message={
+            hasActiveFilters
+              ? "Try widening the date range or clearing the type filter."
+              : "Every run lands here — what woke the agent, which tools it called, and what failed. It is the first place to look when something did not happen."
+          }
           action={
             hasActiveFilters ? (
               <Button variant="outline" size="sm" onClick={clearFilters}>
