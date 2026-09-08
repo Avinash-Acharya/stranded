@@ -56,7 +56,7 @@ readability complaint was never only the face: 95 paragraphs were set in
 `font-mono text-[11px] leading-relaxed` and 21 more in mono at other sizes — hints,
 disclosures, every `role="alert"` error. All 116 are now sans at 13px. Mono keeps labels,
 ids, codes, badges, numbers, `<code>`, and the landing page's deliberate terminal blocks
-(`ConnectSection`, `FeaturesSection`) and letterspaced eyebrows, which were left alone.
+(`ConnectSection`, `CapabilitiesSection`) and letterspaced eyebrows, which were left alone.
 The rule to apply to new UI: **a `<p>` of sentences is sans; a thing read as a token is
 mono.** Do not reintroduce 11px mono prose — it is the specific combination that was
 illegible, and a nicer mono face does not fix it.
@@ -521,7 +521,8 @@ delivers to the agent Worker, `EMAIL_DOMAIN` stays unset and the whole feature r
 unavailable rather than half-working.
 
 **The landing page says seven, and as of 6 Sep 2026 that is true (it briefly was not).**
-`WorkflowSection.tsx`'s trigger list used to be the list that worked *for a customer today*,
+`TriggersSection.tsx`'s trigger list (it was `WorkflowSection.tsx` until the 8 Sep 2026
+rebuild) used to be the list that worked *for a customer today*,
 not the list that compiles — it said six with email in it for two deploys before anyone
 noticed, and the rule written down after that was "the copy moves when the setup step is done
 and the channel is verified end to end, not when the code lands."
@@ -811,23 +812,47 @@ abstraction. Highlights most likely to matter when writing code:
 
 ## Landing page — closed copy decisions (Sep 2026)
 
-`landing.md` is the copy reference; these four rules outrank it where they disagree, and they
+`landing.md` is the copy reference; these rules outrank it where they disagree, and they
 apply to every marketing surface, not just `/`.
+
+**The page was rebuilt around the feature list on 8 Sep 2026, and the section names below
+moved with it.** It was eleven screens and 966 words to show *four* of eleven capabilities,
+and those four sat behind a scroll-jacked stack that revealed one full-screen card at a time
+over 240vh. The complaint that triggered it — "I feel like a burden to read a lot to get
+minimum information" — is the one to keep testing against. It is now seven screens and 783
+words with every capability visible at a glance.
+
+| was | is | what changed |
+|---|---|---|
+| `FeaturesSection` | `CapabilitiesSection` | eleven tiles in one shared-hairline grid, no scroll-jack |
+| `WorkflowSection` | `TriggersSection` | the seven triggers lead; the before/after table follows |
+| `PricingSection` | *(deleted)* | removed at the owner's request; no tier table anywhere on `/` |
+| `ConnectSection` | `ConnectSection` | lost its OUT column to the "Any MCP server" tile |
+
+Two rules the rebuild added, both of which the next pass will be tempted to break:
+
+- **Every capability is one glyph, a two-to-four-word title, and one sentence.** If a tile
+  needs a paragraph, the tile is wrong, not the limit. A visitor must be able to read the
+  whole product without scrolling past a single thing they did not choose to read.
+- **Nothing on this page may hide content behind motion.** Reveal-on-scroll is fine; a
+  component that shows item N only after the reader scrolls past item N−1 is not. That is
+  what the feature deck did, and it is why four capabilities were all anyone ever saw.
 
 - **The phrase is "bring your own everything." Never "DIY."** DIY signals cheap and
   unfinished, and it argues the reader straight into "why not wire something free together
   myself" — a fight there is no reason to pick. It is the eyebrow on `ThreeLinesSection`.
 - **Three lines carry the whole business model, and they go second on the page**, directly
-  under the hero (`ThreeLinesSection`): no tokens bought, no connections rented, so nothing to
+  under the hero (`ThreeLinesSection`, a compact three-up strip since 8 Sep 2026 — the
+  copy is closed and unchanged, only its height moved): no tokens bought, no connections rented, so nothing to
   meter. The hero claims a flat price and the reader's very next thought is "flat until
   when?" — these answer it before any feature gets to raise the question.
 - **Workflow users are welcomed on the trigger, never on the steps.** Keep your trigger,
-  replace what happens after it (`WorkflowSection`). Its table's first row is the cost row and
+  replace what happens after it (`TriggersSection`). Its table's first row is the cost row and
   stays there: event-triggered work is the worst thing to buy on a meter, because the customer
   does not control how often events fire, and the best thing to buy flat for the same reason.
   That is the strongest pricing argument on the page and it is wasted further down.
 - **Team memory is a benefit, not a section.** It appears in four places — the hero subhead, a
-  row of the workflow table, one card in the feature deck, the MCP recall line — and owns
+  row of the workflow table, one tile in the capability grid, the MCP recall line — and owns
   none of them. It had a dedicated section once; it was the whole pitch and the product is
   wider than that.
 - **Competitors are named as categories, never by name and never with prices.** "Workflow
