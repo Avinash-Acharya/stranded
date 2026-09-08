@@ -61,7 +61,8 @@ function makeDb(): DatabaseSync {
       updated_at         TEXT NOT NULL,
       disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
       recommended_connections TEXT NOT NULL DEFAULT '[]',
-        chat_retention_days INTEGER NOT NULL DEFAULT 0
+        chat_retention_days INTEGER NOT NULL DEFAULT 0,
+      configured_at      TEXT
     )
   `);
   db.exec(`
@@ -122,6 +123,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     disabled_mcp_tools: "{}",
     recommended_connections: "[]",
     chat_retention_days: 0,
+    configured_at: null,
     ...overrides,
   };
 }
@@ -298,6 +300,7 @@ describe("mergeProfilePatch", () => {
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       chat_retention_days: 0,
+      configured_at: null,
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
     expect(merged.instructions).toBe("new instructions");
@@ -402,6 +405,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       chat_retention_days: 0,
+      configured_at: null,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v1");
     writeAgentProfile(sql, {
@@ -415,6 +419,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       chat_retention_days: 0,
+      configured_at: null,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v2");
   });
@@ -792,5 +797,86 @@ describe("createFollowupTask", () => {
     expect(
       (await createFollowupTask(deps, { name: "x", schedule: "every day at 09:00", prompt: "  " })).ok,
     ).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// configured_at — "has a row" is not "has been configured" (Sep 2026)
+//
+// The bug this pins: creating an agent on a team with more than one saved LLM
+// key ran setLlmCredentialId, which wrote an agent_profile row with empty
+// instructions. Every "is this agent unconfigured?" check read row-existence,
+// so it went false, builder mode never engaged, the setup chat had an ordinary
+// conversation instead of proposing a config, and the agent was left with no
+// instructions and nothing on screen explaining why.
+//
+// Only mergeProfilePatch may stamp configured_at. These tests fail against the
+// old behaviour, where a model-choice write was indistinguishable from a real
+// configuration.
+describe("configured_at distinguishes a configured agent from one that merely has a row", () => {
+  const NOW = "2026-09-08T12:00:00.000Z";
+
+  it("is null on a row written by a model choice, so the agent is still unconfigured", () => {
+    const sql = fakeSql(makeDb());
+    // Exactly what setLlmCredentialId does: carry everything through, set the
+    // model, never stamp configured_at.
+    writeAgentProfile(sql, {
+      id: 1,
+      name: "researcher",
+      instructions: "",
+      tools: JSON.stringify([]),
+      enabled_vendors: JSON.stringify([]),
+      model_override: "cfg_sonnet_max",
+      updated_at: NOW,
+      disabled_mcp_tools: "{}",
+      recommended_connections: "[]",
+      chat_retention_days: 0,
+      configured_at: null,
+    });
+
+    const row = getAgentProfileRow(sql);
+    expect(row).not.toBeNull();
+    expect(row?.model_override).toBe("cfg_sonnet_max");
+    // The row exists, which is what the old check looked at...
+    // ...but nobody configured anything, which is what actually matters.
+    expect(row?.configured_at).toBeNull();
+  });
+
+  it("is stamped by mergeProfilePatch, the one path a real save takes", () => {
+    const merged = mergeProfilePatch(null, { instructions: "Watch invoices." }, "researcher", NOW);
+    expect(merged.configured_at).toBe(NOW);
+  });
+
+  it("survives a model change made after configuration", () => {
+    const sql = fakeSql(makeDb());
+    writeAgentProfile(sql, mergeProfilePatch(null, { instructions: "Watch." }, "a", NOW));
+
+    // Later: a human picks a different key. setLlmCredentialId carries
+    // configured_at through rather than clearing it - otherwise changing the
+    // model would drop a working agent back into builder mode.
+    const current = getAgentProfileRow(sql);
+    writeAgentProfile(sql, {
+      ...current!,
+      model_override: "cfg_other",
+      updated_at: "2026-09-09T00:00:00.000Z",
+      configured_at: current?.configured_at ?? null,
+    });
+
+    expect(getAgentProfileRow(sql)?.configured_at).toBe(NOW);
+  });
+
+  it("keeps the first-configured timestamp across later edits", () => {
+    const first = mergeProfilePatch(null, { instructions: "v1" }, "a", NOW);
+    const second = mergeProfilePatch(first, { instructions: "v2" }, "a", "2026-10-01T00:00:00.000Z");
+    expect(second.configured_at).toBe(NOW);
+    expect(second.updated_at).toBe("2026-10-01T00:00:00.000Z");
+  });
+
+  it("a deliberately blank but configured agent is still configured", () => {
+    // The distinction the old row-existence check was reaching for, and the
+    // one case it actually got right - preserved here.
+    const blank = mergeProfilePatch(null, { instructions: "" }, "a", NOW);
+    expect(blank.instructions).toBe("");
+    expect(blank.configured_at).toBe(NOW);
   });
 });

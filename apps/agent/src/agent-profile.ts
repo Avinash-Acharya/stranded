@@ -66,6 +66,27 @@ export interface AgentProfileRow {
   // setChatRetentionDays RPC a human's edit-form save calls - a model that
   // could shorten its own retention window could erase what it did.
   chat_retention_days: number;
+  // When a *person* actually configured this agent, or null if nobody has.
+  //
+  // This exists because "has an agent_profile row" turned out to be a bad
+  // proxy for "has been configured", and the gap silently broke the new-agent
+  // wizard (Sep 2026). Four RPCs write this table without configuring
+  // anything - setLlmCredentialId, setChatRetentionDays, setVendorEnabled,
+  // setVendorToolDenylist - so choosing a model for a brand-new agent created
+  // a row with empty instructions, and every "is this agent unconfigured?"
+  // check went false. Builder mode then never engaged and the setup chat had
+  // an ordinary conversation instead of proposing a config, leaving the agent
+  // with no instructions and no sign of why.
+  //
+  // Only mergeProfilePatch sets it, because that is the only path a human's
+  // save or a confirmed propose_config goes through. The four setters above
+  // carry it through untouched and must keep doing so - if one of them ever
+  // stamps this, the bug comes straight back.
+  //
+  // It preserves the distinction the old row-existence check was reaching
+  // for: a deliberately blank-but-configured agent has a configured_at and an
+  // empty instructions string, and is correctly not offered builder mode.
+  configured_at: string | null;
   // JSON array of RecommendedConnection (below) - what the onboarding chat
   // decided this agent will need to reach, so the connect step that follows
   // can offer exactly those instead of a cold vendor catalog.

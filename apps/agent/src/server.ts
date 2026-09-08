@@ -1789,7 +1789,8 @@ export class StrandedAgent extends Think<Env> {
         updated_at         TEXT NOT NULL,
         disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
         recommended_connections TEXT NOT NULL DEFAULT '[]',
-        chat_retention_days INTEGER NOT NULL DEFAULT 0
+        chat_retention_days INTEGER NOT NULL DEFAULT 0,
+        configured_at      TEXT
       )
     `;
     // Pre-launch dev data only (same call made for the Secrets Store root-key
@@ -1815,6 +1816,22 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN chat_retention_days INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    // Nullable with no default on purpose. Every agent whose row predates this
+    // column reads back configured_at = NULL, which would drop an
+    // already-working agent into builder mode - so the backfill claims the
+    // ones that are demonstrably configured (they have instructions) and
+    // leaves genuinely blank rows alone. The UPDATE is inside the same try as
+    // the ALTER so it runs exactly once, on the call that adds the column.
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN configured_at TEXT`;
+      this.sql`
+        UPDATE agent_profile
+        SET configured_at = updated_at
+        WHERE configured_at IS NULL AND instructions <> ''
+      `;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1859,7 +1876,17 @@ export class StrandedAgent extends Think<Env> {
   // genuinely empty instructions field on the edit page, not this framing
   // text.
   private isAgentUnconfigured(): boolean {
-    return this.getAgentProfileRow() === null;
+    // Was `row === null`, which broke the moment anything else wrote the row.
+    // Picking a non-default model for a brand-new agent does exactly that, so
+    // creating an agent on a team that had more than one saved key turned
+    // builder mode off before the setup chat ever opened: the agent held an
+    // ordinary conversation, never called propose_config, and was left with no
+    // instructions. Reported as "I created a new agent and the instruction is
+    // empty", and only on an existing team - a team's first agent has just the
+    // one default key, so nothing patches its model and nothing creates the
+    // row early.
+    const row = this.getAgentProfileRow();
+    return row === null || row.configured_at === null;
   }
 
   private getProfileToolIds(): string[] {
@@ -3746,6 +3773,10 @@ export class StrandedAgent extends Think<Env> {
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
       chat_retention_days: current?.chat_retention_days ?? 0,
+      // Never stamped here. Choosing a model, a retention window or a vendor
+      // is not configuring an agent - see configured_at on AgentProfileRow for
+      // the bug that came from conflating the two.
+      configured_at: current?.configured_at ?? null,
     });
   }
 
@@ -3788,6 +3819,10 @@ export class StrandedAgent extends Think<Env> {
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
       chat_retention_days: current?.chat_retention_days ?? 0,
+      // Never stamped here. Choosing a model, a retention window or a vendor
+      // is not configuring an agent - see configured_at on AgentProfileRow for
+      // the bug that came from conflating the two.
+      configured_at: current?.configured_at ?? null,
     });
   }
 
@@ -3819,6 +3854,10 @@ export class StrandedAgent extends Think<Env> {
       disabled_mcp_tools: JSON.stringify(denylist),
       recommended_connections: current?.recommended_connections ?? "[]",
       chat_retention_days: current?.chat_retention_days ?? 0,
+      // Never stamped here. Choosing a model, a retention window or a vendor
+      // is not configuring an agent - see configured_at on AgentProfileRow for
+      // the bug that came from conflating the two.
+      configured_at: current?.configured_at ?? null,
     });
   }
 
@@ -3850,6 +3889,8 @@ export class StrandedAgent extends Think<Env> {
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
       chat_retention_days: days,
+      // Never stamped here either - same reason as the three setters above.
+      configured_at: current?.configured_at ?? null,
     });
     // Both directions: arms the daily alarm when this turns retention on,
     // removes it when it turns it off.
