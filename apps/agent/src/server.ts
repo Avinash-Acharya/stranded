@@ -3513,7 +3513,10 @@ export class StrandedAgent extends Think<Env> {
         status: "error",
       });
       if (notice.isAuth && notice.vendorId) {
-        await team.markVendorConnectionBroken(notice.vendorId);
+        // This agent's grant, not the team's: since Sep 2026 two agents can
+        // hold two different accounts for one vendor, so marking unscoped
+        // would put a working connection into "needs reconnecting".
+        await team.markVendorConnectionBroken(notice.vendorId, agentName);
       }
     } catch {
       // Swallowed on purpose - see the doc comment above.
@@ -3554,7 +3557,7 @@ export class StrandedAgent extends Think<Env> {
     // KB §9 rule 1/2: proactive refresh runs team-side, not here - see
     // TeamDO.refreshVendorOAuthConnections()'s comment for why the refresh
     // itself, not just the token storage, has to live on the Team DO.
-    await team.refreshVendorOAuthConnections();
+    await team.refreshVendorOAuthConnections(agentName);
     return session
       .withContext("soul", { provider: teamSoul(team) })
       // Task 1 of the onboarding redesign: this agent's own editable
@@ -4017,8 +4020,13 @@ export class StrandedAgent extends Think<Env> {
   ): Promise<{ id: string; state: string; authUrl?: string }> {
     this.pendingOAuthClients.set(vendorId, { clientId, clientSecret, scopes });
     const teamId = this.name.split(":")[0];
+    const agentName = this.name.split(":")[1];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
-    await saveStaticOAuthClient(createTeamMcpOAuthStorage(team), vendorId, { clientId, clientSecret, scopes });
+    await saveStaticOAuthClient(createTeamMcpOAuthStorage(team, agentName), vendorId, {
+      clientId,
+      clientSecret,
+      scopes,
+    });
     return this.addMcpServer(vendorId, url, { id: vendorId, callbackHost, callbackPath });
   }
 
@@ -4044,9 +4052,13 @@ export class StrandedAgent extends Think<Env> {
   // entry this needs.
   createMcpOAuthProvider(callbackUrl: string) {
     const teamId = this.name.split(":")[0];
+    const agentName = this.name.split(":")[1];
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     return new VendorMcpOAuthProvider(
-      createTeamMcpOAuthStorage(team),
+      // Scoped to this agent (Sep 2026). This is the line that lets two agents
+      // on one team hold two different GitHub accounts - and, because the key
+      // is deterministic, that stops each of them at exactly one account.
+      createTeamMcpOAuthStorage(team, agentName),
       teamId,
       callbackUrl,
       Object.fromEntries(this.pendingOAuthClients),
@@ -5389,9 +5401,11 @@ export default {
     // mechanics work against a real connection without waiting for (or
     // fabricating) a near-expiry token.
     if (url.pathname === "/debug/mcp/refresh" && request.method === "POST") {
-      const { id } = await request.json<{ id: string }>();
+      const { id, agent } = await request.json<{ id: string; agent?: string }>();
+      const target = await resolveTargetAgentName(env, identity.teamId, agent);
+      if (!target.ok) return Response.json(target.body, { status: target.status });
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      await team.debugForceRefreshVendorOAuthConnection(id);
+      await team.debugForceRefreshVendorOAuthConnection(id, target.agentName);
       return Response.json({ ok: true });
     }
 
@@ -7245,7 +7259,7 @@ export default {
       // changes it - the badge said "Connected" while nothing worked. The
       // broken mark is the only durable record that this happened, and until
       // now nothing read it outside needsProactiveRefresh's own gate.
-      const brokenVendors = new Set(await team.listBrokenVendorConnections());
+      const brokenVendors = new Set(await team.listBrokenVendorConnections(target.agentName));
       const bucketB = await Promise.all(
         [
           ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({

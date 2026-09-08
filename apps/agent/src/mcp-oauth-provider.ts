@@ -321,23 +321,99 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
 // tokens live once per team, not once per agent. `list()`'s Map return
 // crosses the RPC boundary fine - Workers RPC's structured-clone superset
 // includes Map, same as every other DO-stub call in this codebase.
-class TeamMcpOAuthStorage {
-  constructor(private team: DurableObjectStub<TeamDO>) {}
+// The per-agent half (Sep 2026). Until now every key written through this
+// proxy landed in one flat Team DO namespace, so a team that connected GitHub
+// once had connected it for *every* agent, and a second agent could not use a
+// second GitHub account even if the person wanted one - reported as "the other
+// agent in the same team can't use a different GitHub account and ends up
+// using the same one because of the design".
+//
+// The fix is a key prefix, and it is deliberately here rather than in the
+// clientName passed to the base provider. clientName only namespaces the keys
+// the SDK builds itself (`/${clientName}/${serverId}/${clientId}/...`); our own
+// `/static-client/${serverId}` key is not one of them, and splitting the agent
+// axis across two mechanisms is how one of them gets forgotten. Prefixing at
+// the proxy covers every key either side writes, by construction.
+//
+// This does NOT reopen KB §9b.3 ("credentials are per-team, never per-agent").
+// The bytes still live in the Team DO's vault and are still never copied into
+// an agent's own storage - what changed is that the vault now has a shelf per
+// agent instead of one shared shelf.
+//
+// One grant per (agent, vendor) is enforced by the key shape rather than by a
+// check: the prefix and the SDK's own key are both deterministic, so a second
+// connect for the same agent and vendor overwrites the first. There is nowhere
+// for a second account to go.
+export function agentOAuthScope(agentName: string): string {
+  return `/a/${agentName}`;
+}
 
-  get(key: string) {
-    return this.team.mcpOAuthGet(key);
+// The four calls this provider actually makes, and the only thing either
+// backing store has to satisfy. Two of them exist: the RPC stub onto the Team
+// DO (from an agent DO, which cannot touch that storage directly) and the Team
+// DO's own `ctx.storage` (from inside the Team DO, where an RPC call to itself
+// would be absurd). Both scope identically, which is the point of naming the
+// shape rather than writing the wrapper twice.
+interface McpOAuthBackend {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+  delete(keys: string | string[]): Promise<unknown>;
+  list(options: { prefix: string }): Promise<Map<string, unknown>>;
+}
+
+class TeamMcpOAuthStorage {
+  /**
+   * @param scope `/a/<agentName>`, or null for the legacy team-wide namespace.
+   *   A null scope reads and writes exactly what this proxy always did, which
+   *   is what makes the fallback below a pure read path rather than a fork.
+   */
+  constructor(
+    private team: McpOAuthBackend,
+    private scope: string | null,
+  ) {}
+
+  private scoped(key: string): string {
+    return this.scope ? `${this.scope}${key}` : key;
+  }
+
+  // Reads fall back to the pre-scoping key, writes never do.
+  //
+  // Every team that connected a vendor before this shipped has its grant at
+  // the unprefixed key, and a hard cut would have logged all of them out of
+  // every connection at once. So an agent with no grant of its own borrows the
+  // team-wide one and keeps working. The moment that agent connects its own
+  // account the scoped key exists, wins here, and the fallback stops firing
+  // for it - the legacy grant decays as agents claim their own rather than
+  // needing a migration. Delete this path once no team is on it.
+  async get(key: string) {
+    const own = await this.team.get(this.scoped(key));
+    if (own !== undefined || !this.scope) return own;
+    return this.team.get(key);
   }
 
   put(key: string, value: unknown) {
-    return this.team.mcpOAuthPut(key, value);
+    return this.team.put(this.scoped(key), value);
   }
 
+  // Scoped keys only. Disconnecting one agent must not delete the grant another
+  // agent is still falling back to - the legacy key is only ever cleared by
+  // disconnecting with no scope at all.
   delete(keys: string | string[]) {
-    return this.team.mcpOAuthDelete(keys);
+    return this.team.delete(
+      Array.isArray(keys) ? keys.map((k) => this.scoped(k)) : this.scoped(keys),
+    );
   }
 
-  list(options: { prefix: string }) {
-    return this.team.mcpOAuthList(options.prefix);
+  // Merged, scoped-wins, and re-keyed back to what the caller asked for: the
+  // base provider builds its own keys and would not recognise the prefix it
+  // never wrote. Legacy first so a scoped entry overwrites it in the Map.
+  async list(options: { prefix: string }) {
+    if (!this.scope) return this.team.list({ prefix: options.prefix });
+    const legacy = await this.team.list({ prefix: options.prefix });
+    const own = await this.team.list({ prefix: this.scoped(options.prefix) });
+    const merged = new Map<string, unknown>(legacy);
+    for (const [key, value] of own) merged.set(key.slice(this.scope.length), value);
+    return merged;
   }
 }
 
@@ -345,6 +421,34 @@ class TeamMcpOAuthStorage {
 // members (sql, transaction, alarms, ...) this provider never calls - only
 // get/put/delete/list, confirmed above. A structural implementation of the
 // full interface would be dead code.
-export function createTeamMcpOAuthStorage(team: DurableObjectStub<TeamDO>): DurableObjectStorage {
-  return new TeamMcpOAuthStorage(team) as unknown as DurableObjectStorage;
+export function createTeamMcpOAuthStorage(
+  team: DurableObjectStub<TeamDO>,
+  agentName?: string,
+): DurableObjectStorage {
+  const backend: McpOAuthBackend = {
+    get: (key) => team.mcpOAuthGet(key),
+    put: (key, value) => team.mcpOAuthPut(key, value),
+    delete: (keys) => team.mcpOAuthDelete(keys),
+    list: ({ prefix }) => team.mcpOAuthList(prefix),
+  };
+  const scope = agentName ? agentOAuthScope(agentName) : null;
+  return new TeamMcpOAuthStorage(backend, scope) as unknown as DurableObjectStorage;
+}
+
+// The same scoping, for code already running inside the Team DO (its own
+// refresh and broken-mark paths). Same wrapper, same fallback, no RPC hop -
+// scoping in only one of the two would leave the Team DO refreshing the legacy
+// grant forever while agents wrote to scoped keys nothing ever refreshed.
+export function createLocalMcpOAuthStorage(
+  storage: DurableObjectStorage,
+  agentName?: string,
+): DurableObjectStorage {
+  const backend: McpOAuthBackend = {
+    get: (key) => storage.get(key),
+    put: (key, value) => storage.put(key, value),
+    delete: (keys) => storage.delete(keys as string),
+    list: ({ prefix }) => storage.list({ prefix }) as Promise<Map<string, unknown>>,
+  };
+  const scope = agentName ? agentOAuthScope(agentName) : null;
+  return new TeamMcpOAuthStorage(backend, scope) as unknown as DurableObjectStorage;
 }

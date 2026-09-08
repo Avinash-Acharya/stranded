@@ -34,6 +34,7 @@ import {
   UNUSED_CALLBACK_URL,
   VendorMcpOAuthProvider,
   brokenVendorIdsFromKeys,
+  createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
 import { getPlatformSecret } from "./platform";
 import * as teamAgents from "./team-agents";
@@ -1179,14 +1180,25 @@ export class TeamDO extends Agent<Env> {
     return out;
   }
 
-  // KB §14 item 7(b) update: vendor MCP OAuth tokens (mcp-oauth-provider.ts)
-  // are Team-scoped, not per-agent - TeamMcpOAuthStorage proxies
-  // DurableObjectOAuthClientProvider's storage calls here instead of an
-  // agent's own `ctx.storage`, so every agent on a team shares one OAuth
-  // grant per vendor (§9b.3 rule 1: credentials are per-team, never
-  // per-agent). Plain pass-throughs to this DO's own KV storage - separate
-  // namespace from the `this.sql` tables above; key structure is owned
-  // entirely by DurableObjectOAuthClientProvider, not by us.
+  // KB §14 item 7(b): vendor MCP OAuth tokens (mcp-oauth-provider.ts) live in
+  // *this* DO, not an agent's own `ctx.storage` - TeamMcpOAuthStorage proxies
+  // DurableObjectOAuthClientProvider's storage calls here (§9b.3 rule 1:
+  // credentials are per-team, never copied into an agent).
+  //
+  // They are keyed per agent as of Sep 2026 and it used to say otherwise here:
+  // "every agent on a team shares one OAuth grant per vendor". That was true,
+  // deliberate, and wrong for the product - one person connecting GitHub
+  // connected it for every agent on the team, and a second agent could not use
+  // a second GitHub account at all. TeamMcpOAuthStorage now prefixes every key
+  // with `/a/<agentName>`, so the vault has a shelf per agent. §9b.3 is intact:
+  // the bytes never leave this DO.
+  //
+  // These four stay unscoped on purpose. They are the raw storage surface the
+  // proxy sits on top of, and the proxy is what applies the prefix - scoping
+  // here as well would apply it twice. Plain pass-throughs to this DO's own KV
+  // storage: separate namespace from the `this.sql` tables above, and the key
+  // structure below the prefix is owned entirely by
+  // DurableObjectOAuthClientProvider, not by us.
   async mcpOAuthGet(key: string): Promise<unknown> {
     return this.ctx.storage.get(key);
   }
@@ -1213,7 +1225,7 @@ export class TeamDO extends Agent<Env> {
   // is authoritative regardless of whether any agent's in-memory MCP
   // connection object currently reflects it (e.g. right after a
   // hibernation wake, before that agent's own self-heal has run).
-  async refreshVendorOAuthConnections(): Promise<void> {
+  async refreshVendorOAuthConnections(agentName?: string): Promise<void> {
     this.ensureReady();
     // This runs off a TeamDO alarm, a separate DO invocation from the main
     // Worker's fetch handler that normally keeps dynamicVendors warm - so
@@ -1226,11 +1238,18 @@ export class TeamDO extends Agent<Env> {
     const customOAuthRows = this.sql<CustomMcpServerRow>`
       SELECT * FROM custom_mcp_servers WHERE auth_type = 'oauth'
     `;
+    // Called from an agent's configureSession on wake, so it refreshes that
+    // agent's own grants (Sep 2026). Its scoped provider falls back to the
+    // legacy team-wide token when the agent has none of its own, so a team
+    // that has not re-connected anything still gets exactly the refresh it
+    // always got - it is just attributed to whichever agent woke first.
     await Promise.all([
       ...[...vendorMcpServers, ...dynamicVendors]
         .filter((server) => server.auth.type === "oauth-registered")
-        .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url)),
-      ...customOAuthRows.map((row) => this.refreshVendorOAuthConnectionOnce(row.id, row.url)),
+        .map((server) => this.refreshVendorOAuthConnectionOnce(server.id, server.url, agentName)),
+      ...customOAuthRows.map((row) =>
+        this.refreshVendorOAuthConnectionOnce(row.id, row.url, agentName),
+      ),
     ]);
   }
 
@@ -1240,20 +1259,33 @@ export class TeamDO extends Agent<Env> {
   // unchanged), rather than fabricating a stored token's obtained_at to
   // fake near-expiry - proves the refresh mechanics work against a real
   // vendor connection without touching the token's stored bytes directly.
-  async debugForceRefreshVendorOAuthConnection(serverId: string): Promise<void> {
+  async debugForceRefreshVendorOAuthConnection(
+    serverId: string,
+    agentName?: string,
+  ): Promise<void> {
     await ensureDynamicVendorsLoaded(this.env);
     const server = findVendorMcpServer(serverId);
     if (!server || server.auth.type !== "oauth-registered") return;
-    await this.doRefreshVendorOAuthConnection(server.id, server.url, 0);
+    await this.doRefreshVendorOAuthConnection(server.id, server.url, agentName, 0);
   }
 
-  private refreshVendorOAuthConnectionOnce(serverId: string, serverUrl: string): Promise<void> {
-    const inFlight = this.inFlightOAuthRefresh.get(serverId);
+  // Keyed by agent *and* vendor now: two agents refreshing their own GitHub
+  // grants are two different token exchanges, and collapsing them onto one
+  // in-flight entry would have the second silently skip its own refresh.
+  private refreshVendorOAuthConnectionOnce(
+    serverId: string,
+    serverUrl: string,
+    agentName?: string,
+  ): Promise<void> {
+    const key = `${agentName ?? "-"}::${serverId}`;
+    const inFlight = this.inFlightOAuthRefresh.get(key);
     if (inFlight) return inFlight;
-    const promise = this.doRefreshVendorOAuthConnection(serverId, serverUrl).finally(() => {
-      this.inFlightOAuthRefresh.delete(serverId);
-    });
-    this.inFlightOAuthRefresh.set(serverId, promise);
+    const promise = this.doRefreshVendorOAuthConnection(serverId, serverUrl, agentName).finally(
+      () => {
+        this.inFlightOAuthRefresh.delete(key);
+      },
+    );
+    this.inFlightOAuthRefresh.set(key, promise);
     return promise;
   }
 
@@ -1264,7 +1296,10 @@ export class TeamDO extends Agent<Env> {
   // provider: the broken mark is keyed by clientId, because it deliberately
   // lives beside the token it describes (see markBroken()), so knowing which
   // client the grant belongs to is not optional.
-  private async vendorOAuthProvider(serverId: string): Promise<VendorMcpOAuthProvider | null> {
+  private async vendorOAuthProvider(
+    serverId: string,
+    agentName?: string,
+  ): Promise<VendorMcpOAuthProvider | null> {
     const server = findVendorMcpServer(serverId);
     let clientId: string | undefined;
     let clientSecret: string | null | undefined;
@@ -1284,9 +1319,15 @@ export class TeamDO extends Agent<Env> {
       scopes = app?.scopes;
     }
     if (!clientId || !clientSecret) return null;
-    const provider = new VendorMcpOAuthProvider(this.ctx.storage, this.name, UNUSED_CALLBACK_URL, {
-      [serverId]: { clientId, clientSecret, scopes },
-    });
+    // Scoped to one agent when the caller named one (Sep 2026). Unscoped is
+    // still meaningful and still used: it is the legacy team-wide grant, which
+    // an agent with none of its own falls back to.
+    const provider = new VendorMcpOAuthProvider(
+      createLocalMcpOAuthStorage(this.ctx.storage, agentName),
+      this.name,
+      UNUSED_CALLBACK_URL,
+      { [serverId]: { clientId, clientSecret, scopes } },
+    );
     provider.serverId = serverId;
     return provider;
   }
@@ -1302,10 +1343,14 @@ export class TeamDO extends Agent<Env> {
   //
   // Idempotent, and safe to call for a vendor whose credentials this team no
   // longer has: no provider means nothing to mark.
-  async markVendorConnectionBroken(serverId: string): Promise<void> {
+  async markVendorConnectionBroken(serverId: string, agentName?: string): Promise<void> {
     this.ensureReady();
     await ensureDynamicVendorsLoaded(this.env);
-    const provider = await this.vendorOAuthProvider(serverId);
+    // Marked against the agent whose tool call actually 401'd. One agent's
+    // dead grant must not put another agent's working connection into
+    // "needs reconnecting" - which is exactly what an unscoped mark would do
+    // now that two agents can hold two different accounts for one vendor.
+    const provider = await this.vendorOAuthProvider(serverId, agentName);
     if (!provider) return;
     if (await provider.isBroken()) return;
     await provider.markBroken();
@@ -1320,9 +1365,10 @@ export class TeamDO extends Agent<Env> {
   // keyPrefix, verified in node_modules/agents/dist/mcp/do-oauth-client-provider.js),
   // and this DO's own name is the clientName every one of them was written
   // under, so one prefixed list answers it for every vendor at once.
-  async listBrokenVendorConnections(): Promise<string[]> {
+  async listBrokenVendorConnections(agentName?: string): Promise<string[]> {
     this.ensureReady();
-    const entries = await this.ctx.storage.list({ prefix: `/${this.name}/` });
+    const storage = createLocalMcpOAuthStorage(this.ctx.storage, agentName);
+    const entries = await storage.list({ prefix: `/${this.name}/` });
     const marked: string[] = [];
     for (const [key, value] of entries) if (value) marked.push(key);
     return brokenVendorIdsFromKeys(marked);
@@ -1331,6 +1377,7 @@ export class TeamDO extends Agent<Env> {
   private async doRefreshVendorOAuthConnection(
     serverId: string,
     serverUrl: string,
+    agentName?: string,
     elapsedFraction = 0.75,
   ) {
     // Generalized past the old hardcoded `if (serverId !== "github") return`
@@ -1348,7 +1395,7 @@ export class TeamDO extends Agent<Env> {
     // method already runs on the TeamDO instance that owns it. A serverId
     // with no catalog match (a custom server) is always "team" - there's no
     // other place a custom server's client id/secret could come from.
-    const provider = await this.vendorOAuthProvider(serverId);
+    const provider = await this.vendorOAuthProvider(serverId, agentName);
     if (!provider) return;
     if (!(await provider.needsProactiveRefresh(elapsedFraction))) return;
     const tokens = await provider.tokens();

@@ -808,7 +808,18 @@ abstraction. Highlights most likely to matter when writing code:
   derived from a team/user/request ID.
 - All tenants' bulk structured data goes in per-team Durable Object SQLite, not one shared
   D1 (D1 has a per-database size cap). Credentials live in a per-team vault, never copied
-  into each agent's DO.
+  into each agent's DO. **Vendor OAuth grants are keyed per agent inside that vault
+  (Sep 2026)** — `TeamMcpOAuthStorage` prefixes every key with `/a/<agentName>`. Before
+  this, one person connecting GitHub connected it for every agent on the team and a second
+  agent could not use a second account; the code said so out loud ("every agent on a team
+  shares one OAuth grant per vendor") and it was wrong for the product. §9b.3 is untouched —
+  the bytes still never leave the Team DO. Two properties are load-bearing and tested in
+  `mcp-oauth-provider.test.ts`: **one account per agent per vendor**, enforced by the key
+  being deterministic rather than by any count check, and a **read-only fallback** to the
+  legacy unscoped grant so the change did not log every existing team out of every
+  connection at once. Writes and deletes never touch the legacy key — deleting it would
+  disconnect every other agent still falling back to it. Remove the fallback once no team
+  is on it.
 - One Worker total per concern (`web`, `agent`, plus the static `admin` console) — not one
   Worker per customer (500 Workers/account cap, drags in Workers for Platforms). Two
   environments of each is the only multiplier.

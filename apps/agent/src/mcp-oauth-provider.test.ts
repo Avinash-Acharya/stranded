@@ -4,6 +4,7 @@ import {
   saveStaticOAuthClient,
   ASSUMED_TOKEN_LIFETIME_SECONDS,
   brokenVendorIdsFromKeys,
+  createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
 
 // Minimal in-memory stand-in for the four DurableObjectStorage methods
@@ -297,5 +298,121 @@ describe("VendorMcpOAuthProvider on an instance that did not do the connect", ()
     expect(await fresh.isBroken()).toBe(false);
     await expect(fresh.markBroken()).resolves.toBeUndefined();
     expect(await fresh.needsProactiveRefresh()).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-agent scoping (Sep 2026)
+//
+// Reproduced before the fix and kept as the guard: two agents on one team used
+// to share a single OAuth grant per vendor, so connecting GitHub as one agent
+// silently connected it as every agent, and a second GitHub account had
+// nowhere to live. These tests pin the three properties that fix rests on -
+// isolation between agents, one account per agent, and the read-only fallback
+// that stops the change logging every existing team out of every connection.
+
+// A shared backing store, so two scoped views can be checked against each
+// other the way two agents on one Team DO actually are.
+function sharedStore() {
+  const data = new Map<string, unknown>();
+  const storage = {
+    get: (key: string) => Promise.resolve(data.get(key)),
+    put: (key: string, value: unknown) => {
+      data.set(key, value);
+      return Promise.resolve();
+    },
+    delete: (keys: string | string[]) => {
+      for (const k of Array.isArray(keys) ? keys : [keys]) data.delete(k);
+      return Promise.resolve(true);
+    },
+    list: ({ prefix }: { prefix: string }) =>
+      Promise.resolve(new Map([...data].filter(([k]) => k.startsWith(prefix)))),
+  } as unknown as DurableObjectStorage;
+  return { data, storage };
+}
+
+describe("per-agent vendor OAuth scoping", () => {
+  it("keeps two agents' grants for the same vendor apart", async () => {
+    const { storage } = sharedStore();
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    const bob = createLocalMcpOAuthStorage(storage, "migrations");
+
+    await alice.put("/team_dev/github/cid/token", { access_token: "alice" });
+    await bob.put("/team_dev/github/cid/token", { access_token: "bob" });
+
+    expect(await alice.get("/team_dev/github/cid/token")).toEqual({ access_token: "alice" });
+    expect(await bob.get("/team_dev/github/cid/token")).toEqual({ access_token: "bob" });
+  });
+
+  it("writes under a per-agent prefix, never the bare key", async () => {
+    const { data, storage } = sharedStore();
+    await createLocalMcpOAuthStorage(storage, "researcher").put("/team_dev/github/cid/token", {
+      access_token: "a",
+    });
+    expect([...data.keys()]).toEqual(["/a/researcher/team_dev/github/cid/token"]);
+    expect(data.has("/team_dev/github/cid/token")).toBe(false);
+  });
+
+  it("holds exactly one account per agent per vendor - a second connect replaces the first", async () => {
+    const { data, storage } = sharedStore();
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    await alice.put("/team_dev/github/cid/token", { access_token: "first" });
+    await alice.put("/team_dev/github/cid/token", { access_token: "second" });
+    // The key is deterministic, so there is nowhere for a second account to
+    // accumulate. This is the enforcement - there is no count check anywhere.
+    expect([...data.keys()]).toHaveLength(1);
+    expect(await alice.get("/team_dev/github/cid/token")).toEqual({ access_token: "second" });
+  });
+
+  it("falls back to a legacy team-wide grant when the agent has none", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/github/cid/token", { access_token: "legacy" });
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    expect(await alice.get("/team_dev/github/cid/token")).toEqual({ access_token: "legacy" });
+  });
+
+  it("stops falling back once the agent connects its own account", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/github/cid/token", { access_token: "legacy" });
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    await alice.put("/team_dev/github/cid/token", { access_token: "mine" });
+    expect(await alice.get("/team_dev/github/cid/token")).toEqual({ access_token: "mine" });
+    // ...and the other agent is still on the legacy grant, undisturbed.
+    const bob = createLocalMcpOAuthStorage(storage, "migrations");
+    expect(await bob.get("/team_dev/github/cid/token")).toEqual({ access_token: "legacy" });
+  });
+
+  it("never deletes the legacy grant another agent is still using", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/github/cid/token", { access_token: "legacy" });
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    await alice.put("/team_dev/github/cid/token", { access_token: "mine" });
+    await alice.delete("/team_dev/github/cid/token");
+    // Alice is disconnected back to the fallback; Bob never noticed.
+    expect(await alice.get("/team_dev/github/cid/token")).toEqual({ access_token: "legacy" });
+    expect(
+      await createLocalMcpOAuthStorage(storage, "migrations").get("/team_dev/github/cid/token"),
+    ).toEqual({ access_token: "legacy" });
+  });
+
+  it("lists scoped and legacy entries under the keys the caller wrote", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/sentry/cid/broken", true);
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    await alice.put("/team_dev/github/cid/broken", true);
+    const listed = await alice.list({ prefix: "/team_dev/" });
+    // The base provider builds these keys itself and would not recognise a
+    // prefix it never wrote, so the scope has to come back off on the way out.
+    expect(new Set(listed.keys())).toEqual(
+      new Set(["/team_dev/github/cid/broken", "/team_dev/sentry/cid/broken"]),
+    );
+  });
+
+  it("an unscoped view is byte-for-byte the old behaviour", async () => {
+    const { data, storage } = sharedStore();
+    const legacy = createLocalMcpOAuthStorage(storage);
+    await legacy.put("/team_dev/github/cid/token", { access_token: "a" });
+    expect([...data.keys()]).toEqual(["/team_dev/github/cid/token"]);
+    expect(await legacy.get("/team_dev/github/cid/token")).toEqual({ access_token: "a" });
   });
 });
