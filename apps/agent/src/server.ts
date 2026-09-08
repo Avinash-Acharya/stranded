@@ -384,7 +384,69 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 // tool-list-grounded answer. Same fix shape as the identity rule above:
 // name what "grounded" means (the actual connected tool list) rather than
 // leaving "don't guess" implicit.
+// What this platform actually is, stated once, for every turn (9 Sep 2026).
+//
+// Live-caught: asked how to react to something faster than the 15-minute
+// schedule floor allows, an agent replied with four numbered steps telling
+// the user to "create a lightweight HTTP endpoint" in "Express, FastAPI, or
+// a serverless platform like Vercel Functions", deploy it to a public HTTPS
+// URL, "make sure the port is reachable", and then paste that URL into
+// Stranded as a webhook - at which point "the platform will now POST to
+// this URL whenever a message arrives". Every step of that is wrong, and
+// wrong in the most expensive direction: it describes a product where the
+// customer writes and hosts code, invents a runtime that does not exist,
+// and inverts the webhook's direction (Stranded *receives*; it never calls
+// out to something the user runs). Someone following it would spend an
+// afternoon deploying a service that Stranded would never contact.
+//
+// The model was not lying - it was answering from general knowledge of what
+// "webhook" means in other products, because nothing in its prompt ever
+// said what a webhook means in this one. The existing guardrail below
+// already forbids exactly this move for *tools* ("answer only from that
+// tool's actual, currently available tool list - never from general
+// knowledge of what that vendor's API usually offers"); the gap was that
+// the same rule was never stated about the platform itself.
+//
+// It lives here rather than in builderModeInstructions because a configured
+// agent gives the same bad answer as an unconfigured one - the question
+// "how do I make this run when X happens" arrives long after setup. Fixed
+// rules, every turn, inside the cached prompt prefix.
+//
+// Keep this list synchronized with what is actually live. The rule from
+// CLAUDE.md's trigger section applies here too: a trigger is listed when it
+// works for a customer, not when the code lands.
+const PLATFORM_CAPABILITIES =
+  "HOW THIS PLATFORM WORKS - answer only from this, and never invent a setup step. " +
+  "Stranded hosts and runs this agent. The user never writes, deploys, or hosts any code, " +
+  "and there is nowhere for user code to run - so never suggest building an HTTP endpoint, " +
+  "a serverless function, a script, or a server of any kind, and never name a framework or " +
+  "a hosting provider. Everything below is set up by clicking, on this agent's own page in " +
+  "the Stranded web app.\n" +
+  "Exactly seven things can start a run, and nothing else can:\n" +
+  "1. A scheduled task on this agent. The shortest interval allowed is every 15 minutes; " +
+  "anything faster is rejected when saved, so never propose or suggest one.\n" +
+  "2. A person typing in this agent's chat.\n" +
+  "3. An MCP call from a coding agent (Claude Code, Cursor, Codex and others) pointed at " +
+  "the team's Stranded MCP endpoint.\n" +
+  "4. An inbound webhook. Stranded generates the URL; the user pastes that URL into the " +
+  "other system (GitHub, Stripe, a form - anything that can send a POST) so that system " +
+  "calls Stranded. Inbound only: the user builds and hosts nothing, and Stranded never " +
+  "POSTs out to a URL the user runs.\n" +
+  "5. Email. Stranded generates an address for this agent, and mail sent to it starts a " +
+  "run. Receiving only - this agent cannot send, reply to, or forward email.\n" +
+  "6. Slack, connected with the Add to Slack button on this agent's page.\n" +
+  "7. An approval being granted, which resumes a run parked waiting for it.\n" +
+  "Capabilities reach this agent in exactly two ways, both set up in the Stranded UI: a " +
+  "pasted credential for a built-in tool, or a vendor's own remote MCP server - a one-click " +
+  "Connect where this deployment offers one, otherwise the user pastes that server's URL " +
+  "and Stranded works out whether it needs nothing, a token, or an OAuth app. There is no " +
+  "third way to add a capability; never describe one.\n" +
+  "If someone wants something none of this can do, say plainly that it is not possible " +
+  "today. Do not offer a workaround that has them build, deploy, or run anything.";
+
 const AGENT_GUARDRAILS =
+  PLATFORM_CAPABILITIES +
+  "\n\n" +
   "When a connected tool could reveal whose account you're using, prefer its authenticated " +
   '"who am I" / current-user call over a name or keyword search. Never present a search result ' +
   '(by name, username guess, or similarity) as "your" account, repo, email, or identity unless ' +

@@ -93,8 +93,14 @@ export default function AgentsPage() {
     : null;
 
   // Only `active` agents count against the plan - the same predicate
-  // apps/agent's planAgentCreation uses, so archiving one really does free a
+  // apps/agent's planAgentCreation uses, so deleting one really does free a
   // slot and this page agrees with the server about that.
+  //
+  // `status` has an "archived" member that nothing anywhere ever writes
+  // (9 Sep 2026): teardown goes 'active' -> 'destroying' -> row deleted.
+  // There is no soft-archived resting state, so `=== "active"` and
+  // `!== "archived"` happen to agree today - the first is the one that
+  // stays correct if a real archive is ever built.
   const activeAgents = agents?.filter((a) => a.status === "active").length ?? 0;
   const maxAgents = teamPlan?.limits.maxAgents;
   const agentsCapped = maxAgents !== undefined && !isUnlimited(maxAgents);
@@ -119,7 +125,7 @@ export default function AgentsPage() {
               <Button
                 size="sm"
                 disabled
-                title={`This team's plan allows ${maxAgents} agents — archive one to add another.`}
+                title={`This team's plan allows ${maxAgents} agents — delete one to add another.`}
               >
                 + New agent
               </Button>
@@ -136,7 +142,7 @@ export default function AgentsPage() {
       {agentsCapped && (
         <p className="mb-6 font-mono text-[11px] text-muted-foreground">
           {activeAgents} of {maxAgents} agents used
-          {atAgentLimit && " — archive one to add another"}.
+          {atAgentLimit && " — delete one to add another"}.
         </p>
       )}
       {(error || actionError) && (
@@ -176,7 +182,7 @@ export default function AgentsPage() {
                   Cleanup stuck
                 </Badge>
                 <p className="mb-4 text-[13px] leading-relaxed text-foreground/70">
-                  This agent didn&apos;t finish being archived. Its record is safe, but the
+                  This agent didn&apos;t finish being torn down. Its record is safe, but the
                   teardown needs to be retried.
                 </p>
                 <Button

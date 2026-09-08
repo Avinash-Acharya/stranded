@@ -790,6 +790,58 @@ issued without one.
 `storeTools` stay off (KB §9d.2, third-party PII), so the trace can only ever say that
 *something* errored. That is exactly why the activity row exists.
 
+## The model is told what this platform is (9 Sep 2026)
+
+`PLATFORM_CAPABILITIES` in `apps/agent/src/server.ts` is prepended to `AGENT_GUARDRAILS`, so
+it is in every turn's cached prompt prefix — configured agents and builder-mode ones alike.
+
+It exists because an agent, asked to react faster than the 15-minute schedule floor allows,
+replied with four numbered steps telling the customer to *"create a lightweight HTTP
+endpoint"* in Express/FastAPI/Vercel Functions, deploy it to a public HTTPS URL, check the
+port was reachable, and paste that URL into Stranded — after which *"the platform will now
+POST to this URL whenever a message arrives"*. Every step is wrong. It describes a product
+where the customer writes and hosts code, invents a runtime that does not exist, and inverts
+the webhook's direction: **Stranded receives; it never calls out to something the user runs.**
+
+The model was not malfunctioning — it answered from general knowledge of what "webhook" means
+elsewhere, because nothing in its prompt said what it means here. The guardrail block already
+forbade that exact move for *tools* ("never from general knowledge of what that vendor's API
+usually offers"); the gap was that the same rule was never stated about the platform.
+
+So the block states, positively and exhaustively: the seven triggers, the 15-minute floor,
+that email is receive-only, that capabilities arrive by pasted credential or MCP server and
+in no third way, and that there is nowhere for customer code to run. **Keep it synchronized
+with what is actually live** — the rule from the triggers section applies here too: a thing
+is listed when it works for a customer, not when the code lands.
+
+## "Archive" was a delete, and the archive is write-only (9 Sep 2026)
+
+`destroyAgent()` marks the row `destroying`, writes a JSON blob to R2, calls the DO's own
+`destroy()` (which is `storage.deleteAll()`), then deletes the registry row. It was surfaced
+to users as **Archive**, which promised recoverability that does not exist:
+
+- **`env.ARCHIVE` has two `.put()` call sites and zero `.get()`.** No restore route, no
+  download, no listing. Nothing in the product or the operator console ever reads it back.
+- **`archiveToR2()` captures 3 of the agent DO's 17 tables** — `agent_meta`,
+  `run_agent_approvals`, `approval_audit`. Not `agent_profile` (the instructions), not
+  `agent_tasks` (the schedules), not the transcript, not the webhook/email/Slack config. A
+  restore built on today's snapshot would return an agent with no instructions and no
+  schedule, which is worse than none.
+- **`team_agents.status` has an `"archived"` member that nothing anywhere ever writes.**
+  The path is `active` → `destroying` → row deleted. There is no soft-archived resting
+  state, so prefer `status === "active"` (what `planAgentCreation` uses) over
+  `!== "archived"` — they agree today only by accident.
+
+**Keep the R2 write.** It is KB §9c.5's own rule ("`this.destroy()` is permanent. Archive to
+R2 first"), it costs a few KB per teardown, and it is the difference between a teardown bug
+being expensive and being unrecoverable. It is **operator insurance, not a user feature**, and
+the UI no longer sells it as one: the button is **Delete agent**, and the copy says what
+survives (team memory, Activity rows — both live in the Team DO and were never the agent's to
+lose) and what does not (instructions, tasks, chat history, trigger setup).
+
+If a real archive is ever wanted, the minimum is snapshotting all 17 tables *and* a restore
+path. Half of it is what caused this.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

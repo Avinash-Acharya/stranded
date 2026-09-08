@@ -87,7 +87,7 @@ export function planAgentCreation(
     return {
       ok: false,
       status: 409,
-      error: `This team's plan allows up to ${maxAgents} agent(s) - archive one or upgrade to add another.`,
+      error: `This team's plan allows up to ${maxAgents} agent(s) - delete one or upgrade to add another.`,
     };
   }
 

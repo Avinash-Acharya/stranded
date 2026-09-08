@@ -895,7 +895,7 @@ export default function ChatClient() {
               {status === "reconnecting"
                 ? "Connection dropped — reconnecting…"
                 : gaveUpReconnecting
-                  ? "Still can't reach this agent. It may have been archived or removed."
+                  ? "Still can't reach this agent. It may have been deleted."
                   : "Not connected."}
             </p>
             <div className="flex items-center gap-3">

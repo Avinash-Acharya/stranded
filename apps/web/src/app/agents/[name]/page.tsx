@@ -170,8 +170,8 @@ export default function AgentEditPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const [archiving, setArchiving] = useState(false);
-  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Seeds the form's editable state from the query above - but only once
   // per agent name, not on every render or background refetch. This is a
@@ -290,15 +290,21 @@ export default function AgentEditPage() {
     void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
   }
 
-  async function onArchive() {
-    if (!confirm(`Archive "${displayName}"? This can't be undone.`)) return;
-    setArchiving(true);
-    setArchiveError(null);
+  async function onDelete() {
+    if (
+      !confirm(
+        `Delete "${displayName}"? Its instructions, tasks and chat history go with it. ` +
+          `Team memory and Activity are kept. This can't be undone.`,
+      )
+    )
+      return;
+    setDeleting(true);
+    setDeleteError(null);
     const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}`, { method: "DELETE" });
     const data = (await res.json()) as { error?: string };
-    setArchiving(false);
+    setDeleting(false);
     if (!res.ok || data.error) {
-      setArchiveError(data.error ?? "Something went wrong — try again.");
+      setDeleteError(data.error ?? "Something went wrong — try again.");
       return;
     }
     void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
@@ -581,23 +587,36 @@ export default function AgentEditPage() {
 
           {canManage && !isPrimary && (
             <Card className="border-err-line p-6">
-              <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
+              {/* Called "Delete", not "Archive" (9 Sep 2026). The button
+                  always ran a hard teardown - destroyAgent() writes a
+                  snapshot to R2, then calls the DO's own destroy(), which
+                  is storage.deleteAll(). Nothing in the codebase ever reads
+                  that snapshot back: env.ARCHIVE has two .put() call sites
+                  and zero .get(), there is no restore route and no download.
+                  It is operator insurance (KB §9c.5, "destroy() is
+                  permanent - archive to R2 first"), not a feature, and it
+                  captures 3 of the agent DO's 17 tables - not the profile,
+                  not the tasks, not the transcript. Calling that "archive"
+                  told people their agent was recoverable. It is not. */}
+              <p className="mb-1 font-sans text-lg font-bold">Delete agent</p>
               <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
-                Permanently tears this agent down: its data is archived to storage, then its
-                Durable Object is destroyed. This can&apos;t be undone.
+                Permanently tears this agent down — its instructions, scheduled tasks, chat
+                history and trigger setup are destroyed. This can&apos;t be undone. What your
+                team keeps: everything this agent wrote to team memory, and its rows in
+                Activity. Its plan slot is freed immediately.
               </p>
-              {archiveError && (
+              {deleteError && (
                 <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-                  {archiveError}
+                  {deleteError}
                 </p>
               )}
               <Button
                 type="button"
                 variant="danger"
-                disabled={archiving}
-                onClick={onArchive}
+                disabled={deleting}
+                onClick={onDelete}
               >
-                {archiving ? "Archiving…" : "Archive agent"}
+                {deleting ? "Deleting…" : "Delete agent"}
               </Button>
             </Card>
           )}
@@ -614,7 +633,7 @@ export default function AgentEditPage() {
               <p className="mb-1 font-sans text-lg font-bold">Can&apos;t be deleted on its own</p>
               <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
                 This is the team&apos;s primary agent - chat, approvals, and scheduled tasks all
-                run through it, so it can&apos;t be archived individually. Removing it means
+                run through it, so it can&apos;t be deleted individually. Removing it means
                 offboarding the whole team, from your team&apos;s Danger zone.
               </p>
               <LinkButton href="/org" variant="outline" size="sm">

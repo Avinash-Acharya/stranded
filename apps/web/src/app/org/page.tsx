@@ -522,8 +522,9 @@ export default function OrgPage() {
           <SectionHeader label={<span className="text-err">Danger zone</span>} />
           <Card className="border-err-line p-6">
             <p className="mb-4 text-[13px] text-foreground/70">
-              Permanently deletes this team: archives its data, removes every member, and
-              destroys its agents. This cannot be undone.
+              Permanently deletes this team: removes every member and destroys every agent,
+              its memory, and its stored credentials. This cannot be undone, and nothing here
+              is recoverable afterwards — export anything you need first.
             </p>
             <Field label={`Type "${org.name}" to confirm`}>
               <Input

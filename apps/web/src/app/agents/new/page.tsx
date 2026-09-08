@@ -88,7 +88,13 @@ export default function NewAgentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [llmConfigs.length]);
 
-  const activeAgents = (agents ?? []).filter((a) => a.status !== "archived").length;
+  // `=== "active"`, matching apps/agent's planAgentCreation exactly. This
+  // read `!== "archived"` until 9 Sep 2026, which counted a row stuck in
+  // 'destroying' (the Agents page's "Cleanup stuck" card) against the plan
+  // here while the server would have allowed the creation - a wizard
+  // refusing to start over an agent the server does not count. Nothing ever
+  // writes 'archived' at all, so the two predicates otherwise agree.
+  const activeAgents = (agents ?? []).filter((a) => a.status === "active").length;
   const maxAgents = teamPlan?.limits.maxAgents;
   const agentsCapped = maxAgents !== undefined && !isUnlimited(maxAgents);
   const atAgentLimit = agentsCapped && activeAgents >= maxAgents;
@@ -184,8 +190,9 @@ export default function NewAgentPage() {
         {atAgentLimit && !created && (
           <Card className="mb-6 border-warn-line bg-warn-soft p-4">
             <p className="text-[13px] leading-relaxed text-foreground">
-              This team is using all {maxAgents} of its agents. Archive one on the Agents page
-              to free a slot — archiving keeps its memory and history.
+              This team is using all {maxAgents} of its agents. Delete one on the Agents page
+              to free a slot. What that agent wrote to team memory stays with the team, and its
+              rows stay in Activity — its own instructions, tasks and chat history do not.
             </p>
           </Card>
         )}
