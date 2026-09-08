@@ -2410,10 +2410,14 @@ export class StrandedAgent extends Think<Env> {
 
     // The provider's own delivery id becomes Think's idempotency key, so a
     // retry that somehow gets past the dedupe table above still cannot open a
-    // second turn.
+    // second turn. `channel: "webhook"` is Think's own reserved
+    // metadata stamp (RESERVED_MESSAGE_METADATA_KEYS - a client can never
+    // forge it) - the chat UI reads it to hide this synthetic prompt from
+    // the transcript, showing only the agent's reply, never the injected
+    // payload text as if a person had typed it.
     const submission = await this.submitMessages(
       [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
-      { idempotencyKey: delivery.eventId },
+      { idempotencyKey: delivery.eventId, channel: "webhook" },
     );
     this.logDelivery(delivery, 202, "accepted");
     return { ok: true, status: 202, submissionId: submission.submissionId };
@@ -2754,9 +2758,11 @@ export class StrandedAgent extends Think<Env> {
 
     // The Message-ID becomes Think's idempotency key, so a redelivery that
     // somehow gets past the table above still cannot open a second turn.
+    // `channel: "email"` (see the webhook's identical comment) hides this
+    // synthetic prompt from the chat UI - only the agent's reply shows.
     await this.submitMessages(
       [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
-      { idempotencyKey: eventId },
+      { idempotencyKey: eventId, channel: "email" },
     );
     this.logEmailDelivery(eventId, source, 202, "accepted");
   }
@@ -3046,9 +3052,12 @@ export class StrandedAgent extends Think<Env> {
       isDm: decision.channel.startsWith("D"),
       receivedAt: now,
     });
+    // Think's `channel` submission option (a reserved message-metadata
+    // stamp) hides this synthetic prompt from the chat UI - unrelated to
+    // `decision.channel` above, which is the Slack channel id.
     await this.submitMessages(
       [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
-      { idempotencyKey: eventId },
+      { idempotencyKey: eventId, channel: "slack" },
     );
     this.logSlackDelivery(eventId, decision.channel, 202, "accepted");
     return { ok: true };
@@ -3159,9 +3168,14 @@ export class StrandedAgent extends Think<Env> {
   async runApprovedTurn(text: string, requestedBy: string): Promise<string | null> {
     this.setCurrentUserId(requestedBy);
     this.setCurrentRunKind("approved");
-    const submission = await this.submitMessages([
-      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
-    ]);
+    // channel: "mcp" - reached by an MCP client's run_agent call, run either
+    // immediately (owner/admin) or after approval (a member's request), and
+    // neither is text a person typed into this chat. Hidden from the
+    // transcript the same way webhook/email/slack prompts are.
+    const submission = await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { channel: "mcp" },
+    );
     // submitMessages() and inspectSubmission() don't share a structural type
     // (same reason /debug/message's route tracks only `.status`, not the
     // whole object, across the two calls) - track just the string.
@@ -3214,9 +3228,13 @@ export class StrandedAgent extends Think<Env> {
     // second policy for what's otherwise identical.
     const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
     const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
-    const submission = await this.submitMessages([
-      { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
-    ]);
+    // channel: "schedule" - a manual "Run now" click runs the same task
+    // prompt an unattended fire would (the comment above), so it gets the
+    // same treatment in the chat UI: hidden input, visible reply only.
+    const submission = await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { channel: "schedule" },
+    );
     let status: string = submission.status;
     for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -4151,9 +4169,12 @@ export class StrandedAgent extends Think<Env> {
         const team = await getAgentByName(this.env.TeamDO, teamId);
         const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
         const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
-        await this.submitMessages([
-          { id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] },
-        ]);
+        // channel: "schedule" hides this synthetic task prompt from the
+        // chat UI - only the agent's reply shows for an unattended run.
+        await this.submitMessages(
+          [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+          { channel: "schedule" },
+        );
       },
     });
   }

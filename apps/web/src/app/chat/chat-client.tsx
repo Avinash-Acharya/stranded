@@ -42,8 +42,11 @@ type ChatMessage = {
   /** Stamped server-side on every user message (apps/agent's onChatResponse)
    *  with the better-auth userId of whoever actually sent it, or the literal
    *  scheduler attribution for a scheduled turn's synthetic prompt. Absent on
-   *  messages stored before that shipped. */
-  metadata?: { senderId?: string };
+   *  messages stored before that shipped. `channel` is a separate stamp -
+   *  Think's own reserved metadata key, set on every submitMessages() call
+   *  that isn't this chat box (webhook/email/slack/schedule/mcp) - used to
+   *  hide that synthetic prompt from the transcript entirely. */
+  metadata?: { senderId?: string; channel?: string };
 };
 
 // team.ts's SCHEDULER_ATTRIBUTION, as a literal rather than an import: the
@@ -693,11 +696,15 @@ export default function ChatClient() {
   // `streamingMessage` only fill the gap until the first `cf_agent_chat_messages`
   // update after send() lands (see the WS message handler above, which clears
   // both).
+  // A user message stamped with a `channel` never came from this box - it's
+  // the synthetic prompt a webhook/email/Slack/schedule/MCP trigger built.
+  // Only that trigger's real output belongs in the transcript, so the input
+  // row is dropped entirely rather than shown as if someone had typed it.
   const displayMessages = [
     ...messages,
     ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
     ...(streamingMessage && streamingVisible ? [streamingMessage] : []),
-  ];
+  ].filter((m) => !(m.role === "user" && m.metadata?.channel));
 
   // Chat load/scroll UX: only the tail is actually rendered - see
   // VISIBLE_MESSAGE_WINDOW's own comment. No new fetch - this slices the

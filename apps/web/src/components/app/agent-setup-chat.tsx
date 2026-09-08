@@ -33,7 +33,16 @@ import { cn } from "@/lib/utils";
 type ChatMessagePart =
   | { type: "text"; text?: string }
   | { type: string; toolCallId?: string; state?: string; input?: unknown; output?: unknown };
-type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
+type ChatMessage = {
+  id: string;
+  role: string;
+  parts: ChatMessagePart[];
+  /** Stamped server-side (Think's own reserved `channel` metadata key - a
+   *  client can never forge it) on every submitMessages() call that isn't a
+   *  person typing in this chat: "webhook" | "email" | "slack" | "schedule"
+   *  | "mcp". Absent on a real chat message. */
+  metadata?: { channel?: string };
+};
 
 export function AgentSetupChat({
   agentName,
@@ -193,11 +202,15 @@ export function AgentSetupChat({
   }
   const streamingVisible = hasVisibleContent(streamingMessage);
 
+  // A user message stamped with a `channel` never came from this box - it's
+  // the synthetic prompt a webhook/email/Slack/schedule/MCP trigger built.
+  // Only that trigger's real output belongs in the transcript, so the input
+  // row is dropped entirely rather than shown as if someone had typed it.
   const displayMessages = [
     ...messages,
     ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
     ...(streamingMessage && streamingVisible ? [streamingMessage] : []),
-  ];
+  ].filter((m) => !(m.role === "user" && m.metadata?.channel));
 
   useEffect(() => {
     const el = scrollRef.current;
