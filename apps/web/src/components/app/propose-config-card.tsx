@@ -10,8 +10,8 @@ import { Card } from "@/components/ui/card";
 // call's proposed row as a confirm-card in the chat transcript (chat/page.tsx).
 // The tool itself (apps/agent's tools/propose-config.ts) never writes
 // anything - clicking Confirm here is the only place that actually calls
-// Task 6's PATCH route (and, for a brand-new agent, Task 3's POST route
-// first). Mirrors the exact payload shape `/agents/:name`'s edit form
+// Task 6's PATCH route, and it only ever PATCHes the agent whose chat it is
+// sitting in. Mirrors the exact payload shape `/agents/:name`'s edit form
 // already sends (apps/web/src/app/agents/[name]/page.tsx) - same
 // profile/tasks split, same field names - so both surfaces write through
 // the identical PATCH contract.
@@ -38,8 +38,11 @@ export type ProposedConnection = {
 };
 
 export type ProposedConfig = {
-  /** Only present when the model is proposing a brand-new, not-yet-created
-   *  agent - see propose-config.ts's own schema comment. */
+  /** Legacy only, and never acted on. `propose_config` stopped having a
+   *  `name` field on 9 Sep 2026 (see its module header for why) - but a
+   *  transcript recorded before that still replays through this card, so
+   *  the field is tolerated on the way in and ignored on the way out.
+   *  Nothing here creates an agent. */
   name?: string;
   instructions: string;
   tools: string[];
@@ -84,8 +87,8 @@ export function ProposeConfigCard({
   deferTaskStart = false,
 }: {
   input: ProposedConfig;
-  /** The agent DO this chat is currently talking to - used as the PATCH
-   *  target when `input.name` is absent (an edit to the existing agent). */
+  /** The agent DO this chat is currently talking to, and the only agent
+   *  this card ever writes to. */
   currentAgentName: string;
   /** This proposal's tool call id, the stable key the applied-record is
    *  stored under. Sent along with the PATCH so the write and the record
@@ -141,16 +144,6 @@ export function ProposeConfigCard({
     setState((prev) => (prev === "idle" ? "saved" : prev));
     setSavedName((prev) => prev ?? appliedTo);
   }, [appliedTo]);
-  // Live-caught 2026-08-28: onConfirm() re-ran its whole body - including
-  // the create-a-new-agent POST below - on every click, "Confirm" or
-  // "Retry" alike. A PATCH failure's Retry button therefore created ANOTHER
-  // new agent each time instead of re-saving to the one already created by
-  // the first click - four duplicate agents from one stuck proposal,
-  // concretely. Once a click actually creates one, its real (possibly
-  // uniqueness-suffixed) name is remembered here so any later click on
-  // *this same card* reuses it instead of creating again.
-  const [createdAgentName, setCreatedAgentName] = useState<string | null>(null);
-
   // Task 9 brief item 4: "a proposed task needing an unconnected tool shows
   // this inline" - checked against the same GET /api/team/connections the
   // Connections screen itself reads, restricted to bucket-A tool ids (the
@@ -182,34 +175,15 @@ export function ProposeConfigCard({
     setState("saving");
     setError(null);
     try {
-      let targetName = createdAgentName ?? currentAgentName;
-
-      // Brief item 3: a brand-new, not-yet-named agent is created first
-      // (Task 3's POST route), then its returned slug is what gets PATCHed
-      // below - never the proposed display name itself, which POST may have
-      // suffixed for uniqueness. Skipped entirely once createdAgentName is
-      // set - a later click on this same card (Retry after a PATCH failure)
-      // re-saves to the agent this card already created, not a new one.
-      if (input.name && !createdAgentName) {
-        const createRes = await fetch("/api/team/agent", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ displayName: input.name }),
-        });
-        const createData = (await createRes.json()) as { name?: string; error?: string };
-        if (!createRes.ok || createData.error || !createData.name) {
-          const message = createData.error ?? "Could not create the agent — try again.";
-          setState("error");
-          setError(message);
-          onError?.(
-            `Creating the agent failed: ${message} — please fix the proposal and call ` +
-              `propose_config again.`,
-          );
-          return;
-        }
-        targetName = createData.name;
-        setCreatedAgentName(createData.name);
-      }
+      // Never creates an agent (9 Sep 2026). This card used to POST a new
+      // one whenever the proposal carried a `name`, which is how a
+      // conversation *about* the agent you were already configuring could
+      // end up creating a second one - and on a team at its plan ceiling,
+      // failing outright with "This team's plan allows up to 5 agent(s)"
+      // when the human clicked Confirm on the fifth agent's own setup chat.
+      // The `name` field is gone from the tool schema now; the target has
+      // always been, and now can only be, the agent this chat belongs to.
+      const targetName = currentAgentName;
 
       const patchRes = await fetch(`/api/team/agent/${encodeURIComponent(targetName)}/config`, {
         method: "PATCH",
@@ -237,8 +211,9 @@ export function ProposeConfigCard({
           // Recorded server-side by the same request that does the write, so
           // this card comes back as "Saved" on the next page load instead of
           // offering Confirm again. `currentAgentName` is the chat this card
-          // lives in - the DO that owns the transcript - which is not
-          // `targetName` when the proposal created a brand-new agent.
+          // lives in - the DO that owns the transcript - which is now always
+          // the same agent as `targetName`, kept as a separate field only so
+          // the server contract does not have to change.
           ...(toolCallId
             ? { proposalToolCallId: toolCallId, proposalChatAgent: currentAgentName }
             : {}),
@@ -282,12 +257,6 @@ export function ProposeConfigCard({
         {state === "saved" && <Badge tone="ok">Saved</Badge>}
         {state === "error" && <Badge tone="err">Failed</Badge>}
       </div>
-
-      {input.name && (
-        <p className="mb-2 font-mono text-xs">
-          <span className="font-bold uppercase tracking-widest">New agent:</span> {input.name}
-        </p>
-      )}
 
       <ul className="mb-3 space-y-1 text-[13px] leading-relaxed text-foreground/80">
         {summarize(input).map((line, i) => (

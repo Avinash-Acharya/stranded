@@ -5,11 +5,22 @@ import { z } from "zod";
 // a client-facing tool, not a bucket-A vendor tool (contrast with
 // `BucketATool` in ./registry.ts, which fetches a team credential and calls
 // a vendor's HTTP API). `propose_config` is shaped 1:1 with Task 6's
-// `ConfigPatchBody`/`AgentTaskInput` (agent-config.ts) plus one addition -
-// an optional `name`, used only when the model is proposing a brand-new,
-// not-yet-created agent (no registry row/DO exists for it yet; see
-// server.ts's `registerAndTouchAgent` and the web confirm-card's "create
-// first, then PATCH" branch).
+// `ConfigPatchBody`/`AgentTaskInput` (agent-config.ts).
+//
+// It has no `name` field, and that absence is load-bearing (9 Sep 2026).
+// There used to be an optional one meaning "create a brand-new agent called
+// this", and the confirm-card acted on it by POSTing a new agent before the
+// PATCH. But every surface that can host this conversation (onboarding, the
+// "+ New agent" wizard, /chat) creates and names the agent *before* opening
+// the chat, so a `name` here could only ever mean the model had been talked
+// into proposing a second, orphaned agent. The builder-mode prompt said
+// "never include a name" and that held most of the time - which is the
+// problem with enforcing a hard invariant in prose. On a team at its plan
+// ceiling the failure surfaced as "This team's plan allows up to 5
+// agent(s)" on Confirm, and the card's own self-fix loop then asked the
+// model to correct a proposal that was never the thing at fault.
+// A field the model cannot emit needs no prompt line and no client-side
+// guard; both went with it.
 //
 // `execute` never writes anything - KB §9a.6's "never let the model write
 // freely" (there, about team memory) applies just as much here: the only
@@ -78,13 +89,9 @@ export const proposeConfigConnectionSchema = z.object({
 });
 
 export const proposeConfigInputSchema = z.object({
-  name: z
-    .string()
-    .optional()
-    .describe(
-      "A display name for a brand-new, not-yet-created agent. Omit when proposing changes " +
-        "to the agent already being talked to - it already has a name.",
-    ),
+  // No `name` field - see this module's header. The agent being configured
+  // always exists already and is always already named by a human.
+  //
   // These three are the actual proposal and are semantically required - but
   // marked optional here (each provider's tool JSON schema is generated
   // straight off this Zod shape, `required` array and all) so a model that

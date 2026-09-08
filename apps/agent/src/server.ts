@@ -504,15 +504,22 @@ const NO_LLM_KEY_MESSAGE =
 // required there, so every agent this function can ever actually be
 // running against - primary or not - is already registered with a real,
 // human-chosen name by the time anyone can chat with it (the "+ New agent"
-// wizard's own chat step, agents/page.tsx, is the concrete case that
+// wizard's own chat step, agents/new/page.tsx, is the concrete case that
 // exposed this - it creates the agent, already named, before ever opening
 // this conversation). Asking again and letting a "yes" flow into
 // propose_config's `name` field would create a *second*, orphaned agent
 // while leaving the one actually being chatted with still unconfigured -
 // the identical duplicate-agent bug the paragraph above already fixed for
-// agent_default, just unfixed for everyone else. So: never ask for or
-// include a name, full stop - the human always sets the display name
-// separately, at creation or from the agent edit page.
+// agent_default, just unfixed for everyone else.
+//
+// 9 Sep 2026: the prompt line telling the model not to send a `name` is
+// gone because the field is gone (tools/propose-config.ts). Prose held it
+// most of the time and then didn't: a fifth agent on a five-agent plan was
+// configured through this very chat, the model sent a `name` anyway, the
+// confirm-card POSTed a sixth agent, and Confirm failed with "This team's
+// plan allows up to 5 agent(s)" - about an agent nobody had asked to
+// create. The instruction below still says never to ask what to call it,
+// because asking is a wasted question even when it can no longer do harm.
 function builderModeInstructions(
   // The live one-click catalog (tools/mcp-servers.ts - static entries plus
   // whatever the admin dashboard has added at runtime). Passed in rather
@@ -533,12 +540,8 @@ function builderModeInstructions(
   return (
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
   "out what job it should do: what should it watch or check, how often, and which tools it " +
-  "needs. This agent already exists and already has a name - never ask what to call it, and " +
-  "never include a `name` in propose_config for it. Doing so creates a brand-new, separate " +
-  "agent instead of configuring this one (the human names this agent separately, at creation " +
-  "or from its own edit page) - if a previous propose_config attempt failed and you're " +
-  "proposing again, omit `name` this time even if you asked for one earlier, or it creates " +
-  "yet another duplicate agent instead of fixing this one. " +
+  "needs. This agent already exists and already has a name - never ask what to call it. " +
+  "propose_config configures this agent; it cannot create one and cannot rename one. " +
   "Once you " +
   "and the user agree, call propose_config with the full proposed instructions, tools, and " +
   "task schedule - do not call it speculatively before discussing it with the user. Never " +

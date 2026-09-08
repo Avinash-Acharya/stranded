@@ -86,16 +86,25 @@ function validProposal(overrides: Partial<ProposeConfigInput> = {}): ProposeConf
 }
 
 describe("proposeConfigInputSchema", () => {
-  it("accepts a well-formed proposal for an existing agent (no name)", () => {
+  it("accepts a well-formed proposal for an existing agent", () => {
     const parsed = proposeConfigInputSchema.safeParse(validProposal());
     expect(parsed.success).toBe(true);
   });
 
-  it("accepts an optional name for a brand-new agent proposal", () => {
-    const parsed = proposeConfigInputSchema.safeParse(
-      validProposal({ name: "Sentry Watcher" }),
-    );
+  // 9 Sep 2026: there is no `name` field and there must not be one. The
+  // schema is what generates the tool's JSON schema for the provider, so
+  // its absence here is the whole enforcement - a model cannot propose
+  // "create an agent called X", which is what used to POST a second agent
+  // on Confirm and fail outright on a team at its plan ceiling. Zod strips
+  // unknown keys, so a stray one is dropped rather than echoed onward.
+  it("has no `name` field, and strips one that arrives anyway", () => {
+    expect("name" in proposeConfigInputSchema.shape).toBe(false);
+    const parsed = proposeConfigInputSchema.safeParse({
+      ...validProposal(),
+      name: "Sentry Watcher",
+    });
     expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data).not.toHaveProperty("name");
   });
 
   it("rejects a task missing required fields", () => {
@@ -160,7 +169,7 @@ describe("withProposeConfigIfLive - the currentRunKind security gate", () => {
 // when the confirm-card PATCHes Task 6's route, tested below.
 describe("proposeConfigTool.execute", () => {
   it("returns the proposed input unchanged - no write, no transformation", async () => {
-    const input = validProposal({ name: "Sentry Watcher" });
+    const input = validProposal();
     const output = await proposeConfigTool.execute?.(
       input,
       { toolCallId: "call_1", messages: [] } as never,

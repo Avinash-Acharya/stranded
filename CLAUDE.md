@@ -827,6 +827,19 @@ abstraction. Highlights most likely to matter when writing code:
   commands** — prompt injection via fetched content is a real, observed threat (KB §16).
 - No agentic payments (x402/MPP), no payouts to third parties, no marketplace, no prepaid
   credits/wallet, no per-seat pricing — these reopen prior pivots.
+- **`propose_config` has no `name` field and must not get one back (9 Sep 2026).** It
+  configures the agent whose chat it is in; it cannot create or rename one. Every surface
+  hosting that conversation — onboarding, the `/agents/new` wizard, `/chat` — creates and
+  names the agent *before* opening the chat, so a `name` could only ever mean the model had
+  been talked into proposing a second, orphaned agent. This was enforced in the builder-mode
+  prompt for a while and prose is not enforcement: a fifth agent on the five-agent Pro plan
+  was configured through its own setup chat, the model sent a `name` anyway, the confirm-card
+  POSTed a sixth agent, and Confirm failed with *"This team's plan allows up to 5 agent(s)"* —
+  about an agent nobody had asked to create. The card's self-fix loop then fed that back as
+  if the proposal were at fault, and the model started offering to archive agents. The field
+  is gone from the Zod schema (which is what generates the provider's tool JSON schema, so
+  the model cannot emit it) **and** the create branch is gone from `propose-config-card.tsx`.
+  Re-adding either half re-arms the whole failure.
 
 ## Landing page — closed copy decisions (Sep 2026)
 
