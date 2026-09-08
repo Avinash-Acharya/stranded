@@ -15,6 +15,40 @@ export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "cust
 
 const SELECTABLE_PROVIDERS: LlmProvider[] = ["anthropic", "openai", "openrouter", "custom"];
 
+// Reasoning effort. The wire shape of one row from GET /api/team/models -
+// mirrored from the agent Worker's `ModelEntry` (apps/agent/src/llm-effort.ts),
+// which is where the per-provider parsing and the reasoning live. The two
+// apps deploy as separate Workers and share no module, so this is a copy;
+// if the shape changes, that file is the one to read.
+export type ModelEntry = {
+  id: string;
+  /** Levels this model advertises. `null` means the provider published
+   *  nothing, which is a different answer from `[]` ("it published, and this
+   *  model has no effort control") and gets a different control below. */
+  efforts: ReasoningEffort[] | null;
+  defaultEffort: ReasoningEffort | null;
+  effortMandatory: boolean;
+};
+
+export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/** Only offered when a provider tells us nothing (openai, groq, custom) -
+ *  see the note rendered beside it. */
+const FALLBACK_EFFORTS: ReasoningEffort[] = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+/** The empty string is "Provider default": the field is left out of the
+ *  request entirely, which is not the same as sending the provider's own
+ *  stated default back to it. */
+const PROVIDER_DEFAULT = "";
+
 // Which model to land on once a real list comes back, when the provider has
 // an obvious answer. This used to pre-fill the model field *before* any list
 // was fetched, which meant the form showed a hardcoded model name as though
@@ -30,6 +64,86 @@ const PREFERRED_MODELS: Partial<Record<LlmProvider, string>> = {
   openrouter: "openai/gpt-oss-20b:free",
   groq: "openai/gpt-oss-20b",
 };
+
+/**
+ * The reasoning-effort control, shared by this form and Connections' lighter
+ * "change model" card so the two can never offer different levels for the
+ * same model.
+ *
+ * Three states, and the middle one is the reason `efforts: null` exists at
+ * all rather than being flattened into an empty array:
+ *
+ *   efforts: [...]  the provider listed these levels -> offer exactly them
+ *   efforts: []     the provider says this model has none -> offer nothing
+ *   efforts: null   the provider says nothing -> offer everything, and warn
+ *
+ * Anthropic and OpenRouter publish per-model capabilities; OpenAI, Groq and
+ * any custom OpenAI-compatible base do not. Collapsing null into the full
+ * list without the warning would present a guess as a fact about the model.
+ */
+export function EffortField({
+  entry,
+  value,
+  onChange,
+}: {
+  entry: ModelEntry | undefined;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  if (!entry) return null;
+  const published = entry.efforts !== null;
+  const levels = entry.efforts ?? FALLBACK_EFFORTS;
+
+  if (published && levels.length === 0) {
+    return (
+      <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
+        <span className="font-mono text-[11px] font-bold uppercase tracking-widest">
+          No effort control.
+        </span>{" "}
+        This model doesn&apos;t expose a reasoning-effort setting, so there&apos;s nothing to
+        choose — pick a reasoning model if you want that control.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2">
+      <Field label="Reasoning effort">
+        <Select value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value={PROVIDER_DEFAULT}>
+            Provider default{entry.defaultEffort ? ` (${entry.defaultEffort})` : ""}
+          </option>
+          {levels.map((level) => (
+            <option key={level} value={level}>
+              {level}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {published ? (
+        entry.effortMandatory ? (
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            This model always reasons, so &quot;Provider default&quot; means its own default —
+            not off. Higher effort costs more and takes longer.
+          </p>
+        ) : (
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            Levels this model actually advertises. Higher effort costs more and takes longer;
+            lower is fine for routine, well-specified work.
+          </p>
+        )
+      ) : (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          This provider&apos;s model list doesn&apos;t say which models take a reasoning effort
+          or which levels they accept, so this is the full range rather than a fact about the
+          model you picked. Sending a level to a model that has none is rejected by the
+          provider — leave it on <span className="font-mono text-[11px]">Provider default</span>{" "}
+          unless you know this model reasons.
+        </p>
+      )}
+    </div>
+  );
+}
 
 // Extracted from the onboarding "Add your LLM key" step so the same
 // paste-a-key / load-models / pick-a-model flow works both there and on the
@@ -84,9 +198,11 @@ export function LlmKeyForm({
   const [name, setName] = useState(initialName);
   const [apiKey, setApiKey] = useState("");
   const [baseURL, setBaseURL] = useState(initialBaseURL);
-  const [models, setModels] = useState<string[] | null>(null);
+  const [models, setModels] = useState<ModelEntry[] | null>(null);
   // Empty until a real list is loaded - see PREFERRED_MODELS.
   const [selectedModel, setSelectedModel] = useState("");
+  // "" is Provider default (send nothing) - see PROVIDER_DEFAULT.
+  const [effort, setEffort] = useState<string>(PROVIDER_DEFAULT);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [loadingModels, setLoadingModels] = useState(false);
   const [showAllOpenRouterModels, setShowAllOpenRouterModels] = useState(false);
@@ -101,7 +217,16 @@ export function LlmKeyForm({
     // across a provider switch would submit a name the new key has never
     // heard of.
     setSelectedModel("");
+    // Same argument, one level down: an effort is only ever known-good for
+    // the model it was chosen against, and the two providers use different
+    // level vocabularies anyway.
+    setEffort(PROVIDER_DEFAULT);
     setShowAllOpenRouterModels(false);
+  }
+
+  function onModelChange(next: string) {
+    setSelectedModel(next);
+    setEffort(PROVIDER_DEFAULT);
   }
 
   // Fetches a real model list for the key someone just typed, before it's
@@ -119,7 +244,7 @@ export function LlmKeyForm({
       headers: { "X-Llm-Api-Key": apiKey },
     });
     setLoadingModels(false);
-    const data = (await res.json()) as { models?: string[]; error?: string };
+    const data = (await res.json()) as { models?: ModelEntry[]; error?: string };
     if (!res.ok || !data.models) {
       setModelsError(data.error ?? "could not load models");
       return;
@@ -127,16 +252,17 @@ export function LlmKeyForm({
     setModels(data.models);
     const pool =
       provider === "openrouter" && !showAllOpenRouterModels
-        ? data.models.filter((m) => m.endsWith(":free"))
+        ? data.models.filter((m) => m.id.endsWith(":free"))
         : data.models;
-    if (!pool.includes(selectedModel)) {
+    if (!pool.some((m) => m.id === selectedModel)) {
       const preferred = PREFERRED_MODELS[provider];
       setSelectedModel(
-        (preferred && pool.includes(preferred) ? preferred : undefined) ??
-          pool[0] ??
-          data.models[0] ??
+        (preferred && pool.some((m) => m.id === preferred) ? preferred : undefined) ??
+          pool[0]?.id ??
+          data.models[0]?.id ??
           "",
       );
+      setEffort(PROVIDER_DEFAULT);
     }
   }
 
@@ -144,10 +270,14 @@ export function LlmKeyForm({
     e.preventDefault();
     setError(null);
     setSubmitting(true);
+    // `effort` is omitted entirely on Provider default rather than sent as
+    // "" or null - the server stores one representation of "send nothing"
+    // and a row that never had the field is that same thing.
+    const effortField = effort ? { effort } : {};
     const fields =
       provider === "custom"
-        ? { provider, apiKey, model: selectedModel, baseURL }
-        : { provider, apiKey, model: selectedModel };
+        ? { provider, apiKey, model: selectedModel, baseURL, ...effortField }
+        : { provider, apiKey, model: selectedModel, ...effortField };
     const res = await fetch(endpoint, {
       method,
       headers: { "content-type": "application/json" },
@@ -164,8 +294,9 @@ export function LlmKeyForm({
 
   const visibleModels =
     provider === "openrouter" && !showAllOpenRouterModels
-      ? (models ?? []).filter((m) => m.endsWith(":free"))
+      ? (models ?? []).filter((m) => m.id.endsWith(":free"))
       : (models ?? []);
+  const selectedEntry = (models ?? []).find((m) => m.id === selectedModel);
 
   return (
     <form onSubmit={onSubmit} className="space-y-5">
@@ -176,7 +307,7 @@ export function LlmKeyForm({
           this works, and nothing in the product said it anywhere: a team
           that picks a cheap, small model and then finds the agent
           "unreliable" has diagnosed the wrong component. */}
-      <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+      <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
         <span className="font-bold uppercase tracking-widest">Worth knowing.</span> How well your
         agents actually work — how reliably they use tools, follow instructions, and finish a job
         unattended — depends far more on the model you pick here than on anything else in
@@ -221,7 +352,7 @@ export function LlmKeyForm({
           ))}
         </div>
         {providerLocked && (
-          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+          <p className="mt-1 text-[13px] text-muted-foreground">
             This key belongs to a {provider} config and can&apos;t switch providers here - add a
             separate key for a different provider instead (a named one, if this is your default -
             it can&apos;t be removed, but any agent can point its Model setting at a different key).
@@ -244,7 +375,7 @@ export function LlmKeyForm({
               required
             />
           </Field>
-          <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+          <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
             Any OpenAI-compatible endpoint (Together, Fireworks, DeepSeek, Mistral, xAI, ...) - the
             base URL your provider&apos;s own docs give for their Chat Completions API, e.g.{" "}
             <code className="bg-muted px-1">https://api.provider.com/v1</code>. A local server
@@ -257,7 +388,7 @@ export function LlmKeyForm({
       {/* Groq is no longer selectable; this only ever renders for an existing
           Groq config being rotated, where the limit is still worth knowing. */}
       {provider === "groq" && (
-        <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+        <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
           Free Groq keys are capped per-model on tokens-per-minute, not just requests/day — a
           turn that pulls back a lot of tool data (e.g. a long issue list) can trip a
           smaller model&apos;s limit outright (&quot;Request too large&quot;). Limits vary by
@@ -300,10 +431,10 @@ export function LlmKeyForm({
           {models && (
             <div className="min-h-0 space-y-3">
               <Field label="Model">
-                <Select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)}>
+                <Select value={selectedModel} onChange={(e) => onModelChange(e.target.value)}>
                   {visibleModels.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
+                    <option key={m.id} value={m.id}>
+                      {m.id}
                     </option>
                   ))}
                 </Select>
@@ -319,6 +450,10 @@ export function LlmKeyForm({
                   Show all models
                 </label>
               )}
+              {/* Sits under Model, never beside it: which levels exist is a
+                  fact about the model above, and half the providers here
+                  publish nothing at all. */}
+              <EffortField entry={selectedEntry} value={effort} onChange={setEffort} />
             </div>
           )}
         </div>
@@ -329,23 +464,34 @@ export function LlmKeyForm({
           all, now that nothing is pre-filled. Empty, so it is still the
           person's own answer and never a hardcoded guess. */}
       {!models && modelsError && (
-        <Field label="Model">
-          <Input
-            value={selectedModel}
-            onChange={(e) => setSelectedModel(e.target.value)}
-            placeholder="Model name, exactly as your provider writes it"
-            required
+        <div className="space-y-3">
+          <Field label="Model">
+            <Input
+              value={selectedModel}
+              onChange={(e) => onModelChange(e.target.value)}
+              placeholder="Model name, exactly as your provider writes it"
+              required
+            />
+          </Field>
+          {/* The same "we were told nothing" case the null branch of
+              EffortField exists for, arrived at from the other direction:
+              here there is no list at all, so there is certainly no
+              capability information in it. */}
+          <EffortField
+            entry={{ id: selectedModel, efforts: null, defaultEffort: null, effortMandatory: false }}
+            value={effort}
+            onChange={setEffort}
           />
-        </Field>
+        </div>
       )}
 
       {modelsError && (
-        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {modelsError}
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}

@@ -1126,14 +1126,28 @@ export class TeamDO extends Agent<Env> {
   // catch above - a listing endpoint has even less business surfacing a
   // decrypt failure than a chat turn does.
   async listLlmCredentials(): Promise<
-    Array<{ id: string; name: string; provider: string; model: string; baseURL?: string }>
+    Array<{
+      id: string;
+      name: string;
+      provider: string;
+      model: string;
+      baseURL?: string;
+      effort?: string;
+    }>
   > {
     this.ensureReady();
     const rows = this.sql<{ provider: string }>`
       SELECT provider FROM credentials WHERE provider = 'llm' OR provider LIKE 'llm:%'
       ORDER BY created_at ASC
     `;
-    const out: Array<{ id: string; name: string; provider: string; model: string; baseURL?: string }> = [];
+    const out: Array<{
+      id: string;
+      name: string;
+      provider: string;
+      model: string;
+      baseURL?: string;
+      effort?: string;
+    }> = [];
     for (const row of rows) {
       const raw = await this.getCredential(row.provider);
       if (!raw) continue;
@@ -1143,6 +1157,7 @@ export class TeamDO extends Agent<Env> {
           provider: string;
           model: string;
           baseURL?: string;
+          effort?: string;
         };
         out.push({
           id: row.provider,
@@ -1153,6 +1168,9 @@ export class TeamDO extends Agent<Env> {
           provider: parsed.provider,
           model: parsed.model,
           baseURL: parsed.baseURL,
+          // Absent on every row written before reasoning effort shipped, and
+          // absent is the same as "provider default" - see llm-effort.ts.
+          effort: parsed.effort,
         });
       } catch {
         continue;

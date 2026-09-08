@@ -45,7 +45,7 @@ export function RequestConnection({ className }: { className?: string }) {
     >
       <div>
         <p className="font-sans text-sm font-bold">Need a tool that isn&apos;t listed?</p>
-        <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
           Request it and we&apos;ll add the connection within {CONNECTION_TURNAROUND}.
         </p>
       </div>

@@ -469,7 +469,7 @@ export function AppShell({
 // reads as a landing-page hero dropped into a tool, and eats the same
 // vertical space on every single page regardless of how data-dense the page
 // below it is. Weight (bold, not thin) plus a hairline rule carries the
-// hierarchy instead of raw size - same brutalist family (uppercase Lato,
+// hierarchy instead of raw size - same brutalist family (uppercase sans,
 // tight tracking), just scaled to "software chrome," not "marketing moment."
 export function PageHeader({
   eyebrow,

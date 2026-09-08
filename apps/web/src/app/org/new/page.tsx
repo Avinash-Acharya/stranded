@@ -94,7 +94,7 @@ export default function NewOrgPage() {
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
           You already have a team
         </h1>
-        <p className="mb-8 font-mono text-sm text-muted-foreground">
+        <p className="mb-8 text-sm text-muted-foreground">
           Each account creates one team. You can still be invited into as many others as you
           like — ask an owner to send you an invite.
         </p>
@@ -115,7 +115,7 @@ export default function NewOrgPage() {
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
         {error && (
-          <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+          <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
             {error}
           </p>
         )}

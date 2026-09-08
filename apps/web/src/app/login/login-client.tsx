@@ -41,7 +41,7 @@ export default function LoginClient() {
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Log in</h1>
 
       {error && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}

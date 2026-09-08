@@ -870,7 +870,7 @@ export default function ChatClient() {
       <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-4xl flex-col">
       <Card className="mb-4 flex flex-1 flex-col overflow-hidden">
         {status === "open" && displayMessages.length === 0 && (
-          <p className="p-6 font-mono text-sm text-muted-foreground">
+          <p className="p-6 text-sm text-muted-foreground">
             No messages yet — if you haven&apos;t connected an LLM key,{" "}
             <a href="/onboarding" className="underline">
               add one
@@ -933,7 +933,7 @@ export default function ChatClient() {
                 <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
-                <div className="font-mono text-sm leading-relaxed">
+                <div className="text-sm leading-relaxed">
                   <ChatMarkdown
                     text={m.parts
                       .filter((p): p is { type: "text"; text?: string } => p.type === "text")
@@ -1009,7 +1009,7 @@ export default function ChatClient() {
                 <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-err">
                   failed
                 </p>
-                <p className="font-mono text-sm leading-relaxed text-err">
+                <p className="text-sm leading-relaxed text-err">
                   {turnError}
                 </p>
                 <button

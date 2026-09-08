@@ -236,7 +236,7 @@ export default function OrgPage() {
           </h1>
           {/* Most people arrive here redirected out of /agents or /chat by
               AppShell, with no idea why they were moved. Say it. */}
-          <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+          <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
             {orgs.length > 1
               ? "You're in more than one team, so Stranded won't guess which one to open. Pick one — the switcher in the sidebar changes it later."
               : "Open your team to carry on."}
@@ -279,7 +279,7 @@ export default function OrgPage() {
         <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
           One last step
         </h1>
-        <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+        <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
           Stranded keeps memory, agents and history per team, so there has to be a team before
           there is anything to open. Yours takes one field.
         </p>
@@ -376,7 +376,7 @@ export default function OrgPage() {
           )}
         </Card>
         {canManageMembers && (
-          <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+          <p className="mt-3 text-[13px] text-muted-foreground">
             A team has one owner — whoever created it. Everyone else is an admin or a member.
           </p>
         )}
@@ -430,7 +430,7 @@ export default function OrgPage() {
               </p>
             )}
           </Card>
-          <p className="mt-3 font-mono text-[11px] text-muted-foreground">
+          <p className="mt-3 text-[13px] text-muted-foreground">
             No mail is sent yet — copy the link and send it to them yourself. It stops working
             once they join.
           </p>
@@ -446,7 +446,7 @@ export default function OrgPage() {
               inviting someone to type an address that can't be accepted. */}
           {atSeatLimit ? (
             <div className="space-y-3">
-              <p className="font-mono text-xs leading-relaxed text-muted-foreground">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 This team is full — {maxMembers} of {maxMembers} seats are taken
                 {liveInvitations.length > 0 &&
                   `, including ${liveInvitations.length} invitation${liveInvitations.length === 1 ? "" : "s"} nobody has accepted yet`}
@@ -479,7 +479,7 @@ export default function OrgPage() {
               </div>
             </div>
             {error && (
-              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                 {error}
               </p>
             )}
@@ -492,7 +492,7 @@ export default function OrgPage() {
           </form>
           )}
           {inviteResult && (
-            <p className="mt-4 border-t border-border pt-4 font-mono text-xs text-muted-foreground">
+            <p className="mt-4 border-t border-border pt-4 text-[13px] text-muted-foreground">
               Invited {inviteResult} — copy their link from Pending invitations above.
             </p>
           )}
@@ -506,7 +506,7 @@ export default function OrgPage() {
       <section>
         <SectionHeader label="Connect your terminal" />
         <Card className="p-6">
-          <p className="mb-4 font-mono text-xs text-foreground/70">
+          <p className="mb-4 text-[13px] text-foreground/70">
             Run this in any project to give Claude Code, Cursor, or Codex this team&rsquo;s shared
             memory. Each member runs it themselves and keeps their own permissions.
           </p>
@@ -530,7 +530,7 @@ export default function OrgPage() {
             </button>
           </div>
           {connectCopyError && (
-            <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+            <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
               {connectCopyError}
             </p>
           )}
@@ -541,7 +541,7 @@ export default function OrgPage() {
         <section className="border-t-2 border-err-line/30 pt-10">
           <SectionHeader label={<span className="text-err">Danger zone</span>} />
           <Card className="border-err-line p-6">
-            <p className="mb-4 font-mono text-xs text-foreground/70">
+            <p className="mb-4 text-[13px] text-foreground/70">
               Permanently deletes this team: archives its data, removes every member, and
               destroys its agents. This cannot be undone.
             </p>
@@ -552,7 +552,7 @@ export default function OrgPage() {
               />
             </Field>
             {offboardError && (
-              <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+              <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                 {offboardError}
               </p>
             )}

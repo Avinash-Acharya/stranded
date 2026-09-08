@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
-import { LlmKeyForm, type LlmProvider } from "@/components/app/llm-key-form";
+import {
+  EffortField,
+  LlmKeyForm,
+  type LlmProvider,
+  type ModelEntry,
+} from "@/components/app/llm-key-form";
 import { RequestConnection } from "@/components/app/request-connection";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -49,7 +54,15 @@ type BucketAEntry = {
 // it replaces. Fed by GET /api/team/llm-configs, not
 // /api/team/connections (which still returns bucketA/callbackUrl - bucketB
 // moved off this page's read entirely, see the module comment above).
-type LlmConfigEntry = { id: string; name: string; provider: string; model: string; baseURL?: string };
+type LlmConfigEntry = {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  baseURL?: string;
+  /** Absent means "provider default" - see apps/agent/src/llm-effort.ts. */
+  effort?: string;
+};
 type ConnectionsResponse = {
   bucketA?: BucketAEntry[];
   error?: string;
@@ -72,10 +85,13 @@ export default function ConnectionsPage() {
   const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[] | null>(null);
   const [editingLlmKey, setEditingLlmKey] = useState<string | "new" | null>(null);
   const [editingLlmModelId, setEditingLlmModelId] = useState<string | null>(null);
-  const [modelChoices, setModelChoices] = useState<Record<string, string[]>>({});
+  const [modelChoices, setModelChoices] = useState<Record<string, ModelEntry[]>>({});
   const [modelChoiceLoading, setModelChoiceLoading] = useState<string | null>(null);
   const [modelChoiceError, setModelChoiceError] = useState<Record<string, string>>({});
   const [selectedModelChoice, setSelectedModelChoice] = useState<Record<string, string>>({});
+  // Reasoning effort, keyed by config id like every other per-row bit of
+  // state here. "" is Provider default (the field is left out of the PATCH).
+  const [selectedEffortChoice, setSelectedEffortChoice] = useState<Record<string, string>>({});
   const [modelSaving, setModelSaving] = useState<string | null>(null);
   const [llmDeleting, setLlmDeleting] = useState<string | null>(null);
 
@@ -132,16 +148,24 @@ export default function ConnectionsPage() {
     if (modelChoices[config.id]) return;
     setModelChoiceLoading(config.id);
     const res = await fetch(`/api/team/llm-configs/${encodeURIComponent(config.id)}/models`);
-    const data = (await res.json()) as { models?: string[]; error?: string };
+    const data = (await res.json()) as { models?: ModelEntry[]; error?: string };
     setModelChoiceLoading(null);
     if (!res.ok || !data.models) {
       setModelChoiceError((prev) => ({ ...prev, [config.id]: data.error ?? "could not load models" }));
       return;
     }
-    setModelChoices((prev) => ({ ...prev, [config.id]: data.models! }));
-    setSelectedModelChoice((prev) => ({
+    const models = data.models;
+    const stillListed = models.some((m) => m.id === config.model);
+    const nextModel = stillListed ? config.model : (models[0]?.id ?? "");
+    setModelChoices((prev) => ({ ...prev, [config.id]: models }));
+    setSelectedModelChoice((prev) => ({ ...prev, [config.id]: nextModel }));
+    // The stored effort is only carried into the form while the model it was
+    // chosen against is still the selection - the same rule the PATCH route
+    // enforces server-side, so what the form shows and what a save produces
+    // cannot disagree.
+    setSelectedEffortChoice((prev) => ({
       ...prev,
-      [config.id]: data.models!.includes(config.model) ? config.model : data.models![0],
+      [config.id]: stillListed ? (config.effort ?? "") : "",
     }));
   }
 
@@ -152,7 +176,13 @@ export default function ConnectionsPage() {
     const res = await fetch(`/api/team/llm-configs/${encodeURIComponent(id)}`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: selectedModelChoice[id] }),
+      // `effort` is always sent from this card, never omitted: the route
+      // clears a stored level when `model` changes without one, and this
+      // form has the fresh capability list, so it is the side that knows.
+      body: JSON.stringify({
+        model: selectedModelChoice[id],
+        effort: selectedEffortChoice[id] || null,
+      }),
     });
     const data = (await res.json()) as { ok?: boolean; error?: string };
     setModelSaving(null);
@@ -245,7 +275,7 @@ export default function ConnectionsPage() {
       />
 
       {error && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}
@@ -253,7 +283,7 @@ export default function ConnectionsPage() {
       {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
 
       {loaded && !canManage && (
-        <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+        <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
           You can see what this team has connected. Adding, changing, or removing a connection
           or model key is owner/admin only.
         </p>
@@ -263,7 +293,7 @@ export default function ConnectionsPage() {
         <div className="space-y-10">
           <section>
             <SectionHeader label="LLM keys" />
-            <p className="mb-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
               Every agent uses the default key unless its own edit page points it at a
               different one - a different model off the same key, or a different key
               entirely.
@@ -333,19 +363,34 @@ export default function ConnectionsPage() {
                           <Field label="Model">
                             <Select
                               value={selectedModelChoice[config.id] ?? ""}
-                              onChange={(e) =>
-                                setSelectedModelChoice((prev) => ({ ...prev, [config.id]: e.target.value }))
-                              }
+                              onChange={(e) => {
+                                setSelectedModelChoice((prev) => ({
+                                  ...prev,
+                                  [config.id]: e.target.value,
+                                }));
+                                // An effort is only known-good for the model
+                                // it was picked against.
+                                setSelectedEffortChoice((prev) => ({ ...prev, [config.id]: "" }));
+                              }}
                             >
                               {modelChoices[config.id].map((m) => (
-                                <option key={m} value={m}>
-                                  {m}
+                                <option key={m.id} value={m.id}>
+                                  {m.id}
                                 </option>
                               ))}
                             </Select>
                           </Field>
+                          <EffortField
+                            entry={modelChoices[config.id].find(
+                              (m) => m.id === selectedModelChoice[config.id],
+                            )}
+                            value={selectedEffortChoice[config.id] ?? ""}
+                            onChange={(next) =>
+                              setSelectedEffortChoice((prev) => ({ ...prev, [config.id]: next }))
+                            }
+                          />
                           {modelChoiceError[config.id] && (
-                            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                               {modelChoiceError[config.id]}
                             </p>
                           )}
@@ -364,7 +409,7 @@ export default function ConnectionsPage() {
                         </form>
                       )}
                       {!modelChoiceLoading && !modelChoices[config.id] && modelChoiceError[config.id] && (
-                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                           {modelChoiceError[config.id]}
                         </p>
                       )}
@@ -375,6 +420,7 @@ export default function ConnectionsPage() {
                         <p className="font-sans text-base font-bold">{config.name}</p>
                         <p className="mt-1 font-mono text-xs text-muted-foreground">
                           {config.provider} · {config.model}
+                          {config.effort ? ` · effort ${config.effort}` : ""}
                         </p>
                         {config.baseURL && (
                           <p className="mt-1 font-mono text-xs text-muted-foreground/70">{config.baseURL}</p>
@@ -495,7 +541,7 @@ export default function ConnectionsPage() {
                 <Card key={p.id} className="p-6">
                   <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
                   {p.warning && (
-                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
                       {p.warning}
                     </p>
                   )}
@@ -512,7 +558,7 @@ export default function ConnectionsPage() {
                       </Field>
                     ))}
                     {submitError[p.id] && (
-                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                         {submitError[p.id]}
                       </p>
                     )}
@@ -534,7 +580,7 @@ export default function ConnectionsPage() {
 
           <section>
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
-            <p className="mb-3 font-mono text-xs leading-relaxed text-muted-foreground">
+            <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
               These connect per agent now, from that agent&apos;s own page - open an agent and use
               its &ldquo;Vendor connections&rdquo; card. Once a vendor or custom server is
               registered for one agent, connecting the same one to another agent is a single

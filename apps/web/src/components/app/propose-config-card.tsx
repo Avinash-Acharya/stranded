@@ -289,14 +289,14 @@ export function ProposeConfigCard({
         </p>
       )}
 
-      <ul className="mb-3 space-y-1 font-mono text-xs leading-relaxed text-foreground/80">
+      <ul className="mb-3 space-y-1 text-[13px] leading-relaxed text-foreground/80">
         {summarize(input).map((line, i) => (
           <li key={i}>{line}</li>
         ))}
       </ul>
 
       {unconnected.length > 0 && (
-        <p className="mb-3 border border-warn-line bg-warn-soft px-3 py-2 font-mono text-[11px] leading-relaxed text-warn">
+        <p className="mb-3 border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
           Needs {unconnected.map((p) => p.label).join(", ")} connected before this will work —{" "}
           <Link href="/connections" className="underline">
             connect it
@@ -331,18 +331,18 @@ export function ProposeConfigCard({
         <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
           Raw proposal
         </summary>
-        <pre className="rounded-lg mt-2 max-h-64 overflow-auto border border-border bg-foreground/[0.03] p-2 font-mono text-[11px] leading-relaxed">
+        <pre className="rounded-lg mt-2 max-h-64 overflow-auto border border-border bg-foreground/[0.03] p-2 text-[13px] leading-relaxed">
           {JSON.stringify(input, null, 2)}
         </pre>
       </details>
 
       {state === "error" && error && (
-        <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}
       {state === "saved" && (
-        <p className="mb-3 font-mono text-xs text-ok">
+        <p className="mb-3 text-[13px] text-ok">
           Saved{savedName ? ` to ${savedName}` : ""}. Reload{" "}
           <a href={`/agents/${encodeURIComponent(savedName ?? currentAgentName)}`} className="underline">
             the agent page

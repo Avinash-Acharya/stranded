@@ -41,7 +41,18 @@ type AgentTaskRow = {
 // credentials this agent could run on - the always-present default (id
 // "llm") or a named one, each a full {provider, key, model} bundle, so
 // picking one config already picks both which key and which model.
-type LlmConfigEntry = { id: string; name: string; provider: string; model: string; baseURL?: string };
+type LlmConfigEntry = {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  baseURL?: string;
+  /** Absent means "provider default" - see apps/agent/src/llm-effort.ts.
+   *  Shown in the option label because a team running the same model at two
+   *  effort levels has two configs whose names are the only other thing
+   *  telling them apart. */
+  effort?: string;
+};
 type ConfigResponse = {
   instructions: string;
   tools: string[];
@@ -309,13 +320,13 @@ export default function AgentEditPage() {
 
       {loading && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
       {loadError && (
-        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {loadError}
         </p>
       )}
 
       {!loading && !loadError && !isPrimary && !instructions && tasks.length === 0 && (
-        <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
+        <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
           Use the form below, or{" "}
           <Link href={`/chat?agent=${encodeURIComponent(name)}`} className="text-foreground underline-offset-4 hover:underline">
             open chat
@@ -328,7 +339,7 @@ export default function AgentEditPage() {
         <PageBody width="narrow">
         <div className="space-y-6">
         {!canManage && (
-          <p className="rounded-lg border border-border bg-foreground/[0.03] px-4 py-3 font-mono text-[11px] leading-relaxed text-foreground/70">
+          <p className="rounded-lg border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
             You can see how this agent is set up. Changing its configuration, model, or
             connections is owner/admin only.
           </p>
@@ -403,6 +414,7 @@ export default function AgentEditPage() {
                   {llmConfigs.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} — {c.provider} / {c.model}
+                      {c.effort ? ` (effort ${c.effort})` : ""}
                     </option>
                   ))}
                 </Select>
@@ -421,7 +433,7 @@ export default function AgentEditPage() {
                   </option>
                 ))}
               </Select>
-              <p className="mt-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
                 {chatRetentionDays === 0
                   ? "This agent's chat transcript is kept until someone clears it."
                   : `Messages older than ${chatRetentionDays} days are deleted automatically, and the agent stops seeing them as context. Applied as soon as you save, then swept once a day — so the window is a minimum, not an exact expiry.`}
@@ -440,7 +452,7 @@ export default function AgentEditPage() {
                 </Button>
               }
             />
-            <p className="mb-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
               Schedule accepts one of: &ldquo;every N minutes&rdquo;, &ldquo;every N hours&rdquo;,
               &ldquo;every day at HH:mm&rdquo;, &ldquo;every weekday at HH:mm&rdquo;, or &ldquo;every week
               on &lt;day[,day...]&gt; at HH:mm&rdquo;.
@@ -504,7 +516,7 @@ export default function AgentEditPage() {
           </Card>
 
           {saveError && (
-            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
               {saveError}
             </p>
           )}
@@ -528,12 +540,12 @@ export default function AgentEditPage() {
           {canManage && !isPrimary && (
             <Card className="border-err-line p-6">
               <p className="mb-1 font-sans text-lg font-bold">Archive agent</p>
-              <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
+              <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
                 Permanently tears this agent down: its data is archived to storage, then its
                 Durable Object is destroyed. This can&apos;t be undone.
               </p>
               {archiveError && (
-                <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                <p role="alert" className="mb-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                   {archiveError}
                 </p>
               )}
@@ -558,7 +570,7 @@ export default function AgentEditPage() {
           {isPrimary && (
             <Card className="border-border bg-sunken p-6">
               <p className="mb-1 font-sans text-lg font-bold">Can&apos;t be deleted on its own</p>
-              <p className="mb-4 font-mono text-xs leading-relaxed text-muted-foreground">
+              <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
                 This is the team&apos;s primary agent - chat, approvals, and scheduled tasks all
                 run through it, so it can&apos;t be archived individually. Removing it means
                 offboarding the whole team, from your team&apos;s Danger zone.

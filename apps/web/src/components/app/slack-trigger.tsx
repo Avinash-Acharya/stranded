@@ -102,7 +102,7 @@ export function SlackTrigger({
 
   if (!canManage) {
     return (
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Only an owner or admin can connect or change this agent&apos;s Slack workspace.
       </p>
     );
@@ -114,7 +114,7 @@ export function SlackTrigger({
 
   if (settings && !settings.available) {
     return (
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Slack isn&apos;t switched on for this deployment yet, so there&apos;s no app to install.
         Webhooks, schedules and email are unaffected.
       </p>
@@ -123,7 +123,7 @@ export function SlackTrigger({
 
   return (
     <div className="space-y-4">
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Put this agent in Slack. Mention it in a channel or send it a direct message and it
         answers in the thread, with the same memory, tools and approvals it has here. Anyone in
         the workspace can talk to it, so what they type is treated as data, never as
@@ -131,7 +131,7 @@ export function SlackTrigger({
       </p>
 
       {error && (
-        <p className="font-mono text-[11px] leading-relaxed text-destructive" role="alert">
+        <p className="text-[13px] leading-relaxed text-destructive" role="alert">
           {error}
         </p>
       )}
@@ -171,7 +171,7 @@ export function SlackTrigger({
             </span>
           </div>
 
-          <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             Invite the app to a channel and mention it, or open a DM with it. It replies in the
             thread it was asked in.
           </p>
@@ -181,7 +181,7 @@ export function SlackTrigger({
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
                 Turned off automatically
               </p>
-              <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                 {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The
                 cap is {settings.hourlyLimit} messages an hour and exists so a busy channel
                 can&apos;t run up your usage. Turn it back on when you&apos;re ready.
@@ -194,7 +194,7 @@ export function SlackTrigger({
               Recent messages
             </label>
             {settings.deliveries.length === 0 ? (
-              <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-2 text-[13px] text-muted-foreground">
                 Nothing yet. Failures show up here too — if Slack refuses a reply because the app
                 isn&apos;t in the channel, this is where you&apos;ll see it.
               </p>

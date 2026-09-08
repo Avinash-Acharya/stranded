@@ -360,7 +360,7 @@ function OnboardingChat({
       <Card className="mb-4 flex h-[55vh] flex-col overflow-hidden">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {status === "open" && displayMessages.length === 0 && (
-            <p className="p-6 font-mono text-sm text-muted-foreground">
+            <p className="p-6 text-sm text-muted-foreground">
               Say what you want this agent to do — how often, what to watch or check. It'll ask
               follow-ups if it needs them.
             </p>
@@ -379,7 +379,7 @@ function OnboardingChat({
                 <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role}
                 </p>
-                <div className="font-mono text-sm leading-relaxed">
+                <div className="text-sm leading-relaxed">
                   <ChatMarkdown
                     text={m.parts
                       .filter((p): p is { type: "text"; text?: string } => p.type === "text")
@@ -714,7 +714,7 @@ export default function OnboardingPage() {
                 The engineering caveat is real and it belongs in the KB and
                 in server.ts, where the people who can fix it will read it.
                 What a user needs here is what actually happens to the key. */}
-            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+            <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
               Your key is encrypted before it is stored, used only to run your own agents, and
               never shown again. You can replace or remove it at any time.
             </p>
@@ -727,7 +727,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               What should it do?
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+            <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
               Tell it what you want, in your own words. Once you agree on a job, it&apos;ll show
               you a proposed configuration to confirm before anything is saved.
             </p>
@@ -748,7 +748,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Name your agent <span className="italic">(optional)</span>
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+            <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
               Defaults to &quot;Default Agent&quot; — you can always rename it later from its
               settings.
             </p>
@@ -761,7 +761,7 @@ export default function OnboardingPage() {
                 />
               </Field>
               {nameError && (
-                <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                   {nameError}
                 </p>
               )}
@@ -777,7 +777,7 @@ export default function OnboardingPage() {
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
               Connect what it needs <span className="italic">(optional)</span>
             </h2>
-            <p className="mb-6 font-mono text-xs leading-relaxed text-muted-foreground">
+            <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
               {connectLoading
                 ? "Checking what's needed…"
                 : neededTools.length + neededConnections.length > 0
@@ -790,7 +790,7 @@ export default function OnboardingPage() {
                 <div key={provider.id} className="rounded-lg border border-border p-4">
                   <p className="mb-3 font-sans text-base font-bold">{provider.label}</p>
                   {provider.warning && (
-                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
                       {provider.warning}
                     </p>
                   )}
@@ -807,7 +807,7 @@ export default function OnboardingPage() {
                       </Field>
                     ))}
                     {toolError[provider.id] && (
-                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                         {toolError[provider.id]}
                       </p>
                     )}
@@ -867,7 +867,7 @@ export default function OnboardingPage() {
               </p>
             )}
             {meetError && (
-              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                 {meetError}
               </p>
             )}
@@ -885,13 +885,13 @@ export default function OnboardingPage() {
                 </Button>
 
                 {runState === "no_credentials" && (
-                  <p className="mt-4 font-mono text-xs text-muted-foreground">
+                  <p className="mt-4 text-[13px] text-muted-foreground">
                     This task needs a tool that isn&apos;t connected yet — connect it from
                     Connections, or try the chat below instead.
                   </p>
                 )}
                 {runState === "error" && (
-                  <p role="alert" className="mt-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                  <p role="alert" className="mt-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                     Something went wrong — try again.
                   </p>
                 )}
@@ -909,7 +909,7 @@ export default function OnboardingPage() {
             )}
 
             {!meetLoading && !meetError && !task && (
-              <p className="mb-6 font-mono text-xs text-muted-foreground">
+              <p className="mb-6 text-[13px] text-muted-foreground">
                 No scheduled tasks yet — describe one in chat, or add it from this agent&apos;s
                 settings.
               </p>

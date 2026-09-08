@@ -40,9 +40,26 @@ verbatim as the spec. Per the KB itself: "When it proposes a flexible abstractio
 These decisions are closed; a coding agent does not get to reopen them at 11pm."
 
 **When asked to build or style any UI:** feed the agent §14d first. The visual design
-system ("Modern-Brutalist" — OKLCH tokens, near-zero radius, hard offset shadows, Geist/Lato
-type, `mix-blend-difference` nav) is closed and applies to every page, not just the
+system ("Modern-Brutalist" — OKLCH tokens, near-zero radius, hard offset shadows,
+`mix-blend-difference` nav) is closed and applies to every page, not just the
 landing page. Reference implementations live in `apps/web/src/components/landing/`.
+
+**The typefaces are Inter + JetBrains Mono, not Geist/Lato (8 Sep 2026).** §14d and the
+line that used to sit here both say Geist/Lato; they are superseded on this one point and
+nothing else in the system moved. The swap was asked for directly ("a more readable font
+type") — Lato's x-height is ~0.51em against Inter's ~0.73em, and Geist Mono goes thin and
+tight below ~12px where most of this UI sets text. Both new faces are variable, so there is
+no weight array to keep in sync. `apps/web/src/app/layout.tsx` carries the reasoning.
+
+**Mono is for tokens, not sentences — this is the half that mattered more.** The
+readability complaint was never only the face: 95 paragraphs were set in
+`font-mono text-[11px] leading-relaxed` and 21 more in mono at other sizes — hints,
+disclosures, every `role="alert"` error. All 116 are now sans at 13px. Mono keeps labels,
+ids, codes, badges, numbers, `<code>`, and the landing page's deliberate terminal blocks
+(`ConnectSection`, `FeaturesSection`) and letterspaced eyebrows, which were left alone.
+The rule to apply to new UI: **a `<p>` of sentences is sans; a thing read as a token is
+mono.** Do not reintroduce 11px mono prose — it is the specific combination that was
+illegible, and a nicer mono face does not fix it.
 
 **This system has already survived one attempt to replace it (Sep 2026).** Asked to fix
 dark-mode legibility and "use more colours", a pass swapped the neutral palette for a violet
@@ -356,6 +373,56 @@ in the corner**:
 **Production and preview do not share a database.** A person with teams on preview is a new
 user on production, and that is not a bug — but it means preview can never exercise the
 first-run path. Test onboarding on production with an account that has no team there.
+
+## Reasoning effort comes from the provider, not from us (8 Sep 2026)
+
+A team could already choose provider, key and model. It can now choose **reasoning effort**
+too, stored on the credential next to `model` — so "Sonnet at low" and "Sonnet at max" are
+two named LLM configs, and every agent's existing **Model** setting already picks between
+them. No new per-agent field, no new screen.
+
+**The levels are read from the provider, and hardcoding them would have been wrong in both
+directions** — hiding `max`/`xhigh` from models that take them, offering them to models that
+answer 400. Checked against the live endpoints, which the model picker already fetches, so
+this costs no extra request:
+
+| provider | does its model list advertise effort? |
+|---|---|
+| anthropic | **yes** — `capabilities.effort.<level>.supported`, per model |
+| openrouter | **yes** — `reasoning.supported_efforts`, `.default_effort`, `.mandatory` |
+| openai | **no** — `{ id, object, created, owned_by }` and nothing more |
+| groq / custom | **no** — OpenAI-compatible `/models`, same bare shape |
+
+`apps/agent/src/llm-effort.ts` owns the parsing and its tests are the spec (48 of them, from
+real response bodies rather than invented shapes). Three things there are load-bearing:
+
+- **`efforts: null` and `efforts: []` are different answers.** null is "the provider told us
+  nothing" → offer the full vocabulary *with a warning that it is not a fact about this
+  model*. `[]` is "the provider told us, and this model has none" → offer nothing. Collapsing
+  them presents a guess as a capability.
+- **The `providerOptions` namespace is `openai` even for OpenRouter, Groq and custom.**
+  `@ai-sdk/openai`'s chat model calls `parseProviderOptions({ provider: "openai" })` with the
+  string hardcoded, whatever baseURL it was built with. Anthropic is the only other shape:
+  `providerOptions.anthropic.effort`.
+- **"Provider default" sends nothing, and that must stay distinct from sending a level.**
+  `@ai-sdk/openai` writes `reasoning_effort` into the body unconditionally once set — it does
+  *not* drop it for a non-reasoning model — so a stored level on a model with no effort
+  control is a provider 400 on every turn. Absent-means-default is why every credential
+  written before this shipped keeps sending a byte-identical request.
+
+**Changing a config's model clears its stored effort unless a new one is sent with it.** A
+level is only ever known-good for the model it was chosen against; swapping the model
+underneath a stored `max` is exactly how a config starts 400ing with the cause two screens
+away. The change-model card always sends both (it has the fresh capability list), so this
+rule fires for API callers, not for anyone using the product.
+
+**Compaction runs at the team's chosen effort too**, deliberately — see the comment on
+`onCompaction`. Summarizing at `max` is arguably wasteful, but a second, undocumented notion
+of how this team's model is configured is the thing `resolveBYOK` exists to prevent.
+
+Known gap, untouched: **Anthropic's `/v1/models` pages at 20 by default and nothing here
+paginates**, so a team with a long Anthropic model list sees only the first page. Pre-existing,
+not introduced by this.
 
 ## Plans and limits — everyone is on comped Pro (Sep 2026)
 

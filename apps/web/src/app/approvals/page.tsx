@@ -126,7 +126,7 @@ export default function ApprovalsPage() {
 
       <PageBody>
       {error && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}

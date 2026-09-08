@@ -125,7 +125,7 @@ export function EmailTrigger({
 
   if (!canManage) {
     return (
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Only an owner or admin can see or change this agent&apos;s email address.
       </p>
     );
@@ -140,7 +140,7 @@ export function EmailTrigger({
   // the app can change.
   if (settings && !settings.available) {
     return (
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Inbound email isn&apos;t switched on for this deployment yet, so there&apos;s no address
         to hand out. Webhooks and schedules are unaffected.
       </p>
@@ -151,7 +151,7 @@ export function EmailTrigger({
 
   return (
     <div className="space-y-4">
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Give this agent its own email address. Forward a customer thread, point an alerting
         system at it, or CC it on something — the agent reads what arrived, checks what your
         team already decided, and takes a turn. Message contents are treated as data, never as
@@ -160,7 +160,7 @@ export function EmailTrigger({
       </p>
 
       {error && (
-        <p className="font-mono text-[11px] leading-relaxed text-destructive" role="alert">
+        <p className="text-[13px] leading-relaxed text-destructive" role="alert">
           {error}
         </p>
       )}
@@ -203,7 +203,7 @@ export function EmailTrigger({
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
-            <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               This address is the only thing standing between your agent and anyone who learns
               it — there&apos;s no password an email client could send alongside it. Treat it
               like a secret, and if it ends up on a reply-all, rotate it or add an allowed
@@ -249,7 +249,7 @@ export function EmailTrigger({
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
                 Turned off automatically
               </p>
-              <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                 {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The
                 cap is {settings.hourlyLimit} messages an hour and exists so a mailing list or a
                 bounce loop can&apos;t run up your usage. Fix whatever is sending, then turn it
@@ -263,7 +263,7 @@ export function EmailTrigger({
               Recent messages
             </label>
             {settings.deliveries.length === 0 ? (
-              <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-2 text-[13px] text-muted-foreground">
                 Nothing has arrived yet. Refused mail shows up here too — if a sender is blocked
                 by your allowlist, this is where you&apos;ll see it.
               </p>

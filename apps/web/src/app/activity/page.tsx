@@ -316,7 +316,7 @@ export default function ActivityPage() {
       </Card>
 
       {activityQuery.isError && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {(activityQuery.error as Error).message}
         </p>
       )}

@@ -102,13 +102,13 @@ export default function MemoryPage() {
         }
       />
       <PageBody>
-      <p className="mb-6 font-mono text-xs text-muted-foreground">
+      <p className="mb-6 text-[13px] text-muted-foreground">
         Facts are matched by exact key only — there is no similarity-based dedupe or
         usage-based decay yet.
       </p>
 
       {error && (
-        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error instanceof Error ? error.message : "Something went wrong — try again."}
         </p>
       )}

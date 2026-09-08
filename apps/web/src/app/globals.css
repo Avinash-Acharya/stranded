@@ -7,8 +7,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
-  --font-sans: var(--font-lato);
-  --font-mono: var(--font-geist-mono);
+  /* See layout.tsx for why these two faces, and for the half of the same
+     pass that lives at the call sites. */
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains-mono);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);

@@ -73,7 +73,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
       >
         <div>
           <p className="font-mono text-xs font-bold">Ground truth: last real request</p>
-          <p className="font-mono text-[11px] text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             The literal system prompt and tool list Think sent on this agent&apos;s most recent
             turn — not an estimate.
           </p>
@@ -85,7 +85,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
         <div className="mt-4">
           {loading && <p className="font-mono text-xs text-muted-foreground">Loading…</p>}
           {error && (
-            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+            <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
               {error}
             </p>
           )}
@@ -122,7 +122,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
                   </span>
                 </button>
                 {systemExpanded && (
-                  <pre className="rounded-lg mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap border border-border p-3 font-mono text-[11px] leading-relaxed">
+                  <pre className="rounded-lg mt-2 max-h-80 overflow-y-auto whitespace-pre-wrap border border-border p-3 text-[13px] leading-relaxed">
                     {data.system}
                   </pre>
                 )}
@@ -255,7 +255,7 @@ function VendorRow({
 
       {expanded && (
         <div className="rounded-lg mt-3 border border-border p-3">
-          <p className="mb-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mb-2 text-[13px] leading-relaxed text-muted-foreground">
             Uncheck tools this agent doesn&apos;t need. A disabled tool stops being sent to the model
             entirely — its schema costs nothing until it&apos;s checked again.
           </p>
@@ -326,7 +326,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
   return (
     <div>
       <div className="mb-4 flex items-start justify-between gap-4">
-        <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
           Everything below is injected into every turn on this agent — even a blank &ldquo;hi&rdquo;
           with no memory or history — because tool schemas and context blocks are sent regardless
           of what the message says. Estimated, not exact.
@@ -337,7 +337,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
       </div>
 
       {error && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}

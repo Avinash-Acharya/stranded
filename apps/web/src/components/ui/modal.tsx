@@ -90,7 +90,7 @@ export function Modal({
           <div>
             <h2 className="font-sans text-lg font-bold uppercase tracking-tight">{title}</h2>
             {description && (
-              <p className="mt-1.5 font-mono text-xs leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
                 {description}
               </p>
             )}

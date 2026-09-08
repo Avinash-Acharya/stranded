@@ -309,7 +309,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                       somebody who picked "Connection" inside the composer
                       never passed that button. */}
                   {kind === "connection" && (
-                    <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
                       Name the tool and we will add it within {CONNECTION_TURNAROUND}.
                     </p>
                   )}
@@ -333,7 +333,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                     />
                   </Field>
                   {submitError && (
-                    <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                    <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                       {submitError}
                     </p>
                   )}
@@ -345,7 +345,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
             )}
 
             {error && (
-              <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+              <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                 {error}
               </p>
             )}
@@ -356,7 +356,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
 
             {posts !== null && posts.length === 0 && !error && (
               <Card className="p-6 text-center">
-                <p className="font-mono text-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   Nothing here yet. If something is broken or missing, this is the place to say so.
                 </p>
               </Card>
@@ -413,7 +413,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                     </div>
                     <p className="font-sans text-base font-bold leading-snug">{post.title}</p>
                     {post.body && (
-                      <p className="mt-1 whitespace-pre-wrap font-mono text-xs leading-relaxed text-foreground/70">
+                      <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-foreground/70">
                         {post.body}
                       </p>
                     )}

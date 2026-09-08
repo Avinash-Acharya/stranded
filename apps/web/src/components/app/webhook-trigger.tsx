@@ -126,7 +126,7 @@ export function WebhookTrigger({
 
   if (!canManage) {
     return (
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Only an owner or admin can see or change this agent&apos;s webhook trigger.
       </p>
     );
@@ -138,7 +138,7 @@ export function WebhookTrigger({
 
   return (
     <div className="space-y-4">
-      <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         Point any external system at this URL and it wakes this agent — a deploy finishing, an
         alert firing, a payment failing, your own script. The agent reads what arrived, checks
         what your team already decided, and takes a turn. Payload contents are treated as data,
@@ -146,7 +146,7 @@ export function WebhookTrigger({
       </p>
 
       {error && (
-        <p className="font-mono text-[11px] leading-relaxed text-destructive" role="alert">
+        <p className="text-[13px] leading-relaxed text-destructive" role="alert">
           {error}
         </p>
       )}
@@ -192,7 +192,7 @@ export function WebhookTrigger({
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
-            <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
               The secret is in the URL so systems that only accept a URL still work. Where you can
               send headers instead, post to{" "}
               <code className="text-foreground">{settings.url}</code> with{" "}
@@ -206,7 +206,7 @@ export function WebhookTrigger({
               <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
                 Turned off automatically
               </p>
-              <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                 {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The cap
                 is {settings.hourlyLimit} deliveries an hour and exists so a stuck integration
                 can&apos;t run up your usage. Fix whatever is firing, then turn it back on.
@@ -219,7 +219,7 @@ export function WebhookTrigger({
               Recent deliveries
             </label>
             {settings.deliveries.length === 0 ? (
-              <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-2 text-[13px] text-muted-foreground">
                 Nothing has arrived yet. Refused deliveries show up here too — if you paste the
                 secret wrong, this is where you&apos;ll see it.
               </p>

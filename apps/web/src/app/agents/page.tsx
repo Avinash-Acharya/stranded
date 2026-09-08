@@ -189,7 +189,7 @@ export default function AgentsPage() {
               />
             </Field>
             {createError && (
-              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                 {createError}
               </p>
             )}
@@ -199,7 +199,7 @@ export default function AgentsPage() {
               </Button>
             </div>
           </form>
-          <p className="mt-4 border-t border-border pt-4 font-mono text-[11px] leading-relaxed text-muted-foreground">
+          <p className="mt-4 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
             Prefer to talk it through instead? Start a new conversation in{" "}
             <button
               type="button"
@@ -215,7 +215,7 @@ export default function AgentsPage() {
       )}
 
       {(error || actionError) && (
-        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {actionError ?? error}
         </p>
       )}
@@ -243,7 +243,7 @@ export default function AgentsPage() {
                 <Badge tone="wait" className="mb-4">
                   Cleanup stuck
                 </Badge>
-                <p className="mb-4 font-mono text-xs leading-relaxed text-foreground/70">
+                <p className="mb-4 text-[13px] leading-relaxed text-foreground/70">
                   This agent didn&apos;t finish being archived. Its record is safe, but the
                   teardown needs to be retried.
                 </p>

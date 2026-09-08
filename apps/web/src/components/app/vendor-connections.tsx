@@ -368,7 +368,7 @@ export function VendorConnections({
         </p>
       )}
       {error && (
-        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}
         </p>
       )}
@@ -397,7 +397,7 @@ export function VendorConnections({
                     <div className="min-w-0">
                       <p className="font-sans text-base font-bold">{match?.label ?? rec.label}</p>
                       {rec.reason && (
-                        <p className="mt-1 font-mono text-xs leading-relaxed text-muted-foreground">
+                        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                           {rec.reason}
                         </p>
                       )}
@@ -438,14 +438,14 @@ export function VendorConnections({
                     </div>
                   </div>
                   {!match && (
-                    <p className="rounded-lg mt-3 border border-border bg-foreground/[0.03] px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/70">
+                    <p className="rounded-lg mt-3 border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
                       Not one of this deployment&rsquo;s one-click vendors — paste its MCP server
                       URL below and Stranded works out whether it needs nothing, a token, or an
                       OAuth app.
                     </p>
                   )}
                   {match && vendorError[match.id] && (
-                    <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                    <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                       {vendorError[match.id]}
                     </p>
                   )}
@@ -493,7 +493,7 @@ export function VendorConnections({
                         {v.isCustom && <Badge tone="neutral">Custom server</Badge>}
                       </div>
                       {v.broken && (
-                        <p className="mt-1 max-w-md font-mono text-xs leading-relaxed text-err">
+                        <p className="mt-1 max-w-md text-[13px] leading-relaxed text-err">
                           This connection&apos;s access expired and couldn&apos;t be renewed, so
                           every call to it is being refused. Reconnecting takes a few seconds and
                           keeps everything else about the agent as it is.
@@ -548,7 +548,7 @@ export function VendorConnections({
                 describe *this* agent - what it asked for, what it has - under
                 a list that is identical on every agent's page. The catalog is
                 a room you go into now, not the furniture. */}
-            <p className="mb-3 font-mono text-xs text-muted-foreground">
+            <p className="mb-3 text-[13px] text-muted-foreground">
               {availableB.length === 0
                 ? "Everything in this deployment's catalog is already connected here."
                 : `${availableB.length} ${availableB.length === 1 ? "vendor" : "vendors"} in this deployment's catalog ${availableB.length === 1 ? "connects" : "connect"} in one click.`}
@@ -593,7 +593,7 @@ export function VendorConnections({
                 v.needsOAuthApp && !v.hasOAuthApp ? (
                   <Card key={v.id} className="p-5">
                     <p className="mb-1 font-sans text-base font-bold">{v.label}</p>
-                    <p className="mb-3 font-mono text-xs text-muted-foreground">
+                    <p className="mb-3 text-[13px] text-muted-foreground">
                       Requires your own OAuth app for {v.label} - paste its client ID and secret.
                     </p>
                     <form onSubmit={(e) => connectOAuthApp(v.id, e)} className="space-y-3">
@@ -623,7 +623,7 @@ export function VendorConnections({
                         />
                       </Field>
                       {oauthAppError[v.id] && (
-                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                        <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                           {oauthAppError[v.id]}
                         </p>
                       )}
@@ -685,7 +685,7 @@ export function VendorConnections({
                         )}
                       </div>
                       {vendorError[v.id] && (
-                        <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                        <p role="alert" className="mt-2 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                           {vendorError[v.id]}
                         </p>
                       )}
@@ -710,7 +710,7 @@ export function VendorConnections({
             )}
             {customFormOpen && (
             <Card className="p-5">
-              <p className="mb-3 font-mono text-xs text-muted-foreground">
+              <p className="mb-3 text-[13px] text-muted-foreground">
                 Works with any MCP server — paste its URL. Registering it here also connects it to
                 this agent; any other agent can then connect the same server in one click, no
                 re-entering credentials.
@@ -765,7 +765,7 @@ export function VendorConnections({
                         onChange={(e) => setCustomAuthHeaderPrefix(e.target.value)}
                       />
                     </Field>
-                    <p className="-mt-2 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                    <p className="-mt-2 text-[13px] leading-relaxed text-muted-foreground">
                       Most servers send this as <code>Authorization: Bearer &lt;token&gt;</code>. A few
                       reserve &quot;Bearer&quot; for their own OAuth tokens and expect something else —
                       e.g. Sentry&apos;s remote MCP server (mcp.sentry.dev) wants{" "}
@@ -804,7 +804,7 @@ export function VendorConnections({
                             {callbackCopied ? "Copied" : "Copy"}
                           </Button>
                         </div>
-                        <p className="mt-1 font-mono text-[11px] leading-relaxed text-muted-foreground">
+                        <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                           Paste this into your OAuth app&apos;s redirect URI field before connecting.
                         </p>
                       </div>
@@ -848,7 +848,7 @@ export function VendorConnections({
                 )}
 
                 {customError && (
-                  <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 font-mono text-xs leading-relaxed text-err">
+                  <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
                     {customError}
                   </p>
                 )}

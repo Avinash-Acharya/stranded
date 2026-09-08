@@ -161,9 +161,11 @@ export function WorkflowSection() {
       <div className="bg-band px-6 py-16 text-band-foreground md:px-12 md:py-20">
         <div className="mx-auto max-w-4xl">
           <Reveal>
-            {/* font-light, not font-thin: reversed out of black, 100-weight Lato
-                loses its strokes and picks up heavy subpixel colour fringing at
-                this size. Light-on-dark needs the optical weight back. */}
+            {/* font-light, not font-thin: reversed out of black, a 100-weight
+                sans loses its strokes and picks up heavy subpixel colour
+                fringing at this size. Light-on-dark needs the optical weight
+                back. Still true after the Lato -> Inter swap (Sep 2026) -
+                Inter's thin is if anything finer. */}
             <p className="text-2xl font-light leading-snug md:text-4xl">
               Deterministic where you want it.{" "}
               <span className="font-normal italic">Judgement where you need it.</span>

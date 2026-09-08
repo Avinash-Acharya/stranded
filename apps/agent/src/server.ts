@@ -12,6 +12,12 @@ import type {
 } from "@cloudflare/think";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
+import {
+  effortProviderOptions,
+  isReasoningEffort,
+  parseModelList,
+  type EffortProviderOptions,
+} from "./llm-effort";
 import { createWorkersAI } from "workers-ai-provider";
 import { asSchema, generateText, tool, type LanguageModel } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
@@ -730,13 +736,20 @@ function isLlmProvider(value: unknown): value is LlmProvider {
 // substitutes the stub; the compaction closure in configureSession skips
 // compacting entirely rather than ever handing MockLanguageModelV4 a real
 // message range to "summarize" (gotcha 2, memory build-out row 15).
-function resolveBYOKModel(credential: string | null): LanguageModel | null {
+function resolveBYOK(credential: string | null): {
+  model: LanguageModel;
+  providerOptions: EffortProviderOptions | undefined;
+} | null {
   if (!credential) return null;
-  const { provider, apiKey, model, baseURL } = JSON.parse(credential) as {
+  const { provider, apiKey, model, baseURL, effort } = JSON.parse(credential) as {
     provider: unknown;
     apiKey: string;
     model?: string;
     baseURL?: string; // only ever set when provider === "custom"
+    // Reasoning effort, absent on every row written before this shipped -
+    // which is the same thing as "no choice made", so nothing is sent and
+    // those rows keep behaving exactly as they did. See llm-effort.ts.
+    effort?: string;
   };
   if (!isLlmProvider(provider)) return null;
   // "custom" has no LLM_PROVIDERS row to fall back to - POST
@@ -762,11 +775,19 @@ function resolveBYOKModel(credential: string | null): LanguageModel | null {
   // generation failed"), which was the Responses-API event shape leaking
   // through OpenRouter's (apparently unreliable) Responses-API compatibility
   // shim, not a real free-tier-model problem.
-  return provider === "anthropic"
-    ? createAnthropic({ apiKey })(resolvedModel)
-    : provider === "openai"
-      ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
-      : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
+  const resolved =
+    provider === "anthropic"
+      ? createAnthropic({ apiKey })(resolvedModel)
+      : provider === "openai"
+        ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
+        : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
+  // Returned alongside the model rather than baked into it because the AI
+  // SDK has no way to bind providerOptions to a model instance - they are a
+  // per-call argument. Both call sites (beforeTurn, and configureSession's
+  // compaction closure) therefore have to spread this, and a third one that
+  // forgets would silently run the team's turns at the provider's default
+  // effort while the UI claimed otherwise.
+  return { model: resolved, providerOptions: effortProviderOptions(provider, effort) };
 }
 
 // http(s) only (a Worker can't usefully reach anything else anyway) and
@@ -864,11 +885,11 @@ function keyCheckErrorMessage(status: number, bodySnippet?: string): string {
 // logic - same "one code path" reasoning bucket-A's resolveBucketACredential
 // already follows (bucket-a-credentials.ts). Returns the exact JSON shape
 // setCredential should store (minus the `name` field, which only a caller
-// creating/renaming a config knows) so resolveBYOKModel reads back
+// creating/renaming a config knows) so resolveBYOK reads back
 // byte-for-byte the same thing regardless of which route wrote it.
 async function validateLlmCredential(
   provider: unknown,
-  rest: { apiKey?: unknown; model?: unknown; baseURL?: unknown },
+  rest: { apiKey?: unknown; model?: unknown; baseURL?: unknown; effort?: unknown },
 ): Promise<
   | { ok: true; provider: LlmProvider; credential: Record<string, unknown> }
   | { ok: false; status: number; error: string }
@@ -909,13 +930,35 @@ async function validateLlmCredential(
   if (!resolvedModel) {
     return { ok: false, status: 400, error: "model is required for a custom provider" };
   }
+  // Reasoning effort. Shape-checked against the known vocabulary only, and
+  // deliberately NOT checked against what this particular model advertises -
+  // for the same reason `model` itself isn't checked against the live list
+  // here. Two of the four providers publish no capability information at all
+  // (llm-effort.ts's table), so a per-model check would exist for anthropic
+  // and openrouter and silently not exist for the rest, which is worse than
+  // one consistent boundary. The picker only ever offers levels a provider
+  // advertised, and PATCH clears a stored level when the model changes under
+  // it - those are the two paths that actually produce a bad pairing.
+  // Anything left is the provider's own 400, which says so plainly.
+  const { effort } = rest;
+  if (effort !== undefined && effort !== null && !isReasoningEffort(effort)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `unknown reasoning effort '${String(effort)}'`,
+    };
+  }
+  // Omitted entirely rather than stored as null when unset, so a credential
+  // written before this shipped and one saved with "Provider default" are
+  // the same row - there is only one representation of "send nothing".
+  const effortField = isReasoningEffort(effort) ? { effort } : {};
   return {
     ok: true,
     provider,
     credential:
       provider === "custom"
-        ? { provider, apiKey, model: resolvedModel, baseURL: config.baseURL }
-        : { provider, apiKey, model: resolvedModel },
+        ? { provider, apiKey, model: resolvedModel, baseURL: config.baseURL, ...effortField }
+        : { provider, apiKey, model: resolvedModel, ...effortField },
   };
 }
 
@@ -3301,7 +3344,7 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.name.split(":")[0];
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const credential = await this.resolveLlmCredential(team);
-    const resolvedLlm = resolveBYOKModel(credential);
+    const resolvedLlm = resolveBYOK(credential);
     // Live-caught bloat investigation (Aug 2026): activeTools is the AI
     // SDK's own mechanism for shrinking what's actually sent to the model
     // (filterActiveTools, node_modules/ai) - it drops entries from `tools`
@@ -3340,7 +3383,16 @@ export class StrandedAgent extends Think<Env> {
       grandTotal: systemTokens + totalToolTokens,
     };
     if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen(), activeTools };
-    return { model: resolvedLlm, stopWhen: loopPolicyStopWhen(), activeTools };
+    // `providerOptions` is undefined unless this credential stored an effort
+    // level, and an undefined key is the same as an absent one to Think -
+    // so a team that never touched the setting sends byte-for-byte the same
+    // request it did before this shipped.
+    return {
+      model: resolvedLlm.model,
+      providerOptions: resolvedLlm.providerOptions,
+      stopWhen: loopPolicyStopWhen(),
+      activeTools,
+    };
   }
 
   // Read-side for `_lastTurnDebug` above - the actual answer to "show me the
@@ -3537,10 +3589,22 @@ export class StrandedAgent extends Think<Env> {
       // permanent overlay.
       .onCompaction(async (messages, context) => {
         const credential = await this.resolveLlmCredential(team);
-        const model = resolveBYOKModel(credential);
-        if (!model) return null;
+        const resolved = resolveBYOK(credential);
+        if (!resolved) return null;
+        // Compaction runs at the team's chosen effort too, deliberately.
+        // Summarizing a message range at "max" is arguably wasteful - but
+        // the alternative is a second, undocumented notion of how this
+        // team's model is configured, which is exactly what this function's
+        // own doc comment exists to prevent. If a team sets a high effort to
+        // control quality, the summary that becomes a permanent overlay is
+        // the last place to quietly opt out of it.
         return createCompactFunction({
-          summarize: (prompt) => generateText({ model, prompt }).then((r) => r.text),
+          summarize: (prompt) =>
+            generateText({
+              model: resolved.model,
+              providerOptions: resolved.providerOptions,
+              prompt,
+            }).then((r) => r.text),
         })(messages, context);
       })
       // Gotcha 1: see COMPACTION_TOKEN_THRESHOLD's own comment for why this
@@ -6478,9 +6542,13 @@ export default {
         config.modelsUrl === config.validateUrl
           ? authCheck
           : await fetch(config.modelsUrl, { headers, signal: AbortSignal.timeout(10000) });
-      const data = await res.json<{ data: Array<{ id: string }> }>();
+      // `models` is an array of objects, not of id strings: anthropic and
+      // openrouter both describe each model's reasoning-effort levels in
+      // this very response, so the picker can offer exactly what the model
+      // takes instead of a hardcoded guess. parseModelList (llm-effort.ts)
+      // owns the per-provider shapes and its tests are the spec.
       return Response.json(
-        { models: data.data.map((m) => m.id) },
+        { models: parseModelList(provider, await res.json()) },
         { headers: { "Cache-Control": "no-store" } },
       );
     }
@@ -6512,14 +6580,14 @@ export default {
       if (isLlmProvider(provider)) {
         const result = await validateLlmCredential(
           provider,
-          rest as { apiKey?: unknown; model?: unknown; baseURL?: unknown },
+          rest as { apiKey?: unknown; model?: unknown; baseURL?: unknown; effort?: unknown },
         );
         if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
         const team = await getAgentByName(env.TeamDO, identity.teamId);
         // Every team's original single key, unchanged storage id
         // (DEFAULT_LLM_CREDENTIAL_ID) - `name: "Default"` is new (per-agent
         // model selection's listLlmCredentials needs *something* to show
-        // for it), but purely additive: resolveBYOKModel only ever reads
+        // for it), but purely additive: resolveBYOK only ever reads
         // provider/apiKey/model/baseURL back, so this is safe to add
         // without a migration for rows written before this field existed.
         await team.setCredential(
@@ -6596,6 +6664,7 @@ export default {
         apiKey?: unknown;
         model?: unknown;
         baseURL?: unknown;
+        effort?: unknown;
       }>();
       const { name, provider, ...rest } = body;
       if (typeof name !== "string" || !name.trim()) {
@@ -6645,18 +6714,54 @@ export default {
         apiKey: string;
         model: string;
         baseURL?: string;
+        effort?: string;
       };
       const body = await request.json<{
         name?: unknown;
         apiKey?: unknown;
         model?: unknown;
         baseURL?: unknown;
+        effort?: unknown;
       }>();
-      if (body.apiKey === undefined && body.model === undefined && body.name === undefined) {
+      if (
+        body.apiKey === undefined &&
+        body.model === undefined &&
+        body.name === undefined &&
+        body.effort === undefined
+      ) {
         return Response.json({ error: "nothing to update" }, { status: 400 });
       }
       const nextName =
         typeof body.name === "string" && body.name.trim() ? body.name.trim() : (current.name ?? "Default");
+      // Effort resolution, and the middle rule is the load-bearing one:
+      //
+      //   body.effort sent      -> use it (null/"" clears to "send nothing")
+      //   model changed, no effort sent -> CLEAR the stored level
+      //   otherwise             -> carry the stored level forward
+      //
+      // A level is only ever known-good for the model it was chosen against.
+      // Swapping the model underneath a stored "max" is exactly how a config
+      // starts 400ing on every turn, with the setting that caused it two
+      // screens away - so a model change without an accompanying effort
+      // resets it rather than silently carrying it over. The UI always sends
+      // both from the change-model card (it has the fresh capability list in
+      // hand), so this fires for API callers and stale clients, not for
+      // anyone using the product normally.
+      const modelChanging = typeof body.model === "string" && !!body.model && body.model !== current.model;
+      const nextEffort =
+        body.effort !== undefined
+          ? isReasoningEffort(body.effort)
+            ? body.effort
+            : undefined
+          : modelChanging
+            ? undefined
+            : current.effort;
+      if (body.effort !== undefined && body.effort !== null && body.effort !== "" && !isReasoningEffort(body.effort)) {
+        return Response.json(
+          { error: `unknown reasoning effort '${String(body.effort)}'` },
+          { status: 400 },
+        );
+      }
       if (typeof body.apiKey === "string") {
         // Key rotation - re-validated live exactly like a brand-new config,
         // against the credential's own (unchangeable) provider. A rejected
@@ -6668,6 +6773,7 @@ export default {
           apiKey: body.apiKey,
           model: typeof body.model === "string" && body.model ? body.model : current.model,
           baseURL: body.baseURL ?? current.baseURL,
+          effort: nextEffort,
         });
         if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
         await team.setCredential(id, JSON.stringify({ name: nextName, ...result.credential }));
@@ -6685,6 +6791,9 @@ export default {
           apiKey: current.apiKey,
           model: nextModel,
           ...(current.baseURL ? { baseURL: current.baseURL } : {}),
+          // Omitted, never written as null - one representation of "send
+          // nothing", matching validateLlmCredential's own effortField.
+          ...(nextEffort ? { effort: nextEffort } : {}),
         }),
       );
       return Response.json({ ok: true });
@@ -6731,9 +6840,9 @@ export default {
         config.modelsUrl === config.validateUrl
           ? authCheck
           : await fetch(config.modelsUrl, { headers, signal: AbortSignal.timeout(10000) });
-      const data = await res.json<{ data: Array<{ id: string }> }>();
+      // Same shape as GET /api/team/models above - see there.
       return Response.json(
-        { models: data.data.map((m) => m.id) },
+        { models: parseModelList(provider, await res.json()) },
         { headers: { "Cache-Control": "no-store" } },
       );
     }

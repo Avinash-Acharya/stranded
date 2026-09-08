@@ -60,7 +60,7 @@ export function Field({
       </span>
       {children}
       {hint && (
-        <span className="mt-1.5 block font-mono text-[11px] leading-relaxed text-muted-foreground">
+        <span className="mt-1.5 block text-[13px] leading-relaxed text-muted-foreground">
           {hint}
         </span>
       )}
