@@ -483,26 +483,37 @@ const NO_LLM_KEY_MESSAGE =
 // already has a job. Brief item 4: "do not build two different chat modes"
 // - this only changes the system-prompt framing text; the tool set and the
 // route the confirm-card calls are identical either way.
-// `isPrimaryAgent` gates the naming paragraph below - live-caught
-// 2026-08-28: "unconfigured" and "not-yet-created" got conflated here.
-// agent_default ALWAYS already exists (seeded at team creation, every
-// onboarding chat runs against it in builder mode) - it's simply
-// unconfigured until a human fills it in. But the old unconditional "ask
-// what to call it... include it in propose_config" line couldn't tell that
-// apart from a genuinely brand-new agent, so it fired every time regardless
-// - and propose_config's `name` field (propose-config-card.tsx's onConfirm)
-// unconditionally POSTs a *new* agent whenever it's present, before ever
-// reaching the PATCH. Every re-proposal after a fixable error (a bad tool
-// id, a failed save) kept the same name, so each retry created ANOTHER new
-// agent instead of fixing the one already sitting there - four duplicate
-// "SentryErrorMonitor" agents from one onboarding session, concretely. For
-// agent_default this instruction now says the opposite: never ask for or
-// include a name, since one always already exists and the human sets the
-// display name separately (onboarding's own naming step, or the agent edit
-// page) - only a genuinely new, separately-created agent (via the general
-// Chat page's "add agent" flow) still gets asked.
+// Live-caught 2026-08-28: "unconfigured" and "not-yet-created" got
+// conflated here. agent_default ALWAYS already exists (seeded at team
+// creation, every onboarding chat runs against it in builder mode) - it's
+// simply unconfigured until a human fills it in. But the old unconditional
+// "ask what to call it... include it in propose_config" line couldn't tell
+// that apart from a genuinely brand-new agent, so it fired every time
+// regardless - and propose_config's `name` field (propose-config-card.tsx's
+// onConfirm) unconditionally POSTs a *new* agent whenever it's present,
+// before ever reaching the PATCH. Every re-proposal after a fixable error
+// (a bad tool id, a failed save) kept the same name, so each retry created
+// ANOTHER new agent instead of fixing the one already sitting there - four
+// duplicate "SentryErrorMonitor" agents from one onboarding session,
+// concretely.
+//
+// This used to only fix it for agent_default (an `isPrimaryAgent` branch),
+// on the theory that a *non*-primary unconfigured agent must be a genuinely
+// brand-new, not-yet-named one, still worth asking. That theory doesn't
+// survive Task 3's own POST /api/team/agent route: `displayName` is
+// required there, so every agent this function can ever actually be
+// running against - primary or not - is already registered with a real,
+// human-chosen name by the time anyone can chat with it (the "+ New agent"
+// wizard's own chat step, agents/page.tsx, is the concrete case that
+// exposed this - it creates the agent, already named, before ever opening
+// this conversation). Asking again and letting a "yes" flow into
+// propose_config's `name` field would create a *second*, orphaned agent
+// while leaving the one actually being chatted with still unconfigured -
+// the identical duplicate-agent bug the paragraph above already fixed for
+// agent_default, just unfixed for everyone else. So: never ask for or
+// include a name, full stop - the human always sets the display name
+// separately, at creation or from the agent edit page.
 function builderModeInstructions(
-  isPrimaryAgent: boolean,
   // The live one-click catalog (tools/mcp-servers.ts - static entries plus
   // whatever the admin dashboard has added at runtime). Passed in rather
   // than imported inside this function so the prompt reflects the catalog
@@ -522,16 +533,13 @@ function builderModeInstructions(
   return (
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
   "out what job it should do: what should it watch or check, how often, and which tools it " +
-  "needs. " +
-  (isPrimaryAgent
-    ? "This is the team's own default agent, which already exists - never ask what to call " +
-      "it, and never include a `name` in propose_config for it. Doing so creates a brand-new, " +
-      "separate agent instead of configuring this one (the human names this agent separately, " +
-      "in the UI) - if a previous propose_config attempt failed and you're proposing again, " +
-      "omit `name` this time even if you asked for one earlier, or it creates yet another " +
-      "duplicate agent instead of fixing this one."
-    : "If this is a brand-new, not-yet-named agent, also ask what to call it.") +
-  " Once you " +
+  "needs. This agent already exists and already has a name - never ask what to call it, and " +
+  "never include a `name` in propose_config for it. Doing so creates a brand-new, separate " +
+  "agent instead of configuring this one (the human names this agent separately, at creation " +
+  "or from its own edit page) - if a previous propose_config attempt failed and you're " +
+  "proposing again, omit `name` this time even if you asked for one earlier, or it creates " +
+  "yet another duplicate agent instead of fixing this one. " +
+  "Once you " +
   "and the user agree, call propose_config with the full proposed instructions, tools, and " +
   "task schedule - do not call it speculatively before discussing it with the user. " +
   "propose_config never saves anything by itself; the user reviews and confirms the " +
@@ -3542,10 +3550,7 @@ export class StrandedAgent extends Think<Env> {
         provider: {
           get: async () =>
             this.isAgentUnconfigured() && !this.isUnattendedRun()
-              ? builderModeInstructions(
-                  this.name.split(":")[1] === PRIMARY_AGENT_NAME,
-                  oneClickVendorSummary(),
-                )
+              ? builderModeInstructions(oneClickVendorSummary())
               : this.getAgentInstructions(),
         },
       })
@@ -4230,7 +4235,7 @@ export class StrandedAgent extends Think<Env> {
     ]);
     const instructions =
       this.isAgentUnconfigured() && !this.isUnattendedRun()
-        ? builderModeInstructions(this.name.split(":")[1] === PRIMARY_AGENT_NAME, oneClickVendorSummary())
+        ? builderModeInstructions(oneClickVendorSummary())
         : this.getAgentInstructions();
 
     const contextBlocks = [

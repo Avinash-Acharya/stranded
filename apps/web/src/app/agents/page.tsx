@@ -5,7 +5,10 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
+import { AgentConnectStep } from "@/components/app/agent-connect-step";
+import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
+import { type ProposedTask } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -54,6 +57,20 @@ export default function AgentsPage() {
   const [newAgentName, setNewAgentName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  // A brand-new agent used to be a bare form: pick a name, hit Create, land
+  // on its empty edit page with no instructions, no tools, nothing - the
+  // same "figure it out yourself" gap onboarding closed for the team's
+  // first agent months ago, just never carried over to every agent after
+  // it. This wizard now runs the identical steps onboarding does once a
+  // key's chosen: create the (still-empty) agent, chat with it in builder
+  // mode until a propose_config confirm-card writes real instructions/
+  // tools/tasks, then offer to connect whatever that proposal asked for.
+  // `createdAgentName` doubles as "has this wizard actually created the
+  // agent yet" - once it's set, Cancel (below) stops being a safe no-op and
+  // becomes Finish instead, since there's a real row to leave rather than
+  // discard.
+  const [newAgentStep, setNewAgentStep] = useState<"setup" | "chat" | "connect">("setup");
+  const [createdAgentName, setCreatedAgentName] = useState<string | null>(null);
   // Distinct from the query's own `error` above (that one reflects the last
   // GET /api/team/agents itself) - this is for the retry-destroy action's
   // own outcome, so a failed retry doesn't get silently overwritten the next
@@ -100,12 +117,12 @@ export default function AgentsPage() {
       .finally(() => setRetrying(null));
   }
 
-  // Task 9 brief item 1: "+ New agent" card -> POST /api/team/agent (Task 3)
-  // -> straight into /agents/:name for the freshly-registered, empty agent.
-  // A rejection at the team's plan agent-cap surfaces the exact blocked
-  // message Task 3's route already returns, rather than a generic failure -
-  // no separate pre-check is needed since that message is already the right
-  // one to show.
+  // Task 9 brief item 1, extended into the onboarding-style wizard above:
+  // POST /api/team/agent (Task 3) -> the chosen key, if any, PATCHed on ->
+  // the chat step, against that now-real agent. A rejection at the team's
+  // plan agent-cap surfaces the exact blocked message Task 3's route already
+  // returns, rather than a generic failure - no separate pre-check is
+  // needed since that message is already the right one to show.
   async function createAgent(e: React.FormEvent) {
     e.preventDefault();
     setCreating(true);
@@ -125,24 +142,35 @@ export default function AgentsPage() {
     // "llm" slot - a brand-new agent already starts on that slot, and
     // omitting a no-op PATCH means a rejected/unknown config id (this list
     // going stale between load and submit) can't strand a freshly-created
-    // agent in an edit-page-only fixup.
+    // agent in a fixup the chat step below can't reach either way (it's an
+    // agent_profile field, not a model choice).
     if (selectedConfigId && selectedConfigId !== "llm") {
-      const patchRes = await fetch(`/api/team/agent/${encodeURIComponent(data.name)}/config`, {
+      await fetch(`/api/team/agent/${encodeURIComponent(data.name)}/config`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ llmCredentialId: selectedConfigId }),
       });
-      if (!patchRes.ok) {
-        // The agent exists; only its model choice didn't take. Land on its
-        // edit page rather than swallowing this - "Model" there already
-        // shows every stored key and can be changed in one more click.
-        setCreating(false);
-        router.push(`/agents/${encodeURIComponent(data.name)}`);
-        return;
-      }
+      // Not fatal either way - "Model" on the edit page shows every stored
+      // key and can be changed in one more click, and the wizard shouldn't
+      // dead-end over a model PATCH when the agent itself was created fine.
     }
+    void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
     setCreating(false);
-    router.push(`/agents/${encodeURIComponent(data.name)}`);
+    setCreatedAgentName(data.name);
+    setNewAgentStep("chat");
+  }
+
+  // Fires once the chat step's confirm-card actually writes a config, or
+  // once a human skips either step - the wizard's one exit that always
+  // lands on the real edit page, same "meet your agent" idea onboarding's
+  // own last step has, just without a separate screen for it: this agent's
+  // edit page already shows its tasks and can run one on demand.
+  function onNewAgentConfigSaved(_agentName: string, _tasks: ProposedTask[]) {
+    setNewAgentStep("connect");
+  }
+  function finishNewAgentWizard() {
+    if (!createdAgentName) return;
+    router.push(`/agents/${encodeURIComponent(createdAgentName)}`);
   }
 
   if (sessionPending || orgPending) return null;
@@ -181,7 +209,17 @@ export default function AgentsPage() {
             </Button>
             <Button
               size="sm"
-              onClick={() => setShowNewAgent((v) => !v)}
+              onClick={() => {
+                // Past "setup" the agent is a real, already-created row -
+                // Cancel would just hide the card and strand it with no way
+                // back except finding it in the list below, so the button
+                // becomes the wizard's other exit instead.
+                if (createdAgentName) {
+                  finishNewAgentWizard();
+                  return;
+                }
+                setShowNewAgent((v) => !v);
+              }}
               disabled={atAgentLimit && !showNewAgent}
               title={
                 atAgentLimit
@@ -189,7 +227,7 @@ export default function AgentsPage() {
                   : undefined
               }
             >
-              {showNewAgent ? "Cancel" : "+ New agent"}
+              {createdAgentName ? "Finish" : showNewAgent ? "Cancel" : "+ New agent"}
             </Button>
           </div>
         }
@@ -202,7 +240,7 @@ export default function AgentsPage() {
           {atAgentLimit && " — archive one to add another"}.
         </p>
       )}
-      {showNewAgent && (
+      {showNewAgent && newAgentStep === "setup" && (
         <Card className="mb-6 max-w-md p-6">
           {/* The onboarding-style "which key" question, asked here instead
               of only after the fact on the edit page - see the state
@@ -294,24 +332,47 @@ export default function AgentsPage() {
               )}
               <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" size="sm" disabled={creating || !selectedConfigId}>
-                  {creating ? "Creating…" : "Create"}
+                  {creating ? "Creating…" : "Continue"}
                 </Button>
               </div>
             </form>
           )}
-          <p className="mt-4 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
-            Prefer to talk it through instead? Start a new conversation in{" "}
-            <button
-              type="button"
-              onClick={() => router.push("/chat")}
-              className="text-foreground underline-offset-4 hover:underline"
-            >
-              Chat
-            </button>{" "}
-            and describe the job — it can propose its own name and config and create a brand
-            new agent for you.
-          </p>
         </Card>
+      )}
+
+      {/* Everything past "setup" is onboarding's own two steps, reused
+          verbatim (components/app/agent-setup-chat.tsx,
+          agent-connect-step.tsx) against the agent this wizard just
+          created instead of the team's primary one - the same chat-driven
+          "say what you want, confirm the proposal" flow, not a second,
+          bespoke one. Wider than the setup card: both steps are built for
+          onboarding's own max-w-xl column, and a chat pane cramped into
+          max-w-md reads as an afterthought. */}
+      {showNewAgent && newAgentStep === "chat" && createdAgentName && (
+        <div className="mb-6 max-w-2xl">
+          <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
+            What should it do?
+          </h2>
+          <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
+            Tell it what you want, in your own words. Once you agree on a job, it&apos;ll show
+            you a proposed configuration to confirm before anything is saved.
+          </p>
+          <AgentSetupChat agentName={createdAgentName} onConfigSaved={onNewAgentConfigSaved} />
+          <div className="mt-4 text-center">
+            <button
+              onClick={() => setNewAgentStep("connect")}
+              className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+            >
+              Skip for now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showNewAgent && newAgentStep === "connect" && createdAgentName && (
+        <div className="mb-6 max-w-2xl">
+          <AgentConnectStep agentName={createdAgentName} onDone={finishNewAgentWizard} />
+        </div>
       )}
 
       {(error || actionError) && (
