@@ -175,7 +175,12 @@ export function LlmKeyForm({
   initialProvider?: LlmProvider;
   initialBaseURL?: string;
   submitLabel?: string;
-  onSaved: () => void;
+  /** POST /api/team/llm-configs is the one endpoint that hands back an `id`
+   *  (a brand-new named config) - every other endpoint here writes a fixed
+   *  slot (the default "llm" credential, or an existing config's own id the
+   *  caller already knows), so `id` is undefined for those and callers that
+   *  don't need it can keep the zero-arg `() => {...}` they already had. */
+  onSaved: (id?: string) => void;
   endpoint?: string;
   method?: "POST" | "PATCH";
   showNameField?: boolean;
@@ -283,13 +288,13 @@ export function LlmKeyForm({
       headers: { "content-type": "application/json" },
       body: JSON.stringify(showNameField ? { name, ...fields } : fields),
     });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
+    const data = (await res.json()) as { ok?: boolean; error?: string; id?: string };
     setSubmitting(false);
     if (!res.ok || !data.ok) {
       setError(data.error ?? "request failed");
       return;
     }
-    onSaved();
+    onSaved(data.id);
   }
 
   const visibleModels =

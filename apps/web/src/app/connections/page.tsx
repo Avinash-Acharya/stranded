@@ -18,6 +18,11 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Skeleton, SkeletonEntries } from "@/components/ui/skeleton";
+import {
+  LLM_CONFIGS_QUERY_KEY,
+  fetchLlmConfigsList,
+  type LlmConfigEntry,
+} from "@/lib/llm-configs";
 
 // Task 9 of the onboarding redesign: the Connections screen (brief item 4) -
 // what's connected (bucket-A, with disconnect), what bucket-A tools are
@@ -57,35 +62,21 @@ type BucketAEntry = {
 // it replaces. Fed by GET /api/team/llm-configs, not
 // /api/team/connections (which still returns bucketA/callbackUrl - bucketB
 // moved off this page's read entirely, see the module comment above).
-type LlmConfigEntry = {
-  id: string;
-  name: string;
-  provider: string;
-  model: string;
-  baseURL?: string;
-  /** Absent means "provider default" - see apps/agent/src/llm-effort.ts. */
-  effort?: string;
-};
+// The type, query key and fetcher now live in lib/llm-configs.ts, shared
+// with the empty-state check on memory/overview/agents/activity and the
+// "+ New agent" card's own key step.
 type ConnectionsResponse = {
   bucketA?: BucketAEntry[];
   error?: string;
 };
 
 const CONNECTIONS_QUERY_KEY = ["team-connections"] as const;
-const LLM_CONFIGS_QUERY_KEY = ["team-llm-configs"] as const;
 
 async function fetchConnections(): Promise<BucketAEntry[]> {
   const res = await fetch("/api/team/connections", { cache: "no-store" });
   const data = (await res.json()) as ConnectionsResponse;
   if (data.error) throw new Error(data.error);
   return data.bucketA ?? [];
-}
-
-async function fetchLlmConfigsList(): Promise<LlmConfigEntry[]> {
-  const res = await fetch("/api/team/llm-configs");
-  const data = (await res.json()) as { configs?: LlmConfigEntry[]; error?: string };
-  if (data.error) throw new Error(data.error);
-  return data.configs ?? [];
 }
 
 export default function ConnectionsPage() {

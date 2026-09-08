@@ -8,6 +8,8 @@ import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { SkeletonRows } from "@/components/ui/skeleton";
+import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 
 type KnowledgeRow = {
   key: string;
@@ -42,6 +44,25 @@ export default function MemoryPage() {
     queryFn: fetchMemory,
     enabled: !!org,
   });
+  // "No memory yet" used to always send someone to /onboarding to "Add your
+  // keys" - wrong for a team that already has a key and just hasn't run an
+  // agent yet (send them to create one instead), and wrong again for a team
+  // that already has agents running and simply hasn't written a fact yet
+  // (there's nothing to add - memory fills in on its own). Both queries are
+  // already primed elsewhere (Connections, Overview, the agent list), so
+  // this rarely costs a real request.
+  const { data: llmConfigs } = useQuery({
+    queryKey: LLM_CONFIGS_QUERY_KEY,
+    queryFn: fetchLlmConfigsList,
+    enabled: !!org,
+  });
+  const { data: agents } = useQuery({
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
+    enabled: !!org,
+  });
+  const hasKeys = (llmConfigs?.length ?? 0) > 0;
+  const hasAgents = (agents?.length ?? 0) > 0;
 
   // Memory build-out, delete UI task: mutations invalidate the same
   // ["team-memory"] key the query above reads, so a delete refreshes the
@@ -116,8 +137,18 @@ export default function MemoryPage() {
       {isLoading && !error && <SkeletonRows count={4} />}
       {entries?.length === 0 && (
         <EmptyState
-          message="No memory yet."
-          action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+          message={
+            hasKeys && hasAgents
+              ? "No memory yet. It fills in as agents write facts during runs."
+              : "No memory yet."
+          }
+          action={
+            !hasKeys ? (
+              <LinkButton href="/onboarding">Add your keys</LinkButton>
+            ) : !hasAgents ? (
+              <LinkButton href="/agents">+ New agent</LinkButton>
+            ) : undefined
+          }
         />
       )}
 

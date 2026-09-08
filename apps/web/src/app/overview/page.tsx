@@ -9,6 +9,7 @@ import { SkeletonFleetGraph, SkeletonStatRail } from "@/components/ui/skeleton";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 import { Bot, CalendarClock, Zap, type LucideIcon } from "lucide-react";
 
 // Split out of /agents (Aug 2026): the graph used to live behind a toggle on
@@ -37,6 +38,16 @@ export default function OverviewPage() {
     refetchInterval: AGENT_STAGE_POLL_MS,
   });
   const error = queryError instanceof Error ? queryError.message : null;
+  // "No agents yet" used to always point at /onboarding ("Add your keys"),
+  // even for a team that already has a key and just hasn't created an agent
+  // yet - a dead-looking CTA for anyone past their first key. Cheap: this
+  // query key is already primed by /connections and the new-agent card.
+  const { data: llmConfigs } = useQuery({
+    queryKey: LLM_CONFIGS_QUERY_KEY,
+    queryFn: fetchLlmConfigsList,
+    enabled: !!org,
+  });
+  const hasKeys = (llmConfigs?.length ?? 0) > 0;
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -86,7 +97,13 @@ export default function OverviewPage() {
         {sorted?.length === 0 && (
           <EmptyState
             message="No agents yet."
-            action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+            action={
+              hasKeys ? (
+                <LinkButton href="/agents">+ New agent</LinkButton>
+              ) : (
+                <LinkButton href="/onboarding">Add your keys</LinkButton>
+              )
+            }
           />
         )}
 

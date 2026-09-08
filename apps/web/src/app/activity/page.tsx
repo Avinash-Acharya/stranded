@@ -11,6 +11,8 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/input";
 import { SkeletonEntries } from "@/components/ui/skeleton";
+import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 
 type ActivityRow = {
   id: string;
@@ -115,6 +117,22 @@ export default function ActivityPage() {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const members = useTeamMembers(!!org);
+  // Same "Add your keys" bug as memory/overview/agents: this empty state
+  // used to point at /onboarding unconditionally, even for a team that
+  // already has a key and just hasn't run an agent (or hasn't had a run at
+  // all) yet. Both queries are already primed elsewhere.
+  const { data: llmConfigs } = useQuery({
+    queryKey: LLM_CONFIGS_QUERY_KEY,
+    queryFn: fetchLlmConfigsList,
+    enabled: !!org,
+  });
+  const { data: agentsForEmptyState } = useQuery({
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
+    enabled: !!org,
+  });
+  const hasKeys = (llmConfigs?.length ?? 0) > 0;
+  const hasAgents = (agentsForEmptyState?.length ?? 0) > 0;
 
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState("");
@@ -330,9 +348,11 @@ export default function ActivityPage() {
               <Button variant="outline" size="sm" onClick={clearFilters}>
                 Clear filters
               </Button>
-            ) : (
+            ) : !hasKeys ? (
               <LinkButton href="/onboarding">Add your keys</LinkButton>
-            )
+            ) : !hasAgents ? (
+              <LinkButton href="/agents">+ New agent</LinkButton>
+            ) : undefined
           }
         />
       )}

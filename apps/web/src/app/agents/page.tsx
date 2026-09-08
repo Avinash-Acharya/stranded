@@ -1,17 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
+import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 import { SkeletonCardGrid } from "@/components/ui/skeleton";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
+import { cn } from "@/lib/utils";
 
 export default function AgentsPage() {
   const router = useRouter();
@@ -57,6 +60,34 @@ export default function AgentsPage() {
   // time the poll above refetches successfully.
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Creating an agent used to skip the model question entirely - it always
+  // landed on the team's default "llm" key with no chance to say otherwise,
+  // and the only way to point it at a different key or add a new one was a
+  // second trip through the edit page after the fact. This is the onboarding
+  // flow's own "which key" question, asked here instead: pick one of the
+  // team's stored keys, or add a new one, before the agent is created.
+  const llmConfigsQuery = useQuery({
+    queryKey: LLM_CONFIGS_QUERY_KEY,
+    queryFn: fetchLlmConfigsList,
+    enabled: !!org,
+  });
+  const llmConfigs = llmConfigsQuery.data ?? [];
+  const hasKeys = llmConfigs.length > 0;
+  // "existing" only makes sense once there's at least one key to pick from -
+  // a team with none is dropped straight into the add-a-key form below, same
+  // as Connections' own "No LLM key connected yet" empty state.
+  const [keyMode, setKeyMode] = useState<"existing" | "new">("existing");
+  const [selectedConfigId, setSelectedConfigId] = useState("");
+
+  // Lands on the team's default key the first time a real list arrives, so
+  // the select never opens on a blank option - same "pick a real default,
+  // not a placeholder" idea llm-key-form.tsx's own model picker follows.
+  useEffect(() => {
+    if (selectedConfigId || llmConfigs.length === 0) return;
+    setSelectedConfigId(llmConfigs.find((c) => c.id === "llm")?.id ?? llmConfigs[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [llmConfigs.length]);
+
   function retryCleanup(name: string) {
     setRetrying(name);
     fetch(`/api/team/agent/${encodeURIComponent(name)}/retry-destroy`, { method: "POST" })
@@ -85,11 +116,32 @@ export default function AgentsPage() {
       body: JSON.stringify({ displayName: newAgentName }),
     });
     const data = (await res.json()) as { name?: string; error?: string };
-    setCreating(false);
     if (!res.ok || data.error || !data.name) {
+      setCreating(false);
       setCreateError(data.error ?? "Something went wrong — try again.");
       return;
     }
+    // The chosen key only needs a PATCH when it isn't the team's default
+    // "llm" slot - a brand-new agent already starts on that slot, and
+    // omitting a no-op PATCH means a rejected/unknown config id (this list
+    // going stale between load and submit) can't strand a freshly-created
+    // agent in an edit-page-only fixup.
+    if (selectedConfigId && selectedConfigId !== "llm") {
+      const patchRes = await fetch(`/api/team/agent/${encodeURIComponent(data.name)}/config`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ llmCredentialId: selectedConfigId }),
+      });
+      if (!patchRes.ok) {
+        // The agent exists; only its model choice didn't take. Land on its
+        // edit page rather than swallowing this - "Model" there already
+        // shows every stored key and can be changed in one more click.
+        setCreating(false);
+        router.push(`/agents/${encodeURIComponent(data.name)}`);
+        return;
+      }
+    }
+    setCreating(false);
     router.push(`/agents/${encodeURIComponent(data.name)}`);
   }
 
@@ -152,26 +204,101 @@ export default function AgentsPage() {
       )}
       {showNewAgent && (
         <Card className="mb-6 max-w-md p-6">
-          <form onSubmit={createAgent} className="space-y-4">
-            <Field label="Name">
-              <Input
-                value={newAgentName}
-                onChange={(e) => setNewAgentName(e.target.value)}
-                placeholder="e.g. Invoice Watcher"
-                required
-              />
-            </Field>
-            {createError && (
-              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-                {createError}
+          {/* The onboarding-style "which key" question, asked here instead
+              of only after the fact on the edit page - see the state
+              comment above. Sits above the name/create form rather than
+              inside it: LlmKeyForm renders its own <form>, and this card
+              only ever shows one <form> at a time (nested forms are invalid
+              HTML and the submit event doesn't reliably stay scoped to the
+              right one). */}
+          <div className="mb-5">
+            <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              Model
+            </span>
+            {hasKeys ? (
+              <>
+                <div className="mb-2 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setKeyMode("existing")}
+                    className={cn(
+                      "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                      keyMode === "existing"
+                        ? "bg-foreground text-background"
+                        : "bg-card text-foreground hover:bg-muted",
+                    )}
+                  >
+                    Use an existing key
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setKeyMode("new")}
+                    className={cn(
+                      "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                      keyMode === "new"
+                        ? "bg-foreground text-background"
+                        : "bg-card text-foreground hover:bg-muted",
+                    )}
+                  >
+                    Add a new key
+                  </button>
+                </div>
+                {keyMode === "existing" && (
+                  <Select
+                    value={selectedConfigId}
+                    onChange={(e) => setSelectedConfigId(e.target.value)}
+                  >
+                    {llmConfigs.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} — {c.provider} / {c.model}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </>
+            ) : (
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                This team has no LLM key yet — add one below to create an agent.
               </p>
             )}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" size="sm" disabled={creating}>
-                {creating ? "Creating…" : "Create"}
-              </Button>
+          </div>
+
+          {!hasKeys || keyMode === "new" ? (
+            <div className="rounded-lg border border-border p-4">
+              <LlmKeyForm
+                submitLabel="Save key"
+                endpoint="/api/team/llm-configs"
+                method="POST"
+                showNameField
+                onSaved={(id) => {
+                  void queryClient.invalidateQueries({ queryKey: LLM_CONFIGS_QUERY_KEY });
+                  if (id) setSelectedConfigId(id);
+                  setKeyMode("existing");
+                }}
+              />
             </div>
-          </form>
+          ) : (
+            <form onSubmit={createAgent} className="space-y-4">
+              <Field label="Name">
+                <Input
+                  value={newAgentName}
+                  onChange={(e) => setNewAgentName(e.target.value)}
+                  placeholder="e.g. Invoice Watcher"
+                  required
+                />
+              </Field>
+              {createError && (
+                <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+                  {createError}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="submit" size="sm" disabled={creating || !selectedConfigId}>
+                  {creating ? "Creating…" : "Create"}
+                </Button>
+              </div>
+            </form>
+          )}
           <p className="mt-4 border-t border-border pt-4 text-[13px] leading-relaxed text-muted-foreground">
             Prefer to talk it through instead? Start a new conversation in{" "}
             <button
@@ -196,7 +323,15 @@ export default function AgentsPage() {
       {sorted?.length === 0 && (
         <EmptyState
           message="No agents yet."
-          action={<LinkButton href="/onboarding">Add your keys</LinkButton>}
+          action={
+            hasKeys ? (
+              <Button size="sm" onClick={() => setShowNewAgent(true)}>
+                + New agent
+              </Button>
+            ) : (
+              <LinkButton href="/onboarding">Add your keys</LinkButton>
+            )
+          }
         />
       )}
 
