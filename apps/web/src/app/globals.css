@@ -109,9 +109,11 @@
    COLOUR, and how little of it there is. Four hues exist in the whole
    product and none of them is a brand fill:
 
-     --accent      the existing rose, unchanged. Active nav, focus, the one
-                   place a link has to look like a link. The primary button
-                   is still the inverted near-black slab it always was.
+     --accent      ultramarine (was a rose until 8 Sep 2026, which measured
+                   9 degrees of hue from --err and read as red). Active nav,
+                   focus, the one place a link has to look like a link. The
+                   primary button is still the inverted near-black slab it
+                   always was - the accent is never a fill.
      ok/warn/err   status only. A green thing on this page is a working
                    thing, never a decorative one.
 
@@ -153,10 +155,33 @@
   /* Was 0.553. Most of this app's secondary copy is 10-11px mono, which
      needs more contrast than a paragraph does, not less. */
   --muted-foreground: oklch(0.46 0.011 58.071);
-  --accent: hsl(346.8 77.2% 49.8%);
+  /* Ultramarine, 8 Sep 2026. Was a rose that measured out at OKLCH H 17.6 -
+     9.4 degrees from --err's H 27 at almost the same chroma, so the one
+     decorative hue in the product and the colour that means "this broke" were
+     the same colour. It was reported as "we use pink to differentiate
+     something, but it looks like red", which is exactly what it was. It also
+     failed WCAG AA against the page canvas at 4.27:1, and the accent's
+     smallest job is 10px mono.
+
+     Gold was the first thing tried and is worse on both counts: at H 82-88 it
+     IS --warn (H 72/82), identically so in dark, and it measures 3.94:1 on the
+     canvas. Electric cyan fails the same contrast test at 3.88:1. Blue is the
+     only large gap left between --ok (158), --warn (72) and --err (27), and it
+     is the one that gets brighter rather than dimmer on this palette:
+     6.51:1 here, 6.74:1 in dark. Read H 264 as ultramarine, not as SaaS blue -
+     the chroma is what keeps it off #3B82F6, so do not sand it down.
+
+     BOTH VALUES SIT JUST INSIDE THE sRGB GAMUT AND THAT IS DELIBERATE. Blue
+     runs out of chroma fast as it lightens: at H 264 the ceiling is C 0.279 at
+     L 0.48 but only C 0.134 at L 0.74. An out-of-gamut oklch() does not error,
+     it gets mapped, so the first cut of this token asked for L 0.74 / C 0.16,
+     was quietly clipped, and rendered as a pale lavender that looked nothing
+     like the swatch. If you move L, re-check the chroma ceiling at the new
+     lightness rather than carrying C across. */
+  --accent: oklch(0.48 0.26 264);
   --accent-foreground: oklch(0.985 0.001 106.423);
-  --accent-soft: hsl(346.8 77.2% 49.8% / 8%);
-  --accent-line: hsl(346.8 77.2% 49.8% / 35%);
+  --accent-soft: oklch(0.48 0.26 264 / 8%);
+  --accent-line: oklch(0.48 0.26 264 / 35%);
   --destructive: oklch(0.577 0.245 27.325);
 
   /* The hard black rule is the light theme's structural line and stays at
@@ -230,10 +255,16 @@
   --secondary-foreground: oklch(0.92 0.003 106.423);
   --muted: oklch(0.24 0.005 49.25);
   --muted-foreground: oklch(0.75 0.012 58.071);
-  --accent: hsl(346.8 72% 62%);
+  /* The dark half of the ultramarine swap. The old rose sat at H 9.9 here -
+     *redder* than --err's H 22 - so in dark mode the decorative accent was
+     more of a red than the error state was. Lifted to L 0.68 for the same
+     reason every hue is lifted in this theme - and no further, because chroma
+     at H 264 falls off a cliff above it (see the light block); it lands at
+     6.74:1 on the page and 6.16:1 on --paper. */
+  --accent: oklch(0.68 0.168 264);
   --accent-foreground: oklch(0.16 0.005 49.25);
-  --accent-soft: hsl(346.8 72% 62% / 14%);
-  --accent-line: hsl(346.8 72% 62% / 40%);
+  --accent-soft: oklch(0.68 0.168 264 / 14%);
+  --accent-line: oklch(0.68 0.168 264 / 40%);
   --destructive: oklch(0.65 0.22 27.325);
 
   --border: oklch(0.92 0.003 106.423 / 20%);

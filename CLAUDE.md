@@ -71,9 +71,16 @@ colour-coding, and all three are fixable inside the system:
 - **Radius is 2–6px, not 0 and not 14.** A 3px corner still reads as sharp; it just stops
   looking like it was cut with a knife. Do not take it past ~8px.
 - **The primary button is still the inverted near-black/near-white slab.** No brand fill.
-- **Four hues exist in the whole product.** `--accent` (the existing rose, for the one thing
+- **Four hues exist in the whole product.** `--accent` (ultramarine, for the one thing
   on a screen worth a colour) and `--ok`/`--warn`/`--err`, which are only ever allowed to mean
-  status. There is deliberately no per-section colour scheme; the sidebar distinguishes its
+  status. **The accent was a rose until 8 Sep 2026 and the swap is not a taste call** — the
+  rose sat at OKLCH H 17.6 against `--err`'s H 27 at nearly identical chroma, so the one
+  decorative hue and the colour meaning "this broke" were the same colour; in dark it was
+  H 9.9 against err's H 22, i.e. *redder than the error state*. It also failed WCAG AA on the
+  page canvas at 4.27:1. **Any future accent has to clear both bars**: ≥30° of OKLCH hue from
+  all three status colours, and ≥4.5:1 on `--page-bg` in the light theme, which is where the
+  accent's smallest job (10px mono) lives. Gold fails both — at H 82–88 it *is* `--warn`, and
+  it measures 3.94:1 — and electric cyan fails the second at 3.88:1. Both were tried. There is deliberately no per-section colour scheme; the sidebar distinguishes its
   eight destinations with **icons**, because a nav palette turns into a toy fastest.
 - **Elements are told apart by surface and edge, not hue:** `--page-bg` < `--sunken` <
   `--card` < `--elevated`, a quiet `--border` between them, the heavy `--border-strong` where
