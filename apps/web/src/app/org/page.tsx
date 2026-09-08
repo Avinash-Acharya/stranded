@@ -7,6 +7,7 @@ import { Check, Copy } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { CodingAgentSetup } from "@/components/app/coding-agents";
 import { AuthShell } from "@/components/app/auth-shell";
 import { PageToc } from "@/components/app/page-toc";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -33,8 +34,6 @@ export default function OrgPage() {
   const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
-  const [copiedConnect, setCopiedConnect] = useState(false);
-  const [connectCopyError, setConnectCopyError] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -121,23 +120,6 @@ export default function OrgPage() {
   // useActiveOrganization. One expression, so what is shown and what is
   // copied cannot diverge.
   //
-  // Deliberately not role-gated: connecting a terminal is something every
-  // member does for themselves, and the endpoint re-derives their role from
-  // their own membership row on every call (lib/mcp-team.ts) - a member
-  // pasting this gets a member's capability token, not the owner's.
-  async function onCopyConnect() {
-    setConnectCopyError(null);
-    try {
-      await navigator.clipboard.writeText(connectCommand);
-    } catch {
-      setConnectCopyError("Couldn't copy — select the command and copy it by hand.");
-      return;
-    }
-    setCopiedConnect(true);
-    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    copyResetTimer.current = setTimeout(() => setCopiedConnect(false), 2000);
-  }
-
   // better-auth's own remove-member endpoint (crud-members.mjs) already
   // enforces the rules that matter server-side - the "member: delete"
   // permission (owner/admin by default, plain member has none) and refusing
@@ -317,7 +299,6 @@ export default function OrgPage() {
   // One endpoint per team (lib/mcp-team.ts). The slug, not the id: it is the
   // half of this URL a person can read and recognise as their own team.
   const connectOrigin = typeof window === "undefined" ? "" : window.location.origin;
-  const connectCommand = `claude mcp add stranded --transport http ${connectOrigin}/api/mcp/t/${org.slug}`;
 
   return (
     <AppShell>
@@ -519,34 +500,20 @@ export default function OrgPage() {
       <section id="connect" className="scroll-mt-24">
         <SectionHeader label="Connect your terminal" />
         <Card className="p-6">
-          <p className="mb-4 text-[13px] text-foreground/70">
-            Run this in any project to give Claude Code, Cursor, or Codex this team&rsquo;s shared
-            memory. Each member runs it themselves and keeps their own permissions.
+          <p className="mb-2 text-[13px] leading-relaxed text-foreground/70">
+            Give your coding agent this team&rsquo;s shared memory. Each member runs it
+            themselves and keeps their own permissions.
           </p>
-          <div className="flex items-start gap-2">
-            <code className="rounded-lg min-w-0 flex-1 overflow-x-auto whitespace-pre border border-border-strong bg-muted p-3 font-mono text-xs">
-              {connectCommand}
-            </code>
-            <button
-              type="button"
-              onClick={onCopyConnect}
-              aria-label="Copy connect command"
-              title="Copy connect command"
-              className="rounded-lg flex h-9 w-9 shrink-0 items-center justify-center border border-border-strong transition-colors hover:bg-foreground hover:text-background"
-            >
-              {copiedConnect ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              <span className="sr-only">{copiedConnect ? "Copied" : "Copy connect command"}</span>
-            </button>
-          </div>
-          {connectCopyError && (
-            <p role="alert" className="mt-3 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-              {connectCopyError}
-            </p>
-          )}
+          <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
+            Pick your tool — the steps change, the endpoint doesn&rsquo;t.
+          </p>
+
+          {/* Was a single `claude mcp add` command. The product is
+              model-agnostic and MCP-agnostic and the landing page says so, but
+              this screen only ever spoke to Claude Code - so a Cursor or Codex
+              user looked for themselves here and were not on the page. */}
+          <CodingAgentSetup url={`${connectOrigin}/api/mcp/t/${org.slug}`} />
+
         </Card>
       </section>
 

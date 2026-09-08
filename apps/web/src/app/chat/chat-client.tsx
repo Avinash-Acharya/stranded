@@ -806,7 +806,7 @@ export default function ChatClient() {
     return (
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
-        <div className="mx-auto max-w-4xl">
+        <div className="mx-auto w-full max-w-5xl xl:max-w-6xl">
         {!agentsLoaded && <SkeletonCardGrid count={3} columns="sm:grid-cols-2 lg:grid-cols-3" />}
         {agentsLoaded && selectableAgents.length === 0 && (
           <Card className="p-10 text-center">
@@ -864,7 +864,16 @@ export default function ChatClient() {
         }
       />
 
-      <div className="mx-auto flex h-[calc(100vh-13rem)] max-w-4xl flex-col">
+      {/* Was max-w-4xl (896px), which on a large display left the transcript a
+          slim column down the middle of an otherwise empty page - reported as
+          "too slim for larger screens". Messages here are full-width rows, not
+          bubbles, so the container width is what tool output and code fences
+          get to use, and a wrapped code fence is the thing that actually costs
+          someone time.
+          Stepped rather than uncapped: prose is capped separately at 90ch on
+          the markdown block below, so widening this helps wide content without
+          turning a paragraph into a 200-character line. */}
+      <div className="mx-auto flex h-[calc(100vh-13rem)] w-full max-w-5xl flex-col xl:max-w-6xl 2xl:max-w-7xl">
       <Card className="mb-4 flex flex-1 flex-col overflow-hidden">
         {status === "open" && displayMessages.length === 0 && (
           <p className="p-6 text-sm text-muted-foreground">
@@ -930,7 +939,12 @@ export default function ChatClient() {
                 <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
-                <div className="text-sm leading-relaxed">
+                {/* Prose keeps a measure even though the row does not: the
+                    container above is deliberately wide for code and tool
+                    output, and an unbounded <p> at that width is unreadable.
+                    A <pre> inside scrolls on its own rather than being
+                    squeezed by this cap. */}
+                <div className="max-w-[90ch] text-sm leading-relaxed">
                   <ChatMarkdown
                     text={m.parts
                       .filter((p): p is { type: "text"; text?: string } => p.type === "text")

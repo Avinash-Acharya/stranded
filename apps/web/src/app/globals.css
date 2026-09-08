@@ -397,6 +397,18 @@ body {
   .animate-ripple {
     animation: none;
   }
+  /* The success tick still has to *read* as done for someone who asked for
+     less movement - so the stroke is drawn instantly rather than not at all.
+     Removing the animation without this would leave a tick at dashoffset
+     full, i.e. an empty circle: the reward would silently not render. */
+  .animate-tick-ring {
+    animation: none;
+  }
+  [style*="tick-circle"],
+  [style*="tick-check"] {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
 }
 
 /* Long-form legal/contact copy - same tokens as the rest of the product,
@@ -464,4 +476,43 @@ body {
 }
 .animate-ripple {
   animation: ripple 4s ease-in-out infinite;
+}
+
+/* ---------------------------------------------------------------------------
+   The success tick (components/ui/success-tick.tsx).
+
+   Drawn rather than faded: onboarding here is long and manual and the value
+   only lands at the end of it, so each completed step has to feel like it paid
+   out or people leave mid-setup. A stroke sweep reads as an event; an opacity
+   change reads as a state. Both keyframes are one-shot - a looping celebration
+   stops being a celebration by the second lap.
+   --------------------------------------------------------------------------- */
+@keyframes tick-circle {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tick-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tick-ring {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+.animate-tick-ring {
+  animation: tick-ring 760ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
 }
