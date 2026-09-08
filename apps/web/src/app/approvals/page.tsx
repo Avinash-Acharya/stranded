@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SkeletonList } from "@/components/ui/skeleton";
 
 type ApprovalRow = {
   workflow_id: string;
@@ -40,67 +41,96 @@ type MemoryConflictRow = {
   created_at: string;
 };
 
+const APPROVALS_QUERY_KEY = ["team-approvals"] as const;
+
+type ApprovalsResponse = {
+  approvals: ApprovalRow[];
+  memoryConflicts: MemoryConflictRow[];
+};
+
+async function fetchApprovals(): Promise<ApprovalsResponse> {
+  const res = await fetch("/api/team/approvals");
+  const data = (await res.json()) as {
+    error?: string;
+    approvals?: ApprovalRow[];
+    memoryConflicts?: MemoryConflictRow[];
+  };
+  if (data.error) throw new Error(data.error);
+  return { approvals: data.approvals ?? [], memoryConflicts: data.memoryConflicts ?? [] };
+}
+
 export default function ApprovalsPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
-  const [approvals, setApprovals] = useState<ApprovalRow[] | null>(null);
-  const [memoryConflicts, setMemoryConflicts] = useState<MemoryConflictRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const members = useTeamMembers(!!org);
+  const queryClient = useQueryClient();
 
-  function load() {
-    fetch("/api/team/approvals")
-      .then(
-        (res) =>
-          res.json() as Promise<{
-            error?: string;
-            approvals?: ApprovalRow[];
-            memoryConflicts?: MemoryConflictRow[];
-          }>,
-      )
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else {
-          setApprovals(data.approvals ?? []);
-          setMemoryConflicts(data.memoryConflicts ?? []);
-        }
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }
+  // Cached rather than a plain fetch-on-mount: this page is checked
+  // repeatedly (it's where approvals wait for a human), and the list rarely
+  // changes between one visit and the next - see query-provider.tsx's
+  // comment on why a stale cache beats refetching-and-flashing-Loading on
+  // every navigation.
+  const approvalsQuery = useQuery({
+    queryKey: APPROVALS_QUERY_KEY,
+    queryFn: fetchApprovals,
+    enabled: !!org,
+  });
+  const approvals = approvalsQuery.data?.approvals ?? null;
+  const memoryConflicts = approvalsQuery.data?.memoryConflicts ?? null;
+
+  const decideMutation = useMutation({
+    mutationFn: async ({
+      workflowId,
+      agentName,
+      decision,
+    }: {
+      workflowId: string;
+      agentName: string;
+      decision: "approved" | "rejected";
+    }) => {
+      const res = await fetch(`/api/team/approvals/${workflowId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, agentName }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (data.error) throw new Error(data.error);
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: APPROVALS_QUERY_KEY }),
+  });
+
+  const decideConflictMutation = useMutation({
+    mutationFn: async ({
+      conflictId,
+      decision,
+    }: {
+      conflictId: string;
+      decision: "keep" | "overwrite";
+    }) => {
+      const res = await fetch(`/api/team/memory-conflicts/${encodeURIComponent(conflictId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (data.error) throw new Error(data.error);
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: APPROVALS_QUERY_KEY }),
+  });
 
   function decide(workflowId: string, agentName: string, decision: "approved" | "rejected") {
-    fetch(`/api/team/approvals/${workflowId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision, agentName }),
-    })
-      .then((res) => res.json() as Promise<{ error?: string }>)
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else load();
-      })
-      .catch(() => setError("Something went wrong — try again."));
+    decideMutation.mutate({ workflowId, agentName, decision });
   }
 
   function decideMemoryConflict(conflictId: string, decision: "keep" | "overwrite") {
-    fetch(`/api/team/memory-conflicts/${encodeURIComponent(conflictId)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision }),
-    })
-      .then((res) => res.json() as Promise<{ error?: string }>)
-      .then((data) => {
-        if (data.error) setError(data.error);
-        else load();
-      })
-      .catch(() => setError("Something went wrong — try again."));
+    decideConflictMutation.mutate({ conflictId, decision });
   }
 
-  useEffect(() => {
-    if (org) load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org]);
+  const error =
+    [approvalsQuery.error, decideMutation.error, decideConflictMutation.error]
+      .find((e) => e instanceof Error)
+      ?.message ?? null;
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -118,7 +148,7 @@ export default function ApprovalsPage() {
         eyebrow="Human in the loop"
         title="Approvals"
         action={
-          <Button variant="outline" size="sm" onClick={load}>
+          <Button variant="outline" size="sm" onClick={() => approvalsQuery.refetch()}>
             Refresh
           </Button>
         }
@@ -130,7 +160,7 @@ export default function ApprovalsPage() {
           {error}
         </p>
       )}
-      {!approvals && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {!approvals && !error && <SkeletonList rows={2} />}
 
       {approvals && (
         <section className="mb-10">

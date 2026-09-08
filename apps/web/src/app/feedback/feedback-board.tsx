@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { Field, Input, Select } from "@/components/ui/input";
 import {
@@ -350,9 +351,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
               </p>
             )}
 
-            {posts === null && (
-              <p className="font-mono text-sm text-muted-foreground">Loading…</p>
-            )}
+            {posts === null && <SkeletonList rows={3} />}
 
             {posts !== null && posts.length === 0 && !error && (
               <Card className="p-6 text-center">

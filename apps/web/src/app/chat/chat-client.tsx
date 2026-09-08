@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { authClient } from "@/lib/auth-client";
 import { useTeamMembers } from "@/components/app/actor-label";
@@ -13,6 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { cn } from "@/lib/utils";
 
 // Task 7 of the onboarding redesign: a message part can now be plain text
@@ -48,17 +51,12 @@ type ChatMessage = {
 // CURRENT_AGENT_NAME and agent-token.ts's "agent_default" default are
 // literals here too.
 const SCHEDULER_SENDER_ID = "scheduler";
-// Same shape /agents' own card list uses (GET /api/team/agents) - the
-// picker below is deliberately the same card, not a slimmer lookup type,
-// since it now replaces that page's per-row "Chat ->" link entirely.
-type AgentSummary = {
-  name: string;
-  displayName: string;
-  isPrimary: boolean;
-  status: "active" | "archived" | "destroying";
-  taskCount: number;
-  scheduleSummary: string | null;
-};
+// The picker below shares lib/team-agents.ts's shape and query key with
+// /agents, /overview and an agent's own edit page - deliberately the same
+// card, not a slimmer lookup type, since it now replaces that page's
+// per-row "Chat ->" link entirely, and sharing the key means opening this
+// page after any of the others shows the list instantly instead of
+// re-fetching it.
 
 type ConnStatus = "connecting" | "reconnecting" | "open" | "closed" | "error";
 
@@ -131,14 +129,19 @@ export default function ChatClient() {
   // points at). Display name is derived from it below rather than kept as
   // separate state, so switching between two already-fetched agents can't
   // show a stale name while a second fetch that's no longer needed catches up.
-  const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const { data: agentsData } = useQuery({
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
+    enabled: !!org,
+  });
+  const agents = agentsData ?? [];
   // Distinct from `agents.length === 0`: that's also true before the first
   // fetch resolves, and the agentName resolution below needs to tell "no
   // agents yet" apart from "don't know yet" - the latter must not be
   // treated as "only one agent, connect straight to the default" even for
   // a single instant, or a multi-agent team would flash a connecting chat
   // interface before the picker below has any data to decide it shouldn't.
-  const [agentsLoaded, setAgentsLoaded] = useState(false);
+  const agentsLoaded = agentsData !== undefined;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<ConnStatus>("connecting");
@@ -221,19 +224,6 @@ export default function ChatClient() {
   const intentionalCloseRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Display-only lookup (the friendly name for the header) - never gates
-  // the WS connect below, which always proceeds on the raw `agentName` and
-  // lets apps/agent's own registry check be the real word on whether it's
-  // valid.
-  useEffect(() => {
-    if (!org) return;
-    fetch("/api/team/agents")
-      .then((res) => res.json() as Promise<{ agents?: AgentSummary[] }>)
-      .then((data) => setAgents(data.agents ?? []))
-      .catch(() => {})
-      .finally(() => setAgentsLoaded(true));
-  }, [org]);
 
   // "destroying" agents aren't chat-safe (their DO may not exist) - left out
   // of both the picker and the "is there really a choice" count below, same
@@ -810,7 +800,7 @@ export default function ChatClient() {
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
         <div className="mx-auto max-w-4xl">
-        {!agentsLoaded && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+        {!agentsLoaded && <SkeletonList rows={2} />}
         {agentsLoaded && selectableAgents.length === 0 && (
           <Card className="p-10 text-center">
             <p className="mb-4 font-mono text-sm text-muted-foreground">

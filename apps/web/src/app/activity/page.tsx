@@ -10,6 +10,7 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
 
 type ActivityRow = {
   id: string;
@@ -320,7 +321,7 @@ export default function ActivityPage() {
           {(activityQuery.error as Error).message}
         </p>
       )}
-      {activityQuery.isPending && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {activityQuery.isPending && <SkeletonList rows={4} />}
       {!activityQuery.isPending && entries.length === 0 && (
         <EmptyState
           message={hasActiveFilters ? "No activity matches these filters." : "No agent runs yet."}

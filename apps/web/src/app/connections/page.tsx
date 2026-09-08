@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import {
@@ -15,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
 
 // Task 9 of the onboarding redesign: the Connections screen (brief item 4) -
 // what's connected (bucket-A, with disconnect), what bucket-A tools are
@@ -68,13 +70,55 @@ type ConnectionsResponse = {
   error?: string;
 };
 
+const CONNECTIONS_QUERY_KEY = ["team-connections"] as const;
+const LLM_CONFIGS_QUERY_KEY = ["team-llm-configs"] as const;
+
+async function fetchConnections(): Promise<BucketAEntry[]> {
+  const res = await fetch("/api/team/connections", { cache: "no-store" });
+  const data = (await res.json()) as ConnectionsResponse;
+  if (data.error) throw new Error(data.error);
+  return data.bucketA ?? [];
+}
+
+async function fetchLlmConfigsList(): Promise<LlmConfigEntry[]> {
+  const res = await fetch("/api/team/llm-configs");
+  const data = (await res.json()) as { configs?: LlmConfigEntry[]; error?: string };
+  if (data.error) throw new Error(data.error);
+  return data.configs ?? [];
+}
+
 export default function ConnectionsPage() {
   const router = useRouter();
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
+  const queryClient = useQueryClient();
 
-  const [bucketA, setBucketA] = useState<BucketAEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Cached, not fetched fresh on every visit - what's connected changes
+  // rarely (a team adds or removes a credential, not every day), so this
+  // page used to reload its whole state, "Loading…" and all, on every
+  // sidebar click back to it. See query-provider.tsx's default staleTime.
+  const connectionsQuery = useQuery({
+    queryKey: CONNECTIONS_QUERY_KEY,
+    queryFn: fetchConnections,
+    enabled: !!org,
+  });
+  const llmConfigsQuery = useQuery({
+    queryKey: LLM_CONFIGS_QUERY_KEY,
+    queryFn: fetchLlmConfigsList,
+    enabled: !!org,
+  });
+  const bucketA = connectionsQuery.data ?? null;
+  const llmConfigs = llmConfigsQuery.data ?? null;
+  const error =
+    (connectionsQuery.error instanceof Error ? connectionsQuery.error.message : null) ??
+    (llmConfigsQuery.error instanceof Error ? llmConfigsQuery.error.message : null);
+
+  function invalidateConnections() {
+    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY });
+  }
+  function invalidateLlmConfigs() {
+    void queryClient.invalidateQueries({ queryKey: LLM_CONFIGS_QUERY_KEY });
+  }
 
   // Per-agent model selection: every stored LLM credential, default first.
   // `editingLlmKey` (an id, or "new" for the add-another-model flow, or
@@ -82,7 +126,6 @@ export default function ConnectionsPage() {
   // before the old one is touched" flow, same as onboarding. `editingLlmId`
   // opens the lighter "change model only" card instead - mutually exclusive
   // per row, so a card never shows both forms at once.
-  const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[] | null>(null);
   const [editingLlmKey, setEditingLlmKey] = useState<string | "new" | null>(null);
   const [editingLlmModelId, setEditingLlmModelId] = useState<string | null>(null);
   const [modelChoices, setModelChoices] = useState<Record<string, ModelEntry[]>>({});
@@ -102,40 +145,6 @@ export default function ConnectionsPage() {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<Record<string, string>>({});
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
-
-  function load() {
-    fetch("/api/team/connections", { cache: "no-store" })
-      .then((res) => res.json() as Promise<ConnectionsResponse>)
-      .then((data) => {
-        if (data.error) {
-          setError(data.error);
-          return;
-        }
-        setBucketA(data.bucketA ?? []);
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }
-
-  function loadLlmConfigs() {
-    fetch("/api/team/llm-configs")
-      .then((res) => res.json() as Promise<{ configs?: LlmConfigEntry[]; error?: string }>)
-      .then((data) => {
-        if (data.error) {
-          setError(data.error);
-          return;
-        }
-        setLlmConfigs(data.configs ?? []);
-      })
-      .catch(() => setError("Something went wrong — try again."));
-  }
-
-  useEffect(() => {
-    if (org) {
-      load();
-      loadLlmConfigs();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [org]);
 
   // Per-agent model selection: "Change model" opens this lighter flow
   // instead of the full LlmKeyForm - loads the real model list for the
@@ -191,7 +200,7 @@ export default function ConnectionsPage() {
       return;
     }
     setEditingLlmModelId(null);
-    loadLlmConfigs();
+    invalidateLlmConfigs();
   }
 
   async function deleteLlmConfig(id: string) {
@@ -199,7 +208,7 @@ export default function ConnectionsPage() {
     setLlmDeleting(id);
     await fetch(`/api/team/llm-configs/${encodeURIComponent(id)}`, { method: "DELETE" });
     setLlmDeleting(null);
-    loadLlmConfigs();
+    invalidateLlmConfigs();
   }
 
   function setField(providerId: string, field: string, value: string) {
@@ -226,7 +235,7 @@ export default function ConnectionsPage() {
       return;
     }
     setFormValues((prev) => ({ ...prev, [provider.id]: {} }));
-    load();
+    invalidateConnections();
   }
 
   async function disconnectBucketA(providerId: string) {
@@ -234,7 +243,7 @@ export default function ConnectionsPage() {
     setDisconnecting(providerId);
     await fetch(`/api/team/credential/${encodeURIComponent(providerId)}`, { method: "DELETE" });
     setDisconnecting(null);
-    load();
+    invalidateConnections();
   }
 
   if (sessionPending || orgPending) return null;
@@ -268,7 +277,14 @@ export default function ConnectionsPage() {
         eyebrow="Tools"
         title="Connections"
         action={
-          <Button variant="outline" size="sm" onClick={load}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              connectionsQuery.refetch();
+              llmConfigsQuery.refetch();
+            }}
+          >
             Refresh
           </Button>
         }
@@ -280,7 +296,7 @@ export default function ConnectionsPage() {
         </p>
       )}
       <PageBody width="narrow">
-      {!loaded && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {!loaded && !error && <SkeletonList rows={3} />}
 
       {loaded && !canManage && (
         <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
@@ -317,7 +333,7 @@ export default function ConnectionsPage() {
                   submitLabel="Save key"
                   onSaved={() => {
                     setEditingLlmKey(null);
-                    loadLlmConfigs();
+                    invalidateLlmConfigs();
                   }}
                 />
               </Card>
@@ -339,7 +355,7 @@ export default function ConnectionsPage() {
                         providerLocked
                         onSaved={() => {
                           setEditingLlmKey(null);
-                          loadLlmConfigs();
+                          invalidateLlmConfigs();
                         }}
                       />
                       <button
@@ -464,7 +480,7 @@ export default function ConnectionsPage() {
                       showNameField
                       onSaved={() => {
                         setEditingLlmKey(null);
-                        loadLlmConfigs();
+                        invalidateLlmConfigs();
                       }}
                     />
                     <button

@@ -7,6 +7,7 @@ import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
+import { SkeletonList } from "@/components/ui/skeleton";
 
 type KnowledgeRow = {
   key: string;
@@ -112,7 +113,7 @@ export default function MemoryPage() {
           {error instanceof Error ? error.message : "Something went wrong — try again."}
         </p>
       )}
-      {isLoading && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {isLoading && !error && <SkeletonList rows={3} />}
       {entries?.length === 0 && (
         <EmptyState
           message="No memory yet."

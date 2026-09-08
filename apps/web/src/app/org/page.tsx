@@ -12,6 +12,7 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
 
 export default function OrgPage() {
   const router = useRouter();
@@ -212,7 +213,9 @@ export default function OrgPage() {
   if (orgPending || (!org && orgsPending)) {
     return (
       <AppShell>
-        <p className="font-mono text-sm text-muted-foreground">Loading…</p>
+        <PageBody width="narrow">
+          <SkeletonList rows={2} />
+        </PageBody>
       </AppShell>
     );
   }

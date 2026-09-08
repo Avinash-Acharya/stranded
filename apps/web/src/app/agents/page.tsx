@@ -9,36 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
-
-// Task 6 of the onboarding redesign: the real per-agent registry shape from
-// the now-real GET /api/team/agents (apps/agent's server.ts, step 2 of the
-// brief) - replaces the old hardcoded single-entry `AgentEntry` shape this
-// page used to render. `currentStage` (stage visibility feature) is the
-// live "what is this agent doing right now" label pushed onto the registry
-// by the agent's own DO - null means idle/unknown.
-type AgentRow = {
-  name: string;
-  displayName: string;
-  isPrimary: boolean;
-  status: "active" | "archived" | "destroying";
-  taskCount: number;
-  scheduleSummary: string | null;
-  currentStage: string | null;
-};
-
-// Stage visibility feature: this page holds no WebSocket (that's only
-// chat-client.tsx), so "live" here means a short-interval react-query poll
-// instead of a push - matches the scope agreed for the agent pages ("at
-// least for now").
-const STAGE_POLL_MS = 5_000;
-
-async function fetchAgents(): Promise<AgentRow[]> {
-  const res = await fetch("/api/team/agents");
-  const data = (await res.json()) as { error?: string; agents?: AgentRow[] };
-  if (data.error) throw new Error(data.error);
-  return data.agents ?? [];
-}
+import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 
 export default function AgentsPage() {
   const router = useRouter();
@@ -50,10 +23,10 @@ export default function AgentsPage() {
     error: queryError,
     refetch,
   } = useQuery({
-    queryKey: ["team-agents"],
-    queryFn: fetchAgents,
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
     enabled: !!org,
-    refetchInterval: STAGE_POLL_MS,
+    refetchInterval: AGENT_STAGE_POLL_MS,
   });
   const error = queryError instanceof Error ? queryError.message : null;
   // The team's agent ceiling. Enforced in apps/agent (planAgentCreation,
@@ -90,7 +63,7 @@ export default function AgentsPage() {
       .then((res) => res.json() as Promise<{ error?: string }>)
       .then((data) => {
         if (data.error) setActionError(data.error);
-        return queryClient.invalidateQueries({ queryKey: ["team-agents"] });
+        return queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
       })
       .catch(() => setActionError("Something went wrong — try again."))
       .finally(() => setRetrying(null));
@@ -219,7 +192,7 @@ export default function AgentsPage() {
           {actionError ?? error}
         </p>
       )}
-      {!sorted && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {!sorted && !error && <SkeletonList rows={3} />}
       {sorted?.length === 0 && (
         <EmptyState
           message="No agents yet."

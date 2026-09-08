@@ -5,37 +5,22 @@ import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { Bot, CalendarClock, Zap, type LucideIcon } from "lucide-react";
 
 // Split out of /agents (Aug 2026): the graph used to live behind a toggle on
 // the agents list page - this is that same fleet graph promoted to its own
 // sidebar destination, so it reads as "what's my fleet doing" rather than
 // competing with /agents' actual job (manage the list: create, edit,
-// cleanup). Data fetching is a deliberate near-duplicate of agents/page.tsx's
-// (same query key, so both pages share react-query's cache) rather than a
-// shared hook - the two pages' state needs have already diverged (this one
-// has no create-agent form, no retry-cleanup, no list view) and forcing them
-// through one hook would just reintroduce the coupling this split was for.
-type AgentRow = {
-  name: string;
-  displayName: string;
-  isPrimary: boolean;
-  status: "active" | "archived" | "destroying";
-  taskCount: number;
-  scheduleSummary: string | null;
-  currentStage: string | null;
-};
-
-const STAGE_POLL_MS = 5_000;
-
-async function fetchAgents(): Promise<AgentRow[]> {
-  const res = await fetch("/api/team/agents");
-  const data = (await res.json()) as { error?: string; agents?: AgentRow[] };
-  if (data.error) throw new Error(data.error);
-  return data.agents ?? [];
-}
+// cleanup). Data fetching shares lib/team-agents.ts's query key with
+// agents/page.tsx, agents/[name]/page.tsx and chat - so this page's own
+// visit primes theirs (and vice versa) - rather than a shared hook: the
+// pages' state needs have already diverged (this one has no create-agent
+// form, no retry-cleanup, no list view) and forcing them through one hook
+// would just reintroduce the coupling this split was for.
 
 export default function OverviewPage() {
   const router = useRouter();
@@ -46,10 +31,10 @@ export default function OverviewPage() {
     error: queryError,
     refetch,
   } = useQuery({
-    queryKey: ["team-agents"],
-    queryFn: fetchAgents,
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
     enabled: !!org,
-    refetchInterval: STAGE_POLL_MS,
+    refetchInterval: AGENT_STAGE_POLL_MS,
   });
   const error = queryError instanceof Error ? queryError.message : null;
 
@@ -92,7 +77,7 @@ export default function OverviewPage() {
             {error}
           </p>
         )}
-        {!sorted && !error && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+        {!sorted && !error && <SkeletonList rows={4} />}
         {sorted?.length === 0 && (
           <EmptyState
             message="No agents yet."

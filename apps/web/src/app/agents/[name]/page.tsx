@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { VendorConnections } from "@/components/app/vendor-connections";
@@ -15,6 +15,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { SkeletonLines, SkeletonList } from "@/components/ui/skeleton";
+import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 
 // Task 6 of the onboarding redesign: the plain-form edit page for one
 // agent's row - name (read-only), display name, instructions, tools
@@ -75,29 +77,6 @@ const RETENTION_CHOICES: { value: number; label: string }[] = [
   { value: 30, label: "Delete after 30 days" },
   { value: 90, label: "Delete after 90 days" },
 ];
-type AgentSummary = {
-  name: string;
-  displayName: string;
-  isPrimary: boolean;
-  currentStage: string | null;
-};
-
-// Stage visibility feature: a short-interval poll against the same
-// GET /api/team/agents the /agents list page polls, keyed the same way
-// (["team-agents"]) so react-query can share one cached, in-flight request
-// across both pages during a navigation. Deliberately NOT used to re-source
-// this form's own editable fields (displayName etc.) - only currentStage,
-// which has no form field and can't be stomped by a background refetch. The
-// one-time Promise.all load below stays the source of truth for everything
-// the form actually edits.
-const STAGE_POLL_MS = 5_000;
-
-async function fetchAgentSummaries(): Promise<AgentSummary[]> {
-  const res = await fetch("/api/team/agents");
-  const data = (await res.json()) as { agents?: AgentSummary[] };
-  return data.agents ?? [];
-}
-
 // The form's own task shape: `enabled` as a real boolean (the UI's natural
 // type, vs. the DB's 0/1), plus a `_key` for React list identity that
 // survives a brand-new (not-yet-saved, id-less) row.
@@ -124,16 +103,17 @@ function newTask(): EditableTask {
 
 export default function AgentEditPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const params = useParams<{ name: string }>();
   const name = params.name;
 
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const { data: agentSummaries } = useQuery({
-    queryKey: ["team-agents"],
-    queryFn: fetchAgentSummaries,
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
     enabled: !!org,
-    refetchInterval: STAGE_POLL_MS,
+    refetchInterval: AGENT_STAGE_POLL_MS,
   });
   const currentStage = agentSummaries?.find((a) => a.name === name)?.currentStage ?? null;
   // Same role lookup /org, /connections and the app shell use. Everything
@@ -142,8 +122,23 @@ export default function AgentEditPage() {
   const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
   const canManage = role === "owner" || role === "admin";
 
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // The form's own load: cached by react-query (queryKey includes `name`),
+  // so revisiting an agent already seen this session shows its form
+  // instantly instead of a blank "Loading…" while it refetches - the same
+  // fix as the other list pages, just for a detail route.
+  const configQuery = useQuery({
+    queryKey: ["agent-config", name],
+    queryFn: async () => {
+      const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/config`);
+      const data = (await res.json()) as ConfigResponse;
+      if (data.error) throw new Error(data.error);
+      return data;
+    },
+    enabled: !!org && !!name,
+  });
+  const loading = configQuery.isPending;
+  const loadError = configQuery.error instanceof Error ? configQuery.error.message : null;
+
   const [isPrimary, setIsPrimary] = useState(false);
 
   const [displayName, setDisplayName] = useState("");
@@ -162,73 +157,69 @@ export default function AgentEditPage() {
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
 
+  // Seeds the form's editable state from the query above - but only once
+  // per agent name, not on every render or background refetch. This is a
+  // form, not a read-only view: react-query's cache (and its periodic
+  // revalidation) is what makes the initial load fast on a revisit, but
+  // letting a background refetch re-run this would silently overwrite
+  // whatever the person is mid-typing. `agentSummaries` (already fetched for
+  // `currentStage` above) supplies displayName/isPrimary here too, on the
+  // same one-shot basis - reusing it instead of a third fetch of
+  // /api/team/agents for the same data.
+  const seededForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!org || !name) return;
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([
-      fetch(`/api/team/agent/${encodeURIComponent(name)}/config`).then(
-        (res) => res.json() as Promise<ConfigResponse>,
-      ),
-      fetch("/api/team/agents").then((res) => res.json() as Promise<{ agents?: AgentSummary[] }>),
-    ])
-      .then(([config, list]) => {
-        if (config.error) {
-          setLoadError(config.error);
-          return;
-        }
-        const summary = list.agents?.find((a) => a.name === name);
-        setDisplayName(summary?.displayName ?? name);
-        setIsPrimary(Boolean(summary?.isPrimary));
-        setInstructions(config.instructions);
-        // A stored tools id outside the real catalog (e.g. a hallucinated
-        // "bash" from a since-rejected propose_config proposal, back when
-        // the write path didn't check catalog membership yet) has no
-        // checkbox to uncheck below - silently drop it here so this form
-        // can still save. Without this, re-submitting the untouched Set
-        // just resends the same invalid id forever and the save keeps
-        // failing with no way out of the form itself.
-        setSelectedTools(
-          new Set(config.tools.filter((id) => config.toolCatalog.some((t) => t.id === id))),
-        );
-        setToolCatalog(config.toolCatalog);
-        setLlmConfigs(config.llmConfigs);
-        // Same "an orphaned id has no option to select" lesson KB §14 item 7
-        // already drew for the tools checkboxes above: if the stored
-        // llmCredentialId no longer matches a real config (renamed/deleted
-        // since), fall back to whatever the default resolves to rather than
-        // leaving the picker on a value it can't render - re-saving other
-        // fields would otherwise silently resend the same dangling id.
-        setSelectedLlmId(
-          config.llmConfigs.some((c) => c.id === config.llmCredentialId)
-            ? config.llmCredentialId
-            : (config.llmConfigs[0]?.id ?? ""),
-        );
-        // An unrecognised stored window (set through the API directly, or a
-        // value this list dropped later) falls back to "Keep forever" so the
-        // picker never renders blank - same lesson as the tools and model
-        // fallbacks above. It is also the safe direction: a mis-rendered
-        // deletion policy should fail towards keeping data.
-        setChatRetentionDays(
-          RETENTION_CHOICES.some((c) => c.value === config.chatRetentionDays)
-            ? config.chatRetentionDays
-            : 0,
-        );
-        setTasks(
-          config.tasks.map((t) => ({
-            _key: t.id,
-            id: t.id,
-            name: t.name,
-            schedule: t.schedule,
-            timezone: t.timezone,
-            prompt: t.prompt,
-            enabled: Boolean(t.enabled),
-          })),
-        );
-      })
-      .catch(() => setLoadError("Something went wrong — try again."))
-      .finally(() => setLoading(false));
-  }, [org, name]);
+    const config = configQuery.data;
+    if (!config || !agentSummaries || seededForRef.current === name) return;
+    seededForRef.current = name;
+    const summary = agentSummaries.find((a) => a.name === name);
+    setDisplayName(summary?.displayName ?? name);
+    setIsPrimary(Boolean(summary?.isPrimary));
+    setInstructions(config.instructions);
+    // A stored tools id outside the real catalog (e.g. a hallucinated
+    // "bash" from a since-rejected propose_config proposal, back when
+    // the write path didn't check catalog membership yet) has no
+    // checkbox to uncheck below - silently drop it here so this form
+    // can still save. Without this, re-submitting the untouched Set
+    // just resends the same invalid id forever and the save keeps
+    // failing with no way out of the form itself.
+    setSelectedTools(
+      new Set(config.tools.filter((id) => config.toolCatalog.some((t) => t.id === id))),
+    );
+    setToolCatalog(config.toolCatalog);
+    setLlmConfigs(config.llmConfigs);
+    // Same "an orphaned id has no option to select" lesson KB §14 item 7
+    // already drew for the tools checkboxes above: if the stored
+    // llmCredentialId no longer matches a real config (renamed/deleted
+    // since), fall back to whatever the default resolves to rather than
+    // leaving the picker on a value it can't render - re-saving other
+    // fields would otherwise silently resend the same dangling id.
+    setSelectedLlmId(
+      config.llmConfigs.some((c) => c.id === config.llmCredentialId)
+        ? config.llmCredentialId
+        : (config.llmConfigs[0]?.id ?? ""),
+    );
+    // An unrecognised stored window (set through the API directly, or a
+    // value this list dropped later) falls back to "Keep forever" so the
+    // picker never renders blank - same lesson as the tools and model
+    // fallbacks above. It is also the safe direction: a mis-rendered
+    // deletion policy should fail towards keeping data.
+    setChatRetentionDays(
+      RETENTION_CHOICES.some((c) => c.value === config.chatRetentionDays)
+        ? config.chatRetentionDays
+        : 0,
+    );
+    setTasks(
+      config.tasks.map((t) => ({
+        _key: t.id,
+        id: t.id,
+        name: t.name,
+        schedule: t.schedule,
+        timezone: t.timezone,
+        prompt: t.prompt,
+        enabled: Boolean(t.enabled),
+      })),
+    );
+  }, [configQuery.data, agentSummaries, name]);
 
   function toggleTool(id: string) {
     setSelectedTools((prev) => {
@@ -276,6 +267,11 @@ export default function AgentEditPage() {
       return;
     }
     setSaved(true);
+    // Both caches now disagree with the server: this agent's own config (a
+    // background refetch is harmless here - the form already shows what was
+    // just saved) and the shared agents list, which renders displayName.
+    void queryClient.invalidateQueries({ queryKey: ["agent-config", name] });
+    void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
   }
 
   async function onArchive() {
@@ -289,6 +285,7 @@ export default function AgentEditPage() {
       setArchiveError(data.error ?? "Something went wrong — try again.");
       return;
     }
+    void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
     router.push("/agents");
   }
 
@@ -318,7 +315,16 @@ export default function AgentEditPage() {
         }
       />
 
-      {loading && <p className="font-mono text-sm text-muted-foreground">Loading…</p>}
+      {loading && (
+        <PageBody width="narrow">
+          <div className="space-y-6">
+            <div className="rounded-lg border border-border bg-card p-6">
+              <SkeletonLines lines={5} />
+            </div>
+            <SkeletonList rows={2} />
+          </div>
+        </PageBody>
+      )}
       {loadError && (
         <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {loadError}
