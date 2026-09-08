@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { PageToc } from "@/components/app/page-toc";
 import { VendorConnections } from "@/components/app/vendor-connections";
+import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { EmailTrigger } from "@/components/app/email-trigger";
 import { SlackTrigger } from "@/components/app/slack-trigger";
@@ -652,6 +653,11 @@ export default function AgentEditPage() {
 
         <Card id="vendors" className="scroll-mt-24 p-6">
           <SectionHeader label="Vendor connections" />
+          {/* The two explainers sit here rather than only on /connections
+              because this is where connecting actually happens - a guide on
+              the page someone is not on is a guide nobody reads. */}
+          <PerAgentConnectionNote agentName={name} className="mb-3" />
+          <ConnectionGuide className="mb-4" />
           <VendorConnections agentName={name} canManage={canManage} />
         </Card>
 

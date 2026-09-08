@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { SuccessNote } from "@/components/ui/success-tick";
 import { Field, Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { RequestConnection } from "@/components/app/request-connection";
@@ -357,10 +358,20 @@ export function VendorConnections({
 
   return (
     <div className="space-y-6">
+      {/* Was the word "Connected." in 12px mono. This is one of the few
+          moments in a long, manual setup where the person actually gets
+          something back, and spending it on a one-word receipt wastes it -
+          see success-tick.tsx for why that matters here specifically. */}
       {oauthConnected && (
-        <p className="border border-ok-line bg-ok-soft px-3 py-2 font-mono text-xs text-ok">
-          Connected.
-        </p>
+        <SuccessNote
+          title="Connected"
+          unlocked={
+            <>
+              {agentName}&rsquo;s tools just grew. It can use them on its next run — scheduled,
+              triggered, or the next time you talk to it.
+            </>
+          }
+        />
       )}
       {oauthCallbackError && (
         <p role="alert" className="border border-err-line bg-err-soft px-3 py-2 font-mono text-xs text-err">

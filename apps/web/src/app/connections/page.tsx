@@ -13,6 +13,7 @@ import {
   type ModelEntry,
 } from "@/components/app/llm-key-form";
 import { RequestConnection } from "@/components/app/request-connection";
+import { ConnectionGuide } from "@/components/app/connection-guide";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -608,11 +609,20 @@ export default function ConnectionsPage() {
           <section id="vendor-connections" className="scroll-mt-24">
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
             <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
-              These connect per agent now, from that agent&apos;s own page - open an agent and use
-              its &ldquo;Vendor connections&rdquo; card. Once a vendor or custom server is
-              registered for one agent, connecting the same one to another agent is a single
-              click, no credentials to re-enter.
+              These connect per agent, from that agent&apos;s own page — open an agent and use its
+              &ldquo;Vendor connections&rdquo; card. Registering a vendor is a one-time job for
+              the whole team, so connecting it to a second agent is a single click with no
+              credentials to re-enter.
             </p>
+            {/* The line above used to stop there, which left people assuming
+                the second agent inherited the first agent's account. Since
+                Sep 2026 it does not - each agent signs in as itself. */}
+            <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
+              Each agent signs in as <span className="text-foreground">itself</span>, so your
+              review agent and your deploy agent can be two different GitHub accounts — and each
+              agent holds one account per vendor.
+            </p>
+            <ConnectionGuide className="mb-4" />
             <LinkButton href="/agents" variant="outline" size="sm">
               Go to agents
             </LinkButton>
