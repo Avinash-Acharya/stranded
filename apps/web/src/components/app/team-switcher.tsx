@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
@@ -42,25 +43,29 @@ export function TeamSwitcher({
   // exact predicate the create hook enforces, so the button and the server
   // agree by construction.
   //
-  // null = not answered yet. Both unknown and failed resolve to "don't
+  // A react-query cache, not local state - AppShell (and so this component)
+  // remounts on every sidebar navigation, since it is not a shared layout.
+  // Local state reset to null on each mount, which meant every click on a
+  // nav link flashed the full switcher (icon + chevron) for one frame before
+  // this resolved and it collapsed back to a plain label for the common
+  // single-team case. Caching the answer for a few minutes (it only changes
+  // when someone creates or is invited into a team) is the same fix
+  // AppShell already applies to its own per-navigation fetches, for the same
+  // reason - see SETUP_STATE_STALE_MS there.
+  //
+  // undefined = not answered yet. Both unknown and failed resolve to "don't
   // offer" - hiding a create the user is entitled to is a smaller harm than
   // offering one the server will refuse, and /org/new is still reachable
   // directly for the former.
-  const [canCreate, setCanCreate] = useState<boolean | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/team/can-create")
-      .then((res) => res.json() as Promise<{ canCreate?: boolean }>)
-      .then((data) => {
-        if (!cancelled) setCanCreate(data.canCreate ?? false);
-      })
-      .catch(() => {
-        if (!cancelled) setCanCreate(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { data: canCreate } = useQuery({
+    queryKey: ["team-can-create"],
+    queryFn: async () => {
+      const res = await fetch("/api/team/can-create");
+      const data = (await res.json()) as { canCreate?: boolean };
+      return data.canCreate ?? false;
+    },
+    staleTime: 60_000,
+  });
 
   // Nothing to switch between and nothing to create: keep the plain label
   // the sidebar had before rather than a control that does nothing.
