@@ -163,7 +163,8 @@ to prevent. `apps/admin` is excluded by default: it is **one Worker for both env
 so shipping it during a preview run also changes what production operators see. Add
 `--with-admin` deliberately.
 
-### Two branches, and the Workers Builds config that deploys them (6 Sep 2026)
+### Two branches, and the Workers Builds config that is NOT wired up (6 Sep 2026,
+corrected 8 Sep 2026)
 
 **There are exactly two branches and there is no third.** `preview` is where work lands;
 `main` is production. A production release is a merge of `preview` into `main` — not a
@@ -174,13 +175,39 @@ preview  ──►  stranded-agent-preview + stranded-web-preview
 main     ──►  stranded-agent         + stranded-web
 ```
 
-Deploys run in **Cloudflare Workers Builds** (repo connected per Worker in the dashboard),
-so a push is a release. `scripts/deploy.mjs` is still the right way to ship by hand and is
-what a laptop should use — but it is no longer the only path to production, so everything it
-guaranteed has to be re-established or knowingly given up. It ran typecheck, tests, agent
-before web, a typed confirmation for production, and post-deploy health checks. **Workers
-Builds does none of that by itself.** The build commands below put typecheck and tests back;
-ordering, the confirmation and the health checks are given up deliberately.
+**A push is NOT a release. Deploys are by hand, via `scripts/deploy.mjs`, every time.**
+This section used to open "Deploys run in Cloudflare Workers Builds (repo connected per
+Worker in the dashboard), so a push is a release." That was never true — it was the plan
+written down as though it were the state, and it survived here for two days until a push to
+`preview` on 8 Sep 2026 sat there doing nothing and the absence had to be diagnosed from
+scratch. Checked against the API, not assumed:
+
+```
+GET /accounts/{account}/builds/workers/{script_tag}          -> 12040 "No build
+                                                                configuration associated
+                                                                with that script tag"
+GET /accounts/{account}/builds/workers/{script_tag}/triggers -> []
+```
+
+**All four** Workers — `stranded-web`, `stranded-web-preview`, `stranded-agent`,
+`stranded-agent-preview` — answer that way, and Workers Builds reports **zero builds ever**
+for each. There is no connection to break; there is nothing there. The two symptoms that
+should trigger this check: a pushed commit that never appears on the environment, and a
+Worker whose `modified_on` is older than the last push.
+
+**So until someone connects it: after `git push`, run `npm run deploy:preview` from the repo
+root.** It is not optional and nothing else will do it.
+
+The table below is the configuration to enter **if** Workers Builds is ever connected — it
+is still correct and still worth reading first, because the default build command would break
+this repo in two silent ways. Connecting requires authorizing Cloudflare's GitHub App against
+the repo, which is a browser flow in the dashboard (Workers → the Worker → Settings → Build);
+the API can create a build configuration but not the repo connection it needs. When that
+happens, everything `deploy.mjs` guaranteed has to be re-established or knowingly given up:
+it runs typecheck, tests, agent before web, a typed confirmation for production, and
+post-deploy health checks. **Workers Builds does none of that by itself.** The build commands
+below put typecheck and tests back; ordering, the confirmation and the health checks would be
+given up deliberately.
 
 **The default build command is wrong for every Worker here.** Workers Builds proposes
 `npx wrangler deploy`, and taking it would break this repo in two separate ways — so set all
@@ -211,21 +238,22 @@ The two ways the default breaks it, both silent:
 environment picker, so a build on either branch changes what production operators see.
 `deploy.mjs` excludes it behind `--with-admin` for the same reason. It stays hand-deployed.
 
-**Nothing orders agent before web any more.** Both Workers for a branch build in parallel.
-That is safe while both already exist and the binding names do not move, because `web`'s
-`AGENT` service binding resolves per request — but a change that renames a binding, or a
-brand-new Worker, has to be pushed as two commits or deployed by hand. `deploy.mjs` still
-gets this right; reach for it when the shape changes.
+**Nothing would order agent before web.** Both Workers for a branch would build in
+parallel. That is safe while both already exist and the binding names do not move, because
+`web`'s `AGENT` service binding resolves per request — but a change that renames a binding,
+or a brand-new Worker, would have to be pushed as two commits or deployed by hand.
+`deploy.mjs` gets this right today and is the only thing that does.
 
 **D1 migrations were never in the deploy path and still are not.** `npm run db:migrate:remote`
 (production) and `db:migrate:preview` are separate, manual, and run *before* the code that
 needs them. A push that expects a new column will fail on a database that has not had it
 applied.
 
-**Merging `preview` into `main` now deploys production with no confirmation.** The typed
-confirmation that used to stand between a person and a production release is gone once this
-is wired. If that turns out to be too sharp an edge, the fix is a required PR review on
-`main`, not a build-command guard.
+**Merging `preview` into `main` deploys nothing today** — production ships only when
+someone runs `npm run deploy:production`, which still types the word to confirm. Wiring
+Workers Builds would remove that confirmation: a merge would become a production release with
+nothing standing between. If that turns out to be too sharp an edge, the fix is a required PR
+review on `main`, not a build-command guard.
 
 Hostnames: `stranded.page` + `feedback.stranded.page` → `stranded-web`;
 `preview.stranded.page` → `stranded-web-preview`. Custom domains are attached through the
