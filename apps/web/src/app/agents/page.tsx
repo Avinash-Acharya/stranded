@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { SkeletonCardGrid } from "@/components/ui/skeleton";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 
@@ -192,7 +192,7 @@ export default function AgentsPage() {
           {actionError ?? error}
         </p>
       )}
-      {!sorted && !error && <SkeletonList rows={3} />}
+      {!sorted && !error && <SkeletonCardGrid count={3} />}
       {sorted?.length === 0 && (
         <EmptyState
           message="No agents yet."

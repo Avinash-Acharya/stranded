@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { PageToc } from "@/components/app/page-toc";
 import {
   EffortField,
   LlmKeyForm,
@@ -16,7 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { Skeleton, SkeletonEntries } from "@/components/ui/skeleton";
 
 // Task 9 of the onboarding redesign: the Connections screen (brief item 4) -
 // what's connected (bucket-A, with disconnect), what bucket-A tools are
@@ -296,7 +297,18 @@ export default function ConnectionsPage() {
         </p>
       )}
       <PageBody width="narrow">
-      {!loaded && !error && <SkeletonList rows={3} />}
+      {!loaded && !error && (
+        <div className="space-y-10">
+          <section>
+            <Skeleton className="mb-4 h-3 w-24" />
+            <SkeletonEntries count={1} />
+          </section>
+          <section>
+            <Skeleton className="mb-4 h-3 w-28" />
+            <SkeletonEntries count={2} />
+          </section>
+        </div>
+      )}
 
       {loaded && !canManage && (
         <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
@@ -307,7 +319,15 @@ export default function ConnectionsPage() {
 
       {loaded && (
         <div className="space-y-10">
-          <section>
+          <PageToc
+            items={[
+              { id: "llm-keys", label: "LLM keys" },
+              { id: "connected", label: "Connected" },
+              ...(canManage ? [{ id: "available-tools", label: "Available" }] : []),
+              { id: "vendor-connections", label: "Vendors" },
+            ]}
+          />
+          <section id="llm-keys" className="scroll-mt-24">
             <SectionHeader label="LLM keys" />
             <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
               Every agent uses the default key unless its own edit page points it at a
@@ -499,7 +519,7 @@ export default function ConnectionsPage() {
             </div>
           </section>
 
-          <section>
+          <section id="connected" className="scroll-mt-24">
             <SectionHeader label="Connected" count={connectedA.length} />
             {connectedA.length === 0 && (
               <p className="font-mono text-xs text-muted-foreground">Nothing connected yet.</p>
@@ -545,7 +565,7 @@ export default function ConnectionsPage() {
               disabled - "here are tools you could connect, except you
               can't" is noise on a page they can only read. */}
           {canManage && (
-          <section>
+          <section id="available-tools" className="scroll-mt-24">
             <SectionHeader label="Available tools" />
             {availableA.length === 0 && (
               <p className="mb-4 font-mono text-xs text-muted-foreground">
@@ -594,7 +614,7 @@ export default function ConnectionsPage() {
               who knows what it was needed for. */}
           <RequestConnection />
 
-          <section>
+          <section id="vendor-connections" className="scroll-mt-24">
             <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
             <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
               These connect per agent now, from that agent&apos;s own page - open an agent and use

@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { SkeletonFleetGraph, SkeletonStatRail } from "@/components/ui/skeleton";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
@@ -77,7 +77,12 @@ export default function OverviewPage() {
             {error}
           </p>
         )}
-        {!sorted && !error && <SkeletonList rows={4} />}
+        {!sorted && !error && (
+          <>
+            <SkeletonStatRail />
+            <SkeletonFleetGraph />
+          </>
+        )}
         {sorted?.length === 0 && (
           <EmptyState
             message="No agents yet."

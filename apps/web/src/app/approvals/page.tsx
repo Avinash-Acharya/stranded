@@ -7,7 +7,7 @@ import { ActorLabel, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { SkeletonEntries } from "@/components/ui/skeleton";
 
 type ApprovalRow = {
   workflow_id: string;
@@ -160,7 +160,7 @@ export default function ApprovalsPage() {
           {error}
         </p>
       )}
-      {!approvals && !error && <SkeletonList rows={2} />}
+      {!approvals && !error && <SkeletonEntries count={2} />}
 
       {approvals && (
         <section className="mb-10">

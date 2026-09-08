@@ -8,11 +8,12 @@ import { authClient } from "@/lib/auth-client";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { AuthShell } from "@/components/app/auth-shell";
+import { PageToc } from "@/components/app/page-toc";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/input";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { SkeletonRows } from "@/components/ui/skeleton";
 
 export default function OrgPage() {
   const router = useRouter();
@@ -214,7 +215,7 @@ export default function OrgPage() {
     return (
       <AppShell>
         <PageBody width="narrow">
-          <SkeletonList rows={2} />
+          <SkeletonRows count={3} />
         </PageBody>
       </AppShell>
     );
@@ -323,8 +324,17 @@ export default function OrgPage() {
       <PageHeader eyebrow="Team" title={org.name} />
 
       <PageBody width="narrow">
+      <PageToc
+        items={[
+          { id: "members", label: "Members" },
+          ...(pendingInvitations.length > 0 ? [{ id: "pending-invitations", label: "Invitations" }] : []),
+          { id: "invite", label: "Invite" },
+          { id: "connect", label: "Connect" },
+          ...(isOwner ? [{ id: "danger-zone", label: "Danger" }] : []),
+        ]}
+      />
       <div className="space-y-10">
-      <section>
+      <section id="members" className="scroll-mt-24">
         <SectionHeader label="Members" count={org.members?.length ?? 0} />
         <Card>
           <ul className="divide-y divide-border">
@@ -396,7 +406,7 @@ export default function OrgPage() {
       </section>
 
       {pendingInvitations.length > 0 && (
-        <section>
+        <section id="pending-invitations" className="scroll-mt-24">
           <SectionHeader label="Pending invitations" count={pendingInvitations.length} />
           <Card>
             <ul className="divide-y divide-border">
@@ -440,7 +450,7 @@ export default function OrgPage() {
         </section>
       )}
 
-      <section>
+      <section id="invite" className="scroll-mt-24">
         <SectionHeader label="Invite a member" />
         <Card className="p-6">
           {/* At the cap the form goes away rather than staying live and
@@ -506,7 +516,7 @@ export default function OrgPage() {
           place its URL appeared anywhere was a hardcoded fake host on the
           landing page. A product whose whole pitch is "one endpoint" has to
           show that endpoint to the people who bought it. */}
-      <section>
+      <section id="connect" className="scroll-mt-24">
         <SectionHeader label="Connect your terminal" />
         <Card className="p-6">
           <p className="mb-4 text-[13px] text-foreground/70">
@@ -541,7 +551,7 @@ export default function OrgPage() {
       </section>
 
       {isOwner && (
-        <section className="border-t-2 border-err-line/30 pt-10">
+        <section id="danger-zone" className="scroll-mt-24 border-t-2 border-err-line/30 pt-10">
           <SectionHeader label={<span className="text-err">Danger zone</span>} />
           <Card className="border-err-line p-6">
             <p className="mb-4 text-[13px] text-foreground/70">

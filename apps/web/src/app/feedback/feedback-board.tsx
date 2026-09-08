@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { Field, Input, Select } from "@/components/ui/input";
 import {
@@ -351,7 +351,24 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
               </p>
             )}
 
-            {posts === null && <SkeletonList rows={3} />}
+            {posts === null && (
+              <div className="space-y-3" role="status" aria-label="Loading">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Card key={i} className="flex gap-4 p-4">
+                    <div className="flex shrink-0 flex-col items-center gap-1.5 pt-1">
+                      <Skeleton className="h-6 w-6" />
+                      <Skeleton className="h-3 w-4" />
+                      <Skeleton className="h-6 w-6" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <Skeleton className="mb-2 h-4 w-16" />
+                      <Skeleton className="mb-2 h-4 w-2/3" />
+                      <Skeleton className="h-3 w-1/3" />
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            )}
 
             {posts !== null && posts.length === 0 && !error && (
               <Card className="p-6 text-center">

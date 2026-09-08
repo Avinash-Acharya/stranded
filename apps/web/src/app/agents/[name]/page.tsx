@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { PageToc } from "@/components/app/page-toc";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { EmailTrigger } from "@/components/app/email-trigger";
@@ -15,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
-import { SkeletonLines, SkeletonList } from "@/components/ui/skeleton";
+import { Skeleton, SkeletonEntries } from "@/components/ui/skeleton";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 
 // Task 6 of the onboarding redesign: the plain-form edit page for one
@@ -89,6 +90,20 @@ type EditableTask = {
   prompt: string;
   enabled: boolean;
 };
+
+// Matches the `id`s on the sections below in document order - this page has
+// grown to eight cards (settings, tasks, three trigger kinds, vendor
+// connections, prompt footprint), long enough that "scroll and hope" stopped
+// being a reasonable way to get back to one of them.
+const AGENT_TOC_ITEMS = [
+  { id: "settings", label: "Settings" },
+  { id: "tasks", label: "Tasks" },
+  { id: "webhook", label: "Webhook" },
+  { id: "email", label: "Email" },
+  { id: "slack", label: "Slack" },
+  { id: "vendors", label: "Vendors" },
+  { id: "prompt-footprint", label: "Prompt" },
+];
 
 function newTask(): EditableTask {
   return {
@@ -317,11 +332,30 @@ export default function AgentEditPage() {
 
       {loading && (
         <PageBody width="narrow">
-          <div className="space-y-6">
-            <div className="rounded-lg border border-border bg-card p-6">
-              <SkeletonLines lines={5} />
+          <div className="space-y-6" role="status" aria-label="Loading">
+            {/* Name / display name / instructions / tools / model - the same
+                field-by-field shape as the loaded form below, not a generic
+                paragraph block. */}
+            <div className="rounded-lg space-y-5 border border-border bg-card p-6">
+              <div>
+                <Skeleton className="mb-2 h-2.5 w-24" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+              <div>
+                <Skeleton className="mb-2 h-2.5 w-28" />
+                <Skeleton className="h-9 w-full" />
+              </div>
+              <div>
+                <Skeleton className="mb-2 h-2.5 w-24" />
+                <Skeleton className="h-24 w-full" />
+              </div>
+              <div>
+                <Skeleton className="mb-2 h-2.5 w-16" />
+                <Skeleton className="mb-1.5 h-3 w-2/3" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
             </div>
-            <SkeletonList rows={2} />
+            <SkeletonEntries count={2} />
           </div>
         </PageBody>
       )}
@@ -343,6 +377,7 @@ export default function AgentEditPage() {
 
       {!loading && !loadError && (
         <PageBody width="narrow">
+        <PageToc items={AGENT_TOC_ITEMS} />
         <div className="space-y-6">
         {!canManage && (
           <p className="rounded-lg border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
@@ -351,7 +386,7 @@ export default function AgentEditPage() {
           </p>
         )}
         <form onSubmit={onSubmit} className="space-y-6">
-          <Card className="space-y-5 p-6">
+          <Card id="settings" className="scroll-mt-24 space-y-5 p-6">
             <Field label="Name (permanent)">
               <Input value={name} disabled />
             </Field>
@@ -449,7 +484,7 @@ export default function AgentEditPage() {
             </div>
           </Card>
 
-          <Card className="p-6">
+          <Card id="tasks" className="scroll-mt-24 p-6">
             <SectionHeader
               label="Scheduled tasks"
               action={
@@ -600,27 +635,27 @@ export default function AgentEditPage() {
             click - see vendor-connections.tsx's own comment. */}
         {/* Outside the edit <form> for the same reason vendor connections is:
             its buttons act immediately rather than on Save. */}
-        <Card className="p-6">
+        <Card id="webhook" className="scroll-mt-24 p-6">
           <SectionHeader label="Webhook trigger" />
           <WebhookTrigger agentName={name} canManage={canManage} />
         </Card>
 
-        <Card className="p-6">
+        <Card id="email" className="scroll-mt-24 p-6">
           <SectionHeader label="Email trigger" />
           <EmailTrigger agentName={name} canManage={canManage} />
         </Card>
 
-        <Card className="p-6">
+        <Card id="slack" className="scroll-mt-24 p-6">
           <SectionHeader label="Slack" />
           <SlackTrigger agentName={name} canManage={canManage} />
         </Card>
 
-        <Card className="p-6">
+        <Card id="vendors" className="scroll-mt-24 p-6">
           <SectionHeader label="Vendor connections" />
           <VendorConnections agentName={name} canManage={canManage} />
         </Card>
 
-        <Card className="p-6">
+        <Card id="prompt-footprint" className="scroll-mt-24 p-6">
           <SectionHeader label="Prompt footprint" />
           <PromptFootprint agentName={name} />
         </Card>

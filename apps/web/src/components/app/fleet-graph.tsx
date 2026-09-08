@@ -219,6 +219,17 @@ export function FleetGraph({
     [vendorLabels],
   );
 
+  // Live-caught (Sep 2026): agentVendors() above returns [] for an agent
+  // whose per-agent fetch failed exactly the same as one that genuinely has
+  // no vendors connected - a real GitHub connection went silently missing
+  // from this column with nothing on screen saying why. This is the
+  // difference the empty-state message below now checks for, not a
+  // behaviour change to agentVendors itself.
+  const vendorLoadErrorAgents = useMemo(
+    () => agents.filter((a) => a.status !== "destroying" && vendorsByAgent[a.name] === "error"),
+    [agents, vendorsByAgent],
+  );
+
   const edgeSpecs = useMemo<EdgeSpec[]>(() => {
     const specs: EdgeSpec[] = [];
     for (const a of agents) {
@@ -478,7 +489,16 @@ export function FleetGraph({
               tool node this one has no single agent page to link to; it's
               informational only (label + which agents use it). */}
           <div className="flex w-48 shrink-0 flex-col justify-center gap-6 2xl:w-56">
-            {sortedVendorIds.length === 0 && (
+            {vendorLoadErrorAgents.length > 0 && (
+              <p className="font-mono text-xs text-err">
+                Couldn&apos;t load{" "}
+                {vendorLoadErrorAgents.length === 1
+                  ? `${vendorLoadErrorAgents[0].displayName}'s`
+                  : `${vendorLoadErrorAgents.length} agents'`}{" "}
+                vendor connections — refresh to retry.
+              </p>
+            )}
+            {sortedVendorIds.length === 0 && vendorLoadErrorAgents.length === 0 && (
               <p className="font-mono text-xs text-muted-foreground/70">No vendors connected on any agent yet.</p>
             )}
             {sortedVendorIds.map((id) => {

@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { SkeletonList } from "@/components/ui/skeleton";
+import { SkeletonCardGrid } from "@/components/ui/skeleton";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { cn } from "@/lib/utils";
 
@@ -800,7 +800,7 @@ export default function ChatClient() {
       <AppShell>
         <PageHeader eyebrow="Live" title="Choose an agent" />
         <div className="mx-auto max-w-4xl">
-        {!agentsLoaded && <SkeletonList rows={2} />}
+        {!agentsLoaded && <SkeletonCardGrid count={3} columns="sm:grid-cols-2 lg:grid-cols-3" />}
         {agentsLoaded && selectableAgents.length === 0 && (
           <Card className="p-10 text-center">
             <p className="mb-4 font-mono text-sm text-muted-foreground">
