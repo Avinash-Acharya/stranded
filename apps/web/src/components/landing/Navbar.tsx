@@ -12,9 +12,9 @@ import { cn } from "@/lib/utils";
 // Root-relative so they still work from /contact, /privacy and /terms, which
 // share this navbar but do not contain these sections.
 const SECTION_LINKS = [
-  { href: "/#workflows", label: "Workflows" },
   { href: "/#features", label: "Features" },
-  { href: "/#pricing", label: "Pricing" },
+  { href: "/#triggers", label: "Triggers" },
+  { href: "/#connect", label: "Connect" },
 ] as const;
 
 // Where a signed-in visitor goes from here. The same destination login sends
