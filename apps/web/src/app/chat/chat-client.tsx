@@ -963,6 +963,29 @@ export default function ChatClient() {
                     Updated memory
                   </p>
                 )}
+                {/* "Looks stuck mid-turn" bug: once any text (or a finished
+                    tool call) had streamed in, showWaitingIndicator below
+                    switched off for the rest of the turn - correct for not
+                    stacking a second "assistant" bubble on top of this one,
+                    but it also meant a model that streams a little text,
+                    then goes quiet for a multi-step tool call, left this
+                    bubble sitting motionless with zero sign anything was
+                    still happening. Only this message (the live streaming
+                    one, matched by reference) gets this trailing line, and
+                    only while the turn is still open - it disappears the
+                    instant `cf_agent_chat_messages` lands, same as the
+                    indicator above. */}
+                {m === streamingMessage && awaitingReply && (
+                  <p className="mt-2 flex items-center gap-2 font-mono text-[11px] text-muted-foreground/60">
+                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/50" />
+                    {stage ?? "Still working…"}
+                    {turnStartedAt !== null && (
+                      <span className="tabular-nums">
+                        {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
+                      </span>
+                    )}
+                  </p>
+                )}
               </div>
             ))}
             {showWaitingIndicator && (
