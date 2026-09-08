@@ -105,6 +105,20 @@ describe("proposeConfigInputSchema", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  // Live-caught 8 Sep 2026: instructions/tools/tasks used to be required at
+  // the schema level, which means the provider's own tool-call validation
+  // (not ours - the JSON schema sent to the model is generated from this
+  // shape) rejects a call that omits them before execute() ever runs. A
+  // model that jumps to propose_config on a bare greeting, with nothing to
+  // propose yet, got that rejection surfaced verbatim as the assistant's
+  // reply in production. These three fields are optional here specifically
+  // so that call parses successfully and reaches execute(), which is what
+  // turns it into a recoverable tool result instead of a hard failure.
+  it("accepts a call with instructions/tools/tasks entirely omitted", () => {
+    const parsed = proposeConfigInputSchema.safeParse({});
+    expect(parsed.success).toBe(true);
+  });
 });
 
 // The one hard security requirement this task exists to enforce (KB §16):
@@ -151,6 +165,31 @@ describe("proposeConfigTool.execute", () => {
       { toolCallId: "call_1", messages: [] } as never,
     );
     expect(output).toEqual(input);
+  });
+
+  // The other half of the 8 Sep 2026 fix: a call with nothing real to
+  // propose (all three empty/omitted) doesn't echo back a blank proposal -
+  // it returns a distinct `incomplete` result the model can react to on its
+  // next turn, and the client (propose-config-card.tsx's callers) knows to
+  // skip rendering a confirm-card for this shape.
+  it("returns an incomplete result for a call with nothing real to propose", async () => {
+    const output = await proposeConfigTool.execute?.(
+      { instructions: "", tools: [], tasks: [] },
+      { toolCallId: "call_2", messages: [] } as never,
+    );
+    expect(output).toEqual({ incomplete: true, reason: expect.any(String) });
+  });
+
+  it("still treats a real proposal with no tasks and no tools as complete", async () => {
+    const output = await proposeConfigTool.execute?.(
+      { instructions: "Watch for production outages.", tools: [], tasks: [] },
+      { toolCallId: "call_3", messages: [] } as never,
+    );
+    expect(output).toEqual({
+      instructions: "Watch for production outages.",
+      tools: [],
+      tasks: [],
+    });
   });
 });
 

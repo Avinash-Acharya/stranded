@@ -85,9 +85,30 @@ export const proposeConfigInputSchema = z.object({
       "A display name for a brand-new, not-yet-created agent. Omit when proposing changes " +
         "to the agent already being talked to - it already has a name.",
     ),
-  instructions: z.string().describe("This agent's own operating instructions"),
-  tools: z.array(z.string()).describe("Tool catalog ids this agent can call, e.g. ['sentry']"),
-  tasks: z.array(proposeConfigTaskSchema).describe("This agent's full scheduled task list"),
+  // These three are the actual proposal and are semantically required - but
+  // marked optional here (each provider's tool JSON schema is generated
+  // straight off this Zod shape, `required` array and all) so a model that
+  // jumps to propose_config before it has anything real to say gets a
+  // normal tool result it can react to, not a hard rejection. When these
+  // were `z.string()`/`z.array()` with no `.optional()`, a provider that
+  // validates tool-call arguments against the schema before ever handing
+  // control back to us (observed in production, 8 Sep 2026: a bare "hello???"
+  // led the model to call propose_config with nothing filled in, and the
+  // provider 400'd with "did not match schema: errors: [missing properties:
+  // 'instructions', 'tools', 'tasks']") rejects the whole turn outright -
+  // that raw provider text then became the visible "assistant" reply
+  // (onChatResponse's verbatim-error policy, correct for a real quota/rate
+  // error, wrong for a recoverable premature call). `execute` below is what
+  // now catches the empty case, instead of a provider we don't control.
+  instructions: z.string().optional().describe("This agent's own operating instructions"),
+  tools: z
+    .array(z.string())
+    .optional()
+    .describe("Tool catalog ids this agent can call, e.g. ['sentry']"),
+  tasks: z
+    .array(proposeConfigTaskSchema)
+    .optional()
+    .describe("This agent's full scheduled task list"),
   connections: z
     .array(proposeConfigConnectionSchema)
     .optional()
@@ -100,6 +121,14 @@ export const proposeConfigInputSchema = z.object({
 
 export type ProposeConfigInput = z.infer<typeof proposeConfigInputSchema>;
 
+// Distinct output shape for the "called with nothing real to propose" case -
+// propose-config-card.tsx's callers check for `incomplete` and skip
+// rendering the confirm-card when they see it, instead of showing a blank
+// "No operating instructions. Tools: none. No scheduled tasks." card. A
+// model that gets this back mid-conversation reads it as an ordinary tool
+// result and naturally asks another question next turn.
+export type ProposeConfigIncomplete = { incomplete: true; reason: string };
+
 export const proposeConfigTool = tool({
   description:
     "Propose a new or changed configuration (instructions, tools, scheduled tasks) for this " +
@@ -107,7 +136,21 @@ export const proposeConfigTool = tool({
     "user to review and confirm in the UI. Call it once you and the user have agreed on what " +
     "the agent should do; do not call it speculatively before discussing it with the user.",
   inputSchema: proposeConfigInputSchema,
-  execute: async (input: ProposeConfigInput) => input,
+  execute: async (input: ProposeConfigInput): Promise<ProposeConfigInput | ProposeConfigIncomplete> => {
+    const instructions = input.instructions ?? "";
+    const tools = input.tools ?? [];
+    const tasks = input.tasks ?? [];
+    if (!instructions.trim() && tools.length === 0 && tasks.length === 0) {
+      return {
+        incomplete: true,
+        reason:
+          "Nothing to propose yet - keep asking questions until you have real operating " +
+          "instructions, at least one tool decision, or a task schedule to suggest, then call " +
+          "propose_config again.",
+      };
+    }
+    return { ...input, instructions, tools, tasks };
+  },
 });
 
 // Task 7's security gate (KB §16, "Global Constraint" list intro - prompt

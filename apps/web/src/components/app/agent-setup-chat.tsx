@@ -310,7 +310,11 @@ export function AgentSetupChat({
                   />
                 </div>
                 {m.parts.map((p, i) => {
-                  if (p.type === "tool-propose_config" && p.state === "output-available") {
+                  if (
+                    p.type === "tool-propose_config" &&
+                    p.state === "output-available" &&
+                    !(p.output as { incomplete?: boolean } | undefined)?.incomplete
+                  ) {
                     return (
                       <ProposeConfigCard
                         key={p.toolCallId ?? i}

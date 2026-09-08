@@ -541,7 +541,10 @@ function builderModeInstructions(
   "yet another duplicate agent instead of fixing this one. " +
   "Once you " +
   "and the user agree, call propose_config with the full proposed instructions, tools, and " +
-  "task schedule - do not call it speculatively before discussing it with the user. " +
+  "task schedule - do not call it speculatively before discussing it with the user. Never " +
+  "call it on a greeting or before you know the job - a call with nothing real to propose " +
+  "(no instructions, no tools, no tasks) wastes a turn and produces nothing useful; ask what " +
+  "the agent should do first. " +
   "propose_config never saves anything by itself; the user reviews and confirms the " +
   "proposal in the UI before anything is written.\n\n" +
   "Ask ONE question at a time. Never bundle two or more distinct questions (e.g. \"which " +
