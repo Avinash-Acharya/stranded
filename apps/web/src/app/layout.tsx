@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
+import { LEGAL_CONFIG } from "@/lib/legal-config";
 import "./globals.css";
 
 // Typeface pass (Sep 2026). Was Lato + Geist Mono; both were replaced for
@@ -40,8 +42,62 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
-export const metadata = {
+// One social card, shared by every link on the site (9 Sep 2026).
+//
+// Defined on the root layout so it is inherited rather than repeated: Next
+// merges metadata per segment, and a page that sets only `title` and
+// `description` keeps whatever `openGraph`/`twitter` the layout above it
+// declared. So `/privacy`, `/terms`, `/contact` and the feedback board all
+// get this card without touching those files, and a route added later gets
+// it by default rather than by remembering.
+//
+// **The same image on every link is the decision, not a shortcut.** Most
+// routes in this product are behind a login - a crawler following a shared
+// /agents or /chat link is served the login page - so a per-page card would
+// advertise a page the reader cannot open. What someone pasting a Stranded
+// link is sharing is the product.
+//
+// `metadataBase` is what turns "/og.png" into the absolute URL every crawler
+// requires; without it Next warns and emits a relative og:image, which
+// Slack, X and iMessage all silently ignore. It reads LEGAL_CONFIG.siteUrl
+// so the canonical host has one definition, not two.
+//
+// The PNG itself is committed, not generated per request - see
+// scripts/generate-og.mjs for why, and run `npm run og` after editing it.
+export const metadata: Metadata = {
+  metadataBase: new URL(LEGAL_CONFIG.siteUrl),
   title: "Stranded",
+  description:
+    "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
+    "Flat price, no per-seat, no per-run.",
+  openGraph: {
+    type: "website",
+    siteName: "Stranded",
+    url: LEGAL_CONFIG.siteUrl,
+    title: "Stranded — background agents for your whole team",
+    description:
+      "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
+      "Flat price, no per-seat, no per-run.",
+    images: [
+      {
+        url: "/og.png",
+        width: 1200,
+        height: 630,
+        // Read aloud by a screen reader on X and in Slack's image alt, so it
+        // describes the card rather than repeating the title beside it.
+        alt: "Stranded — your agents never sleep. Bring your own model, your own MCP servers, no per-seat, no per-run.",
+      },
+    ],
+  },
+  twitter: {
+    // The large card, because the image is the whole point of it.
+    card: "summary_large_image",
+    title: "Stranded — background agents for your whole team",
+    description:
+      "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
+      "Flat price, no per-seat, no per-run.",
+    images: ["/og.png"],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="August 27, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 9, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel
@@ -28,7 +28,7 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>1. Information We Collect</h2>
-      <p>We collect information in three ways:</p>
+      <p>We collect information in four ways:</p>
       <ul>
         <li>
           <strong>Account information.</strong> Sign-in is Google-only. When you sign in we
@@ -36,20 +36,32 @@ export default function PrivacyPolicyPage() {
           joining a team also creates organization membership records (role, team name).
         </li>
         <li>
-          <strong>Content you provide.</strong> Chat messages, agent configuration, memory
-          entries your team saves, and any third-party API keys or OAuth tokens you connect so
-          your agents can use your own tools. Connected credentials are encrypted at rest with
-          per-team envelope encryption and are never shared across teams.
+          <strong>Content you provide.</strong> Chat messages, agent configuration and
+          instructions, memory entries your team saves, scheduled tasks, and any third-party
+          API keys or OAuth tokens you connect so your agents can use your own tools.
+          Connected credentials are encrypted at rest with per-team envelope encryption and
+          are never shared across teams.
         </li>
         <li>
-          <strong>Usage data.</strong> We use{" "}
-          <Link href="https://posthog.com/privacy" target="_blank" rel="noreferrer">
-            PostHog
-          </Link>{" "}
-          for product analytics — page views, feature usage, device and browser information —
-          to understand how the Service is used and to fix problems.
+          <strong>Content that arrives at your agents.</strong> An agent can be given an email
+          address, a webhook URL, or a connection to a Slack workspace. When it is, we receive
+          and process whatever is sent to it — including messages written by people who are not{" "}
+          {productName} users and have never agreed to this policy. That content is stored with
+          your team&rsquo;s agent and is sent to the model provider you chose, exactly like
+          anything you type yourself. <strong>You decide what to point at an agent, and telling
+          those senders is your responsibility, not ours.</strong>
+        </li>
+        <li>
+          <strong>Usage data.</strong> Product analytics — page views, feature usage, device
+          and browser information — to understand how the Service is used and to fix problems.
         </li>
       </ul>
+      <p>
+        Two smaller collections sit outside any team. If you enter your email address on our
+        landing page before signing up, we store that address (and your company name, if you
+        give one) so we can contact you about the product. If you post on our feedback board,
+        your post and your account&rsquo;s display name are visible to other signed-in users.
+      </p>
 
       <h2>2. How We Use Information</h2>
       <ul>
@@ -57,32 +69,193 @@ export default function PrivacyPolicyPage() {
           memory and background agent execution.</li>
         <li>To send transactional email (e.g. team invitations) through Cloudflare&rsquo;s
           email infrastructure.</li>
-        <li>To process subscription payments through Dodo Payments, our payment processor.</li>
-        <li>To understand product usage and improve the Service, via PostHog analytics.</li>
+        <li>To understand product usage and improve the Service, via analytics.</li>
         <li>To communicate with you about your account or respond to support requests.</li>
+        <li>To process payments, if and when you subscribe to a paid plan. No account is
+          charged today — see section 4.</li>
       </ul>
-
-      <h2>3. How We Share Information</h2>
       <p>
-        We do not sell or rent your personal information. We share information only with:
+        We do not use your team&rsquo;s content to train any model. We hold no model of our own,
+        and the provider you connect is governed by your agreement with them — see below.
       </p>
-      <ul>
-        <li>
-          <strong>Service providers</strong> who process data on our behalf: Cloudflare
-          (hosting, storage, email delivery), Google (authentication), PostHog (analytics), and
-          Dodo Payments (billing).
-        </li>
-        <li>
-          <strong>Third parties you connect yourself</strong> — if you paste an API key or
-          authorize an OAuth app so an agent can use an outside tool, that tool provider
-          receives the data you send through it. That is your instruction to us, not something
-          we initiate.
-        </li>
-        <li>If required by law, or to protect the rights, safety, or property of {productName}
-          or our users.</li>
-      </ul>
 
-      <h2>4. Where Data Is Stored</h2>
+      <h2>3. Who Else Processes Your Data</h2>
+      <p>
+        We do not sell or rent your personal information. Running the Service does mean a small
+        number of other companies handle some of it on our behalf. Each is limited to the
+        purpose in the table, and each publishes its own privacy policy:
+      </p>
+      <div className="legal-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Provider</th>
+              <th>What it handles</th>
+              <th>Their policy</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Cloudflare</td>
+              <td>
+                Hosting, and all storage — your team&rsquo;s chat history, memory, agent state
+                and archives. Also inbound and outbound email routing.
+              </td>
+              <td>
+                <Link
+                  href="https://www.cloudflare.com/privacypolicy/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  cloudflare.com/privacypolicy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>Google</td>
+              <td>
+                Authentication. We receive your name, email address and profile picture when
+                you sign in.
+              </td>
+              <td>
+                <Link
+                  href="https://policies.google.com/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  policies.google.com/privacy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>PostHog</td>
+              <td>
+                Product analytics — page views, feature usage, device and browser information.
+              </td>
+              <td>
+                <Link href="https://posthog.com/privacy" target="_blank" rel="noreferrer">
+                  posthog.com/privacy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>Dodo Payments</td>
+              <td>
+                Payment processing, if and when paid plans begin.{" "}
+                <strong>Not active today</strong> — no account is charged, no payment details
+                are collected, and nothing is currently sent to them.
+              </td>
+              <td>
+                <Link
+                  href="https://dodopayments.com/privacy-policy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  dodopayments.com/privacy-policy
+                </Link>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>The model provider is your choice, and it sees the most</h3>
+      <p>
+        {productName} does not resell model usage and holds no model API key of its own. You
+        connect your own account with one of the providers below, and from that point{" "}
+        <strong>
+          your prompts, your agent&rsquo;s instructions, the parts of your team memory it
+          recalls, and the content of anything it reads are sent to that provider
+        </strong>{" "}
+        every time an agent runs. That is the single largest flow of your data anywhere in this
+        product. It is governed by your agreement with them, including whatever they say about
+        retention and training, and you can change or disconnect it at any time.
+      </p>
+      <div className="legal-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>If you connect</th>
+              <th>Their policy</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Anthropic</td>
+              <td>
+                <Link
+                  href="https://www.anthropic.com/legal/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  anthropic.com/legal/privacy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>OpenAI</td>
+              <td>
+                <Link
+                  href="https://openai.com/policies/privacy-policy/"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  openai.com/policies/privacy-policy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>OpenRouter</td>
+              <td>
+                <Link href="https://openrouter.ai/privacy" target="_blank" rel="noreferrer">
+                  openrouter.ai/privacy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>Groq</td>
+              <td>
+                <Link href="https://groq.com/privacy-policy/" target="_blank" rel="noreferrer">
+                  groq.com/privacy-policy
+                </Link>
+              </td>
+            </tr>
+            <tr>
+              <td>A custom endpoint you supply</td>
+              <td>
+                Whatever that endpoint&rsquo;s operator publishes. We do not vet it and cannot
+                see it.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Tools you connect yourself</h3>
+      <p>
+        The same applies to every tool you connect. If you paste an API key or authorize an
+        OAuth app so an agent can use an outside service — a code host, a Slack workspace, a
+        vendor&rsquo;s MCP server — that provider receives the data your agent sends it, under
+        their terms and their privacy policy rather than ours. That is your instruction to us,
+        not something we initiate, and the scope you grant is the limit of what we can use.
+      </p>
+
+      <p>
+        Beyond the above, we disclose information only where required by law, or to protect the
+        rights, safety, or property of {productName} or our users.
+      </p>
+
+      <h2>4. Plans and Payment</h2>
+      <p>
+        <strong>No account is charged today.</strong> Every account is created on our Pro tier
+        and comped while the product is early — the plan limits are enforced, the billing is
+        simply not switched on. We therefore collect no payment card details and send nothing
+        to a payment processor. If that changes, this policy and our{" "}
+        <Link href="/terms">Terms of Service</Link> will be updated first and you will be told
+        before any charge.
+      </p>
+
+      <h2>5. Where Data Is Stored</h2>
       <p>
         The Service runs on Cloudflare&rsquo;s network. Account and billing records live in a
         control-plane database; your team&rsquo;s chat history, memory, and agent state live in
@@ -90,15 +263,24 @@ export default function PrivacyPolicyPage() {
         belonging to one team is never readable by another team.
       </p>
 
-      <h2>5. Data Retention</h2>
+      <h2>6. Data Retention</h2>
       <p>
         We retain your information for as long as your account or team is active. If you delete
         your account or your team is offboarded, we delete or anonymize your data within a
         reasonable period, except where we must retain records to comply with law or resolve
         disputes.
       </p>
+      <p>
+        Two specifics worth stating plainly rather than leaving to that paragraph.{" "}
+        <strong>Chat history is kept indefinitely by default</strong> — there is no automatic
+        expiry, so an agent&rsquo;s transcript accumulates until you delete the agent.{" "}
+        <strong>Deleting an agent also writes a small operational snapshot to our archive
+        storage</strong>, which we keep as a safeguard against a faulty teardown; it holds
+        agent metadata and the approval record, never your connected credentials. Ask us at{" "}
+        <a href={`mailto:${legalEmail}`}>{legalEmail}</a> if you want that snapshot removed too.
+      </p>
 
-      <h2>6. Your Rights</h2>
+      <h2>7. Your Rights</h2>
       <p>
         Depending on where you live, you may have the right to access, correct, export, or
         delete your personal information, or to object to or restrict certain processing. To
@@ -107,7 +289,7 @@ export default function PrivacyPolicyPage() {
         <Link href="/contact">our contact page</Link>.
       </p>
 
-      <h2>7. GDPR — European Users</h2>
+      <h2>8. GDPR — European Users</h2>
       <p>
         If you are located in the European Economic Area, our legal bases for processing are:
         performance of a contract (running the Service you signed up for), our legitimate
@@ -116,8 +298,14 @@ export default function PrivacyPolicyPage() {
         local data protection authority. Where we transfer data outside the EEA, we rely on
         Cloudflare&rsquo;s and our other providers&rsquo; standard contractual safeguards.
       </p>
+      <p>
+        If you point an agent at an email address, a webhook, or a Slack workspace, you are the
+        controller of the personal data that arrives there and we process it on your behalf.
+        Deciding whether you may send it to us, and to the model provider you chose, is your
+        call to make.
+      </p>
 
-      <h2>8. CCPA / CPRA — California Residents</h2>
+      <h2>9. CCPA / CPRA — California Residents</h2>
       <p>
         If you are a California resident, you have the right to know what personal information
         we collect, to request deletion or correction of it, and to opt out of the
@@ -126,27 +314,27 @@ export default function PrivacyPolicyPage() {
         discriminate against you for exercising any of these rights.
       </p>
 
-      <h2>9. Children&rsquo;s Privacy</h2>
+      <h2>10. Children&rsquo;s Privacy</h2>
       <p>
         The Service is intended for business use and is not directed at children. We do not
         knowingly collect personal information from anyone under 13. If you believe a child has
         provided us with personal information, contact us and we will delete it.
       </p>
 
-      <h2>10. Cookies</h2>
+      <h2>11. Cookies</h2>
       <p>
         We use a session cookie to keep you signed in and, where analytics are enabled, cookies
         or local storage set by PostHog to distinguish visitors. You can control cookies through
         your browser settings; disabling them may affect sign-in.
       </p>
 
-      <h2>11. Changes to This Policy</h2>
+      <h2>12. Changes to This Policy</h2>
       <p>
         We may update this policy as the Service changes. We will update the &ldquo;Last
         updated&rdquo; date above and, for material changes, provide additional notice.
       </p>
 
-      <h2>12. Contact Us</h2>
+      <h2>13. Contact Us</h2>
       <p>
         Questions about this policy? Email{" "}
         <a href={`mailto:${legalEmail}`}>{legalEmail}</a> or use{" "}

@@ -460,6 +460,56 @@ body {
   color: var(--ink);
 }
 
+/* Sub-processor table (privacy). The legal pages had no table styles at all
+   until 9 Sep 2026 - a bare <table> inherited nothing and rendered as run-on
+   text. Styled in the system's own terms: --border-strong under the head
+   because that rule is structural, a quiet --border between rows, mono for
+   the column headers because they are labels rather than sentences.
+
+   The wrapper scrolls rather than the page: three columns of provider names
+   and purposes do not fit 360px, and a legal page that scrolls sideways as a
+   whole is worse than one where a single table does. */
+.legal-content .legal-table-scroll {
+  margin: 0 0 1.5rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+}
+.legal-content table {
+  width: 100%;
+  min-width: 34rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.legal-content th {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 2px solid var(--border-strong);
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.legal-content td {
+  padding: 0.75rem 0.875rem;
+  border-bottom: 1px solid var(--border);
+  line-height: 1.6;
+  vertical-align: top;
+  color: color-mix(in oklab, var(--ink) 88%, transparent);
+}
+.legal-content tr:last-child td {
+  border-bottom: none;
+}
+.legal-content code {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--border);
+  background: var(--sunken);
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  font-size: 0.8125em;
+}
+
 @keyframes ripple {
   0% {
     transform: scale(1);

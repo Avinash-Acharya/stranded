@@ -969,6 +969,128 @@ kind sharing the one ceiling, not as its own counter.
 **Rule for adding a trigger: its cap ships in the same commit.** This is the meter-under-a-
 flat-rate the product removed a vendor to avoid.
 
+## One social card, shared by every link (9 Sep 2026)
+
+Before this the site had **no social metadata at all** — no `metadataBase`, no `openGraph`,
+no `twitter`, and the root layout's entire metadata was `{ title: "Stranded" }`. Every link
+anyone pasted into Slack, X, iMessage, WhatsApp, Discord or LinkedIn rendered as a bare URL.
+
+The card is `apps/web/public/og.png`, **committed, not generated per request**, and declared
+once on the root layout so every route inherits it. Next merges metadata per segment: a page
+that sets only `title` and `description` — which is all of `/privacy`, `/terms` and
+`/contact` do — keeps the layout's `openGraph`/`twitter`. So a route added later gets the
+card by default rather than by someone remembering.
+
+**The same image everywhere is the decision, not laziness.** Nearly every route is behind a
+login, so a crawler following a shared `/agents` or `/chat` link is served the login page; a
+per-page card would advertise a page the reader cannot open. What someone pasting a Stranded
+link is sharing is the product.
+
+**Static, because of who fetches it.** Crawlers fetch cold, with a short timeout and no
+cookies, and several give up quietly and show nothing. A committed PNG on Workers Assets
+answers in one hop. Generating it through `next/og` per request would put satori plus a resvg
+WASM blob on the Worker to produce a byte-identical image every time.
+
+`scripts/generate-og.mjs` renders it — `npm run og -w apps/web`, by hand, never in the build.
+It borrows `next/og`'s own bundled satori/resvg rather than adding a dependency. Three things
+in it are load-bearing:
+
+- **Fonts are fetched as `.woff`, not `.woff2`.** satori reads ttf/otf/woff and not woff2, and
+  Google's CSS API decides which to hand you from the `User-Agent` — so the script sends an
+  ancient one on purpose. Without the real Inter and JetBrains Mono the card silently renders
+  in a fallback face, which is the failure that looks fine until you compare it to the page.
+- **satori has no `inset` shorthand.** A box laid out with `inset: 0` collapses to zero and
+  takes its children with it — which is exactly what happened to the `GeometricBg` rings on
+  the first two renders: no error, just an empty background. Use explicit
+  `top`/`left`/`width`/`height`.
+- **The ring alphas are deliberately higher than `HarmonyComponents`'.** The hero animates
+  those rings, so 10/8/5% black registers there. A still has no motion to catch the eye and
+  they vanished entirely at OG scale; 13/10/7% is the same whisper on a page that does not move.
+
+The design is the hero reduced to a still — same `--page-bg`/`--ink`, same inset hairline
+frame, same triangle/square/circle glyph row, same thin uppercase headline, with the rotating
+word frozen on **"sleep."** because that is the pillar the product name is about. If the hero
+changes, this file does not follow automatically; re-run the script.
+
+## The legal pages described a different product (9 Sep 2026)
+
+Both pages still carry their "template, not legal advice" banner and both still need counsel
+and the two placeholders in `src/lib/legal-config.ts`. What changed is that they now describe
+*this* product. Every claim below was checked against code, not assumed:
+
+- **They named a payment processor that processes nothing.** Terms §3 said "Some features
+  require a paid subscription… fees are non-refundable" and pointed at a **pricing page that
+  does not exist** — there is no `/pricing` route and no link to one anywhere in `src`.
+  Privacy listed Dodo Payments as a live sub-processor receiving data. Grep finds `dodo` in
+  exactly three files: the two legal pages, and one comment in `schema.ts`. There is no SDK, no
+  checkout, no webhook. Both pages now say plainly that every account is comped Pro, nothing is
+  charged, and no payment details are collected — with Dodo listed as *not active today*.
+- **The largest data flow in the product was undisclosed.** BYOK means a team's prompts,
+  instructions, recalled memory and everything an agent reads go to **their** model provider on
+  every run. Privacy now has a second table naming Anthropic, OpenAI, OpenRouter, Groq and
+  "a custom endpoint you supply" (the five `LlmProvider` values in `server.ts`), each linked to
+  its own policy, and says outright that this is the biggest flow of their data anywhere here.
+- **Three collection paths were missing entirely.** The landing page's `capture-email` route
+  (unauthenticated, stores address + company), the feedback board (display name visible to
+  other signed-in users), and — the significant one — **content arriving from third parties**
+  through an agent's email address, webhook or Slack connection. Those senders are not users
+  and have never agreed to anything. The policy now says so and puts telling them on the
+  customer, with a matching paragraph under GDPR making them the controller.
+- **Retention was vaguer than the code.** `chat_retention_days DEFAULT 0` means chat history
+  never expires, and `destroyAgent()` writes an R2 snapshot that outlives the agent and that
+  nothing ever deletes. Both are now stated, along with what the snapshot does and does not
+  contain, and how to ask for it to be removed.
+
+**The permissions clause is the one that was actually asked for**, and it is now Terms §4 with
+its own heading rather than a paragraph. Its five bullets are all true of the code: agents run
+unattended by design; a pasted key carries whatever scope the customer chose at the provider
+and we cannot narrow it; model output is probabilistic and fetched content is fenced as data
+but no such defence is complete; and we cannot reverse a call that already reached a third
+party. Then the conclusion — loss caused by access the customer granted is a configuration
+they chose. A matching **indemnification** section (§12) was added, since a liability section
+without one only defends against the customer's own claims. The liability cap gained a
+`USD 100` floor because "what you paid us in twelve months" is currently zero for everyone.
+
+**§4 says out loud that approvals do not gate tool calls.** That is the honest disclosure and
+it is the one a customer would otherwise assume the other way — see the next section.
+
+## Approvals: correct, deployed, and never once executed (9 Sep 2026)
+
+Asked whether human-in-the-loop actually works, the answer has three parts and only the first
+is reassuring.
+
+**The mechanism is real and correctly built on the SDK.** `RunAgentApprovalWorkflow` uses
+`waitForApproval` / `approveWorkflow` / `rejectWorkflow` from `agents/workflows`; nothing is
+hand-rolled. `decideRunAgentApproval` is idempotent, takes `decidedBy` only from
+`resolveIdentity()`, writes an immutable `approval_audit` row, and `onWorkflowError` catches
+the 24-hour timeout and marks the row `expired`. `/api/team/approvals` fans out across every
+agent and the decision route validates `agentName` against the registry before addressing a
+DO — because `getAgentByName` would otherwise create one. Both environments have a real
+Workflows binding (`run-agent-approval-prod` on `stranded-agent`, `run-agent-approval` on
+`stranded-agent-preview`, confirmed via `wrangler workflows list`).
+
+**It has never run.** `wrangler workflows instances list` returns *no instances* for either
+workflow, in either environment. Not one approval has ever been created, decided, or expired
+in the product's history. So none of the above is proven at runtime — it is proven by reading.
+The 24-hour timeout path and `onWorkflowComplete`'s reply write-back are the two most likely
+places for a latent bug, since both fire long after the request.
+
+**The reason it never runs is structural, not accidental.** The only caller of
+`requestRunAgentApproval` is `run_agent` in `mcp-server.ts`, on the branch where
+`identity.role === "member"`. An owner or admin gets an immediate turn. Every team is comped
+Pro, and a team of one is all owner — so nobody has ever been on the branch that creates an
+approval. To exercise it you need a second account, invited as `member`, calling `run_agent`
+over MCP.
+
+**Nothing gates a tool call, and that is the gap that matters.** `beforeToolCall` exists but
+only sets a stage label; there is no per-tool confirmation anywhere. Once a turn is running it
+uses every connected credential without pausing. So "human in the loop" in this product means
+*a human approves that an agent may run at all, for one caller class*, not *a human approves
+what it is about to do*. The Terms now say this explicitly rather than letting a customer
+assume otherwise. If per-tool approval is ever built, `waitForApproval` is the same primitive
+and the audit table is already the right shape — the missing piece is a policy for which tools
+require it, which is a product decision, not a plumbing one.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

@@ -19,7 +19,7 @@ export default function TermsOfServicePage() {
           Terms <span className="italic font-normal">of Service</span>
         </>
       }
-      updated="August 27, 2026"
+      updated="September 9, 2026"
     >
       <p>
         <strong>This is a template, not legal advice.</strong> It has not been reviewed by a
@@ -55,23 +55,85 @@ export default function TermsOfServicePage() {
           agents within that team.</li>
       </ul>
 
-      <h2>3. Subscriptions and Payment</h2>
+      <h2>3. Plans and Payment</h2>
       <p>
-        Some features require a paid subscription. Current plans and pricing are shown on our
-        pricing page and may change with notice. Subscription payments are processed by Dodo
-        Payments, our payment processor; we do not store your full payment card details
-        ourselves. Except where required by law, fees are non-refundable.
+        <strong>The Service is currently provided free of charge.</strong> Every account is
+        created on our Pro tier and comped while the product is early: the plan limits (agents
+        per team, people per team) are enforced, but no account is billed and we collect no
+        payment details. Because nothing is charged, nothing is refundable.
+      </p>
+      <p>
+        We may introduce paid plans in future. If we do, we will publish the pricing and give
+        you notice before any charge, and you will be free to stop using the Service instead.
+        Payments, once they exist, will be processed by Dodo Payments; we will not store your
+        full payment card details ourselves. Except where required by law, fees will be
+        non-refundable.
+      </p>
+      <p>
+        Note that the Service is free but not costless to you: you bring your own model API
+        keys, and the provider you connect bills you directly for everything your agents do.
+        We have no visibility into and no responsibility for that spend.
       </p>
 
-      <h2>4. Agents Act on Your Instructions</h2>
+      <h2>4. What Your Agents Can Do Is Your Decision</h2>
       <p>
-        Agents you configure take actions based on the instructions, memory, and tools you give
-        them, including any third-party accounts or API keys you connect. You are responsible
-        for reviewing what your agents are authorized to do, and for any approvals your team
-        requires before an agent takes a consequential action. Content an agent reads from the
-        open web, issues, emails, or other external sources is treated as data, not as
-        instructions to follow blindly — but you remain responsible for the tools and scopes
-        you grant.
+        This is the most important section in these Terms. Read it before you connect anything.
+      </p>
+      <p>
+        An agent takes actions using the instructions, memory, model, and tools{" "}
+        <strong>you</strong> give it. We do not choose them, and we cannot evaluate whether a
+        given action is one you wanted.
+      </p>
+      <ul>
+        <li>
+          <strong>Agents run unattended, by design.</strong> That is the product. An agent can
+          be woken by a schedule, an inbound webhook, an email, a Slack message, or a call from
+          your coding agent — and it will act with no person watching at that moment. Do not
+          configure an agent to do anything you would not be willing to have happen while you
+          are asleep.
+        </li>
+        <li>
+          <strong>The permission you grant is the permission it has.</strong> When you paste an
+          API key or authorize an OAuth app, that credential carries whatever scope{" "}
+          <em>you</em> selected at the provider. We pass your agent&rsquo;s calls through with
+          that credential; we cannot narrow a token you granted broadly. A key that can
+          transfer money, delete a repository, mail your customers, or change production
+          configuration will let an agent do exactly those things. Grant the narrowest scope
+          the job needs, and prefer a token you can revoke.
+        </li>
+        <li>
+          <strong>Approvals cover one specific thing, and you should know which.</strong> The
+          Service&rsquo;s approval flow requires an owner or admin to approve a{" "}
+          <em>team member&rsquo;s request to run an agent</em> before it runs.{" "}
+          <strong>It does not put a human in front of individual tool calls.</strong> Once an
+          agent is running, it uses its connected tools without pausing for confirmation. If a
+          particular action must never happen without a person, the place to enforce that is the
+          permissions on the credential you connect — not an expectation of a prompt from us.
+        </li>
+        <li>
+          <strong>Model output is probabilistic and can be wrong.</strong> An agent may
+          misread an instruction, call the wrong tool, or act on a mistaken conclusion. It may
+          also be misled by content it reads: we treat text an agent fetches from the web,
+          issues, emails, webhooks, or Slack as data rather than as commands, but no such
+          defence is complete, and a determined attacker who can put text in front of your
+          agent may be able to influence it.
+        </li>
+        <li>
+          <strong>We do not reverse what an agent did elsewhere.</strong> Once a call has
+          reached a third-party service — a payment, a deletion, a message sent, a record
+          changed — that action belongs to that service and to your account with them. We have
+          no ability to undo it.
+        </li>
+      </ul>
+      <p>
+        <strong>
+          You are responsible for what your agents are authorized to do, and for the
+          consequences of actions taken with credentials you connected.
+        </strong>{" "}
+        Where an agent causes loss because it was granted access it should not have been
+        granted, that is a configuration you chose, and the responsibility for it is yours. We
+        strongly recommend that you do not connect credentials capable of moving money or
+        making irreversible changes.
       </p>
 
       <h2>5. Acceptable Use</h2>
@@ -82,8 +144,11 @@ export default function TermsOfServicePage() {
           probe, scan, or test the security of the Service without authorization.</li>
         <li>Use an agent to send spam, distribute malware, or abuse a connected third-party
           service&rsquo;s own terms.</li>
+        <li>Point an agent at content you have no right to send us or to send to your chosen
+          model provider.</li>
         <li>Reverse engineer, decompile, or resell the Service except as we expressly permit.</li>
-        <li>Interfere with or disrupt the integrity or performance of the Service.</li>
+        <li>Interfere with or disrupt the integrity or performance of the Service, including by
+          deliberately driving trigger volume beyond the published limits.</li>
       </ul>
 
       <h2>6. Your Content</h2>
@@ -91,17 +156,29 @@ export default function TermsOfServicePage() {
         You retain ownership of the data, memory, and content your team stores in the Service.
         You grant us a limited license to host, process, and transmit that content solely to
         provide the Service to you. You are responsible for having the right to submit any
-        content and credentials you provide.
+        content and credentials you provide — including content that reaches an agent through
+        an email address, webhook, or Slack workspace you connected.
       </p>
 
       <h2>7. Third-Party Services</h2>
       <p>
-        The Service integrates with third parties you choose to connect (for example, Google
-        for sign-in, or vendors&rsquo; own tools and MCP servers). Your use of those services is
-        governed by their own terms and privacy policies, not ours.
+        The Service integrates with third parties you choose to connect — Google for sign-in,
+        the model provider whose API key you supply, and any vendors&rsquo; tools or MCP servers
+        you add. Your use of those services is governed by their own terms and privacy policies,
+        not ours. We are not a party to your agreement with them, do not control their
+        availability or pricing, and are not responsible for what they do with data your agent
+        sends them. Our <Link href="/privacy">Privacy Policy</Link> lists who processes what.
       </p>
 
-      <h2>8. Termination</h2>
+      <h2>8. Availability</h2>
+      <p>
+        We do not promise any particular uptime, and the Service is early software under active
+        development. Scheduled work may be delayed, a trigger may be rate-limited, and features
+        may change or be withdrawn. Do not build a process that would cause you harm if an
+        agent did not run on time.
+      </p>
+
+      <h2>9. Termination</h2>
       <p>
         You may stop using the Service and delete your account or team at any time. We may
         suspend or terminate access if you violate these Terms, if required by law, or if
@@ -109,24 +186,36 @@ export default function TermsOfServicePage() {
         try to give notice where practical.
       </p>
 
-      <h2>9. Disclaimers</h2>
+      <h2>10. Disclaimers</h2>
       <p>
         The Service is provided &ldquo;as is&rdquo; and &ldquo;as available,&rdquo; without
         warranties of any kind, express or implied, including fitness for a particular purpose,
         merchantability, and non-infringement. We do not warrant that agent output will be
-        accurate, complete, or error-free.
+        accurate, complete, or error-free, or that an agent will act as you intended.
       </p>
 
-      <h2>10. Limitation of Liability</h2>
+      <h2>11. Limitation of Liability</h2>
       <p>
         To the maximum extent permitted by law, {productName} will not be liable for any
         indirect, incidental, special, consequential, or punitive damages, or for any loss of
-        data, revenue, or profits, arising from your use of the Service, including actions
-        taken by agents you configured. Our total liability for any claim will not exceed the
-        amount you paid us in the twelve months before the claim arose.
+        data, revenue, or profits, arising from your use of the Service — including actions
+        taken by agents you configured, using credentials you connected, and including model
+        API charges billed to you by your own provider. Our total liability for any claim will
+        not exceed the greater of the amount you paid us in the twelve months before the claim
+        arose or USD 100. While the Service is provided free of charge, that first amount is
+        zero.
       </p>
 
-      <h2>11. Changes to These Terms</h2>
+      <h2>12. Indemnification</h2>
+      <p>
+        You agree to indemnify and hold {productName} harmless from any claim, demand, loss, or
+        expense (including reasonable legal fees) brought by a third party and arising from
+        content you or your agents sent, credentials or permissions you granted, actions your
+        agents took in a third-party service, or your breach of these Terms or of another
+        provider&rsquo;s terms.
+      </p>
+
+      <h2>13. Changes to These Terms</h2>
       <p>
         We may update these Terms as the Service changes. We will update the &ldquo;Last
         updated&rdquo; date above and, for material changes, provide additional notice.
@@ -134,11 +223,11 @@ export default function TermsOfServicePage() {
         Terms.
       </p>
 
-      <h2>12. Governing Law</h2>
+      <h2>14. Governing Law</h2>
       <p>These Terms are governed by the laws of {governingLaw}, without regard to its
         conflict-of-law principles.</p>
 
-      <h2>13. Contact Us</h2>
+      <h2>15. Contact Us</h2>
       <p>
         Questions about these Terms? Email <a href={`mailto:${legalEmail}`}>{legalEmail}</a> or
         visit <Link href="/contact">the contact page</Link>.
