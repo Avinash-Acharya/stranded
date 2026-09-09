@@ -1226,6 +1226,61 @@ beside, all of which act immediately — and the edit form no longer sends `tool
 Save cannot clobber a toggle made here with the value it happened to mount with. A partial
 `profile` patch is safe: `buildProfileRow` keeps `current` for anything undefined.
 
+## Team memory wrote down the system prompt, and called it the user's words (9 Sep 2026)
+
+**Found on /memory, six entries, two runs a minute apart, every one of them
+`PLATFORM_CAPABILITIES` paraphrased back as a team fact:** *"No webhook is used"*,
+*"No schedule is used for the agent"*, *"The team prefers a minimal schedule (e.g., every 15
+minutes) over instant response via webhook"*, *"The maximum number of agents is 5"*. Three of
+them contradicted each other about scheduling, two were the absence of a configuration, and
+one had already gone stale on the way in - it says 15 minutes, and the floor became 10 the
+day before.
+
+This is the 2026-08-25 failure (`DEFAULT_TASK_PROMPT` restated as knowledge) recurring
+against a **different prompt**. `PLATFORM_CAPABILITIES` shipped the previous day and is
+prepended to `AGENT_GUARDRAILS` on every turn, so it is a standing supply of fluent
+declarative non-facts sitting in every transcript the extractor reads. **A new prompt block
+is a new source of extractable junk - budget a gate for it in the same commit.**
+
+Four things were wrong and all four are fixed.
+
+- **An identical restatement was treated as a supersede.** `setKnowledgeEntry`'s upsert ran
+  unconditionally, so re-extracting the same sentence copied `content` into
+  `superseded_value` (the doubled, struck-through row on /memory that exposed all of this),
+  reset `created_at`, logged an activity row for nothing, and reset `last_retrieved`. That
+  last one **inverts rule 4**: decay measures the grace period from `created_at`, so a fact
+  the model re-derives every run restarts its own clock every run and can never be evicted,
+  while a good fact nobody restates ages normally and is what gets dropped at the cap. Junk
+  was immortal precisely because it was junk. `classifyRestatement` (`knowledge-decay.ts`) is
+  now the rule, pure and tested: `write` / `skip` / `reattribute`.
+- **A chat turn attributed the model's inference to the human who was typing.** Row 16 of the
+  memory build-out fixed this for *scheduled* runs and left the chat branch alone, so /memory
+  told people they had personally written sentences a small model inferred from their
+  conversation. Extraction now writes `EXTRACTOR_ATTRIBUTION` on both branches. **A real
+  userId in `written_by` now means a human actually decided the fact** - today only via
+  `resolveMemoryConflict`'s overwrite and the debug seed route.
+- **That false attribution was load-bearing, twice.** `findColdestEligibleEntry` only ever
+  evicts machine-written entries and the precedence check refuses to let an unattended write
+  supersede a human-authored subject - so the largest producer of model-written facts was the
+  one producer neither mechanism could touch. `isUnattributedWrite` covers both attributions;
+  `"scheduler"` stays in the set because every row written before this carries it.
+- **Two new gates in `memory.ts`**, added the way the previous two waves were - the exact
+  phrases that got through, by name, not a paraphrase of them.
+  `PLATFORM_RESTATEMENT_PATTERN` catches the platform's own vocabulary;
+  `NEGATIVE_CONFIGURATION_PATTERN` catches "no X is used", because the absence of a
+  configuration is true until somebody clicks Create and then is a lie that outlives the
+  click - and nothing will ever contradict it in a later transcript, since nobody says "a
+  webhook is used" out loud once one exists.
+
+**`isRestatementOfPrompt` cannot be the fix here and pointing it at `PLATFORM_CAPABILITIES`
+would make things worse.** Its ratio is *how many of the fact's words appear in the prompt*,
+so a 350-word platform description made of common product nouns would reject a large share of
+every real fact a team ever states. It is also deliberately not applied to chat turns, which
+is where all six came from.
+
+The six entries themselves were deleted by hand from /memory. Nothing backfills them: they
+were stamped with a real userId, which is exactly what made them permanent.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

@@ -147,7 +147,12 @@ import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
-import { SCHEDULER_ATTRIBUTION, TeamDO, type CustomMcpServerRow } from "./team";
+import {
+  EXTRACTOR_ATTRIBUTION,
+  SCHEDULER_ATTRIBUTION,
+  TeamDO,
+  type CustomMcpServerRow,
+} from "./team";
 import {
   bucketACredentialProviders,
   findBucketACredentialProvider,
@@ -4776,6 +4781,16 @@ export class StrandedAgent extends Think<Env> {
     // one after the fact. `triggeredBy` two fields up already special-cases
     // this correctly (`scheduledKind === "scheduled" ? "scheduler" : ...`);
     // `writtenBy` here needs the identical branch, not a separate policy.
+    //
+    // 2026-09-09: that branch was still wrong on its other side. A chat turn
+    // wrote extracted facts under `currentUserId` - the person who happened
+    // to be typing - and six paraphrases of PLATFORM_CAPABILITIES turned up
+    // on /memory labelled "written by avinash", human-authored, and therefore
+    // exempt from both decay and supersede. Extraction is the small model
+    // either way, so it now says so: EXTRACTOR_ATTRIBUTION on both branches,
+    // and a real userId in written_by means a human actually decided the
+    // fact. `triggeredBy` above still keeps the scheduler/human distinction,
+    // which is the question that field is for.
     // isScheduledRun: found via this same day's live verification of row 13
     // - a scheduled task's userText is DEFAULT_TASK_PROMPT/agent_tasks.prompt
     // (instructional text), not a human's statement, so memory.ts's gate
@@ -4786,7 +4801,7 @@ export class StrandedAgent extends Think<Env> {
       team,
       { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
       {
-        writtenBy: scheduledKind === "scheduled" ? SCHEDULER_ATTRIBUTION : (currentUserId ?? "u_dev"),
+        writtenBy: EXTRACTOR_ATTRIBUTION,
         agentName,
         runId: result.requestId,
       },

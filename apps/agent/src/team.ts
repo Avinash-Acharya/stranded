@@ -22,6 +22,7 @@ import {
   wrapDek,
 } from "./crypto";
 import {
+  classifyRestatement,
   DECAY_GRACE_PERIOD_DAYS,
   deleteKnowledgeEntry,
   findColdestEligibleEntry,
@@ -84,6 +85,38 @@ interface KnowledgeMeta {
 // check below and server.ts's attribution logic read the same constant
 // instead of two copies of the same magic string that could drift apart.
 export const SCHEDULER_ATTRIBUTION = "scheduler";
+
+// 2026-09-09, live-caught on /memory: six entries stamped `written by
+// avinash` that no human ever wrote. Row 16 above fixed half of an
+// attribution bug and left the other half standing - a *scheduled* run no
+// longer wrote facts under whichever human last chatted, but a **chat** turn
+// still wrote them under the person who was typing. Extraction is the small
+// model reading a transcript either way; the human said something, they did
+// not assert a team fact. Stamping their id on the model's paraphrase is
+// wrong on its own, and it is load-bearing wrong twice over:
+//
+//   - knowledge-decay.ts only ever evicts unattributed entries, so a
+//     model-written fact wearing a human's id is exempt from rule 4 forever
+//   - the precedence check below refuses to let a later run supersede a
+//     human-authored subject, so nothing could correct it either
+//
+// which is how six paraphrases of PLATFORM_CAPABILITIES became permanent.
+// One attribution for both channels rather than two: the distinction that
+// matters here is "a person decided this" vs "a model inferred it", and
+// which trigger the model happened to be inferring under is already on the
+// row (agent_name, run_id) and in activity_log. After this, a real userId in
+// written_by means a human genuinely chose the fact - today only via
+// resolveMemoryConflict's overwrite and the debug seed route.
+export const EXTRACTOR_ATTRIBUTION = "extractor";
+
+// Both machine attributions above, as one predicate. A human-authored fact
+// outranks an unattended write and is never a decay candidate; everything
+// the model wrote itself is neither. `scheduler` is still matched because
+// every row written before 2026-09-09 carries it - this is the compatibility
+// seam, not a live second policy.
+export function isUnattributedWrite(writtenBy: string): boolean {
+  return writtenBy === SCHEDULER_ATTRIBUTION || writtenBy === EXTRACTOR_ATTRIBUTION;
+}
 
 // KB §13's memory-write-path directive, "plus a cap": a ceiling on entries
 // per team. Rule-2 dedupe is still key-slug-based (§9a.5), so every distinct
@@ -592,9 +625,9 @@ export class TeamDO extends Agent<Env> {
     // isn't a real disagreement, so it's let through rather than raising
     // noise on the approvals surface for nothing.
     if (
-      meta.writtenBy === SCHEDULER_ATTRIBUTION &&
+      isUnattributedWrite(meta.writtenBy) &&
       existing &&
-      existing.written_by !== SCHEDULER_ATTRIBUTION &&
+      !isUnattributedWrite(existing.written_by) &&
       existing.content !== content
     ) {
       const conflictId = crypto.randomUUID();
@@ -607,6 +640,42 @@ export class TeamDO extends Agent<Env> {
            ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
       `;
       return { outcome: "conflict", conflictId };
+    }
+
+    // A restatement that changes nothing is not a write - see
+    // classifyRestatement's own comment for what the unconditional upsert
+    // below used to do to a re-extracted fact, and why resetting its decay
+    // clock was the damaging part rather than the doubled row on /memory.
+    const restatement = classifyRestatement(
+      existing && {
+        content: existing.content,
+        machineWritten: isUnattributedWrite(existing.written_by),
+      },
+      { content, machineWritten: isUnattributedWrite(meta.writtenBy) },
+    );
+    if (restatement === "skip") return { outcome: "written" };
+    if (restatement === "reattribute") {
+      // Authorship only. Not the upsert below, which would put an identical
+      // copy of the content into superseded_value - the same doubled row this
+      // whole branch exists to stop - and would restart a decay clock for a
+      // fact that did not change. The search index needs nothing either: the
+      // content it holds is already this content.
+      this.sql`
+        UPDATE knowledge_meta
+        SET written_by = ${meta.writtenBy}, agent_name = ${meta.agentName}, run_id = ${meta.runId}
+        WHERE key = ${key}
+      `;
+      await this.logActivity({
+        kind: "system",
+        taskName: `memory_write:${key}`,
+        agentName: meta.agentName,
+        runId: meta.runId,
+        triggeredBy: meta.writtenBy,
+        userText: "",
+        assistantText: `Confirmed "${key}" as team-authored: ${content}`,
+        status: "completed",
+      });
+      return { outcome: "written" };
     }
 
     // The cap only blocks a genuinely new subject - superseding an existing
@@ -625,7 +694,10 @@ export class TeamDO extends Agent<Env> {
         // delete, not a soft archive (see ensureReady's ALTER comment) -
         // read the content first so the activity_log record below still has
         // something to show, since deleteKnowledgeEntry removes the row.
-        const coldestKey = findColdestEligibleEntry(this.sql.bind(this), SCHEDULER_ATTRIBUTION);
+        const coldestKey = findColdestEligibleEntry(this.sql.bind(this), [
+          SCHEDULER_ATTRIBUTION,
+          EXTRACTOR_ATTRIBUTION,
+        ]);
         if (!coldestKey) return { outcome: "capped" };
         const coldest = this.sql<{ content: string }>`
           SELECT content FROM knowledge_meta WHERE key = ${coldestKey}

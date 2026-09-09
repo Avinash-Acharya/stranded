@@ -21,6 +21,14 @@ export type TeamMember = { userId: string; name: string; email: string; username
 // side of that boundary.
 const SCHEDULER_ACTOR = "scheduler";
 
+// team.ts's EXTRACTOR_ATTRIBUTION, same cross-Worker literal rule as above.
+// Only ever appears on a memory entry: it is what the end-of-run fact
+// extractor writes, on a chat turn and a scheduled run alike. Until
+// 2026-09-09 a chat turn's extracted facts were stamped with the userId of
+// whoever was typing, so /memory told people they had personally written
+// sentences a small model had inferred from their conversation.
+const EXTRACTOR_ACTOR = "extractor";
+
 // Fetched once per page via useTeamMembers below, not per-row - a team's
 // member list is small and doesn't change mid-session, so there's no reason
 // to look it up more than once per page load.
@@ -56,6 +64,9 @@ export function actorDisplayName(actorId: string, members: TeamMember[]): string
 export function ActorLabel({ actorId, members }: { actorId: string; members: TeamMember[] }) {
   if (actorId === SCHEDULER_ACTOR) {
     return <Badge tone="wait">Scheduled run</Badge>;
+  }
+  if (actorId === EXTRACTOR_ACTOR) {
+    return <Badge tone="neutral">Auto-extracted</Badge>;
   }
   return <span>{actorDisplayName(actorId, members) ?? actorId}</span>;
 }

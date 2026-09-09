@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DECAY_GRACE_PERIOD_DAYS,
   deleteKnowledgeEntry,
+  classifyRestatement,
   findColdestEligibleEntry,
   sanitizeFtsQuery,
   searchKnowledgeRows,
@@ -109,6 +110,10 @@ function daysAgo(n: number): string {
 }
 
 const SCHEDULER = "scheduler";
+const EXTRACTOR = "extractor";
+// Both machine attributions, matching team.ts's isUnattributedWrite - what
+// setKnowledgeEntry passes at the cap.
+const MACHINE = [SCHEDULER, EXTRACTOR];
 
 describe("findColdestEligibleEntry", () => {
   it("picks the scheduler-authored entry with the oldest last_retrieved", () => {
@@ -116,21 +121,21 @@ describe("findColdestEligibleEntry", () => {
     insertKnowledge(db, { key: "warm", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(1) });
     insertKnowledge(db, { key: "cold", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(20) });
     insertKnowledge(db, { key: "mid", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(10) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBe("cold");
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("cold");
   });
 
   it("never selects a human-authored entry, no matter how cold or old", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "human_ancient", writtenBy: "u_dev", createdAt: daysAgo(400), lastRetrieved: daysAgo(400) });
     insertKnowledge(db, { key: "scheduler_recent", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(9) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBe("scheduler_recent");
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("scheduler_recent");
   });
 
   it("returns null when every entry is human-authored", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "a", writtenBy: "u_dev", createdAt: daysAgo(400), lastRetrieved: daysAgo(400) });
     insertKnowledge(db, { key: "b", writtenBy: "u_other", createdAt: daysAgo(400) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBeNull();
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBeNull();
   });
 
   // An already-deleted (evicted) entry simply isn't a row any more, so it
@@ -146,7 +151,7 @@ describe("findColdestEligibleEntry", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "never_read_old", writtenBy: SCHEDULER, createdAt: daysAgo(60) });
     insertKnowledge(db, { key: "never_read_recent_but_past_grace", writtenBy: SCHEDULER, createdAt: daysAgo(DECAY_GRACE_PERIOD_DAYS + 1) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBe("never_read_old");
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("never_read_old");
   });
 
   // Cold-start asymmetry, edge case 2: the grace period itself. A fact
@@ -156,13 +161,13 @@ describe("findColdestEligibleEntry", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "brand_new", writtenBy: SCHEDULER, createdAt: daysAgo(0) });
     insertKnowledge(db, { key: "eligible", writtenBy: SCHEDULER, createdAt: daysAgo(DECAY_GRACE_PERIOD_DAYS + 1), lastRetrieved: daysAgo(1) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBe("eligible");
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("eligible");
   });
 
   it("returns null when the only eligible-by-attribution entry is still inside the grace period", () => {
     const db = makeDb();
     insertKnowledge(db, { key: "brand_new", writtenBy: SCHEDULER, createdAt: daysAgo(1) });
-    expect(findColdestEligibleEntry(fakeSql(db), SCHEDULER)).toBeNull();
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBeNull();
   });
 });
 
@@ -294,5 +299,82 @@ describe("narrowing to STAMP_LIMIT (the duplicate-immortality fix)", () => {
       .prepare("SELECT key FROM knowledge_meta WHERE last_retrieved IS NOT NULL")
       .all() as { key: string }[];
     expect(stamped).toHaveLength(STAMP_LIMIT);
+  });
+});
+
+describe("findColdestEligibleEntry across both machine attributions", () => {
+  // Until 2026-09-09 this function took the single "scheduler" literal, and
+  // chat-turn extraction stamped facts with the typing human's userId - so
+  // the largest producer of model-written facts was the one producer decay
+  // could never touch. Legacy rows still say "scheduler"; new ones say
+  // "extractor"; both are the model's own words and both must age out.
+  it("evicts an extractor-authored entry", () => {
+    const db = makeDb();
+    insertKnowledge(db, { key: "extracted", writtenBy: EXTRACTOR, createdAt: daysAgo(30), lastRetrieved: daysAgo(20) });
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("extracted");
+  });
+
+  it("picks the coldest across the two attributions, not the coldest within one", () => {
+    const db = makeDb();
+    insertKnowledge(db, { key: "sched_warm", writtenBy: SCHEDULER, createdAt: daysAgo(30), lastRetrieved: daysAgo(2) });
+    insertKnowledge(db, { key: "extract_cold", writtenBy: EXTRACTOR, createdAt: daysAgo(30), lastRetrieved: daysAgo(25) });
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("extract_cold");
+  });
+
+  // The governance rule this function has always enforced, re-asserted now
+  // that the eligible set has two members: a human's word still outranks
+  // both, however cold.
+  it("still never selects a human-authored entry", () => {
+    const db = makeDb();
+    insertKnowledge(db, { key: "human", writtenBy: "u_dev", createdAt: daysAgo(400), lastRetrieved: daysAgo(400) });
+    insertKnowledge(db, { key: "extracted", writtenBy: EXTRACTOR, createdAt: daysAgo(30), lastRetrieved: daysAgo(9) });
+    expect(findColdestEligibleEntry(fakeSql(db), MACHINE)).toBe("extracted");
+  });
+
+  it("returns null when the eligible set is empty", () => {
+    const db = makeDb();
+    insertKnowledge(db, { key: "extracted", writtenBy: EXTRACTOR, createdAt: daysAgo(400) });
+    expect(findColdestEligibleEntry(fakeSql(db), [])).toBeNull();
+  });
+});
+
+describe("classifyRestatement", () => {
+  const machine = (content: string) => ({ content, machineWritten: true });
+  const human = (content: string) => ({ content, machineWritten: false });
+
+  it("writes when the subject is new", () => {
+    expect(classifyRestatement(undefined, machine("Staging DB is in us-east-1."))).toBe("write");
+  });
+
+  it("writes when the content actually changed", () => {
+    expect(
+      classifyRestatement(machine("Staging DB is in us-east-1."), machine("Staging DB is in eu-west-1.")),
+    ).toBe("write");
+  });
+
+  // The 2026-09-09 bug, as a regression guard: re-extracting the identical
+  // sentence must not touch the row. It used to copy the content into
+  // superseded_value and reset created_at/last_retrieved, which restarted the
+  // decay grace period - so a fact the model re-derived every run could never
+  // be evicted, and the junk was immortal precisely because it was junk.
+  it("skips an identical restatement by the same class of author", () => {
+    expect(classifyRestatement(machine("No webhook is used."), machine("No webhook is used."))).toBe("skip");
+    expect(classifyRestatement(human("We deploy on Tuesdays."), human("We deploy on Tuesdays."))).toBe("skip");
+  });
+
+  // Content-identical but standing-changing: the fact stops being decay
+  // eligible and starts outranking later unattended writes, so it cannot be
+  // skipped even though nothing about the sentence moved.
+  it("reattributes when a human asserts what a model wrote", () => {
+    expect(classifyRestatement(machine("We deploy on Tuesdays."), human("We deploy on Tuesdays."))).toBe(
+      "reattribute",
+    );
+  });
+
+  // The other direction is a plain skip, never a downgrade: a model
+  // re-deriving a fact a human already stated must not strip that human's
+  // authorship and hand the fact to the decay sweep.
+  it("never downgrades a human-authored fact back to machine-authored", () => {
+    expect(classifyRestatement(human("We deploy on Tuesdays."), machine("We deploy on Tuesdays."))).toBe("skip");
   });
 });

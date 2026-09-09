@@ -284,3 +284,68 @@ describe("existingSubjectsPromptBlock", () => {
     expect(block).not.toContain("fact_14:"); // oldest of the batch, dropped first
   });
 });
+
+// 2026-09-09, live-caught on /memory. Six entries written across two runs a
+// minute apart, every one of them server.ts's PLATFORM_CAPABILITIES block
+// paraphrased back as though the team had decided it. Kept verbatim - the
+// same discipline the 2026-08-25 and 2026-08-28 waves used - because a
+// paraphrase of the incident is not what has to be caught.
+//
+// All six came from a *chat* turn, which is why none of the existing defences
+// applied: isRestatementOfPrompt is deliberately not run against chat turns,
+// and the three keyword patterns were written against the phrasing of the
+// previous incidents.
+const PLATFORM_PROMPT_RESTATEMENTS: [string, string][] = [
+  [
+    "monitoring_role",
+    "The team's configured role is to monitor the GitHub repository for new issues, pull requests, or commits.",
+  ],
+  ["github_pr_webhook", "No webhook is used."],
+  [
+    "schedule_interval_max",
+    "The team prefers a minimal schedule (e.g., every 15 minutes) over instant response via webhook.",
+  ],
+  ["agent_schedule_source", "No schedule is used for the agent."],
+  [
+    "schedule_delay",
+    "The agent will automatically answer any inbound query each time it runs, though there will be up to a 15-minute delay between a user's message and the reply.",
+  ],
+  ["agents_max", "The maximum number of agents is 5."],
+  // The prior value agents_max superseded, one run earlier: the same fact in
+  // different words, which is also why key-slug dedupe did not collapse them.
+  ["agents_max", "The team's plan allows up to 5 agents."],
+];
+
+describe("isDurableFactCandidate: the platform's own prompt is not a team fact", () => {
+  it.each(PLATFORM_PROMPT_RESTATEMENTS)(
+    "rejects %s as written on 2026-09-08",
+    (key, content) => {
+      expect(isDurableFactCandidate(key, content)).toBe(false);
+    },
+  );
+
+  // Rejected with no scheduled-run context at all, i.e. through the keyword
+  // gates alone - these arrived on a chat turn, where promptText is never
+  // passed. Asserted separately so a future change that starts passing
+  // promptText for chat turns cannot make this suite pass for the wrong
+  // reason.
+  it("rejects them without any promptText to compare against", () => {
+    for (const [key, content] of PLATFORM_PROMPT_RESTATEMENTS) {
+      expect(isDurableFactCandidate(key, content, {})).toBe(false);
+    }
+  });
+
+  // The gate is biased toward over-rejecting, but not toward rejecting every
+  // negated sentence or every sentence that names a trigger: these are real,
+  // durable team facts and each must still get through.
+  it.each([
+    ["data_residency", "No customer data leaves the EU."],
+    ["staging_policy", "No staging environment is used for hotfixes."],
+    ["deploy_cadence", "The team deploys every Tuesday."],
+    ["staging_region", "Staging DB is in us-east-1."],
+    ["alert_channel", "Deploy webhooks from GitHub go to the #eng-releases channel."],
+    ["oncall", "Priya is on call for the payments service this quarter."],
+  ])("still accepts %s", (key, content) => {
+    expect(isDurableFactCandidate(key, content)).toBe(true);
+  });
+});

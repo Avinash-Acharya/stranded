@@ -99,6 +99,51 @@ const TASK_SELF_DESCRIPTION_PATTERN =
 const ASSISTANT_OFFER_PATTERN =
   /\b(let me know|feel free to|we can dive deeper|happy to help|don't hesitate|if you(?:'d| would)? (?:like|want|need))\b/i;
 
+// 2026-09-09, live-caught on /memory: six entries, written across two runs a
+// minute apart, every one of them the model paraphrasing its own system
+// prompt back as a team fact - "No webhook is used", "No schedule is used for
+// the agent", "The team prefers a minimal schedule (e.g., every 15 minutes)
+// over instant response via webhook", "The maximum number of agents is 5".
+//
+// This is the 2026-08-25 failure mode exactly (DEFAULT_TASK_PROMPT restated
+// as knowledge), recurring against a *different* prompt: server.ts's
+// PLATFORM_CAPABILITIES, which shipped 2026-09-08 and is prepended to
+// AGENT_GUARDRAILS on every single turn. It enumerates the seven triggers,
+// the schedule floor and the plan's agent cap, so it is a standing supply of
+// fluent, declarative, entirely non-team sentences sitting in every
+// transcript this extractor reads. The existing filters were written against
+// the phrases of the previous incident and covered none of it.
+//
+// isRestatementOfPrompt cannot help here twice over: it is deliberately not
+// applied to chat turns (see its own comment), and these came from a chat
+// turn - and pointing it at PLATFORM_CAPABILITIES instead would be worse
+// than useless, because its ratio is "how many of the *fact's* words appear
+// in the prompt", so a 350-word platform description of common product nouns
+// would reject half of every real fact a team ever states. So this stays
+// what the previous two waves settled on: the exact phrases that got
+// through, added by name.
+//
+// One of these numbers had already gone stale on the way in - the schedule
+// floor became 10 minutes on 2026-09-09 and the entry says 15 - which is the
+// second-order argument for the gate. The prompt interpolates
+// MIN_SCHEDULE_INTERVAL_MINUTES precisely so a constant cannot drift; memory
+// copied the rendered sentence and drifted inside a day.
+const PLATFORM_RESTATEMENT_PATTERN =
+  /\b(?:configured role is|(?:max|maximum) number of agents|plan allows up to|up to \d+ agents?|shortest (?:allowed )?interval|minimum (?:allowed |schedule )?interval|minimal schedule|instant response via|the agent will (?:automatically )?(?:answer|reply|respond|run)|inbound quer(?:y|ies)|delay between (?:a|the) user)\b/i;
+
+// The absence of a configuration is never a durable fact. "No webhook is
+// used" is true until somebody clicks Create, at which point it is a lie
+// that outlives the click - and unlike a stale positive fact, nothing will
+// ever contradict it in a later transcript to trigger a supersede, because
+// nobody says "a webhook is used" out loud once one exists.
+//
+// Scoped to configuration nouns rather than any negated sentence on purpose:
+// "No customer data leaves the EU" is a real, durable team policy and has to
+// keep getting through. This file is biased toward over-rejecting, but not
+// toward rejecting every sentence that begins with "no".
+const NEGATIVE_CONFIGURATION_PATTERN =
+  /\bno\s+(?:\w+\s+){0,2}(?:webhook|schedule|cron|trigger|integration|connection|credential|api key|mcp server|tool|task)s?\s+(?:is|are)\s+(?:used|configured|set|set up|enabled|connected|in use)\b/i;
+
 const MIN_FACT_LENGTH = 12;
 
 // Same 2026-08-25 finding, the harder half: two of the five bad entries
@@ -154,6 +199,8 @@ export function isDurableFactCandidate(
   if (text.endsWith("?")) return false; // questions aren't facts
   if (SELF_REFERENTIAL_PATTERN.test(text)) return false; // "own config" failure mode
   if (TASK_SELF_DESCRIPTION_PATTERN.test(text)) return false; // "own config", 2nd wave
+  if (PLATFORM_RESTATEMENT_PATTERN.test(text)) return false; // "own config", 3rd wave
+  if (NEGATIVE_CONFIGURATION_PATTERN.test(text)) return false; // absence isn't a fact
   if (EVENT_COUNT_PATTERN.test(text)) return false; // "events" failure mode
   if (ASSISTANT_OFFER_PATTERN.test(text)) return false; // "let me know" failure mode
   if (context?.promptText && isRestatementOfPrompt(text, context.promptText)) return false;

@@ -15,6 +15,46 @@
 // the actual query logic is wrong.
 import type { SqlTaggedTemplate } from "./team-agents";
 
+// What a write means when the content it carries is the content already
+// stored. Pure and parameterized on booleans rather than importing team.ts's
+// attribution constants (team.ts imports *this* module - the dependency only
+// runs one way), so it is directly unit-testable without a Durable Object,
+// the same seam the rest of this file is built on.
+//
+// 2026-09-09: until this existed, setKnowledgeEntry's upsert ran
+// unconditionally and an identical restatement was indistinguishable from a
+// real change. It moved the content into superseded_value (a struck-through
+// row on /memory whose prior value is a byte-identical copy of its current
+// one), reset created_at, logged an activity row for nothing, and reset
+// last_retrieved.
+//
+// That last effect inverts rule 4. Decay measures the grace period from
+// created_at, so a fact the model re-derives on every run restarts its own
+// clock every run and can never be evicted, while a good fact nobody
+// restates ages normally and is what gets dropped at the cap. The facts most
+// likely to be junk were the ones made immortal by being junk.
+export type RestatementDecision =
+  // Nothing stored, or the content genuinely differs: the caller's normal
+  // insert/supersede path.
+  | "write"
+  // Identical content from the same class of author. Not a write at all -
+  // no supersede, no clock reset, no activity row.
+  | "skip"
+  // Identical content, but a human is now asserting what a model wrote. The
+  // fact does not change; its standing does - it stops being decay-eligible
+  // and starts outranking later unattended writes - so authorship is
+  // restamped without disturbing the row's history or its clocks.
+  | "reattribute";
+
+export function classifyRestatement(
+  existing: { content: string; machineWritten: boolean } | undefined,
+  incoming: { content: string; machineWritten: boolean },
+): RestatementDecision {
+  if (!existing || existing.content !== incoming.content) return "write";
+  if (existing.machineWritten && !incoming.machineWritten) return "reattribute";
+  return "skip";
+}
+
 // Cold-start asymmetry: a fact with no last_retrieved yet (never read) is not
 // "least recently used" the way a fact read once, long ago, is - it might
 // have been written five minutes ago. Two defenses, not one: (1)
@@ -33,18 +73,31 @@ export const DECAY_GRACE_PERIOD_DAYS = 7;
 // brief's own phrasing) rather than "a long horizon": a second magic-number
 // duration for human facts would need its own permanent babysitting - the
 // same reason rule 2 stayed key-based upsert instead of fuzzy/BM25 matching.
+// Takes the full set of machine attributions (team.ts's isUnattributedWrite,
+// as a list) rather than the single "scheduler" literal it took until
+// 2026-09-09. Chat-turn extraction used to be stamped with the typing
+// human's userId, which made every fact the model inferred during a
+// conversation permanently exempt from decay - the largest source of
+// extracted facts was the one source this function could never clean up.
+// `scheduler` stays in the set because every row written before that date
+// carries it.
 export function findColdestEligibleEntry(
   sql: SqlTaggedTemplate,
-  schedulerAttribution: string,
+  machineAttributions: string[],
 ): string | null {
-  const rows = sql<{ key: string }>`
-    SELECT key FROM knowledge_meta
-    WHERE written_by = ${schedulerAttribution}
-      AND created_at < datetime('now', ${"-" + DECAY_GRACE_PERIOD_DAYS + " days"})
+  if (machineAttributions.length === 0) return null;
+  // The attribution filter is applied in JS, not SQL: a tagged template binds
+  // one value per interpolation and has no way to spread a variable-length
+  // IN-list. Ordering and the grace-period arithmetic stay in SQL, where they
+  // belong; the scan they feed is bounded by MAX_KNOWLEDGE_ENTRIES (200), so
+  // reading past a few human-authored rows to reach the coldest machine one
+  // costs nothing.
+  const rows = sql<{ key: string; written_by: string }>`
+    SELECT key, written_by FROM knowledge_meta
+    WHERE created_at < datetime('now', ${"-" + DECAY_GRACE_PERIOD_DAYS + " days"})
     ORDER BY COALESCE(last_retrieved, created_at) ASC
-    LIMIT 1
   `;
-  return rows[0]?.key ?? null;
+  return rows.find((r) => machineAttributions.includes(r.written_by))?.key ?? null;
 }
 
 // A real delete, not a soft archive - correction, same day, after review.
