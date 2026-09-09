@@ -72,18 +72,27 @@ const ORDER = ["agent", "web", "admin"];
 // Checked after deploying. The agent Workers answering 401 is the pass
 // condition, not a failure: they reject any request without a capability
 // token, so a 200 there would mean the auth gate had come off.
+//
+// The agent probe hits an authenticated API route, not `/` (9 Sep 2026).
+// `/` used to fall through to the identity gate and 401, which is what this
+// check read as proof the gate was on - but once the Day-1 static chat page
+// moved above that gate and behind ENABLE_DEBUG_ROUTES, `/` started
+// answering 404 in both environments. The check failed, correctly: a 404
+// from a route that never reaches `resolveIdentity` proves nothing about
+// whether the gate is on. Probing a real `/api/team/*` route restores the
+// meaning. If this ever returns 200, the gate really is off.
 const HEALTH = {
   production: [
     { url: "https://stranded.page/api/auth/ok", expect: 200, note: "better-auth + D1" },
     { url: "https://stranded.page/", expect: 200, note: "app" },
     { url: "https://feedback.stranded.page/", expect: 200, note: "feedback board" },
-    { url: "https://stranded-agent.stranded.workers.dev/", expect: 401, note: "agent (401 = gate on)" },
+    { url: "https://stranded-agent.stranded.workers.dev/api/team/agents", expect: 401, note: "agent (401 = gate on)" },
   ],
   preview: [
     { url: "https://preview.stranded.page/api/auth/ok", expect: 200, note: "better-auth + D1" },
     { url: "https://preview.stranded.page/", expect: 200, note: "app" },
     { url: "https://preview.stranded.page/feedback", expect: 200, note: "feedback board (inline)" },
-    { url: "https://stranded-agent-preview.stranded.workers.dev/", expect: 401, note: "agent (401 = gate on)" },
+    { url: "https://stranded-agent-preview.stranded.workers.dev/api/team/agents", expect: 401, note: "agent (401 = gate on)" },
   ],
 };
 
