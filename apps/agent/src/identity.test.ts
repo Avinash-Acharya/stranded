@@ -32,10 +32,24 @@ function mint(
   return builder.sign(secret);
 }
 
-function requestWithToken(token: string, via: "header" | "query" = "header") {
-  return via === "header"
-    ? new Request("https://agent.example/", { headers: { Authorization: `Bearer ${token}` } })
-    : new Request(`https://agent.example/?token=${encodeURIComponent(token)}`);
+// "query" builds a real WebSocket upgrade, because since 9 Sep 2026 that is
+// the only kind of request the `?token=` param is read on at all -
+// `requestWithToken(t, "query")` without the Upgrade header would be testing
+// a shape the product never sends. "query-no-upgrade" is that shape, kept so
+// the restriction itself has a test.
+function requestWithToken(
+  token: string,
+  via: "header" | "query" | "query-no-upgrade" = "header",
+) {
+  if (via === "header") {
+    return new Request("https://agent.example/", {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  }
+  const url = `https://agent.example/?token=${encodeURIComponent(token)}`;
+  return via === "query"
+    ? new Request(url, { headers: { Upgrade: "websocket" } })
+    : new Request(url);
 }
 
 describe("resolveIdentity", () => {
@@ -49,6 +63,49 @@ describe("resolveIdentity", () => {
       maxAgents: 1,
       agentName: "agent_default",
     });
+  });
+
+  // The query param exists because a browser cannot set a header on a
+  // WebSocket handshake. Every other request can, so every other request must
+  // - a token in a query string is a token in an access log.
+  // Two-phase rollout: absent is fine (a token minted before the claims
+  // existed, or by a web Worker mid-deploy), wrong is not.
+  it("accepts a token with no iss/aud, and refuses one carrying the wrong values", async () => {
+    const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
+    const base = () =>
+      new SignJWT({ teamId: "team_a", role: "owner", maxAgents: 5 })
+        .setProtectedHeader({ alg: "HS256" })
+        .setSubject("user_1")
+        .setIssuedAt()
+        .setExpirationTime("5m");
+
+    const noClaims = await base().sign(secret);
+    expect(await resolveIdentity(requestWithToken(noClaims), env)).not.toBeNull();
+
+    const rightClaims = await base()
+      .setIssuer("stranded-web")
+      .setAudience("stranded-agent")
+      .sign(secret);
+    expect(await resolveIdentity(requestWithToken(rightClaims), env)).not.toBeNull();
+
+    const wrongIssuer = await base().setIssuer("somebody-else").sign(secret);
+    expect(await resolveIdentity(requestWithToken(wrongIssuer), env)).toBeNull();
+
+    const wrongAudience = await base().setAudience("some-other-worker").sign(secret);
+    expect(await resolveIdentity(requestWithToken(wrongAudience), env)).toBeNull();
+  });
+
+  it("refuses a ?token= query param on a request that is not a WebSocket upgrade", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1", maxAgents: 1 });
+    expect(await resolveIdentity(requestWithToken(token, "query-no-upgrade"), env)).toBeNull();
+  });
+
+  it("accepts an Upgrade header in any case, since RFC 9110 makes it case-insensitive", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1", maxAgents: 1 });
+    const req = new Request(`https://agent.example/?token=${encodeURIComponent(token)}`, {
+      headers: { Upgrade: "WebSocket" },
+    });
+    expect(await resolveIdentity(req, env)).not.toBeNull();
   });
 
   it("resolves a valid token passed as a WebSocket ?token= query param", async () => {

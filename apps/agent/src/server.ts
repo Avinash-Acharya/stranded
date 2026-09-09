@@ -114,6 +114,11 @@ import {
 } from "./agent-slack";
 import { debugRouteRefusal } from "./debug-routes";
 import { planAgentCreation, uniqueAgentName } from "./agent-naming";
+// Imported for PLATFORM_CAPABILITIES below, which tells the model the floor.
+// Interpolated rather than typed out: a prompt and a validator quoting
+// different numbers is a support ticket that looks like a product bug.
+import { MIN_SCHEDULE_INTERVAL_MINUTES } from "./schedule-validation";
+import { rejectUnsafeVendorUrl } from "./vendor-url";
 import {
   type DestroyAgentResult,
   type DestroyDeps,
@@ -386,8 +391,8 @@ function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
 // leaving "don't guess" implicit.
 // What this platform actually is, stated once, for every turn (9 Sep 2026).
 //
-// Live-caught: asked how to react to something faster than the 15-minute
-// schedule floor allows, an agent replied with four numbered steps telling
+// Live-caught: asked how to react to something faster than the schedule
+// floor allows, an agent replied with four numbered steps telling
 // the user to "create a lightweight HTTP endpoint" in "Express, FastAPI, or
 // a serverless platform like Vercel Functions", deploy it to a public HTTPS
 // URL, "make sure the port is reachable", and then paste that URL into
@@ -423,8 +428,9 @@ const PLATFORM_CAPABILITIES =
   "a hosting provider. Everything below is set up by clicking, on this agent's own page in " +
   "the Stranded web app.\n" +
   "Exactly seven things can start a run, and nothing else can:\n" +
-  "1. A scheduled task on this agent. The shortest interval allowed is every 15 minutes; " +
-  "anything faster is rejected when saved, so never propose or suggest one.\n" +
+  `1. A scheduled task on this agent. The shortest interval allowed is every ` +
+  `${MIN_SCHEDULE_INTERVAL_MINUTES} minutes; anything faster is rejected when saved, so ` +
+  "never propose or suggest one.\n" +
   "2. A person typing in this agent's chat.\n" +
   "3. An MCP call from a coding agent (Claude Code, Cursor, Codex and others) pointed at " +
   "the team's Stranded MCP endpoint.\n" +
@@ -1522,27 +1528,6 @@ async function timingSafeEqualStrings(provided: string, expected: string): Promi
   return subtle.timingSafeEqual(providedHash, expectedHash);
 }
 
-function rejectUnsafeVendorUrl(rawUrl: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    return "not a valid URL";
-  }
-  if (parsed.protocol !== "https:") return "must be an https:// URL";
-  const host = parsed.hostname.toLowerCase();
-  const isBlocked =
-    host === "localhost" ||
-    host === "0.0.0.0" ||
-    host === "::1" ||
-    host === "metadata.google.internal" ||
-    /^127\./.test(host) ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^169\.254\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
-  return isBlocked ? "points at a private, loopback, or link-local address" : null;
-}
 
 // Slug used both as the custom server's storage key and its MCP tool-name
 // prefix (Final verdict Part 2: "still slug the name yourself - it becomes a
@@ -4873,6 +4858,12 @@ declare global {
     // Best-effort exactly like WEBHOOK_LIMITER - see the comment at the
     // /hook/ route for what that does and does not buy.
     SLACK_LIMITER?: RateLimit;
+    // Per-IP bound on the unauthenticated /hook/ route. Separate from
+    // WEBHOOK_LIMITER because that one's key is built from the URL, which the
+    // caller writes - see the binding's own comment in wrangler.jsonc.
+    // Optional for the same reason SLACK_LIMITER is: a deploy that predates
+    // the binding must not throw on a route that still has to work.
+    HOOK_IP_LIMITER?: RateLimit;
   }
 }
 
@@ -5185,6 +5176,32 @@ export default {
       // backed by real SQLite rows rather than a cache. What an unauthenticated
       // flood can still buy is a DO wake and a failed secret check - no model
       // call, no turn, and no delivery row unless the hook actually exists.
+      // Two keys, because one of them is chosen by the caller (9 Sep 2026).
+      //
+      // The per-hook key below is the right shape for the case it was written
+      // for - a distributed flood at one real customer's hook, which an IP key
+      // would miss entirely. But both halves of that key are path segments the
+      // caller writes, so a caller that varies them gets a fresh budget on
+      // every request and this limiter never fires at all. That mattered more
+      // than it looks: `getAgentByName` below *creates* the Durable Object it
+      // addresses, and Durable Objects have no "does this one exist" call to
+      // check with first, so the uncapped case was unauthenticated, unbounded
+      // DO creation keyed by whatever the caller typed.
+      //
+      // The IP key is the half that does not depend on the caller's input.
+      // Neither is exact - both are the same best-effort binding described
+      // below - and neither is what bounds spend. That is still the two
+      // SQLite counters inside the DOs, which sit behind the secret check.
+      const byIp = await env.HOOK_IP_LIMITER?.limit({
+        // cf-connecting-ip is set by the edge and a client cannot forge it.
+        // Absent only for a service-binding call, which cannot reach this
+        // route - fall back to a shared key rather than skipping the check,
+        // so a missing header can never mean "unlimited".
+        key: request.headers.get("cf-connecting-ip") ?? "no-ip",
+      });
+      if (byIp && !byIp.success) {
+        return Response.json({ error: "too many requests" }, { status: 429 });
+      }
       const limited = await env.WEBHOOK_LIMITER.limit({ key: `${teamId}:${agentName}` });
       if (!limited.success) {
         return Response.json({ error: "too many requests" }, { status: 429 });
@@ -5257,7 +5274,16 @@ export default {
       // will not be until the signature is verified; taking it from the
       // unverified body to build a key would be trusting the body first.
       if (env.SLACK_LIMITER) {
-        const limited = await env.SLACK_LIMITER.limit({ key: "slack-events" });
+        // Keyed on the caller's IP, not on a constant (9 Sep 2026). It was
+        // `"slack-events"` - one global bucket shared by every connected
+        // workspace - so anyone able to POST unsigned rubbish here could
+        // exhaust it and shed real events for every tenant at once. The
+        // workspace really is unknown at this point and must stay unknown
+        // (taking it from an unverified body is the trap agent-webhook.ts
+        // documents), but the IP is known before anything is parsed.
+        const limited = await env.SLACK_LIMITER.limit({
+          key: request.headers.get("cf-connecting-ip") ?? "no-ip",
+        });
         if (!limited.success) return new Response("Too many requests", { status: 429 });
       }
 
@@ -5392,6 +5418,34 @@ export default {
     // unauthenticated fast paths above (mcp/callback, the admin routes,
     // platform-assets) so those never pay for a DO round trip they don't need.
     await ensureDynamicVendorsLoaded(env);
+
+    // KB §14b.2 block 5: the throwaway static chat page, a Day-1 dev aid that
+    // predates apps/web's real chat client. Only for a plain GET - a
+    // WebSocket upgrade to the same path falls through to the agent forward
+    // below, which is what actually completes the upgrade.
+    //
+    // Moved above the identity gate and behind ENABLE_DEBUG_ROUTES on
+    // 9 Sep 2026. It used to sit after the gate, which meant the only way to
+    // open it was `/?token=<capability token>` - and restricting the
+    // `?token=` query param to real WebSocket upgrades (identity.ts) would
+    // otherwise have broken it. The choice was to re-open that param for
+    // ordinary GETs or to stop shipping a dev page to production; this is the
+    // second. It carries no team data - it is static HTML that reads the
+    // token out of its own URL and opens a socket, and the socket is what
+    // authenticates - so serving it before the gate exposes nothing, and
+    // `enableFlag` keeps it off in production regardless.
+    if (
+      url.pathname === "/" &&
+      request.method === "GET" &&
+      request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
+    ) {
+      if (String(env.ENABLE_DEBUG_ROUTES) !== "true") {
+        return new Response("Not found", { status: 404 });
+      }
+      return new Response(CHAT_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
 
     const identity = await resolveIdentity(request, env);
     if (!identity) return new Response("Unauthorized", { status: 401 });
@@ -7494,18 +7548,6 @@ export default {
         env,
         ctx,
       );
-    }
-
-    // KB §14b.2 block 5: the throwaway chat page. Only for a plain GET - a
-    // WebSocket upgrade to the same path falls through to the agent forward
-    // below, which is what actually completes the upgrade.
-    if (
-      url.pathname === "/" &&
-      request.headers.get("Upgrade")?.toLowerCase() !== "websocket"
-    ) {
-      return new Response(CHAT_HTML, {
-        headers: { "content-type": "text/html; charset=utf-8" },
-      });
     }
 
     // Open decision #19 (per-agent chat routing), closed: the DO instance

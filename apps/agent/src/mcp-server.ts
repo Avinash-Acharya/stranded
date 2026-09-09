@@ -163,9 +163,39 @@ export function createStrandedMcpServer(
       }
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetName}`);
       if (identity.role !== "member") {
+        // The team-wide trigger ceiling, the same SQLite counter a webhook,
+        // an inbound email and a Slack mention all share (TeamDO's own
+        // comment explains why it is one counter and not four).
+        //
+        // This path was the only spending trigger with no ceiling at all
+        // until 9 Sep 2026: an owner or admin calling run_agent runs a full
+        // turn right here, immediately, and nothing counted it. It is also
+        // the one most likely to run away without anyone meaning it to - the
+        // caller is a coding agent holding a long-lived OAuth token, and a
+        // retry loop in someone's editor is an ordinary Tuesday.
+        //
+        // Checked before the turn, unlike the webhook's cap, which is checked
+        // after authentication: there is no unauthenticated caller here to
+        // exhaust somebody else's budget with, so the reason for deferring it
+        // does not apply.
+        if (!(await team.recordTriggerFire("mcp"))) {
+          return {
+            content: [
+              {
+                type: "text",
+                text:
+                  "This team has hit its hourly limit on agent runs. It resets within the " +
+                  "hour - if this was a loop, stop it before retrying.",
+              },
+            ],
+          };
+        }
         const reply = await agent.runApprovedTurn(text, identity.userId);
         return { content: [{ type: "text", text: reply ?? "(no reply)" }] };
       }
+      // A member's call is not metered here: it writes an approval row and
+      // spends nothing. The turn it may later become is spent by the
+      // owner/admin who approves it, and that path is bounded on its own.
       const workflowId = await agent.requestRunAgentApproval(text, identity.userId);
       return {
         content: [

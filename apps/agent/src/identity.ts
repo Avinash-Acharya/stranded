@@ -1,5 +1,12 @@
 import { jwtVerify } from "jose";
 
+// Must match apps/web's agent-token.ts. Literals rather than a shared import:
+// the two Workers deliberately share no code (same rule as
+// PRIMARY_AGENT_NAME), so a change to either string is a change to both files
+// in one deploy.
+const EXPECTED_ISSUER = "stranded-web";
+const EXPECTED_AUDIENCE = "stranded-agent";
+
 export interface Identity {
   userId: string;
   teamId: string;
@@ -38,6 +45,15 @@ export interface Identity {
  * specifically — browsers can't set custom headers on a WS handshake, so
  * that's the only place a query param is used.
  *
+ * "Specifically" is now enforced rather than merely described (9 Sep 2026).
+ * The query-param branch used to be taken on *any* request, so every route on
+ * this Worker accepted a capability token in its URL — and a token in a query
+ * string is a token in an access log, a proxy log and a browser history, which
+ * is exactly the exposure the Authorization header exists to avoid. It is only
+ * read now when the request really is a WebSocket upgrade, which is the only
+ * case that cannot use a header. Five-minute TTL bounded the damage; it did
+ * not make the logging fine.
+ *
  * Pulled into its own module (Block 10) so it's unit-testable without a
  * Workers runtime — it only ever touches a `Request` and the token secret,
  * no DO/Workers-only API.
@@ -46,16 +62,47 @@ export async function resolveIdentity(
   request: Request,
   env: { AGENT_TOKEN_SECRET: string },
 ): Promise<Identity | null> {
-  const url = new URL(request.url);
   const header = request.headers.get("Authorization");
+  // Case-insensitive per RFC 9110 — `Upgrade: WebSocket` is what some clients
+  // send, and treating it as a non-upgrade would break their chat rather than
+  // fail closed on anything.
+  const isWebSocketUpgrade =
+    request.headers.get("Upgrade")?.toLowerCase() === "websocket";
   const token = header?.startsWith("Bearer ")
     ? header.slice("Bearer ".length)
-    : url.searchParams.get("token");
+    : isWebSocketUpgrade
+      ? new URL(request.url).searchParams.get("token")
+      : null;
   if (!token) return null;
 
   try {
     const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
     const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+
+    // Checked leniently on purpose, and this is a deliberate two-phase
+    // rollout rather than a weak check left half-done (9 Sep 2026).
+    //
+    // `deploy.mjs` ships agent before web, so for the length of one deploy
+    // this Worker is new while the tokens reaching it are still the old
+    // ones. Requiring these claims outright would 401 every request in that
+    // window - a self-inflicted outage to close a low-severity gap. So a
+    // token *without* them is accepted (old mint, mid-deploy) and a token
+    // with the *wrong* ones is refused (a token minted for something else,
+    // which is the case worth catching).
+    //
+    // Phase two, once no token predating 9 Sep 2026 can still be alive - the
+    // TTL is five minutes, so that is five minutes after web deploys, not a
+    // migration: pass `{ issuer: EXPECTED_ISSUER, audience: EXPECTED_AUDIENCE }`
+    // to jwtVerify above and delete this block.
+    if (payload.iss !== undefined && payload.iss !== EXPECTED_ISSUER) return null;
+    const aud = payload.aud;
+    if (aud !== undefined) {
+      const matches = Array.isArray(aud)
+        ? aud.includes(EXPECTED_AUDIENCE)
+        : aud === EXPECTED_AUDIENCE;
+      if (!matches) return null;
+    }
+
     if (
       typeof payload.sub !== "string" ||
       typeof payload.teamId !== "string" ||

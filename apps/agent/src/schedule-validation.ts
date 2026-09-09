@@ -33,19 +33,29 @@ export type ScheduleValidationResult = { ok: true } | { ok: false; error: string
  * apart from the copied-parser rules below and must not be folded into
  * INTERVAL_RE.
  *
- * Closed at 15 minutes on the cost math: 15 min is 2,880 runs/month, about
- * $0.14 per schedule and ~$0.69 for a team running the full five, which sits
- * inside the $2.25/team budget with room left for webhooks and chat on top.
- * That arithmetic assumes a ~30-second average turn; if real runs average 60s
- * every number above doubles and this floor has to be re-argued, so verify it
- * against production turns before anyone lowers it.
+ * Lowered from 15 to 10 minutes on 9 Sep 2026, at the owner's request, with
+ * the arithmetic redone rather than waved through:
+ *
+ *   15 min -> 2,880 runs/month, ~$0.14 per schedule, ~$0.69 for the full five
+ *   10 min -> 4,320 runs/month, ~$0.21 per schedule, ~$1.04 for the full five
+ *
+ * Both fit the $2.25/team budget, but the headroom left for webhooks and chat
+ * on top drops from ~$1.56 to ~$1.21 - a fifth of the budget handed to
+ * schedules. That is the real cost of this change and it is affordable, not
+ * free.
+ *
+ * The assumption underneath both rows is unchanged and is the thing to check
+ * before going lower: a ~30-second average turn. At a 60s average every
+ * number here doubles, which puts the full five at ~$2.08 and leaves almost
+ * nothing for anything else - so 10 minutes is only safe while turns stay
+ * short. Verify against real production runs before anyone proposes 5.
  *
  * Enforced on the write path only (`validateSchedule`), never on read or
  * reconciliation: rows written before the floor existed keep running at
  * whatever they say, and only fail when someone next edits them. Raising a
  * floor is not a reason to silently stop a customer's job.
  */
-export const MIN_SCHEDULE_INTERVAL_MINUTES = 15;
+export const MIN_SCHEDULE_INTERVAL_MINUTES = 10;
 
 // Bug found via live verification against a real `wrangler dev` Durable
 // Object (this repo has no @cloudflare/vitest-pool-workers, so no unit test

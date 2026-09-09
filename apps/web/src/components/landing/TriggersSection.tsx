@@ -24,7 +24,7 @@ const ACCENT = "var(--accent)";
 // MX -> Worker -> onEmail -> a turn. The routing rule is right; nobody has
 // watched an email go all the way through.
 const TRIGGERS: { icon: LucideIcon; name: string; how: string }[] = [
-  { icon: Timer, name: "Schedule", how: "nightly, hourly, every 15 min" },
+  { icon: Timer, name: "Schedule", how: "nightly, hourly, every 10 min" },
   { icon: Webhook, name: "Webhook", how: "the one you already point somewhere" },
   { icon: Mail, name: "Email", how: "forward it a thread, CC it on one" },
   { icon: Hash, name: "Slack", how: "mention it, or DM it" },

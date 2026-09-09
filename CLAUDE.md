@@ -704,18 +704,34 @@ framing away, and do not interpolate any caller-controlled string into a prompt 
 fence — `webhookSourceLabel()` exists because even a provider's event header needed
 normalizing first.
 
-### The 15-minute schedule floor (Sep 2026)
+### The schedule floor — 10 minutes since 9 Sep 2026, 15 before that
 
-**A schedule fires at most every 15 minutes**, on every tier. Enforced in
+**A schedule fires at most every 10 minutes**, on every tier. Enforced in
 `apps/agent/src/schedule-validation.ts` (`MIN_SCHEDULE_INTERVAL_MINUTES`) — which is *our*
 rule, not Think's: Think's own DSL grammar accepts `every 1 minute` quite happily, so the
 floor sits apart from the regexes copied from its parser and must not be folded into them.
 
-The arithmetic that closed it: 15 minutes is 2,880 runs/month, ~$0.14 per schedule and
-~$0.69 for a team running the full five, inside the $2.25/team budget with room for webhooks
-and chat on top. **That assumes a ~30-second average turn.** If real turns average 60s every
-number doubles and the floor has to be re-argued — verify against production runs before
-anyone lowers it.
+The arithmetic, redone when it moved rather than waved through:
+
+| floor | runs/month | per schedule | full five agents | left for webhooks + chat |
+|---|---|---|---|---|
+| 15 min | 2,880 | ~$0.14 | ~$0.69 | ~$1.56 |
+| **10 min** | **4,320** | **~$0.21** | **~$1.04** | **~$1.21** |
+
+Both fit the $2.25/team budget. What changed is the headroom: schedules now take about a
+fifth of it. That is affordable, not free.
+
+**Both rows assume a ~30-second average turn, and that is the number to check before anyone
+proposes 5 minutes.** At a 60s average everything doubles — the full five become ~$2.08 and
+there is essentially nothing left for anything else. So 10 minutes is safe only while turns
+stay short; verify against real production runs first.
+
+**The number is quoted in three places and only one of them is the source.** The validator
+owns it; `PLATFORM_CAPABILITIES` interpolates `MIN_SCHEDULE_INTERVAL_MINUTES` into the model's
+prompt rather than spelling it out, and `schedule-validation.test.ts` asserts against the
+constant too. The landing page's trigger list is the one hardcoded copy (`TriggersSection`)
+and has to be edited by hand. A prompt and a validator quoting different floors is a support
+ticket that looks like a product bug.
 
 Enforced on the **write path only**. Rows written before the floor existed keep running at
 whatever they say and only fail when someone next edits them; reconciliation never re-checks.
@@ -841,6 +857,117 @@ lose) and what does not (instructions, tasks, chat history, trigger setup).
 
 If a real archive is ever wanted, the minimum is snapshotting all 17 tables *and* a restore
 path. Half of it is what caused this.
+
+## Security review — what the audit changed (9 Sep 2026)
+
+A full static pass over both Workers and the web app. **No cross-tenant exposure and no auth
+bypass**: `teamId` only ever comes from the verified capability token and every DO name is
+`${teamId}:${name}`, so isolation is structural rather than check-dependent. Four fixes came
+out of it, plus the limiter keys above.
+
+- **`rejectUnsafeVendorUrl` moved to its own module** (`vendor-url.ts`, 42 tests) and had a
+  dead branch in it the whole time it was inline: `new URL("https://[::1]/").hostname` is
+  `"[::1]"` — **brackets included** — so `host === "::1"` never matched and IPv6 loopback
+  walked straight through. Now also covers `fc00::/7`, `fe80::/10`, CGNAT, `0.0.0.0/8`, and
+  IPv4-mapped IPv6 in **both** spellings, because the URL parser rewrites `::ffff:127.0.0.1`
+  into `::ffff:7f00:1` and matching only the dotted form catches nothing real. It guards the
+  custom MCP URL *and* the custom LLM `baseURL` — the second is where the team's API key gets
+  sent, which is why it earns tests. **It checks the URL as written and never resolves a
+  name**; that is tolerable only because a Worker's `fetch` egresses to the public internet.
+  Add a Tunnel, Hyperdrive or private-network binding and that reasoning expires.
+- **`?token=` is read only on real WebSocket upgrades.** The doc comment always said the query
+  param was for the handshake specifically (a browser cannot set a header there); the code took
+  it on any request, so every route accepted a capability token in its URL — and a token in a
+  query string is a token in an access log, a proxy log and a browser history. Knock-on: the
+  Day-1 static chat page at `/` was only reachable via `/?token=`, so it moved above the
+  identity gate and behind `ENABLE_DEBUG_ROUTES` rather than re-opening the param for GETs.
+- **Capability tokens carry `iss`/`aud`** (`stranded-web` → `stranded-agent`). Verified
+  **leniently on purpose**: absent is accepted, wrong is refused. `deploy.mjs` ships agent
+  before web, so requiring them outright would 401 every request for the length of one deploy.
+  Phase two — pass them to `jwtVerify` and delete the block — is safe five minutes after web
+  deploys, since that is the token TTL. It is a two-phase rollout, not a half-finished check.
+- **Dependencies:** the scary `npm audit` numbers are dev-only. Runtime `better-auth@1.6.29`
+  and `drizzle-orm@0.45.2` are both *past* their advisory ranges; the vulnerable 1.4.21/0.41.0
+  copies exist only under `@better-auth/cli`, a devDependency. The one genuinely runtime-
+  reachable issue was `fast-uri` (`agents` → MCP SDK → `ajv`), fixed by `npm audit fix`, which
+  also moved wrangler 4.123 → 4.130 within its existing range. **The count went 14 → 18 and
+  that is not a regression** — newer wrangler pulls newer miniflare/esbuild/sharp, each with
+  its own dev-tooling advisory. Check what a package is *reachable from* before acting on a
+  severity label.
+
+Verified sound and deliberately left alone: constant-time compares on `PLATFORM_ADMIN_SECRET`
+and the webhook secret; Slack HMAC over the raw body with a timestamp window, taking the
+workspace from the **signed body**; AES-GCM-256 envelope encryption with a per-team DEK and
+credentials excluded from R2 archives; all SQL through tagged templates with FTS input
+quote-escaped; `safeNext` covering backslash and percent-encoded open-redirect forms; debug
+routes default-deny through one choke point, off in both environments.
+
+**Known and accepted, not fixed:** `PlatformDO` is a single global Durable Object on the path
+of every inbound email and Slack message — the hardest scaling ceiling in the system, and the
+sharding fix is a design change, not a patch. Chat history has no default retention
+(`chat_retention_days DEFAULT 0`), so an agent's DO SQLite grows toward the 10 GB per-object
+cap. Neither is a security hole; both are the next things to bite.
+
+## Every rate limit in the product, and what each one is for (9 Sep 2026)
+
+There are **three layers**, and confusing them is how a limit gets added in the wrong place.
+Neither the Agents SDK nor Think provides any of this — checked, not assumed: `agents@0.20.1`
+exports no rate-limiting API, and Think's only "throttle" is a streaming-write throttle. The
+edge layer is Cloudflare's own `ratelimits` binding; the rest is ours.
+
+**Layer 1 — edge bindings. Shed noise. Never bound spend.** Cloudflare documents this API as
+"permissive, eventually consistent, and intentionally designed to not be used as an accurate
+accounting system": per-colo, per-machine counters that sync asynchronously. Measured on
+deployed preview, **80 simultaneous requests all passed.**
+
+| binding | key | limit | on |
+|---|---|---|---|
+| `WEBHOOK_LIMITER` | `<teamId>:<agentName>` | 30/min | `/hook/` |
+| `HOOK_IP_LIMITER` | caller IP | 60/min | `/hook/` |
+| `SLACK_LIMITER` | caller IP | 100/min | `/slack/events` |
+| `CAPTURE_EMAIL_LIMITER` | normalised email | — | `/api/capture-email` |
+| `MCP_REGISTER_LIMITER` | — | 3/min | MCP registration |
+
+**A limiter keyed on something the caller writes cannot bound a flood that varies it.** Both
+halves of `WEBHOOK_LIMITER`'s key are path segments, so `/hook/<random>/<random>` got a fresh
+budget every request — and `getAgentByName` *creates* the Durable Object it addresses, with no
+"does this exist" call to check first, so that was unauthenticated unbounded DO creation.
+`HOOK_IP_LIMITER` is the half that does not depend on caller input; keep both, they cover
+different attacks. `SLACK_LIMITER` had the opposite flaw — one global key (`"slack-events"`)
+that anyone could exhaust to shed real events for **every** tenant.
+
+**Layer 2 — DO SQLite counters. These are the real ceilings**, because they are rows, not
+caches.
+
+| counter | scope | limit |
+|---|---|---|
+| `HOOK_FIRES_PER_HOUR` | per hook | 60/hr, then a breaker disables it until a human re-enables |
+| `INBOX_FIRES_PER_HOUR` | per agent | 30/hr |
+| `SLACK_FIRES_PER_HOUR` | per agent | 120/hr — *a person is waiting*, so a cap that bites mid-conversation is a bug |
+| `TEAM_WEBHOOK_FIRES_PER_HOUR` | **whole team, all trigger kinds** | 200/hr |
+
+`TeamDO.recordTriggerFire()` is one counter for `webhook | email | slack | mcp`, deliberately:
+spend does not care which channel started the turn, and four counters would let a team run its
+ceiling four times over. **`"mcp"` was missing until 9 Sep 2026** — `run_agent` from a coding
+agent runs a full turn immediately for an owner/admin and had *no* ceiling of any kind, while
+being the likeliest trigger to loop by accident, since the caller is a machine holding a
+long-lived OAuth token and retrying.
+
+**Layer 3 — structural limits, which bound the things a counter cannot.** The 10-minute
+schedule floor, 5 agents and 10 people per team, `MAX_WEBHOOK_BODY_BYTES` (413), delivery
+dedupe on event id, and `capture_email`'s hard row ceiling — that last one because it is the
+only unauthenticated write in the product and it shares D1 with every session row, so filling
+it would stop auth working for everyone.
+
+**The known gap, stated plainly: an interactive chat turn is not metered.** A signed-in person
+typing in `/chat` can spend without limit. That is deliberate for now — the Slack reasoning
+applies harder here, a cap that bites mid-conversation is a bug — and it is bounded socially
+rather than technically: it needs a real session, and the person spending is the person paying.
+**If a per-team hourly turn cap is ever added it belongs in `recordTriggerFire`,** as a fifth
+kind sharing the one ceiling, not as its own counter.
+
+**Rule for adding a trigger: its cap ships in the same commit.** This is the meter-under-a-
+flat-rate the product removed a vendor to avoid.
 
 ## Key constraints and closed decisions (do not re-litigate)
 

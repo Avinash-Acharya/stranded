@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { scheduleAcceptsTimezone, validateSchedule } from "./schedule-validation";
+import {
+  MIN_SCHEDULE_INTERVAL_MINUTES,
+  scheduleAcceptsTimezone,
+  validateSchedule,
+} from "./schedule-validation";
 
 describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)", () => {
   it.each([
+    "every 10 minutes",
     "every 15 minutes",
     "every 30 minutes",
     "every 2 hours",
@@ -55,22 +60,34 @@ describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)"
     expect(result.ok).toBe(false);
   });
 
-  // The 15-minute floor is ours, not Think's - Think's own grammar accepts
+  // The floor is ours, not Think's - Think's own grammar accepts
   // "every 1 minute" quite happily. See MIN_SCHEDULE_INTERVAL_MINUTES for the
-  // cost arithmetic that closed it.
-  it.each(["every 1 minute", "every 5 minutes", "every 14 minutes"])(
-    "rejects %j as below the 15-minute floor",
+  // cost arithmetic that set it (15 until 9 Sep 2026, 10 since).
+  //
+  // Written against the constant rather than a literal 10: the whole point of
+  // this test is that the floor and the message a customer reads can never
+  // disagree, and hardcoding the number here is how they start to.
+  it.each(["every 1 minute", "every 5 minutes", "every 9 minutes"])(
+    "rejects %j as below the floor",
     (schedule) => {
       const result = validateSchedule(schedule);
       expect(result.ok).toBe(false);
       if (!result.ok) {
         expect(result.error).toContain("too frequent");
-        expect(result.error).toContain("every 15 minutes");
+        expect(result.error).toContain(`every ${MIN_SCHEDULE_INTERVAL_MINUTES} minutes`);
       }
     },
   );
 
+  // 14 minutes was a rejection fixture until the floor moved. Kept as an
+  // acceptance one so the change is visible in the tests rather than only in
+  // a constant - this is the case that behaves differently now.
+  it("accepts 14 minutes, which the 15-minute floor used to reject", () => {
+    expect(validateSchedule("every 14 minutes")).toEqual({ ok: true });
+  });
+
   it("accepts exactly the floor, and every hour form above it", () => {
+    expect(validateSchedule(`every ${MIN_SCHEDULE_INTERVAL_MINUTES} minutes`)).toEqual({ ok: true });
     expect(validateSchedule("every 15 minutes")).toEqual({ ok: true });
     expect(validateSchedule("every 1 hour")).toEqual({ ok: true });
     expect(validateSchedule("every 3 hours")).toEqual({ ok: true });
@@ -93,7 +110,7 @@ describe("validateSchedule (Global Constraint 5: Think's five-form DSL grammar)"
 // storage regardless of schedule kind.
 describe("scheduleAcceptsTimezone (Think rejects a timezone on interval schedules)", () => {
   // Sub-floor fixtures on purpose: this function runs against *stored* rows,
-  // including ones written before the 15-minute floor existed, and those must
+  // including ones written before the floor existed, and those must
   // still reconcile with the right timezone handling rather than crash.
   it.each(["every 1 minute", "every 5 minutes", "every 1 hour", "every 3 hours"])(
     "is false for interval schedule %j",

@@ -4,6 +4,18 @@ import { limitsForPlan, teamPlan } from "@/lib/plan";
 
 export const AGENT_TOKEN_TTL_SECONDS = 5 * 60;
 
+// Who minted this token and who may spend it (9 Sep 2026). One secret with
+// one consumer today, so nothing was broken without them - but an unscoped
+// HS256 bearer is valid anywhere `AGENT_TOKEN_SECRET` is ever used, and the
+// day that secret gets reused for a second purpose is the day that matters.
+// Cheap to add now, impossible to add retroactively without a flag day.
+//
+// Duplicated as literals in apps/agent's identity.ts rather than shared: the
+// two Workers deliberately share no code, same rule as PRIMARY_AGENT_NAME.
+// If either string changes, both sides change in the same deploy.
+export const AGENT_TOKEN_ISSUER = "stranded-web";
+export const AGENT_TOKEN_AUDIENCE = "stranded-agent";
+
 // Task 3 of the onboarding redesign: `apps/agent` never reads D1 directly
 // (CLAUDE.md), so the per-team agent-count ceiling has to arrive as a signed
 // claim on the capability token, sourced here where D1 access actually
@@ -80,6 +92,8 @@ export async function signAgentToken(
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(identity.userId)
+    .setIssuer(AGENT_TOKEN_ISSUER)
+    .setAudience(AGENT_TOKEN_AUDIENCE)
     .setIssuedAt()
     .setExpirationTime(`${AGENT_TOKEN_TTL_SECONDS}s`)
     .sign(secret);

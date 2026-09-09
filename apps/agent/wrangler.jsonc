@@ -121,11 +121,29 @@
       "namespace_id": "2001",
       "simple": { "limit": 30, "period": 60 }
     },
-    // The Slack events URL - one endpoint for every connected workspace, so
-    // this is a whole-route limit rather than a per-tenant one and is set
-    // higher accordingly. Same caveat as above: this sheds noise, it does not
-    // bound spend. Spend is bounded by the per-agent window and the shared
-    // team counter inside the Durable Objects.
+    // Keyed on the caller's IP, not on anything from the URL (9 Sep 2026).
+    // WEBHOOK_LIMITER's key is `<teamId>:<agentName>` - both attacker-chosen
+    // path segments - so a flood that varies them gets a fresh budget on
+    // every request and that limiter never fires. Addressing a DO is what
+    // happens next, and addressing one *creates* it, so a distinct-key flood
+    // was unbounded Durable Object creation from an unauthenticated endpoint.
+    // This is the bound that does not depend on the caller's own input.
+    {
+      "name": "HOOK_IP_LIMITER",
+      "namespace_id": "2003",
+      "simple": { "limit": 60, "period": 60 }
+    },
+    // The Slack events URL - one endpoint for every connected workspace. The
+    // key is the caller's IP: it used to be the constant "slack-events", i.e.
+    // a single global bucket, which meant anyone able to POST unsigned
+    // rubbish could exhaust it and shed real events for every tenant at once
+    // (9 Sep 2026). The workspace genuinely is unknown until the signature is
+    // verified - taking it from an unverified body would be trusting the body
+    // first - but the IP is known before anything is parsed. Slack's own
+    // egress is a small set of addresses, so real traffic shares a key and
+    // this is sized for that. Same caveat as above: it sheds noise, it does
+    // not bound spend. Spend is bounded by the per-agent window and the
+    // shared team counter inside the Durable Objects.
     {
       "name": "SLACK_LIMITER",
       "namespace_id": "2002",
@@ -204,6 +222,12 @@
           "name": "WEBHOOK_LIMITER",
           "namespace_id": "2001",
           "simple": { "limit": 30, "period": 60 }
+        },
+        // See the top-level block for why this one is keyed on IP.
+        {
+          "name": "HOOK_IP_LIMITER",
+          "namespace_id": "2003",
+          "simple": { "limit": 60, "period": 60 }
         },
         {
           "name": "SLACK_LIMITER",

@@ -819,6 +819,15 @@ export class TeamDO extends Agent<Env> {
    * over by using three channels, which is the exact arithmetic this cap
    * exists to prevent.
    *
+   * `"mcp"` joined the list on 9 Sep 2026 and it should have been there from
+   * the start. `run_agent` from a coding agent runs a full turn immediately
+   * for an owner or admin, and it was the one spending trigger with no
+   * ceiling of any kind - no edge limiter, no per-agent window, nothing. It
+   * is also the likeliest of all of them to loop by accident, because the
+   * caller is a machine holding a long-lived OAuth token, retrying. Adding it
+   * here rather than giving it its own counter is the whole point of the
+   * paragraph above.
+   *
    * `kind` is recorded rather than keyed on, so the delivery log and any later
    * question ("what is actually using the budget") has an answer without
    * splitting the ceiling.
@@ -827,7 +836,7 @@ export class TeamDO extends Agent<Env> {
    * is to bound spend across the team, and a refused fire still proves the
    * team is over.
    */
-  async recordTriggerFire(kind: "webhook" | "email" | "slack"): Promise<boolean> {
+  async recordTriggerFire(kind: "webhook" | "email" | "slack" | "mcp"): Promise<boolean> {
     this.ensureReady();
     this.sql`
       CREATE TABLE IF NOT EXISTS team_webhook_rate (
