@@ -1007,6 +1007,13 @@ in it are load-bearing:
   those rings, so 10/8/5% black registers there. A still has no motion to catch the eye and
   they vanished entirely at OG scale; 13/10/7% is the same whisper on a page that does not move.
 
+**`metadataBase` is the production host, on preview too.** So a preview link advertises
+`https://stranded.page/og.png`, which 404s until production has been deployed with this
+change - the card cannot be tested in a real Slack unfurl from preview. That is the accepted
+cost of one canonical host: the alternative leaks `preview.stranded.page` into any preview
+link someone shares, and the image is byte-identical anyway. Verify with `curl` against
+preview (the tags are there and correct) and in a real unfurl only after production ships.
+
 The design is the hero reduced to a still — same `--page-bg`/`--ink`, same inset hairline
 frame, same triangle/square/circle glyph row, same thin uppercase headline, with the rotating
 word frozen on **"sleep."** because that is the pillar the product name is about. If the hero
