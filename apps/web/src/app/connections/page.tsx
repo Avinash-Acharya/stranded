@@ -13,11 +13,11 @@ import {
   type ModelEntry,
 } from "@/components/app/llm-key-form";
 import { RequestConnection } from "@/components/app/request-connection";
-import { ConnectionGuide } from "@/components/app/connection-guide";
+import { ConnectionsOverview } from "@/components/app/connections-overview";
 import { Badge } from "@/components/ui/badge";
-import { Button, LinkButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Select } from "@/components/ui/input";
 import { Skeleton, SkeletonEntries } from "@/components/ui/skeleton";
 import {
   LLM_CONFIGS_QUERY_KEY,
@@ -134,9 +134,6 @@ export default function ConnectionsPage() {
   // Per-bucket-A-provider paste form state, keyed by provider id, so more
   // than one unconnected provider can have its own form open without
   // colliding.
-  const [formValues, setFormValues] = useState<Record<string, Record<string, string>>>({});
-  const [submitting, setSubmitting] = useState<string | null>(null);
-  const [submitError, setSubmitError] = useState<Record<string, string>>({});
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
   // Per-agent model selection: "Change model" opens this lighter flow
@@ -204,32 +201,7 @@ export default function ConnectionsPage() {
     invalidateLlmConfigs();
   }
 
-  function setField(providerId: string, field: string, value: string) {
-    setFormValues((prev) => ({
-      ...prev,
-      [providerId]: { ...prev[providerId], [field]: value },
-    }));
-  }
 
-  async function connectBucketA(provider: BucketAEntry, e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(provider.id);
-    setSubmitError((prev) => ({ ...prev, [provider.id]: "" }));
-    const values = formValues[provider.id] ?? {};
-    const res = await fetch("/api/team/credential", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ provider: provider.id, ...values }),
-    });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    setSubmitting(null);
-    if (!res.ok || !data.ok) {
-      setSubmitError((prev) => ({ ...prev, [provider.id]: data.error ?? "request failed" }));
-      return;
-    }
-    setFormValues((prev) => ({ ...prev, [provider.id]: {} }));
-    invalidateConnections();
-  }
 
   async function disconnectBucketA(providerId: string) {
     if (!confirm(`Disconnect ${providerId}?`)) return;
@@ -250,7 +222,6 @@ export default function ConnectionsPage() {
   }
 
   const connectedA = bucketA?.filter((p) => p.connected) ?? [];
-  const availableA = bucketA?.filter((p) => !p.connected) ?? [];
   const loaded = bucketA !== null && llmConfigs !== null;
 
   // Every mutating route behind this page - POST/DELETE /api/team/credential,
@@ -316,8 +287,7 @@ export default function ConnectionsPage() {
             items={[
               { id: "llm-keys", label: "LLM keys" },
               { id: "connected", label: "Connected" },
-              ...(canManage ? [{ id: "available-tools", label: "Available" }] : []),
-              { id: "vendor-connections", label: "Vendors" },
+              { id: "by-agent", label: "By agent" },
             ]}
           />
           <section id="llm-keys" className="scroll-mt-24">
@@ -553,81 +523,27 @@ export default function ConnectionsPage() {
             </div>
           </section>
 
-          {/* Nothing in this section but key-paste forms, so it's hidden
-              outright for a member rather than shown with every form
-              disabled - "here are tools you could connect, except you
-              can't" is noise on a page they can only read. */}
-          {canManage && (
-          <section id="available-tools" className="scroll-mt-24">
-            <SectionHeader label="Available tools" />
-            {availableA.length === 0 && (
-              <p className="mb-4 font-mono text-xs text-muted-foreground">
-                No more bucket-A tools available.
-              </p>
-            )}
-            <div className="space-y-4">
-              {availableA.map((p) => (
-                <Card key={p.id} className="p-6">
-                  <p className="mb-3 font-sans text-base font-bold">{p.label}</p>
-                  {p.warning && (
-                    <p className="rounded-lg mb-3 border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
-                      {p.warning}
-                    </p>
-                  )}
-                  <form onSubmit={(e) => connectBucketA(p, e)} className="space-y-3">
-                    {p.fields.map((field) => (
-                      <Field key={field} label={field}>
-                        <Input
-                          type={/token|password|secret/i.test(field) ? "password" : "text"}
-                          placeholder={p.id === "imap" && field === "port" ? "993" : undefined}
-                          value={formValues[p.id]?.[field] ?? ""}
-                          onChange={(e) => setField(p.id, field, e.target.value)}
-                          required
-                        />
-                      </Field>
-                    ))}
-                    {submitError[p.id] && (
-                      <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-                        {submitError[p.id]}
-                      </p>
-                    )}
-                    <Button type="submit" size="sm" disabled={submitting === p.id}>
-                      {submitting === p.id ? "Checking…" : "Connect"}
-                    </Button>
-                  </form>
-                </Card>
-              ))}
-            </div>
-          </section>
-          )}
-
           {/* Outside the canManage gate on purpose. Connecting a tool is
               owner/admin work; *asking* for one we have not built is not -
               the member who hit the missing integration is usually the person
               who knows what it was needed for. */}
           <RequestConnection />
 
-          <section id="vendor-connections" className="scroll-mt-24">
-            <SectionHeader label="Vendor connections (GitHub, Sentry, custom MCP servers)" />
-            <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
-              These connect per agent, from that agent&apos;s own page — open an agent and use its
-              &ldquo;Vendor connections&rdquo; card. Registering a vendor is a one-time job for
-              the whole team, so connecting it to a second agent is a single click with no
-              credentials to re-enter.
+          {/* The screen this page was missing. Everything above is team-wide
+              (one model key, one mailbox credential); everything an agent is
+              actually reachable *by* lives on that agent, and used to be
+              visible nowhere else - see connections-overview.tsx. */}
+          <section id="by-agent" className="scroll-mt-24">
+            <SectionHeader label="By agent" />
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
+              Triggers and tools belong to one agent, not to the team — each agent signs in as
+              itself, so your review agent and your deploy agent can hold two different
+              accounts. This is every agent&apos;s wiring in one place; open an agent to change
+              any of it.
             </p>
-            {/* The line above used to stop there, which left people assuming
-                the second agent inherited the first agent's account. Since
-                Sep 2026 it does not - each agent signs in as itself. */}
-            <p className="mb-3 text-[13px] leading-relaxed text-muted-foreground">
-              Each agent signs in as <span className="text-foreground">itself</span>, so your
-              review agent and your deploy agent can be two different GitHub accounts — and each
-              agent holds one account per vendor.
-            </p>
-            <ConnectionGuide className="mb-4" />
-            <LinkButton href="/agents" variant="outline" size="sm">
-              Go to agents
-            </LinkButton>
+            <ConnectionsOverview />
           </section>
+
         </div>
       )}
       </PageBody>

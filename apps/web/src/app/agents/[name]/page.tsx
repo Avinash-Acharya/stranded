@@ -11,6 +11,7 @@ import { VendorConnections } from "@/components/app/vendor-connections";
 import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { EmailTrigger } from "@/components/app/email-trigger";
+import { MailboxTool } from "@/components/app/mailbox-tool";
 import { SlackTrigger } from "@/components/app/slack-trigger";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
@@ -32,7 +33,6 @@ import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/l
 // handler - editing an already-created agent by chatting with it (not just
 // this form) finally works, closing the gap b7bb3e8's comment described.
 
-type ToolCatalogEntry = { id: string; label: string; description: string };
 type AgentTaskRow = {
   id: string;
   name: string;
@@ -61,24 +61,12 @@ type ConfigResponse = {
   instructions: string;
   tools: string[];
   tasks: AgentTaskRow[];
-  toolCatalog: ToolCatalogEntry[];
   llmConfigs: LlmConfigEntry[];
   llmCredentialId: string;
   chatRetentionDays: number;
   error?: string;
 };
 
-// Offered as fixed choices rather than a free number field: this setting
-// deletes data, and "7" typed into a box one keystroke away from "70" is a
-// bad way to find that out. The agent still validates any whole number from
-// 1 to 365 (chat-retention.ts), so this list can grow without a server
-// change.
-const RETENTION_CHOICES: { value: number; label: string }[] = [
-  { value: 0, label: "Keep forever" },
-  { value: 7, label: "Delete after 7 days" },
-  { value: 30, label: "Delete after 30 days" },
-  { value: 90, label: "Delete after 90 days" },
-];
 // The form's own task shape: `enabled` as a real boolean (the UI's natural
 // type, vs. the DB's 0/1), plus a `_key` for React list identity that
 // survives a brand-new (not-yet-saved, id-less) row.
@@ -159,12 +147,9 @@ export default function AgentEditPage() {
 
   const [displayName, setDisplayName] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [toolCatalog, setToolCatalog] = useState<ToolCatalogEntry[]>([]);
-  const [selectedTools, setSelectedTools] = useState<Set<string>>(new Set());
   const [tasks, setTasks] = useState<EditableTask[]>([]);
   const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[]>([]);
   const [selectedLlmId, setSelectedLlmId] = useState("");
-  const [chatRetentionDays, setChatRetentionDays] = useState(0);
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -198,10 +183,6 @@ export default function AgentEditPage() {
     // can still save. Without this, re-submitting the untouched Set
     // just resends the same invalid id forever and the save keeps
     // failing with no way out of the form itself.
-    setSelectedTools(
-      new Set(config.tools.filter((id) => config.toolCatalog.some((t) => t.id === id))),
-    );
-    setToolCatalog(config.toolCatalog);
     setLlmConfigs(config.llmConfigs);
     // Same "an orphaned id has no option to select" lesson KB §14 item 7
     // already drew for the tools checkboxes above: if the stored
@@ -213,16 +194,6 @@ export default function AgentEditPage() {
       config.llmConfigs.some((c) => c.id === config.llmCredentialId)
         ? config.llmCredentialId
         : (config.llmConfigs[0]?.id ?? ""),
-    );
-    // An unrecognised stored window (set through the API directly, or a
-    // value this list dropped later) falls back to "Keep forever" so the
-    // picker never renders blank - same lesson as the tools and model
-    // fallbacks above. It is also the safe direction: a mis-rendered
-    // deletion policy should fail towards keeping data.
-    setChatRetentionDays(
-      RETENTION_CHOICES.some((c) => c.value === config.chatRetentionDays)
-        ? config.chatRetentionDays
-        : 0,
     );
     setTasks(
       config.tasks.map((t) => ({
@@ -237,14 +208,6 @@ export default function AgentEditPage() {
     );
   }, [configQuery.data, agentSummaries, name]);
 
-  function toggleTool(id: string) {
-    setSelectedTools((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
 
   function updateTask(key: string, patch: Partial<EditableTask>) {
     setTasks((prev) => prev.map((t) => (t._key === key ? { ...t, ...patch } : t)));
@@ -260,7 +223,10 @@ export default function AgentEditPage() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         displayName,
-        profile: { instructions, tools: [...selectedTools] },
+        // `tools` is deliberately absent: the mailbox toggle
+        // (mailbox-tool.tsx) writes it directly, and sending a copy loaded
+        // when this form mounted would undo a toggle made since.
+        profile: { instructions },
         tasks: tasks.map((t) => ({
           id: t.id,
           name: t.name,
@@ -273,7 +239,6 @@ export default function AgentEditPage() {
         // to pick from yet - same "leave the field out, not a placeholder
         // value" idea `tasks` already follows one level up.
         ...(selectedLlmId ? { llmCredentialId: selectedLlmId } : {}),
-        chatRetentionDays,
       }),
     });
     const data = (await res.json()) as { error?: string };
@@ -410,42 +375,6 @@ export default function AgentEditPage() {
             </Field>
             <div>
               <SectionHeader
-                label="Tools"
-                action={
-                  // Task 9 brief item 4: reachable from an agent's own tools
-                  // section, not just onboarding - doesn't need to know
-                  // per-tool connection state itself, just get the user to
-                  // where they can connect one. Points at bucket-A credential
-                  // entry only now - bucket-B vendor connections live in this
-                  // agent's own "Vendor connections" card below, not on
-                  // /connections.
-                  <LinkButton href="/connections" variant="ghost" size="sm">
-                    Manage credentials
-                  </LinkButton>
-                }
-              />
-              <div className="space-y-2">
-                {toolCatalog.map((t) => (
-                  <label key={t.id} className="flex items-start gap-2 font-mono text-xs">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 h-4 w-4 accent-black dark:accent-white"
-                      checked={selectedTools.has(t.id)}
-                      onChange={() => toggleTool(t.id)}
-                    />
-                    <span>
-                      <span className="font-bold uppercase tracking-widest">{t.label}</span>
-                      <span className="block text-muted-foreground">{t.description}</span>
-                    </span>
-                  </label>
-                ))}
-                {toolCatalog.length === 0 && (
-                  <p className="font-mono text-xs text-muted-foreground">No tools available yet.</p>
-                )}
-              </div>
-            </div>
-            <div>
-              <SectionHeader
                 label="Model"
                 action={
                   <LinkButton href="/connections" variant="ghost" size="sm">
@@ -471,22 +400,19 @@ export default function AgentEditPage() {
 
             <div>
               <SectionHeader label="Chat history" />
-              <Select
-                value={String(chatRetentionDays)}
-                onChange={(e) => setChatRetentionDays(Number(e.target.value))}
-              >
-                {RETENTION_CHOICES.map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
-              <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-                {chatRetentionDays === 0
-                  ? "This agent's chat transcript is kept until someone clears it."
-                  : `Messages older than ${chatRetentionDays} days are deleted automatically, and the agent stops seeing them as context. Applied as soon as you save, then swept once a day — so the window is a minimum, not an exact expiry.`}
-                {" "}
-                Deleted messages can&apos;t be recovered.
+              {/* Fixed at a week for every agent since 9 Sep 2026 - this was
+                  a dropdown, defaulting to "keep forever", which made the
+                  unbounded case the default nobody chose. Stated rather than
+                  offered: it is a product policy now, and a policy shown as
+                  a control invites someone to look for the option to change
+                  it. The number is CHAT_RETENTION_DAYS in the agent Worker;
+                  this copy is the one hand-maintained quote of it. */}
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                This agent&apos;s chat transcript is kept for{" "}
+                <span className="text-foreground">7 days</span>, then deleted automatically -
+                and the agent stops seeing those messages as context. Swept once a day, so the
+                window is a minimum rather than an exact expiry. Deleted messages
+                can&apos;t be recovered.
               </p>
             </div>
           </Card>
@@ -663,6 +589,10 @@ export default function AgentEditPage() {
         <Card id="email" className="scroll-mt-24 p-6">
           <SectionHeader label="Email trigger" />
           <EmailTrigger agentName={name} canManage={canManage} />
+          {/* The other half of email, in the same card on purpose - both are
+              read-only, one arrives and one is polled. See mailbox-tool.tsx
+              for why it stopped being a "tool" on two other screens. */}
+          <MailboxTool agentName={name} canManage={canManage} />
         </Card>
 
         <Card id="slack" className="scroll-mt-24 p-6">

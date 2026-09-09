@@ -270,10 +270,26 @@ export default function PrivacyPolicyPage() {
         reasonable period, except where we must retain records to comply with law or resolve
         disputes.
       </p>
+      <p>Two categories have a fixed window that applies to every account:</p>
+      <ul>
+        <li>
+          <strong>Chat transcripts are deleted after 7 days.</strong> Messages older than that
+          are removed from the agent automatically, and the agent stops seeing them as context.
+          The sweep runs daily, so the window is a minimum rather than an exact expiry.
+        </li>
+        <li>
+          <strong>Activity records are deleted after 30 days.</strong> That is the log of what
+          your agents did — what woke them, what they ran, whether it succeeded.
+        </li>
+      </ul>
       <p>
-        Two specifics worth stating plainly rather than leaving to that paragraph.{" "}
-        <strong>Chat history is kept indefinitely by default</strong> — there is no automatic
-        expiry, so an agent&rsquo;s transcript accumulates until you delete the agent.{" "}
+        Neither is configurable, and shortening or extending them is not something an agent or
+        an API call can do. Your team&rsquo;s <strong>memory</strong> is deliberately not on
+        that list: it is the durable record you asked us to keep, and it lives until you or
+        your team removes it.
+      </p>
+      <p>
+        One more specific worth stating plainly.{" "}
         <strong>Deleting an agent also writes a small operational snapshot to our archive
         storage</strong>, which we keep as a safeguard against a faulty teardown; it holds
         agent metadata and the approval record, never your connected credentials. Ask us at{" "}

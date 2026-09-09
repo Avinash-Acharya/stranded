@@ -136,7 +136,7 @@ export default function OverviewPage() {
             {/* Creating an agent is /agents' job, not this page's - the
                 graph's own "add agent" node just sends you there rather than
                 duplicating that form inline. */}
-            <FleetGraph agents={sorted} orgName={org.name} onAddAgent={() => router.push("/agents")} />
+            <FleetGraph agents={sorted} onAddAgent={() => router.push("/agents")} />
           </>
         )}
       </PageBody>

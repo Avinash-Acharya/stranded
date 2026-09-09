@@ -41,7 +41,6 @@ import {
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
-  chatRetentionDaysFromRow,
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
@@ -136,13 +135,10 @@ import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } fr
 import { envelopeEvent } from "./mcp-analytics";
 import { describeToolFailure } from "./agent-tool-failure";
 import {
-  MAX_RETENTION_DAYS,
-  MIN_RETENTION_DAYS,
-  RETENTION_OFF,
   RETENTION_SWEEP_CALLBACK,
   RETENTION_SWEEP_INTERVAL_SECONDS,
-  isValidRetentionDays,
   parseSqliteTimestampMs,
+  CHAT_RETENTION_DAYS,
   retentionCutoffMs,
   selectExpiredMessageIds,
   type RetentionMessageRow,
@@ -187,6 +183,51 @@ interface WebhookRow {
   window_count: number;
   tripped_at: string | null;
   trip_reason: string | null;
+}
+
+/**
+ * Everything one agent's own DO knows about how it is wired up, in a single
+ * RPC (9 Sep 2026).
+ *
+ * This exists because "which agents have what connected" is not a question
+ * any table could answer. There is no team-level index of connections: an
+ * agent's triggers live in its own `agent_webhook`/`agent_inbox`/
+ * `agent_slack` rows, and its vendor connections are live MCP client state
+ * held by that agent's Durable Object. The only way to know is to ask each
+ * agent, which is why nothing outside an agent's own page ever showed its
+ * connections - and why the fix is a fan-out, not a join.
+ *
+ * Deliberately *not* the three `*Settings` objects concatenated. Each of
+ * those runs a 20-row delivery query and returns a secret the caller has to
+ * be trusted with; an overview needs neither, and paying for both once per
+ * agent per page load is how a summary turns into the expensive read on the
+ * page. Booleans and labels only - anything that needs detail opens the
+ * agent.
+ */
+export interface AgentConnectionSummary {
+  /** Enabled bucket-A tool ids (`agent_profile.tools`). */
+  tools: string[];
+  webhook: { configured: boolean; enabled: boolean; lastFiredAt: string | null; tripped: boolean };
+  email: {
+    configured: boolean;
+    enabled: boolean;
+    /** "" when EMAIL_DOMAIN is unset, matching getInboxSettings. */
+    address: string;
+    available: boolean;
+    lastFiredAt: string | null;
+    tripped: boolean;
+  };
+  slack: {
+    connected: boolean;
+    enabled: boolean;
+    workspaceName: string | null;
+    available: boolean;
+    lastFiredAt: string | null;
+    tripped: boolean;
+  };
+  /** Live MCP client state per vendor id. Ids only - the fetch handler owns
+   *  the id -> label map, since custom servers live on the Team DO. */
+  vendors: Array<{ id: string; state: string }>;
 }
 
 export interface WebhookSettings {
@@ -2297,6 +2338,55 @@ export class StrandedAgent extends Think<Env> {
     return this.sql<WebhookRow>`SELECT * FROM agent_webhook WHERE id = 1`[0] ?? null;
   }
 
+  /**
+   * One cheap read of every way this agent can be reached. See
+   * AgentConnectionSummary for why this is a fan-out target rather than a
+   * table anyone could have queried.
+   */
+  async getConnectionSummary(): Promise<AgentConnectionSummary> {
+    const webhook = this.getWebhookRow();
+    const inbox = this.getInboxRow();
+    const slack = this.getSlackRow();
+    const domain = this.env.EMAIL_DOMAIN ?? "";
+    return {
+      tools: this.getProfileToolIds(),
+      webhook: {
+        configured: Boolean(webhook),
+        enabled: webhook?.enabled === 1,
+        lastFiredAt: webhook?.last_fired_at ?? null,
+        tripped: Boolean(webhook?.tripped_at),
+      },
+      email: {
+        configured: Boolean(inbox),
+        enabled: inbox?.enabled === 1,
+        // Empty rather than a broken address when no domain is configured,
+        // exactly as getInboxSettings does it - handing someone an address
+        // whose mail silently bounces is worse than showing none.
+        address: inbox && domain ? inboxAddress(inbox.token, domain) : "",
+        available: Boolean(domain),
+        lastFiredAt: inbox?.last_fired_at ?? null,
+        tripped: Boolean(inbox?.tripped_at),
+      },
+      slack: {
+        connected: Boolean(slack),
+        enabled: slack?.enabled === 1,
+        workspaceName: slack?.slack_team_name ?? null,
+        available: Boolean(this.env.SLACK_CLIENT_ID && this.env.SLACK_SIGNING_SECRET),
+        lastFiredAt: slack?.last_fired_at ?? null,
+        tripped: Boolean(slack?.tripped_at),
+      },
+      // Same "only connected/ready counts" rule the /api/team/connections
+      // route applies - a row exists for every connect *attempt*, so
+      // reporting `Boolean(server)` would call a vendor stuck mid-OAuth
+      // connected. The raw state travels so the caller can tell the two
+      // apart rather than being handed a boolean that already decided.
+      vendors: Object.entries(this.getMcpServers().servers).map(([id, server]) => ({
+        id,
+        state: (server as { state: string }).state,
+      })),
+    };
+  }
+
   /** Read-only view for the settings UI. Never returns the secret to a caller that did not ask to see it. */
   async getWebhookSettings(): Promise<WebhookSettings> {
     const row = this.getWebhookRow();
@@ -3822,7 +3912,6 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
-      chat_retention_days: current?.chat_retention_days ?? 0,
       // Never stamped here. Choosing a model, a retention window or a vendor
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
@@ -3868,7 +3957,6 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
       recommended_connections: current?.recommended_connections ?? "[]",
-      chat_retention_days: current?.chat_retention_days ?? 0,
       // Never stamped here. Choosing a model, a retention window or a vendor
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
@@ -3903,7 +3991,6 @@ export class StrandedAgent extends Think<Env> {
       updated_at: new Date().toISOString(),
       disabled_mcp_tools: JSON.stringify(denylist),
       recommended_connections: current?.recommended_connections ?? "[]",
-      chat_retention_days: current?.chat_retention_days ?? 0,
       // Never stamped here. Choosing a model, a retention window or a vendor
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
@@ -3915,56 +4002,25 @@ export class StrandedAgent extends Think<Env> {
   // Chat history retention
   // ------------------------------------------------------------------
 
-  getChatRetentionDays(): number {
-    this.ensureAgentProfileReady();
-    return chatRetentionDaysFromRow(this.getAgentProfileRow());
-  }
-
-  // Human-only, same reasoning as setVendorEnabled/setLlmCredentialId/
-  // setVendorToolDenylist above: never reachable from a tool or a
-  // propose_config patch. An agent that could shorten its own retention
-  // window could erase the record of what it did (KB §16).
-  async setChatRetentionDays(days: number): Promise<void> {
-    if (!isValidRetentionDays(days)) throw new Error(`invalid retention window: ${days}`);
-    this.ensureAgentProfileReady();
-    const current = this.getAgentProfileRow();
-    writeAgentProfile(this.sql.bind(this), {
-      id: 1,
-      name: current?.name ?? this.name.split(":")[1],
-      instructions: current?.instructions ?? "",
-      tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
-      enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
-      model_override: current?.model_override ?? null,
-      updated_at: new Date().toISOString(),
-      disabled_mcp_tools: current?.disabled_mcp_tools ?? "{}",
-      recommended_connections: current?.recommended_connections ?? "[]",
-      chat_retention_days: days,
-      // Never stamped here either - same reason as the three setters above.
-      configured_at: current?.configured_at ?? null,
-    });
-    // Both directions: arms the daily alarm when this turns retention on,
-    // removes it when it turns it off.
-    await this.syncRetentionSweep();
-    // Applied immediately rather than at the next daily sweep: someone who
-    // has just turned retention on is asking for old messages to be gone,
-    // and "they will be, some time before tomorrow" is not what that click
-    // looked like it did.
-    await this.pruneChatHistory();
-  }
+  // No getter and no setter any more - the window is CHAT_RETENTION_DAYS for
+  // every agent (9 Sep 2026). The per-agent column and its human-only setter
+  // are gone with it, which also retires the KB §16 worry the setter carried:
+  // there is no longer a retention window for a model to be talked into
+  // shortening, because there is no write path to one at all.
 
   /**
-   * Arm or disarm the retention sweep alarm to match the current setting.
+   * Arm the daily retention sweep. Every agent, unconditionally, since the
+   * window stopped being optional (9 Sep 2026).
    *
-   * Called from configureSession (which runs once during `onStart`, i.e. on
-   * every DO wake) and again whenever the window is changed, so the alarm
-   * converges on the setting from either direction without a migration.
+   * Called from configureSession, which runs once during `onStart` - i.e. on
+   * every DO wake - so an agent created before this shipped arms itself the
+   * next time anything touches it, with no migration.
    *
    * `scheduleEvery` is idempotent by (interval, callback, payload), which is
-   * what makes calling it on every wake safe - it reuses the existing row
-   * instead of stacking a second alarm. The cancel half has to be explicit:
-   * a schedule already written to storage keeps firing on its own, so
-   * turning retention off has to go and remove it, or an agent nobody is
-   * using would keep waking daily forever.
+   * what makes calling it on every wake safe: it reuses the existing row
+   * instead of stacking a second alarm. There is no disarm half any more -
+   * the old one existed only to clean up after someone switching retention
+   * off, and nothing can switch it off now.
    *
    * Not a Cron Trigger (KB §14a.1: 250/account cap, and this is per-agent),
    * and not one of getScheduledTasks' rows either - those submit a message
@@ -3972,26 +4028,15 @@ export class StrandedAgent extends Think<Env> {
    * token.
    */
   private async syncRetentionSweep(): Promise<void> {
-    const enabled = this.getChatRetentionDays() !== RETENTION_OFF;
-    if (enabled) {
-      await this.scheduleEvery(RETENTION_SWEEP_INTERVAL_SECONDS, RETENTION_SWEEP_CALLBACK);
-      return;
-    }
-    const existing = await this.listSchedules({ type: "interval" });
-    for (const schedule of existing) {
-      if (schedule.callback === RETENTION_SWEEP_CALLBACK) {
-        await this.cancelSchedule(schedule.id);
-      }
-    }
+    await this.scheduleEvery(RETENTION_SWEEP_INTERVAL_SECONDS, RETENTION_SWEEP_CALLBACK);
   }
 
   /**
    * Delete the messages that have aged out of this agent's retention window.
    *
-   * Armed by `scheduleEvery` in configureSession (see there), and also run
-   * directly whenever the window is changed. A no-op - one cheap SELECT that
-   * finds nothing - for the default "keep forever" setting and for any
-   * transcript whose oldest message is still inside the window.
+   * Armed by `scheduleEvery` in configureSession (see there). A no-op - one
+   * cheap SELECT that finds nothing - for any transcript whose oldest
+   * message is still inside the window, which is nearly all of them.
    *
    * Reads `assistant_messages` directly but *writes* only through
    * `session.deleteMessages()`. That split is deliberate: the table is the
@@ -4002,8 +4047,7 @@ export class StrandedAgent extends Think<Env> {
    * takes nothing on faith beyond the column names.
    */
   async pruneChatHistory(): Promise<{ deleted: number }> {
-    const days = this.getChatRetentionDays();
-    if (days === RETENTION_OFF) return { deleted: 0 };
+    const days = CHAT_RETENTION_DAYS;
 
     let rows: { id: string; role: string; created_at: unknown }[];
     try {
@@ -4064,7 +4108,7 @@ export class StrandedAgent extends Think<Env> {
       runId: crypto.randomUUID(),
       triggeredBy: SCHEDULER_ATTRIBUTION,
       userText: `Retention sweep (${days}-day window)`,
-      assistantText: `Deleted ${expired.length} message${expired.length === 1 ? "" : "s"} older than ${days} day${days === 1 ? "" : "s"}.`,
+      assistantText: `Deleted ${expired.length} message${expired.length === 1 ? "" : "s"} older than ${days} days.`,
       status: "completed",
     });
 
@@ -4311,7 +4355,7 @@ export class StrandedAgent extends Think<Env> {
     chatRetentionDays: number;
   }> {
     return {
-      chatRetentionDays: this.getChatRetentionDays(),
+      chatRetentionDays: CHAT_RETENTION_DAYS,
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -5953,11 +5997,6 @@ export default {
         ConfigPatchBody & {
           displayName?: string;
           llmCredentialId?: string | null;
-          /** Chat-history retention window in days; 0 turns it off. A
-           *  sibling field like llmCredentialId, deliberately NOT part of
-           *  ConfigPatchBody - see chat_retention_days' own comment on
-           *  AgentProfileRow for why the model may never patch this. */
-          chatRetentionDays?: number;
           // Reload-safety bookkeeping for propose_config's confirm-card -
           // see recordAppliedProposal above. Carried on this PATCH rather
           // than sent as its own request so the record can't be lost between
@@ -6019,27 +6058,6 @@ export default {
         }
         await agent.setLlmCredentialId(body.llmCredentialId);
         changeParts.push("model changed");
-      }
-      // Chat retention, same shape as llmCredentialId above: a sibling
-      // field, validated here at write time, never routed through
-      // applyConfigPatch. Rejected outright rather than clamped - a value
-      // outside the supported range is a bug in the caller, and silently
-      // rounding it would turn a typo into a real deletion policy.
-      if (body.chatRetentionDays !== undefined) {
-        if (!isValidRetentionDays(body.chatRetentionDays)) {
-          return Response.json(
-            {
-              error: `chatRetentionDays must be 0 (keep forever) or a whole number of days from ${MIN_RETENTION_DAYS} to ${MAX_RETENTION_DAYS}`,
-            },
-            { status: 400 },
-          );
-        }
-        await agent.setChatRetentionDays(body.chatRetentionDays);
-        changeParts.push(
-          body.chatRetentionDays === RETENTION_OFF
-            ? "chat history kept indefinitely"
-            : `chat history kept for ${body.chatRetentionDays} days`,
-        );
       }
       // Brief item 4's "your call, keep it simple": folded into this same
       // PATCH rather than a separate route. Applied only after the
@@ -7347,6 +7365,78 @@ export default {
     // validated-against-the-real-registry shape resolveTargetAgentName
     // establishes for the write routes above) and the bucket-A catalog
     // needed to render a paste-a-key form for whatever isn't connected yet.
+    /**
+     * Every agent's connections at once - the read behind /connections'
+     * overview and the fleet graph's trigger column.
+     *
+     * **Why a fan-out and not a query.** There is no team-level table of
+     * connections and there cannot easily be one: an agent's triggers are
+     * rows in its own Durable Object, and its vendor connections are live
+     * MCP client state inside that object. Nothing outside an agent ever
+     * knew what that agent had connected, which is exactly the bug this
+     * closes - a webhook set up on a second agent was invisible everywhere
+     * except that agent's own page. Mirroring an index into the Team DO on
+     * every connect was the alternative and is the worse one: it is a cache
+     * of live state, and a stale row here would claim a connection that no
+     * longer works.
+     *
+     * Bounded by the plan's agent cap (5) and called on page load, not per
+     * turn - the same shape and the same justification as
+     * /api/team/approvals' fan-out above. `agentNamesForFanout` is what
+     * keeps a `destroying` agent from being resurrected by the read.
+     */
+    if (url.pathname === "/api/team/connections/overview" && request.method === "GET") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const rows = await team.listAgents();
+      const names = agentNamesForFanout(rows);
+      // Labels are resolved once for the whole team, not per agent: the
+      // catalog is module state and the custom rows are one Team DO read,
+      // so doing it inside the per-agent map would repeat both N times.
+      await ensureDynamicVendorsLoaded(env);
+      const customRows = await team.listCustomMcpServers();
+      const labels = new Map<string, string>();
+      for (const v of [...vendorMcpServers, ...dynamicVendors]) labels.set(v.id, v.label);
+      for (const c of customRows) labels.set(c.id, c.label);
+
+      const agents = await Promise.all(
+        names.map(async (name) => {
+          const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+          const summaryRpc = agent as unknown as {
+            getConnectionSummary(): Promise<AgentConnectionSummary>;
+          };
+          // Per agent, because a grant dies per agent - each one signs in as
+          // itself (TeamMcpOAuthStorage's `/a/<agentName>` prefix).
+          const [summary, broken] = await Promise.all([
+            summaryRpc.getConnectionSummary(),
+            team.listBrokenVendorConnections(name),
+          ]);
+          const brokenIds = new Set(broken);
+          const row = rows.find((r) => r.name === name);
+          return {
+            name,
+            displayName: row?.display_name ?? name,
+            isPrimary: row?.is_primary === 1,
+            webhook: summary.webhook,
+            email: summary.email,
+            slack: summary.slack,
+            tools: summary.tools,
+            vendors: summary.vendors
+              .filter((v) => v.state === "connected" || v.state === "ready")
+              .map((v) => ({
+                id: v.id,
+                label: labels.get(v.id) ?? v.id,
+                // Live, and the more important of the two: a connection can
+                // be up while the grant behind it is dead, which is the
+                // failure that used to be invisible for an unknown length of
+                // time (see "A failed tool call is written down").
+                broken: brokenIds.has(v.id),
+              })),
+          };
+        }),
+      );
+      return Response.json({ agents });
+    }
+
     if (url.pathname === "/api/team/connections" && request.method === "GET") {
       const target = await resolveTargetAgentName(
         env,

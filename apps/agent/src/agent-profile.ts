@@ -2,7 +2,6 @@ import type { ThinkScheduledTask, ThinkScheduledTasks } from "@cloudflare/think"
 import { scheduleAcceptsTimezone } from "./schedule-validation";
 import type { BucketATool } from "./tools/registry";
 import { imapTool } from "./tools/imap";
-import { isValidRetentionDays, RETENTION_OFF } from "./chat-retention";
 
 // Task 1 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
 // turns the single hardcoded agent (fixed tools, fixed daily Sentry digest,
@@ -65,7 +64,6 @@ export interface AgentProfileRow {
   // applyConfigPatch/propose_config, only through the dedicated
   // setChatRetentionDays RPC a human's edit-form save calls - a model that
   // could shorten its own retention window could erase what it did.
-  chat_retention_days: number;
   // When a *person* actually configured this agent, or null if nobody has.
   //
   // This exists because "has an agent_profile row" turned out to be a bad
@@ -266,17 +264,6 @@ export const DEFAULT_LLM_CREDENTIAL_ID = "llm";
 
 export function llmCredentialIdFromRow(row: AgentProfileRow | null): string {
   return row?.model_override || DEFAULT_LLM_CREDENTIAL_ID;
-}
-
-// Reads the retention window off a stored row, defaulting to "keep forever"
-// for a null row or a column written before this shipped (SQLite hands back
-// whatever the ALTER's DEFAULT put there, but a row read through an older
-// code path can still be undefined). Anything out of range is treated as
-// off rather than clamped: a nonsense window should never be rounded *into*
-// a deletion policy.
-export function chatRetentionDaysFromRow(row: AgentProfileRow | null): number {
-  const raw = row?.chat_retention_days;
-  return isValidRetentionDays(raw) ? raw : RETENTION_OFF;
 }
 
 // A scheduled task's tool set: its own `tools` override if set, otherwise

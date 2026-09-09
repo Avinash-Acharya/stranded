@@ -157,6 +157,24 @@ interface ActivityEntry {
 // truncate the two free-text columns at insert time.
 const MAX_ACTIVITY_TEXT_CHARS = 2000;
 
+/**
+ * How long an activity row survives. **Fixed at 30 days for every team since
+ * 9 Sep 2026**, up from the 7 the `team_settings` default had been giving
+ * everyone.
+ *
+ * 30 rather than 7 because of what the log is actually for: it is the only
+ * customer-facing record of what an unattended agent did while nobody was
+ * watching, and a webhook that misfired three weeks ago is exactly the kind
+ * of thing someone goes looking for. A week was short enough that the
+ * evidence was routinely gone before the question was asked.
+ *
+ * It is still bounded, and deliberately so - §9b.5's per-object size concern
+ * has not gone away, activity is high-volume and low-value-over-time, and
+ * "forever" is what the chat transcript used to be before that was fixed in
+ * the same pass (chat-retention.ts).
+ */
+export const ACTIVITY_RETENTION_DAYS = 30;
+
 export class TeamDO extends Agent<Env> {
   private knowledge = new AgentSearchProvider(this);
   private ready = false;
@@ -370,12 +388,15 @@ export class TeamDO extends Agent<Env> {
       CREATE INDEX IF NOT EXISTS idx_activity_log_created_at
       ON activity_log (created_at DESC, id DESC)
     `;
-    // KB §9c.5 / §11a.9: how long activity_log is kept before pruneActivityLog
-    // deletes it. Per-team, not a global constant - §11a.9 names audit/
-    // activity retention as the Scale-tier ($99) lever, so this has to be a
-    // number we can change per team later, not a hardcoded policy baked in
-    // before it's sold. No billing UI writes this yet; every team gets the
-    // default until one does.
+    // The table stays because dropping it needs a migration and it costs
+    // nothing, but `retention_days` is no longer read: activity retention is
+    // ACTIVITY_RETENTION_DAYS for every team (9 Sep 2026). §11a.9 had named
+    // audit/activity retention as the Scale-tier ($99) lever, which is why
+    // this was ever per-team - but nothing has ever written a value other
+    // than the default, there is no billing to sell a longer window with,
+    // and a column read by one query and written by none is just a place for
+    // the real policy to disagree with itself. If retention becomes a tier
+    // lever later, this row is still here to hold it.
     this.sql`
       CREATE TABLE IF NOT EXISTS team_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -435,20 +456,12 @@ export class TeamDO extends Agent<Env> {
     await this.schedule("0 3 * * *", "pruneActivityLog", {});
   }
 
+  // Kept as an async method rather than inlining the constant at the two
+  // call sites: /activity reads it over RPC to caption its own date filter,
+  // and the caption and the DELETE below have to be the same number or the
+  // page offers a range it has already deleted out of.
   async getRetentionDays(): Promise<number> {
-    this.ensureReady();
-    const rows = this.sql<{ retention_days: number }>`
-      SELECT retention_days FROM team_settings WHERE id = 1
-    `;
-    return rows[0]?.retention_days ?? 7;
-  }
-
-  async setRetentionDays(days: number): Promise<void> {
-    this.ensureReady();
-    this.sql`
-      INSERT INTO team_settings (id, retention_days) VALUES (1, ${days})
-      ON CONFLICT(id) DO UPDATE SET retention_days = excluded.retention_days
-    `;
+    return ACTIVITY_RETENTION_DAYS;
   }
 
   // Scoped to activity_log only, not knowledge_meta: activity is high-volume

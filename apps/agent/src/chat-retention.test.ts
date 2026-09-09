@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_RETENTION_DAYS,
-  RETENTION_OFF,
-  isValidRetentionDays,
+  CHAT_RETENTION_DAYS,
   parseSqliteTimestampMs,
   retentionCutoffMs,
   selectExpiredMessageIds,
@@ -71,23 +69,21 @@ describe("selectExpiredMessageIds", () => {
   });
 });
 
-describe("isValidRetentionDays", () => {
-  it("accepts 0 as the explicit off switch", () => {
-    expect(isValidRetentionDays(RETENTION_OFF)).toBe(true);
+describe("CHAT_RETENTION_DAYS", () => {
+  // The window stopped being configurable on 9 Sep 2026. This asserts the
+  // number itself because three other things quote it - the agent page's
+  // copy, the privacy policy, and the sweep's own activity row - and a
+  // silent change here would leave all three lying.
+  it("is a fixed week", () => {
+    expect(CHAT_RETENTION_DAYS).toBe(7);
   });
 
-  it("accepts the ends of the supported range", () => {
-    expect(isValidRetentionDays(1)).toBe(true);
-    expect(isValidRetentionDays(MAX_RETENTION_DAYS)).toBe(true);
-  });
-
-  it("rejects out-of-range, fractional, negative and non-numeric values", () => {
-    expect(isValidRetentionDays(MAX_RETENTION_DAYS + 1)).toBe(false);
-    expect(isValidRetentionDays(-1)).toBe(false);
-    expect(isValidRetentionDays(1.5)).toBe(false);
-    expect(isValidRetentionDays("7")).toBe(false);
-    expect(isValidRetentionDays(null)).toBe(false);
-    expect(isValidRetentionDays(undefined)).toBe(false);
+  // Guards the direction of the change, not just the value: 0 used to mean
+  // "keep forever" and was the default, so a regression to a falsy window
+  // would restore the unbounded case rather than fail loudly.
+  it("is never off", () => {
+    expect(CHAT_RETENTION_DAYS).toBeGreaterThan(0);
+    expect(retentionCutoffMs(NOW, CHAT_RETENTION_DAYS)).toBeLessThan(NOW);
   });
 });
 

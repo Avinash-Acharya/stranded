@@ -2,9 +2,17 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Building2, Cable, Clock, Cpu, Plus } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, Bot, Cable, Clock, Cpu, Globe, Mail, MessageSquare, Plus, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import {
+  CONNECTIONS_OVERVIEW_QUERY_KEY,
+  agentTriggers,
+  fetchConnectionsOverview,
+  type AgentConnections,
+  type TriggerKind,
+} from "@/lib/connections-overview";
 
 // Fleet overview graph: the flowchart-style alternative to /agents' plain
 // card grid, styled entirely in the existing Modern-Brutalist system (KB
@@ -14,6 +22,20 @@ import { cn } from "@/lib/utils";
 // (Team -> Agents -> per-agent tools) rather than a freeform canvas -
 // nothing here is user-repositionable, which is what keeps a handful of
 // agents reading as a diagram instead of a mess.
+//
+// The first column used to be a single Team node (org name, the team's LLM
+// key, a "manage connections" link). It is now the **triggers** column: one
+// node per inbound channel any agent actually has, with a real edge to each
+// agent that has it. The team node was the least informative thing on a page
+// whose entire job is "what is my fleet doing" - it restated the org name
+// from the sidebar and held one link - while the genuinely useful question,
+// *how does anything reach these agents*, was answered nowhere. The team's
+// model key moved onto each agent node, where it was already being claimed
+// (as a hardcoded "Model: team default" string) without being read.
+//
+// Only channels somebody set up are drawn. Chat, a schedule and an MCP
+// run_agent call reach every agent and so distinguish none of them; drawing
+// them would turn a diagram of this fleet into a diagram of the product.
 //
 // The Team -> connected-vendor relationship (bucket B / MCP) is rendered as
 // a chip list *inside* the Team node, not as its own node column with
@@ -51,7 +73,6 @@ type AgentConfig = { tools: string[]; tasks: AgentTaskRow[] };
 
 type ConnectionsResponse = {
   bucketA?: { id: string; label: string; connected: boolean }[];
-  bucketB?: { id: string; label: string; connected: boolean; state?: string | null }[];
   llm?: { provider: string; model: string } | null;
   error?: string;
 };
@@ -59,8 +80,8 @@ type ConnectionsResponse = {
 type EdgeSpec = { from: string; to: string; dashed: boolean };
 type EdgePath = EdgeSpec & { d: string };
 
-const TEAM_NODE = "team";
 const ADD_NODE = "add-agent";
+const triggerNode = (kind: TriggerKind) => `trigger:${kind}`;
 const agentNode = (name: string) => `agent:${name}`;
 const toolNode = (id: string) => `tool:${id}`;
 const vendorNode = (id: string) => `vendor:${id}`;
@@ -69,6 +90,18 @@ function elbow(x1: number, y1: number, x2: number, y2: number): string {
   const dx = Math.max(Math.abs(x2 - x1) * 0.5, 48);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
+
+const TRIGGER_ICON: Record<TriggerKind, LucideIcon> = {
+  webhook: Globe,
+  email: Mail,
+  slack: MessageSquare,
+};
+
+const TRIGGER_LABEL: Record<TriggerKind, string> = {
+  webhook: "Webhook",
+  email: "Email",
+  slack: "Slack",
+};
 
 function IconChip({ icon: Icon }: { icon: typeof Bot }) {
   return (
@@ -80,11 +113,9 @@ function IconChip({ icon: Icon }: { icon: typeof Bot }) {
 
 export function FleetGraph({
   agents,
-  orgName,
   onAddAgent,
 }: {
   agents: AgentRow[];
-  orgName: string;
   onAddAgent: () => void;
 }) {
   const router = useRouter();
@@ -97,45 +128,32 @@ export function FleetGraph({
   // bucket-A (paste-a-key) catalog, both genuinely team-wide by design.
   const [connections, setConnections] = useState<ConnectionsResponse | null>(null);
   const [configs, setConfigs] = useState<Record<string, AgentConfig | "loading" | "error">>({});
-  // Live-caught (Aug 2026): bucket-B (vendor MCP servers) has been
-  // per-agent-DO state architecturally for a while (each agent DO owns its
-  // own live `this.mcp` connections and `enabled_vendors` list - see
-  // vendor-connections.tsx's own header comment), but this graph kept
-  // fetching one unscoped `/api/team/connections` call and bunching whatever
-  // it returned (really just the primary agent's connections) into the Team
-  // node as if every agent shared it. A user correctly noticed a
-  // non-primary agent's real vendor connections never showed up anywhere in
-  // the graph. Fetches per agent now, same shape configs (above) already
-  // does for tools/tasks, and threads through to real per-agent edges below
-  // instead of one shared, misleading chip list.
-  const [vendorsByAgent, setVendorsByAgent] = useState<
-    Record<string, ConnectionsResponse | "loading" | "error">
-  >({});
+  // One fan-out for the whole team, replacing the N per-agent
+  // `/api/team/connections?agent=` fetches this used to fire from an effect.
+  // Same data, one request, and it shares a cache entry with /connections'
+  // own overview - see lib/connections-overview.ts for why the server has to
+  // fan out at all (there is no table of connections to query).
+  //
+  // It also carries the triggers, which is what makes column 1 possible: an
+  // agent's webhook/email/Slack rows live in that agent's own Durable
+  // Object, so nothing outside it ever knew they existed. That is the same
+  // absence that used to hide a non-primary agent's vendor connections here.
+  const { data: overview, isError: overviewError } = useQuery({
+    queryKey: CONNECTIONS_OVERVIEW_QUERY_KEY,
+    queryFn: fetchConnectionsOverview,
+  });
+  const byAgent = useMemo(() => {
+    const map = new Map<string, AgentConnections>();
+    for (const a of overview ?? []) map.set(a.name, a);
+    return map;
+  }, [overview]);
 
   useEffect(() => {
     fetch("/api/team/connections")
       .then((res) => res.json() as Promise<ConnectionsResponse>)
       .then(setConnections)
-      .catch(() => setConnections({ error: "Something went wrong — try again." }));
+      .catch(() => setConnections({ error: "Something went wrong - try again." }));
   }, []);
-
-  useEffect(() => {
-    const live = agents.filter((a) => a.status !== "destroying");
-    setVendorsByAgent((prev) => {
-      const next = { ...prev };
-      for (const a of live) if (!(a.name in next)) next[a.name] = "loading";
-      return next;
-    });
-    live.forEach((a) => {
-      fetch(`/api/team/connections?agent=${encodeURIComponent(a.name)}`, { cache: "no-store" })
-        .then((res) => res.json() as Promise<ConnectionsResponse>)
-        .then((data) => {
-          setVendorsByAgent((prev) => ({ ...prev, [a.name]: data.error ? "error" : data }));
-        })
-        .catch(() => setVendorsByAgent((prev) => ({ ...prev, [a.name]: "error" })));
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agents.map((a) => a.name).join(",")]);
 
   useEffect(() => {
     const live = agents.filter((a) => a.status !== "destroying");
@@ -189,51 +207,68 @@ export function FleetGraph({
     [usedToolIds, toolConnected, toolLabel],
   );
 
-  // Real per-agent vendor connections, replacing the old single team-wide
-  // chip list: each agent's own `vendorsByAgent[a.name].bucketB` already
-  // carries that specific agent's `connected` state directly (per-agent MCP
-  // state, not a shared flag) - no separate lookup/indirection needed the
-  // way bucket-A's `toolConnected` requires (that one's genuinely team-wide,
-  // this one already carries its own answer per agent).
+  // Per-agent, and already filtered to genuinely-connected servers by the
+  // overview endpoint - no `toolConnected`-style lookup needed the way
+  // bucket-A requires, because that one is team-wide and this one carries
+  // its own answer per agent.
   const agentVendors = useCallback(
-    (name: string) => {
-      const v = vendorsByAgent[name];
-      if (v === "loading" || v === "error" || !v) return [];
-      return v.bucketB?.filter((b) => b.connected) ?? [];
-    },
-    [vendorsByAgent],
+    (name: string) => byAgent.get(name)?.vendors ?? [],
+    [byAgent],
   );
 
-  // Only a vendor actually connected on at least one agent earns a node -
-  // same "what's really wired up, not the full catalog" reasoning
-  // sortedToolIds (above) already follows for bucket-A.
   const vendorLabels = useMemo(() => {
     const labels = new Map<string, string>();
-    for (const a of agents) {
-      for (const v of agentVendors(a.name)) if (!labels.has(v.id)) labels.set(v.id, v.label);
+    for (const a of overview ?? []) {
+      for (const v of a.vendors) if (!labels.has(v.id)) labels.set(v.id, v.label);
     }
     return labels;
-  }, [agents, agentVendors]);
+  }, [overview]);
   const sortedVendorIds = useMemo(
-    () => [...vendorLabels.keys()].sort((a, b) => (vendorLabels.get(a) ?? a).localeCompare(vendorLabels.get(b) ?? b)),
+    () =>
+      [...vendorLabels.keys()].sort((a, b) =>
+        (vendorLabels.get(a) ?? a).localeCompare(vendorLabels.get(b) ?? b),
+      ),
     [vendorLabels],
   );
 
-  // Live-caught (Sep 2026): agentVendors() above returns [] for an agent
-  // whose per-agent fetch failed exactly the same as one that genuinely has
-  // no vendors connected - a real GitHub connection went silently missing
-  // from this column with nothing on screen saying why. This is the
-  // difference the empty-state message below now checks for, not a
-  // behaviour change to agentVendors itself.
-  const vendorLoadErrorAgents = useMemo(
-    () => agents.filter((a) => a.status !== "destroying" && vendorsByAgent[a.name] === "error"),
-    [agents, vendorsByAgent],
+  // Which agents have each inbound channel, and whether any of them is
+  // actually live. A channel that exists on three agents and fires on none
+  // is the state worth drawing differently - "configured" and "will fire"
+  // are not the same thing, and the gap between them is invisible everywhere
+  // else.
+  const triggerUsage = useMemo(() => {
+    const map = new Map<TriggerKind, { agents: string[]; live: boolean; tripped: boolean }>();
+    for (const a of overview ?? []) {
+      for (const t of agentTriggers(a)) {
+        const entry = map.get(t.kind) ?? { agents: [], live: false, tripped: false };
+        entry.agents.push(a.name);
+        entry.live = entry.live || t.live;
+        entry.tripped = entry.tripped || t.tripped;
+        map.set(t.kind, entry);
+      }
+    }
+    return map;
+  }, [overview]);
+  const usedTriggerKinds = useMemo(
+    () => (["webhook", "email", "slack"] as TriggerKind[]).filter((k) => triggerUsage.has(k)),
+    [triggerUsage],
   );
 
   const edgeSpecs = useMemo<EdgeSpec[]>(() => {
     const specs: EdgeSpec[] = [];
+    for (const kind of usedTriggerKinds) {
+      for (const name of triggerUsage.get(kind)?.agents ?? []) {
+        // Dashed means "set up but will not fire" here, the same thing it
+        // means on a tool edge - not a different visual vocabulary per
+        // column.
+        const agentTrigger = overview
+          ?.find((a) => a.name === name)
+          ? agentTriggers(overview.find((a) => a.name === name)!).find((t) => t.kind === kind)
+          : undefined;
+        specs.push({ from: triggerNode(kind), to: agentNode(name), dashed: !agentTrigger?.live });
+      }
+    }
     for (const a of agents) {
-      specs.push({ from: TEAM_NODE, to: agentNode(a.name), dashed: a.status === "destroying" });
       if (a.status === "destroying") continue;
       const cfg = configs[a.name];
       if (cfg && cfg !== "loading" && cfg !== "error") {
@@ -246,9 +281,8 @@ export function FleetGraph({
         specs.push({ from: agentNode(a.name), to: vendorNode(v.id), dashed: false });
       }
     }
-    specs.push({ from: TEAM_NODE, to: ADD_NODE, dashed: true });
     return specs;
-  }, [agents, configs, sortedToolIds, toolConnected, agentVendors]);
+  }, [agents, configs, sortedToolIds, toolConnected, agentVendors, usedTriggerKinds, triggerUsage, overview]);
 
   const registerNode = useCallback(
     (id: string) => (el: HTMLDivElement | null) => {
@@ -340,46 +374,50 @@ export function FleetGraph({
             a wider display goes into wider columns and longer arrows, never
             into making the default case scroll again. */}
         <div className="relative flex items-start gap-8 2xl:gap-16">
-          {/* Column 1: Team */}
-          <div
-            className="flex w-56 shrink-0 flex-col justify-center 2xl:w-64"
-            style={{ minHeight: 1 }}
-          >
-            <div
-              ref={registerNode(TEAM_NODE)}
-              className="rounded-lg border border-border-strong bg-card p-4 shadow-[4px_4px_0px_0px_var(--color-foreground)]"
-            >
-              <div className="mb-3 flex items-center gap-3">
-                <IconChip icon={Building2} />
-                <div className="min-w-0">
-                  <p className="truncate font-sans text-base font-bold">{orgName}</p>
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">Team</p>
+          {/* Column 1: how anything reaches these agents. Only channels
+              that exist on at least one agent - see the header comment. */}
+          <div className="flex w-56 shrink-0 flex-col justify-center gap-6 2xl:w-64">
+            {overviewError && (
+              <p className="font-mono text-xs text-err">
+                Couldn&apos;t load triggers — refresh to retry.
+              </p>
+            )}
+            {!overviewError && overview && usedTriggerKinds.length === 0 && (
+              <p className="font-mono text-xs text-muted-foreground/70">
+                No webhook, email or Slack trigger set up yet. Agents still run on a schedule,
+                in chat, and when a coding agent calls them.
+              </p>
+            )}
+            {usedTriggerKinds.map((kind) => {
+              const usage = triggerUsage.get(kind);
+              if (!usage) return null;
+              const Icon = TRIGGER_ICON[kind];
+              return (
+                <div key={kind} ref={registerNode(triggerNode(kind))}>
+                  <div className="rounded-lg w-full border border-border-strong bg-card p-4 text-left shadow-[4px_4px_0px_0px_var(--color-foreground)]">
+                    <div className="mb-2 flex items-center gap-3">
+                      <IconChip icon={Icon} />
+                      <p className="truncate font-sans text-sm font-bold">
+                        {TRIGGER_LABEL[kind]}
+                      </p>
+                    </div>
+                    {/* Whether anything will actually happen, not whether a
+                        row exists - the distinction the rest of the product
+                        left invisible. */}
+                    <Badge tone={usage.tripped ? "err" : usage.live ? "ok" : "neutral"}>
+                      {usage.tripped
+                        ? "Stopped — rate limit"
+                        : usage.live
+                          ? "Live"
+                          : "Set up, switched off"}
+                    </Badge>
+                    <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+                      {usage.agents.length === 1 ? "1 agent" : `${usage.agents.length} agents`}
+                    </p>
+                  </div>
                 </div>
-              </div>
-
-              <div className="mb-3 flex items-center gap-2 border-t border-border pt-3">
-                <Cpu className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                {llmLabel ? (
-                  <span className="truncate font-mono text-xs text-foreground/80">{llmLabel}</span>
-                ) : connections ? (
-                  <button
-                    onClick={() => router.push("/connections")}
-                    className="font-mono text-xs text-warn underline-offset-4 hover:underline"
-                  >
-                    No LLM key — connect one
-                  </button>
-                ) : (
-                  <span className="font-mono text-xs text-muted-foreground/70">Loading…</span>
-                )}
-              </div>
-
-              <button
-                onClick={() => router.push("/connections")}
-                className="mt-3 block w-full text-left font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
-              >
-                Manage connections →
-              </button>
-            </div>
+              );
+            })}
           </div>
 
           {/* Column 2: Agents */}
@@ -415,9 +453,20 @@ export function FleetGraph({
 
                     <div className="mb-2">{statusBadge}</div>
 
+                    {/* Was the hardcoded string "Model: team default",
+                        which claimed to report a setting while reading
+                        nothing. The team's key used to be shown on the Team
+                        node this column replaced, so it lands here instead -
+                        on the thing that actually uses it. */}
                     <div className="mb-2 flex items-center gap-1.5 border-t border-border pt-2 font-mono text-[11px] text-muted-foreground">
                       <Cpu className="h-3 w-3 shrink-0" />
-                      <span>Model: team default</span>
+                      {llmLabel ? (
+                        <span className="truncate">{llmLabel}</span>
+                      ) : connections ? (
+                        <span className="text-warn">No model key connected</span>
+                      ) : (
+                        <span className="text-muted-foreground/70">Loading…</span>
+                      )}
                     </div>
 
                     {cfg === "loading" && (
@@ -489,30 +538,41 @@ export function FleetGraph({
               tool node this one has no single agent page to link to; it's
               informational only (label + which agents use it). */}
           <div className="flex w-48 shrink-0 flex-col justify-center gap-6 2xl:w-56">
-            {vendorLoadErrorAgents.length > 0 && (
+            {overviewError && (
               <p className="font-mono text-xs text-err">
-                Couldn&apos;t load{" "}
-                {vendorLoadErrorAgents.length === 1
-                  ? `${vendorLoadErrorAgents[0].displayName}'s`
-                  : `${vendorLoadErrorAgents.length} agents'`}{" "}
-                vendor connections — refresh to retry.
+                Couldn&apos;t load vendor connections — refresh to retry.
               </p>
             )}
-            {sortedVendorIds.length === 0 && vendorLoadErrorAgents.length === 0 && (
+            {sortedVendorIds.length === 0 && !overviewError && (
               <p className="font-mono text-xs text-muted-foreground/70">No vendors connected on any agent yet.</p>
             )}
             {sortedVendorIds.map((id) => {
               const usedBy = agents.filter((a) => agentVendors(a.name).some((v) => v.id === id));
+              // The badge used to read "Connected on <agent>", which restated
+              // the edge already drawn to that agent and said nothing about
+              // whether the connection works. What matters is health: a
+              // vendor can be connected and advertising its tools while the
+              // OAuth grant behind it is dead, which is the failure that used
+              // to go unnoticed for an unknown length of time. Which agents
+              // use it is still here, demoted to the line underneath.
+              const broken = agents.filter((a) =>
+                agentVendors(a.name).some((v) => v.id === id && v.broken),
+              );
               return (
                 <div key={id} ref={registerNode(vendorNode(id))}>
                   <div className="rounded-lg w-full border border-border-strong bg-card p-4 text-left shadow-[4px_4px_0px_0px_var(--color-foreground)]">
                     <div className="mb-2 flex items-center gap-3">
-                      <IconChip icon={Cable} />
+                      <IconChip icon={broken.length > 0 ? AlertTriangle : Cable} />
                       <p className="truncate font-sans text-sm font-bold">{vendorLabels.get(id) ?? id}</p>
                     </div>
-                    <Badge tone="ok">
-                      {usedBy.length === 1 ? `Connected on ${usedBy[0].displayName}` : `Connected on ${usedBy.length} agents`}
+                    <Badge tone={broken.length > 0 ? "err" : "ok"}>
+                      {broken.length > 0 ? "Sign-in expired — reconnect" : "Working"}
                     </Badge>
+                    <p className="mt-2 truncate font-mono text-[11px] text-muted-foreground">
+                      {usedBy.length === 1
+                        ? usedBy[0].displayName
+                        : `${usedBy.length} agents`}
+                    </p>
                   </div>
                 </div>
               );

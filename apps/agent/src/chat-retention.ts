@@ -1,4 +1,4 @@
-// Chat history retention ("delete the transcript once it's a week old").
+// Chat history retention: delete the transcript once it is a week old.
 //
 // Pure and synchronous so it can be unit-tested without a Workers runtime -
 // same reasoning agent-stage.ts/agent-profile.ts/knowledge-decay.ts already
@@ -24,41 +24,47 @@ export type RetentionMessageRow = {
   createdAtMs: number;
 };
 
-/** Retention is opt-in per agent; 0 means "keep forever" (the default). */
-export const RETENTION_OFF = 0;
-export const MIN_RETENTION_DAYS = 1;
-export const MAX_RETENTION_DAYS = 365;
-/** Offered as the one-click choice in the UI - the span the ask named. */
-export const SUGGESTED_RETENTION_DAYS = 7;
+/**
+ * How long a chat message survives. **Fixed at 7 days for every agent on
+ * every tier since 9 Sep 2026** - it is not configurable and there is no
+ * per-agent column driving it any more.
+ *
+ * It used to be opt-in per agent, defaulting to 0 ("keep forever"), which
+ * meant the default was the unbounded case: an agent's DO SQLite grew
+ * towards the 10 GB per-object cap and nothing ever reclaimed it, and the
+ * privacy policy had to say "kept indefinitely" because that was true. A
+ * product-wide window is a policy, and a policy nobody has to find in a
+ * dropdown is the one that actually applies.
+ *
+ * The knock-on is that **the sweep alarm is now armed on every agent**,
+ * where before it was armed only on the few with retention switched on. See
+ * RETENTION_SWEEP_INTERVAL_SECONDS below for what one wake costs - daily
+ * was already chosen with that in mind, and one wake per agent per day is
+ * small beside a 10-minute scheduled task, but it is no longer zero for
+ * anyone.
+ */
+export const CHAT_RETENTION_DAYS = 7;
 
 /**
  * How often the sweep alarm runs.
  *
- * Daily, and armed only while retention is actually on. Waking an agent's
- * Durable Object is not free the way a bare alarm would be: this codebase's
+ * Daily, and now armed on every agent, since retention is no longer
+ * optional. Waking an agent's Durable Object is not free the way a bare
+ * alarm would be: this codebase's
  * `configureSession` runs on every wake and re-establishes vendor MCP
  * connections and refreshes their OAuth tokens, so a sweep is a real
  * round-trip's worth of work, not a no-op SELECT. Four times a day across
- * every agent - most of which have retention off - would have been paying
- * that for nothing.
+ * every agent would be paying that for nothing; once a day, now that every
+ * agent is armed, is the number to revisit if wake cost ever shows up.
  *
- * The cost of daily is precision: the window is a *floor*, so with a 7-day
- * setting a message can survive up to 8. Said plainly in the UI rather than
- * papered over.
+ * The cost of daily is precision: the window is a *floor*, so a message can
+ * survive up to 8 days. Said plainly in the UI rather than papered over.
  */
 export const RETENTION_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60;
 
 /** The `scheduleEvery` callback name, shared by the arm and cancel paths so
  *  the two can't drift apart and leave an un-cancellable alarm behind. */
 export const RETENTION_SWEEP_CALLBACK = "pruneChatHistory";
-
-export function isValidRetentionDays(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isInteger(value) &&
-    (value === RETENTION_OFF || (value >= MIN_RETENTION_DAYS && value <= MAX_RETENTION_DAYS))
-  );
-}
 
 export function retentionCutoffMs(nowMs: number, retentionDays: number): number {
   return nowMs - retentionDays * 24 * 60 * 60 * 1000;
@@ -68,10 +74,10 @@ export function retentionCutoffMs(nowMs: number, retentionDays: number): number 
  * The ids of the oldest messages that have aged out, in delete order.
  *
  * `rows` must be oldest-first along the single stored path (that is what
- * `ORDER BY created_at ASC` over one session gives). Returns `[]` for a
- * disabled window, an empty transcript, or a transcript whose oldest message
- * is still inside the window - the overwhelmingly common case, so the sweep
- * is a single cheap SELECT that finds nothing to do.
+ * `ORDER BY created_at ASC` over one session gives). Returns `[]` for an
+ * empty transcript, or for one whose oldest message is still inside the
+ * window - the overwhelmingly common case, so the sweep is a single cheap
+ * SELECT that finds nothing to do.
  *
  * Two rules beyond "older than the cutoff":
  *

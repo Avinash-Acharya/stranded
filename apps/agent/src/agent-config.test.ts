@@ -122,7 +122,6 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     updated_at: "2026-01-01T00:00:00.000Z",
     disabled_mcp_tools: "{}",
     recommended_connections: "[]",
-    chat_retention_days: 0,
     configured_at: null,
     ...overrides,
   };
@@ -299,7 +298,6 @@ describe("mergeProfilePatch", () => {
       updated_at: "2026-01-01T00:00:00.000Z",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
-      chat_retention_days: 0,
       configured_at: null,
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
@@ -404,7 +402,6 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       updated_at: "t1",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
-      chat_retention_days: 0,
       configured_at: null,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v1");
@@ -418,7 +415,6 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       updated_at: "t2",
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
-      chat_retention_days: 0,
       configured_at: null,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v2");
@@ -830,7 +826,6 @@ describe("configured_at distinguishes a configured agent from one that merely ha
       updated_at: NOW,
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
-      chat_retention_days: 0,
       configured_at: null,
     });
 

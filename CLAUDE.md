@@ -904,9 +904,10 @@ routes default-deny through one choke point, off in both environments.
 
 **Known and accepted, not fixed:** `PlatformDO` is a single global Durable Object on the path
 of every inbound email and Slack message — the hardest scaling ceiling in the system, and the
-sharding fix is a design change, not a patch. Chat history has no default retention
-(`chat_retention_days DEFAULT 0`), so an agent's DO SQLite grows toward the 10 GB per-object
-cap. Neither is a security hole; both are the next things to bite.
+sharding fix is a design change, not a patch. Not a security hole; the next thing to bite.
+
+The unbounded chat history that used to sit beside it here **was fixed on 9 Sep 2026** — see
+"Retention is fixed, not configurable" below.
 
 ## Every rate limit in the product, and what each one is for (9 Sep 2026)
 
@@ -1043,10 +1044,10 @@ and the two placeholders in `src/lib/legal-config.ts`. What changed is that they
   through an agent's email address, webhook or Slack connection. Those senders are not users
   and have never agreed to anything. The policy now says so and puts telling them on the
   customer, with a matching paragraph under GDPR making them the controller.
-- **Retention was vaguer than the code.** `chat_retention_days DEFAULT 0` means chat history
-  never expires, and `destroyAgent()` writes an R2 snapshot that outlives the agent and that
-  nothing ever deletes. Both are now stated, along with what the snapshot does and does not
-  contain, and how to ask for it to be removed.
+- **Retention was vaguer than the code.** At the time of that pass chat history never
+  expired and `destroyAgent()`'s R2 snapshot outlived the agent with nothing to delete it.
+  The first half was then fixed rather than documented (below); the policy now states both
+  fixed windows, and what the snapshot does and does not contain.
 
 **The permissions clause is the one that was actually asked for**, and it is now Terms §4 with
 its own heading rather than a paragraph. Its five bullets are all true of the code: agents run
@@ -1097,6 +1098,133 @@ what it is about to do*. The Terms now say this explicitly rather than letting a
 assume otherwise. If per-tool approval is ever built, `waitForApproval` is the same primitive
 and the audit table is already the right shape — the missing piece is a policy for which tools
 require it, which is a product decision, not a plumbing one.
+
+## Retention is fixed, not configurable (9 Sep 2026)
+
+| | window | where |
+|---|---|---|
+| Chat transcript | **7 days** | `CHAT_RETENTION_DAYS`, `apps/agent/src/chat-retention.ts` |
+| Activity log | **30 days** | `ACTIVITY_RETENTION_DAYS`, `apps/agent/src/team.ts` |
+
+Neither is a setting any more. There is no dropdown, no API field, and no column being read —
+`agent_profile.chat_retention_days` and `team_settings.retention_days` both still exist in
+the DDL (dropping a column needs a migration and they cost nothing) but nothing reads or
+writes either.
+
+**What was wrong with making it a choice.** Chat retention was opt-in per agent and defaulted
+to `0`, which meant *keep forever* — so the unbounded case was the default nobody picked, an
+agent's DO SQLite grew towards the 10 GB per-object cap with nothing reclaiming it, and the
+privacy policy had to say "kept indefinitely" because that was true. Activity retention was
+per-team and defaulted to 7 days, sold in §11a.9 as a future Scale-tier lever; nothing ever
+wrote a value other than the default, and there is no billing to sell a longer window with.
+Two knobs, zero turns, one of them defaulting to the worst option.
+
+**Why 30 for activity and not 7.** It is the only customer-facing record of what an
+unattended agent did while nobody was watching, and a webhook that misfired three weeks ago
+is exactly what someone goes looking for. A week was routinely shorter than the gap between
+the event and the question. It is still bounded — §9b.5's size concern has not gone away.
+
+**Team memory is deliberately not on this list.** It is the durable record the product
+exists to keep, and §9a.6's "supersede, don't delete" rule governs it. `pruneActivityLog` has
+always been scoped to `activity_log` alone for exactly this reason; keep it that way.
+
+**The knock-on to watch: every agent now arms the daily sweep alarm.** It used to be armed
+only on the few agents with retention switched on, and `syncRetentionSweep` had a disarm half
+to clean up after someone turning it off. That half is gone. A wake is not free here — this
+codebase's `configureSession` runs on every wake and re-establishes vendor MCP connections and
+refreshes their OAuth tokens — so this is one real round-trip per agent per day, where it used
+to be zero for most. Small beside a 10-minute scheduled task, but no longer nothing, and the
+number to revisit first if per-agent wake cost ever shows up.
+
+**Three places quote these numbers and only one is the source**: the constants above. The
+agent page's "kept for 7 days" copy and the privacy policy's retention section are
+hand-maintained quotes; `/activity`'s caption is not — it reads `getRetentionDays()` over RPC,
+so its filter can never offer a range it has already deleted out of.
+
+## Connections are per agent, and nothing could see them (9 Sep 2026)
+
+**The reported symptom:** "the connection of an agent doesn't show up until I visit the
+specific agent — do you not get the connection from the table, or do you check for real?"
+
+**The answer is the second, and there is no table.** An agent's triggers are rows in *its own*
+Durable Object (`agent_webhook`, `agent_inbox`, `agent_slack`), and its vendor connections are
+live MCP client state held inside that object — `getMcpServers()`, not a row anywhere. The
+Team DO's `team_agents` registry is a pointer index (name, display name, status, two display
+hints) and deliberately holds no config. So there was never a query that could answer "which
+agents have what connected", and every surface that tried either showed one agent's state or
+showed nothing.
+
+**The fix is a fan-out, not a new index.** `GET /api/team/connections/overview` asks every
+agent for a lean `getConnectionSummary()` and returns the lot. Bounded by the plan's 5-agent
+cap, called on page load and never per turn — the same shape and justification as
+`/api/team/approvals`. `agentNamesForFanout` is what stops the read resurrecting a
+`destroying` agent.
+
+**Mirroring an index onto the Team DO was the alternative and is worse.** It would be a cache
+of live state: a stale row would claim a connection that no longer works, which is precisely
+the failure mode "A failed tool call is written down" was written about. A connection's health
+is only knowable by asking the thing holding it.
+
+`getConnectionSummary` is deliberately **not** the three `*Settings` objects concatenated —
+each of those runs a 20-row delivery query and returns a secret. An overview needs neither,
+and paying for both once per agent per page load is how a summary becomes the expensive read
+on the page.
+
+Three consumers now share one query key (`lib/connections-overview.ts`): /connections' "By
+agent" section, the fleet graph's trigger column, and whatever comes next. The fleet graph
+previously fired **N** `/api/team/connections?agent=` requests from an effect; it fires none.
+
+## What the Overview and Connections screens show now (9 Sep 2026)
+
+- **The fleet graph's first column was the Team node; it is now triggers.** The team node
+  restated the org name already in the sidebar and held one link, on a page whose entire job
+  is "what is my fleet doing" — while *how does anything reach these agents* was answered
+  nowhere. One node per inbound channel any agent actually has, with a real edge to each agent
+  that has it. The team's model key moved onto the agent node, which had been claiming
+  `Model: team default` as a hardcoded string without reading anything.
+- **Only channels somebody set up are drawn.** Chat, a schedule and an MCP `run_agent` call
+  reach every agent and so distinguish none of them; drawing them turns a diagram of this
+  fleet into a diagram of the product.
+- **"Connected on <agent>" is gone from the vendor node.** It restated the edge already drawn
+  to that agent and said nothing about whether the connection works. The badge now carries
+  health — **"Sign-in expired — reconnect"** vs "Working" — because a vendor can be connected
+  and advertising its tools while the grant behind it is dead, which is the failure that goes
+  unnoticed for weeks. Which agents use it is still there, demoted to the line beneath.
+- **Every trigger surface distinguishes "set up" from "will actually fire."** `live` is
+  `enabled && !tripped`. A trigger someone believes is live and is not is the whole reason
+  this screen exists, so a disabled one reads "Off" and a breaker-tripped one reads
+  "Stopped — rate limit", never a green badge either way.
+- **/connections lost two sections.** "Available tools" was a generic catalog UI for a catalog
+  of exactly one (IMAP), and "Vendor connections (GitHub, Sentry, custom MCP servers)" was a
+  section whose entire content was a paragraph saying the thing is somewhere else. The new
+  "By agent" section shows what each agent actually has and links straight to it, which is
+  what the pointer section was trying to be.
+
+## IMAP moved in with the email trigger (9 Sep 2026)
+
+`components/app/mailbox-tool.tsx`, rendered inside the agent page's Email card.
+
+**Because they are the same thing, and both are read-only.** The trigger receives mail and
+cannot reply (Cloudflare's outbound Email Sending is still beta); the IMAP tool lists and
+reads and cannot send, delete or move. One arrives on its own, the other is polled during a
+run — that is the entire difference. Splitting them across "triggers" and "tools" put the two
+halves of email on two different screens and made each look like a category with one member.
+
+`TOOL_CATALOG` has had exactly one entry for its whole life, so both generic catalog UIs
+built on it (/connections' "Available tools", the agent form's "Tools" checkbox list) were
+abstractions over a set of one. Both are gone. **`TOOL_CATALOG` itself stays** — it is still
+the validation source for `profile.tools`, and a second bucket-A tool is still meant to be one
+entry there rather than new wiring.
+
+**Two scopes, and the copy has to say so:** the *credential* is team-wide (bucket A, in the
+team vault), the *tool* is per agent (`agent_profile.tools`). Connecting a mailbox once serves
+every agent; it does not thereby let every agent read it.
+
+**`mailbox-tool.tsx` writes its own PATCH and is now the only writer of
+`agent_profile.tools`.** It sits outside the edit `<form>` with the trigger cards it belongs
+beside, all of which act immediately — and the edit form no longer sends `tools` at all, so a
+Save cannot clobber a toggle made here with the value it happened to mount with. A partial
+`profile` patch is safe: `buildProfileRow` keeps `current` for anything undefined.
 
 ## Key constraints and closed decisions (do not re-litigate)
 
