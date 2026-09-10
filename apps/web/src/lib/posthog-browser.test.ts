@@ -6,6 +6,7 @@ import {
   UNKNOWN_ENVIRONMENT,
   analyticsEnabledForHost,
   environmentFromHost,
+  sanitizeEventProperties,
   sanitizePath,
   sanitizeSearch,
   sanitizeUrl,
@@ -125,6 +126,77 @@ describe("sanitizeUrl", () => {
     expect(sanitizeUrl("https://stranded.page", "/agents/billing-bot", "?tab=triggers")).toBe(
       "https://stranded.page/agents/:name",
     );
+  });
+});
+
+describe("sanitizeEventProperties", () => {
+  const ORIGIN = "https://preview.stranded.page";
+
+  // The regression this exists for, verbatim. A load of
+  // /?utm_source=verify&id=should_be_stripped on deployed preview produced a
+  // correctly-scrubbed $pageview next to a $web_vitals carrying the raw
+  // query string - because the SDK builds that one from window.location and
+  // it never passes through our capture call.
+  it("scrubs a URL on an event we never wrote", () => {
+    const props = sanitizeEventProperties(
+      { $current_url: `${ORIGIN}/?utm_source=verify&id=should_be_stripped` },
+      ORIGIN,
+    );
+    expect(props.$current_url).toBe(`${ORIGIN}/?utm_source=verify`);
+  });
+
+  it("catches every URL-shaped key, not a list of the ones we thought of", () => {
+    const props = sanitizeEventProperties(
+      {
+        $current_url: `${ORIGIN}/agents/billing-bot?tab=x`,
+        $session_entry_url: `${ORIGIN}/accept-invite?id=inv_abc123`,
+        $some_future_url: `${ORIGIN}/agents/billing-bot`,
+      },
+      ORIGIN,
+    );
+    expect(props.$current_url).toBe(`${ORIGIN}/agents/:name`);
+    expect(props.$session_entry_url).toBe(`${ORIGIN}/accept-invite`);
+    expect(props.$some_future_url).toBe(`${ORIGIN}/agents/:name`);
+  });
+
+  it("collapses pathname keys too", () => {
+    const props = sanitizeEventProperties(
+      { $pathname: "/agents/billing-bot", $prev_pageview_pathname: "/agents/other-bot" },
+      ORIGIN,
+    );
+    expect(props.$pathname).toBe("/agents/:name");
+    expect(props.$prev_pageview_pathname).toBe("/agents/:name");
+  });
+
+  // Somebody else's URL is the entire point of the property.
+  it("leaves a foreign referrer alone", () => {
+    const props = sanitizeEventProperties(
+      { $referrer: "https://news.ycombinator.com/item?id=12345" },
+      ORIGIN,
+    );
+    expect(props.$referrer).toBe("https://news.ycombinator.com/item?id=12345");
+  });
+
+  // ...but our own invitation link is the likeliest internal referrer there is.
+  it("scrubs a referrer pointing back at us", () => {
+    const props = sanitizeEventProperties(
+      { $referrer: `${ORIGIN}/accept-invite?id=inv_abc123` },
+      ORIGIN,
+    );
+    expect(props.$referrer).toBe(`${ORIGIN}/accept-invite`);
+  });
+
+  // Destroying a value whose shape we do not recognise is worse than
+  // passing it through - "$direct" is a real, meaningful referrer value.
+  it("passes through anything that is not a URL", () => {
+    const props = sanitizeEventProperties(
+      { $referrer: "$direct", $current_url: "", $lib: "web", $screen_height: 1080 },
+      ORIGIN,
+    );
+    expect(props.$referrer).toBe("$direct");
+    expect(props.$current_url).toBe("");
+    expect(props.$lib).toBe("web");
+    expect(props.$screen_height).toBe(1080);
   });
 });
 

@@ -9,6 +9,7 @@ import {
   POSTHOG_UI_HOST,
   analyticsEnabledForHost,
   environmentFromHost,
+  sanitizeEventProperties,
   sanitizePath,
   sanitizeUrl,
 } from "@/lib/posthog-browser";
@@ -72,6 +73,24 @@ function AnalyticsInner() {
       // hero works, and it cannot be computed from arrivals alone.
       capture_pageleave: true,
       disable_session_recording: true,
+      // Three more DOM-reading modules, all off for the reason autocapture
+      // is. Dead clicks and heatmaps both report what was under the cursor,
+      // which on an authenticated screen is a memory entry or a transcript
+      // line; surveys is a product this project has not enabled at all, so
+      // its bundle is a download for nothing. Remote config switches these
+      // on by default, so leaving them unset is a decision made in the
+      // PostHog dashboard by whoever clicks there next - not here.
+      capture_dead_clicks: false,
+      capture_heatmaps: false,
+      disable_surveys: true,
+      // The one hook that sees every event, including the ones assembled
+      // inside the SDK from `window.location` that never pass through any
+      // capture call of ours. Without it `$web_vitals` reported the raw URL,
+      // invitation id included, beside a correctly-scrubbed `$pageview` -
+      // observed on preview, which is why this is a client property rather
+      // than something done at the call site.
+      sanitize_properties: (properties) =>
+        sanitizeEventProperties(properties, window.location.origin),
       // Stamped on every browser event so it lines up with the Worker
       // events, which carry the same key from `wrangler.jsonc`. Every saved
       // insight filters on it; without it the two environments are one number.

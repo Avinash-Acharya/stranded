@@ -160,3 +160,75 @@ export function sanitizeSearch(search: string): string {
 export function sanitizeUrl(origin: string, pathname: string, search: string): string {
   return `${origin}${sanitizePath(pathname)}${sanitizeSearch(search)}`;
 }
+
+/* --------------------------------------------------- the global scrubber */
+
+/**
+ * Every URL-shaped property on every event, scrubbed.
+ *
+ * **Sanitising at the `capture()` call site is not enough, and preview proved
+ * it.** The first version of this file cleaned `$current_url` where the
+ * pageview was sent, and a test load of
+ * `/?utm_source=verify&id=should_be_stripped` produced a correct `$pageview`
+ * sitting next to a `$web_vitals` carrying the raw query string, id and all.
+ * Autocaptured events are assembled inside the SDK from `window.location`
+ * and never pass through any of our code - so the scrub has to be a property
+ * of the *client*, not of the call. `sanitize_properties` is the one hook
+ * that runs on all of them, `$snapshot` and `$pageleave` included.
+ *
+ * URL keys are matched by shape rather than listed, because the list is the
+ * SDK's and it grows: anything ending `_url`, plus the four PostHog spells
+ * differently. Pathname keys get `sanitizePath` alone.
+ *
+ * A foreign referrer is left exactly as it is - it is somebody else's URL and
+ * the whole point of the property - but one pointing back at our own origin
+ * is scrubbed, because an invitation link is the most likely internal
+ * referrer there is.
+ */
+const PATHNAME_KEYS = new Set([
+  "$pathname",
+  "$initial_pathname",
+  "$prev_pageview_pathname",
+  "$session_entry_pathname",
+]);
+
+const EXTRA_URL_KEYS = new Set([
+  "$current_url",
+  "$referrer",
+  "$initial_referrer",
+  "$session_entry_referrer",
+]);
+
+function isUrlKey(key: string): boolean {
+  return key.endsWith("_url") || key.endsWith("_URL") || EXTRA_URL_KEYS.has(key);
+}
+
+/** Scrub one URL string against the origin we are served from. Anything that
+ *  is not a parseable absolute URL (`$direct`, an empty string, a relative
+ *  path PostHog occasionally stores) is returned untouched - guessing at a
+ *  shape we do not recognise is how a property gets silently destroyed. */
+export function sanitizeUrlProperty(value: string, origin: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return value;
+  }
+  if (parsed.origin !== origin) return value;
+  return sanitizeUrl(parsed.origin, parsed.pathname, parsed.search);
+}
+
+export function sanitizeEventProperties<T extends Record<string, unknown>>(
+  properties: T,
+  origin: string,
+): T {
+  for (const [key, value] of Object.entries(properties)) {
+    if (typeof value !== "string") continue;
+    if (isUrlKey(key)) {
+      (properties as Record<string, unknown>)[key] = sanitizeUrlProperty(value, origin);
+    } else if (PATHNAME_KEYS.has(key)) {
+      (properties as Record<string, unknown>)[key] = sanitizePath(value);
+    }
+  }
+  return properties;
+}
