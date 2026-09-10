@@ -802,6 +802,18 @@ that is the SDK behaving correctly on a non-standard code.
   unscoped key: agents still on the fallback share the single grant that just proved dead, so
   they lose a connection that had already stopped working. An agent holding its own scoped
   grant is untouched.
+- **The recovery runs up to twice per click, and the second pass is the whole point.** An
+  agent with its own scoped grant on top of a legacy team-wide one has *two* grants that can
+  be dead, and clearing the scoped one only hands the retry the legacy one underneath. The
+  first version cleared once and shipped; preview then showed it exactly - `502` (cleared the
+  scoped grant, retry hit the legacy one), `200` on the next click (by then reading the legacy
+  grant, which the rule above will only touch once the agent has none of its own). One pass
+  per layer is one click. It terminates because each pass deletes a grant and there are only
+  ever those two, and it still cannot delete a *live* grant: the retry after the scoped clear
+  reads the legacy one, and if that works the loop never runs again.
+- **A 502 from this route now logs why.** It used to leave nothing behind anywhere - the only
+  record was the sentence in the clicker's browser, which is why the diagnosis above started
+  from an error string pasted by hand.
 
 ## A failed tool call is written down (Sep 2026)
 

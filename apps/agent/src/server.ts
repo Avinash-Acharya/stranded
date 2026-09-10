@@ -1481,43 +1481,59 @@ async function connectVendor(
   // *now* is it safe to force a clean slate and retry exactly once - unlike
   // clearing preemptively (the third-instance bug above), nothing redeemable
   // is being destroyed here since the SDK just proved there wasn't any.
-  try {
-    outcome = await attemptConnect();
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    // Live-caught 2026-09-10, and the one failure here that never recovered on
-    // its own: a stored grant whose refresh_token is dead. The SDK's auth()
-    // tries the refresh before it will consider a new consent flow, the vendor
-    // refuses it, and - for GitHub, whose error code is non-standard enough to
-    // miss the SDK's own invalid_grant recovery - the whole connect throws.
-    // Nothing else in the product deletes a token, so Connect, Reconnect and
-    // Disconnect-then-Connect all reran the identical doomed exchange forever.
-    // See isDeadGrantError for why the SDK's own recovery misses this.
-    //
-    // Clearing the grant is safe *here specifically* because the vendor has
-    // just said, in the response to a real exchange, that the credential is no
-    // longer good - this is not a guess about what a failure might mean, the
-    // same standard the "OAuth configuration incomplete" clear below is held
-    // to. The retry then finds no token, starts a fresh consent flow, and
-    // returns a real authUrl.
-    const deadGrant = isDeadGrantError(message);
-    if (deadGrant || (!clearedFirst && /OAuth configuration incomplete/.test(message))) {
-      clearedFirst = true;
-      if (deadGrant) {
+  //
+  // Live-caught 2026-09-10: a stored grant whose refresh_token is dead. The
+  // SDK's auth() tries a refresh before it will consider a new consent flow,
+  // the vendor refuses it, and the whole connect throws - forever, since
+  // nothing else in the product deletes a token. See isDeadGrantError for why
+  // the SDK's own invalid_grant recovery misses GitHub's answer.
+  //
+  // **Twice, not once, and the second one is the whole point.** An agent with
+  // its own scoped grant sitting on top of a legacy team-wide one has *two*
+  // grants that can be dead, and clearing the scoped one just hands the retry
+  // the legacy one underneath (mcp-oauth-provider.ts's read-only fallback).
+  // Observed exactly that on preview: the first click failed twice over and
+  // the second click - by then reading the legacy grant, which
+  // clearVendorOAuthGrant will only touch once the agent has none of its own -
+  // went through. One pass per layer means one click. This terminates because
+  // each pass deletes a grant and there are only ever those two.
+  //
+  // Clearing a live grant is not on the table either way: the retry after the
+  // scoped clear reads the legacy grant, and if that one works this loop never
+  // runs again. Only a grant the vendor has just refused, in the response to a
+  // real exchange, is ever thrown away.
+  const MAX_DEAD_GRANT_CLEARS = 2;
+  let deadGrantClears = 0;
+  for (;;) {
+    try {
+      outcome = await attemptConnect();
+      break;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isDeadGrantError(message) && deadGrantClears < MAX_DEAD_GRANT_CLEARS) {
+        deadGrantClears += 1;
         const team = await getAgentByName(env.TeamDO, teamId);
         await team.clearVendorOAuthGrant(server.id, agentName);
+        await rpc.removeMcpServer(server.id).catch(() => {});
+        continue;
       }
-      await rpc.removeMcpServer(server.id).catch(() => {});
-      try {
-        outcome = await attemptConnect();
-      } catch (err2) {
-        const message2 = err2 instanceof Error ? err2.message : String(err2);
-        return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message2}` } };
+      if (!clearedFirst && /OAuth configuration incomplete/.test(message)) {
+        clearedFirst = true;
+        await rpc.removeMcpServer(server.id).catch(() => {});
+        continue;
       }
-    } else {
+      // This route used to return its 502 and leave nothing behind anywhere -
+      // the only record of why a connect failed was the sentence in the
+      // clicker's browser, which is how "it says the refresh token is expired"
+      // had to be diagnosed from an error string pasted by hand. One line, on
+      // the failure path only.
+      console.error(
+        `[connect] ${server.id} (${agentName}) failed after ${deadGrantClears} grant clear(s): ${message}`,
+      );
       return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message}` } };
     }
   }
+
   if (outcome.early) {
     return { status: outcome.status, body: outcome.body };
   }
