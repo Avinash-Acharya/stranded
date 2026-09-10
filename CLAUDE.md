@@ -815,6 +815,17 @@ that is the SDK behaving correctly on a non-standard code.
   record was the sentence in the clicker's browser, which is why the diagnosis above started
   from an error string pasted by hand.
 
+**GitHub throttles its token endpoint, and diagnosing this used a lot of it.** After the fix
+landed, consent completed and the code-for-token exchange came back `HTTP 429 ... "Access to
+this site has been restricted. Please wait a few minutes before you try again."` - github.com's
+secondary rate limit, not an OAuth error at all, which is why it renders as a zod parse failure
+wrapped around a raw body. Worth knowing before debugging a connect problem by clicking:
+**each click can spend up to three token-endpoint calls** (the attempt plus two grant-clearing
+retries), each Retry re-consents and exchanges a fresh code, and roughly a dozen of those
+within twenty minutes is enough to get restricted. The recovery loop does not fire on a 429 -
+`isDeadGrantError` deliberately does not match it, so a throttled vendor is never mistaken for
+a dead credential - but the arithmetic is still the reason to wait rather than retry.
+
 ## A failed tool call is written down (Sep 2026)
 
 **A vendor connection whose OAuth grant dies now says so.** Before this it did not, and the
