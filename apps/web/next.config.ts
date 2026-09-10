@@ -66,6 +66,37 @@ const nextConfig: NextConfig = {
           has: [{ type: "host", value: hostPattern(FEEDBACK_HOST) }],
           destination: "/feedback",
         },
+        /**
+         * PostHog ingestion, proxied so it is same-origin (Sep 2026).
+         *
+         * The audience for this site is developers, who block third-party
+         * analytics hosts at a rate no consumer product has to think about.
+         * A direct `us.i.posthog.com` integration would lose an unknown
+         * share of exactly the visitors worth counting - and unknown is the
+         * problem, not the loss: a number that is wrong by a fixed amount
+         * can be corrected, one that is wrong by an amount nobody can
+         * measure cannot.
+         *
+         * Two hosts, not one, and they are not interchangeable:
+         * `/ingest/static/*` serves the SDK's own assets from
+         * `us-assets.i.posthog.com`, everything else is the event API on
+         * `us.i.posthog.com`. The static rule must come first - the
+         * catch-all below would otherwise swallow it and the recorder
+         * script would 404, taking session replay with it and nothing else,
+         * which is the kind of half-failure that gets diagnosed weeks later.
+         *
+         * In `beforeFiles` because these paths must not be matched against
+         * the filesystem first; `/ingest` is not a route in this app and
+         * must never become one.
+         */
+        {
+          source: "/ingest/static/:path*",
+          destination: "https://us-assets.i.posthog.com/static/:path*",
+        },
+        {
+          source: "/ingest/:path*",
+          destination: "https://us.i.posthog.com/:path*",
+        },
       ],
       afterFiles: [],
       fallback: [],

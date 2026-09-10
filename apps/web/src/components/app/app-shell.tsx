@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UsernameGate } from "@/components/app/username-gate";
 import { TeamSwitcher } from "@/components/app/team-switcher";
@@ -334,9 +335,24 @@ export function AppShell({
   // no-active-team case, whose pages would flash a 400.
   if (needsSetup || needsTeam) return null;
 
+  // Attaches this person and their team to the browser events fired from
+  // inside the app. Rendered in both branches below rather than above the
+  // early return, because that return is a redirect in progress - there is
+  // no session to attribute yet and one render later there is.
+  const identity = (
+    <AnalyticsIdentity
+      userId={session?.user?.id}
+      teamId={org?.id}
+      createdAt={
+        session?.user?.createdAt ? new Date(session.user.createdAt).toISOString() : undefined
+      }
+    />
+  );
+
   if (hideNav) {
     return (
       <div className="min-h-screen bg-[var(--page-bg)] text-foreground">
+        {identity}
         <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 sm:px-10 dark:border-b">
           <div className="flex items-center gap-2">
             <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
@@ -356,6 +372,7 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
+      {identity}
       {/* Desktop sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex dark:border-r">
         <Link

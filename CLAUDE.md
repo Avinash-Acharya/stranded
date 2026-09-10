@@ -1178,6 +1178,89 @@ kind sharing the one ceiling, not as its own counter.
 **Rule for adding a trigger: its cap ships in the same commit.** This is the meter-under-a-
 flat-rate the product removed a vendor to avoid.
 
+## Analytics: the whole top of the funnel was missing (10 Sep 2026)
+
+Reported as "PostHog is unreadable, and the accuracy is bad." Both halves were
+true and neither was a dashboard problem. Checked against the project, not assumed:
+
+| | before |
+|---|---|
+| events, all time, both environments | ~227, from at most 6 people |
+| `$pageview` | **zero, ever** |
+| `$identify` | **zero, ever** |
+| `$mcp_*` (any of them) | **zero, ever** |
+
+So three of the eight tiles on the hand-built *Stranded - product health*
+dashboard were structurally blank, and all seven tiles of PostHog's own starter
+dashboard were blank permanently, because they are built on `$pageview`. Session
+Replay and Web Analytics were both switched on in the project and receiving
+nothing. Every person in the UI was a bare UUID.
+
+**`posthog-js` now runs in `apps/web`, and it is the first client-side tracking
+in the product.** `lib/posthog-browser.ts` holds the config and the pure
+helpers; `components/app/analytics-provider.tsx` is the client half. Five
+decisions in there are load-bearing:
+
+- **The environment comes from `window.location.hostname`, never a
+  `NEXT_PUBLIC_` variable.** `npm run deploy` and `npm run deploy:preview` run
+  the same `next build`, so a baked value would be *identical in both Workers* -
+  preview would report itself as production with no symptom. This is the
+  wrangler-`--env` trap from the deploy section arriving through a third door.
+  An unrecognised host resolves to `"unknown"`, matching `analytics.ts`, and a
+  test asserts `preview.stranded.page` cannot pass as production (it is a
+  suffix match away from doing so - next.config.ts's unanchored-regex lesson).
+- **Autocapture is off, everywhere.** It reports the text of what was clicked,
+  which on these screens is a team name, an agent's display name, a memory
+  entry, a line of transcript. The setting is global at init - there is no
+  per-route switch - so it is off rather than on where it would be harmless.
+- **Session recording runs on the marketing paths only**, started and stopped
+  per route. A replay of `/` is worth having; a replay of `/memory` is a video
+  of a team's knowledge base. Not solved with `maskAllText`: a masking rule one
+  selector away from leaking is the wrong shape of defence for this.
+- **`persistence: "sessionStorage"`, so no cookie and no consent banner** on a
+  page whose own rule is that nothing may hide content. `memory` was the
+  stricter option and was **rejected**: it regenerates the id on every page
+  *load*, so one three-page visit becomes three "users" and every visitor count
+  is inflated by an unrecoverable factor - it would have been a *new* accuracy
+  bug shipped to fix an accuracy complaint. The real cost is stated on `/privacy`
+  and here: an anonymous visitor who returns tomorrow is a new person, so
+  anonymous retention is not answerable. Signed-in people are unaffected -
+  `AnalyticsIdentity` identifies them from the session on every visit.
+- **Every URL passes through `sanitizeUrl` before it is sent.** Real URLs here
+  carry an invitation id (a credential), `?next=`, OAuth `state`, `?token=`, and
+  agent slugs derived from names a human typed. The query string keeps `utm_*`,
+  `ref` and `gclid` and drops everything else; `/agents/<name>` collapses to
+  `/agents/:name`, which is also the only way Top Pages stays one row per screen
+  instead of one row per agent per team.
+
+**Ingestion is proxied same-origin through `/ingest`** (two `beforeFiles`
+rewrites in `next.config.ts` - `/ingest/static/*` to `us-assets.i.posthog.com`
+first, then the catch-all to `us.i.posthog.com`; reversed, the recorder script
+404s and takes session replay with it and nothing else). The audience is
+developers, who block third-party analytics hosts at a rate that would make the
+count wrong by an amount nobody can measure - and unmeasurable is worse than
+large, because it cannot be corrected for. **The product-health dashboard's
+description says ad blockers do not affect it; that is now true of the Worker
+events only.**
+
+**`/privacy` was already describing this before it existed** - it claimed
+"page views" and "cookies or local storage set by PostHog" while there was no
+browser SDK at all. Same failure class as the legal-page pass of 9 Sep 2026, one
+section further on. It is now accurate, including the no-cookie statement, and
+the PostHog row says replay is public-pages-only.
+
+**The MCP zero is not a telemetry bug and must not be "fixed" as one.** The path
+is wired end to end (`mcp-handler.ts` -> `env.AGENT.fetch("https://agent/mcp")`
+-> `envelopeEvent`), `$mcp_auth_failed` is silent too, and `agent_turn_completed`
+from the same Worker arrives fine. No MCP client has ever completed a request
+against either environment. That is a product fact and it is the most important
+thing the dashboard has to say.
+
+**The activation funnel cannot be computed for anyone who signed up before 31
+Aug 2026**, which is when instrumentation shipped: production holds 6 people who
+created an agent, 3 `user_signed_up` rows and 1 `team_created`. Nothing
+backfills it and nothing should - the numbers reconcile from that date forward.
+
 ## One social card, shared by every link (9 Sep 2026)
 
 Before this the site had **no social metadata at all** — no `metadataBase`, no `openGraph`,

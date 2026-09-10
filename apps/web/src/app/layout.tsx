@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { AnalyticsProvider } from "@/components/app/analytics-provider";
 import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
@@ -111,6 +112,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ThemeScript />
       </head>
       <body className="antialiased">
+        <AnalyticsProvider />
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>

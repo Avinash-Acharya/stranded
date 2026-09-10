@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 9, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 10, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel
@@ -131,6 +131,12 @@ export default function PrivacyPolicyPage() {
               <td>PostHog</td>
               <td>
                 Product analytics — page views, feature usage, device and browser information.
+                Page addresses are stripped before they are sent: invitation links, sign-in
+                redirects and agent names never leave your browser.{" "}
+                <strong>Session recording runs only on our public pages</strong> (the home page
+                and these legal pages) and is switched off on every screen inside the product,
+                so no recording of your chats, memory or agent configuration is ever made. We
+                do not send your email address or display name to PostHog.
               </td>
               <td>
                 <Link href="https://posthog.com/privacy" target="_blank" rel="noreferrer">
@@ -339,9 +345,13 @@ export default function PrivacyPolicyPage() {
 
       <h2>11. Cookies</h2>
       <p>
-        We use a session cookie to keep you signed in and, where analytics are enabled, cookies
-        or local storage set by PostHog to distinguish visitors. You can control cookies through
-        your browser settings; disabling them may affect sign-in.
+        We use a session cookie to keep you signed in. That is the only cookie {productName}{" "}
+        sets. <strong>Analytics sets no cookie at all</strong> — PostHog is configured to keep
+        its visitor id in your browser&rsquo;s session storage, which your browser discards
+        when you close the tab. The consequence is deliberate and worth stating: we cannot
+        recognise you as the same visitor on a later visit, and we do not track you across
+        other websites. You can control cookies and site data through your browser settings;
+        disabling them may affect sign-in.
       </p>
 
       <h2>12. Changes to This Policy</h2>
