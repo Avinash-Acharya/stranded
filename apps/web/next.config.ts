@@ -37,6 +37,22 @@ const hostPattern = (host: string) => `^${host.replace(/\./g, "\\.")}$`;
 
 const nextConfig: NextConfig = {
   /**
+   * Required by the PostHog proxy below, and it is not optional: PostHog's
+   * API endpoints all carry a trailing slash (`/i/v0/e/`, `/flags/`), and
+   * Next's default behaviour is to answer those with a 308 to the
+   * slash-less form. Measured on deployed preview before this was added -
+   * every capture POST was a 308 first. A browser does re-POST after a 308,
+   * so it *looked* like it worked; what it actually does is double every
+   * request and put a redirect in front of `sendBeacon` on page unload,
+   * which is the one call that has no time to follow one.
+   *
+   * The global consequence, stated rather than discovered later: this app no
+   * longer redirects `/terms/` to `/terms`. Both spellings now serve the
+   * same page instead of one canonicalising to the other.
+   */
+  skipTrailingSlashRedirect: true,
+
+  /**
    * Host routing for the feedback board (feedback.stranded.page), which is
    * served by this same Worker.
    *
@@ -77,24 +93,47 @@ const nextConfig: NextConfig = {
          * can be corrected, one that is wrong by an amount nobody can
          * measure cannot.
          *
-         * Two hosts, not one, and they are not interchangeable:
-         * `/ingest/static/*` serves the SDK's own assets from
-         * `us-assets.i.posthog.com`, everything else is the event API on
-         * `us.i.posthog.com`. The static rule must come first - the
-         * catch-all below would otherwise swallow it and the recorder
-         * script would 404, taking session replay with it and nothing else,
-         * which is the kind of half-failure that gets diagnosed weeks later.
+         * **The path is `/relay` and it is deliberately not `/ingest`.**
+         * PostHog's own guide says out loud not to use an obvious name -
+         * "/analytics, /tracking, /telemetry, /posthog ... blockers will
+         * catch them" - and `/ingest` is the placeholder that guide itself
+         * ships, which is exactly what has put it on blocklists. Renaming it
+         * later is one constant in `posthog-browser.ts` plus these three
+         * rules; that is the fix if it is ever caught.
          *
-         * In `beforeFiles` because these paths must not be matched against
-         * the filesystem first; `/ingest` is not a route in this app and
-         * must never become one.
+         * **Three rules, in this order, and the order is load-bearing.**
+         * Two different hosts are involved: the SDK's own assets come from
+         * `us-assets.i.posthog.com` under both `/static/*` and `/array/*`
+         * (the latter serves `array/<key>/config.js`, the remote config the
+         * SDK fetches on init), and everything else is the event API on
+         * `us.i.posthog.com`. The catch-all last, or it swallows both asset
+         * rules - which does not break capture, only the recorder script and
+         * the remote config, so it fails as "session replay stopped working"
+         * weeks later rather than as an error today. That was the first
+         * version of this block and preview showed it: `/static/array.js`
+         * 404'd while `/static/recorder.js` happened to pass.
+         *
+         * `beforeFiles`, because these paths must not be matched against the
+         * filesystem first; `/relay` is not a route in this app and must
+         * never become one.
+         *
+         * Cost is acceptable here specifically. PostHog warns that rewrites
+         * push every event, replay and asset through the app server and that
+         * replays run 1-5 MB a session - then names Cloudflare Workers as
+         * the platform where that does not bite, because there is no egress
+         * fee. Replay is also limited to the marketing pages here
+         * (analytics-provider.tsx), which is the small half of the traffic.
          */
         {
-          source: "/ingest/static/:path*",
+          source: "/relay/static/:path*",
           destination: "https://us-assets.i.posthog.com/static/:path*",
         },
         {
-          source: "/ingest/:path*",
+          source: "/relay/array/:path*",
+          destination: "https://us-assets.i.posthog.com/array/:path*",
+        },
+        {
+          source: "/relay/:path*",
           destination: "https://us.i.posthog.com/:path*",
         },
       ],

@@ -45,8 +45,15 @@ export const POSTHOG_PROJECT_KEY = "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ER
  * had this problem, which is why the product-health dashboard's description
  * still says ad blockers do not affect it; that claim is now true of the
  * Worker events only.
+ *
+ * **Not `/ingest`, deliberately.** PostHog's own proxy guide warns against
+ * an obvious path ("/analytics, /tracking, /telemetry, /posthog ... blockers
+ * will catch them") and `/ingest` is the placeholder that guide ships, which
+ * is precisely why blocklists now carry it. If this one is ever caught, the
+ * fix is to change this constant and the three rules in `next.config.ts`
+ * that mirror it - nothing else refers to the path.
  */
-export const POSTHOG_INGEST_PATH = "/ingest";
+export const POSTHOG_INGEST_PATH = "/relay";
 
 /** Where the toolbar and "view in PostHog" links point. Must be the real
  *  host, not the proxy - only ingestion goes through `/ingest`. */

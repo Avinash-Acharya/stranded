@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  POSTHOG_INGEST_PATH,
   POSTHOG_PROJECT_KEY,
   UNKNOWN_ENVIRONMENT,
   analyticsEnabledForHost,
@@ -122,6 +124,52 @@ describe("sanitizeUrl", () => {
   it("strips a real agent page end to end", () => {
     expect(sanitizeUrl("https://stranded.page", "/agents/billing-bot", "?tab=triggers")).toBe(
       "https://stranded.page/agents/:name",
+    );
+  });
+});
+
+describe("the reverse proxy, as next.config.ts actually spells it", () => {
+  // POSTHOG_INGEST_PATH and the rewrite rules are the same fact in two
+  // files, and next.config.ts cannot import from src/ (it is build config,
+  // evaluated outside the app's module graph). So it is asserted as text.
+  // A mismatch here has no error and no symptom - the SDK just posts into a
+  // 404 forever - which is why it is worth a test at all.
+  const config = readFileSync(new URL("../../next.config.ts", import.meta.url), "utf8");
+
+  it("routes the SDK's own assets to the assets host, both prefixes", () => {
+    expect(config).toContain(`source: "${POSTHOG_INGEST_PATH}/static/:path*"`);
+    expect(config).toContain(`source: "${POSTHOG_INGEST_PATH}/array/:path*"`);
+    expect(config).toContain("https://us-assets.i.posthog.com/static/:path*");
+    expect(config).toContain("https://us-assets.i.posthog.com/array/:path*");
+  });
+
+  it("routes everything else to the event API", () => {
+    expect(config).toContain(`source: "${POSTHOG_INGEST_PATH}/:path*"`);
+    expect(config).toContain("https://us.i.posthog.com/:path*");
+  });
+
+  // Order is the whole bug: a catch-all placed first swallows both asset
+  // rules, which does not break capture - only the recorder script and the
+  // remote config - so it surfaces as "replay stopped working" long after.
+  it("puts the catch-all last", () => {
+    const staticAt = config.indexOf(`source: "${POSTHOG_INGEST_PATH}/static/:path*"`);
+    const arrayAt = config.indexOf(`source: "${POSTHOG_INGEST_PATH}/array/:path*"`);
+    const catchAllAt = config.indexOf(`source: "${POSTHOG_INGEST_PATH}/:path*"`);
+    expect(staticAt).toBeGreaterThan(-1);
+    expect(catchAllAt).toBeGreaterThan(arrayAt);
+    expect(arrayAt).toBeGreaterThan(staticAt);
+  });
+
+  // PostHog's endpoints all end in a slash; without this Next answers every
+  // capture POST with a 308 first, which sendBeacon on unload cannot follow.
+  it("disables Next's trailing-slash redirect", () => {
+    expect(config).toContain("skipTrailingSlashRedirect: true");
+  });
+
+  // The guide's own placeholder, and therefore the one on blocklists.
+  it("does not use a path a blocker looks for", () => {
+    expect(["/ingest", "/analytics", "/tracking", "/telemetry", "/posthog"]).not.toContain(
+      POSTHOG_INGEST_PATH,
     );
   });
 });
