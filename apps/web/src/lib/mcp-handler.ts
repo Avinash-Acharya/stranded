@@ -79,7 +79,16 @@ export function handleMcpRequest(requestedSlug?: string) {
       }
 
       const token = await signAgentToken(
-        { userId: session.userId, teamId: selection.teamId, role: selection.role },
+        {
+          userId: session.userId,
+          teamId: selection.teamId,
+          role: selection.role,
+          // The one mint site that carries it - see signAgentToken. This is
+          // the slug the caller connected under (or the one resolved for
+          // them at the unqualified endpoint), so the tools the model reads
+          // can name the team they act on.
+          teamSlug: selection.slug,
+        },
         env,
       );
 

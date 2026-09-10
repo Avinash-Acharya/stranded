@@ -31,6 +31,21 @@ export interface Identity {
   // call site (all of `web`'s api/team/* proxy routes) that never passes
   // one at all.
   agentName: string;
+  // Which team this connection is for, in the spelling a human recognises -
+  // the `{team}` segment of the MCP endpoint they connected to
+  // (`/api/mcp/t/{slug}`). Carried as a signed claim for the same reason
+  // maxAgents is: this Worker never reads D1, and TeamDO holds no record of
+  // its own team's name. `teamId` is already here and cannot do this job -
+  // it is an opaque organization id, which tells a model nothing.
+  //
+  // NULL for every token that does not carry it, which is most of them: only
+  // the inbound-MCP mint sets it (apps/web's mcp-handler.ts), because that
+  // is the only surface where two connections are otherwise indistinguishable
+  // from each other. Anything reading this must degrade to saying nothing
+  // rather than to a placeholder - a wrong team name is worse than no team
+  // name, and this claim is a display hint, never an authorisation input.
+  // The DO name still derives from `teamId` and only from `teamId`.
+  teamSlug: string | null;
 }
 
 /**
@@ -118,6 +133,11 @@ export async function resolveIdentity(
       role: payload.role,
       maxAgents: payload.maxAgents,
       agentName: typeof payload.agentName === "string" ? payload.agentName : "agent_default",
+      // Absent is normal, not a mint from before this claim existed to be
+      // grown out of - see the field's comment. Not validated beyond "is a
+      // string": it is never used to address a Durable Object, only to
+      // describe one to a model.
+      teamSlug: typeof payload.teamSlug === "string" ? payload.teamSlug : null,
     };
   } catch {
     return null; // missing/expired/bad signature/malformed — all collapse to null

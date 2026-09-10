@@ -60,6 +60,27 @@ export async function createStrandedMcpServer(
   // empty list at the model.
   const rosterSuffix = roster ? ` This team's agents: ${roster}.` : "";
 
+  // WHICH team this connection is for, on every tool.
+  //
+  // A person in several teams connects this endpoint once per team
+  // (`/api/mcp/t/{slug}` - one endpoint per team is the whole reason that
+  // route exists, since an MCP client holds a long-lived token and never
+  // learns the browser switched teams). Both connections then describe
+  // themselves identically: same tools, same "this team's shared memory",
+  // and a server name that is the same constant for every team in the
+  // product. The only thing telling them apart was whatever the human typed
+  // after `claude mcp add`, so a generic name left the model choosing blind
+  // between two teams' memories - the single worst thing this product can
+  // get wrong.
+  //
+  // On the descriptions rather than the advertised server name on purpose.
+  // MCP_SERVER_NAME is stamped on every `$mcp_*` event and PostHog's
+  // `$mcp_server_name` breakdown groups by it; making it per-team would
+  // shatter that into one "server" per customer. Descriptions are also what
+  // the model actually reads - a client namespaces tools by the LOCAL name
+  // from its own config, not by what the server calls itself.
+  const teamSuffix = identity.teamSlug ? ` Stranded team: '${identity.teamSlug}'.` : "";
+
   // Emits PostHog's canonical `$mcp_tool_call` around every handler below.
   //
   // The event name and property keys are PostHog's own wire contract
@@ -122,7 +143,8 @@ export async function createStrandedMcpServer(
   server.registerTool(
     "recall",
     {
-      description: "Search this team's shared memory, or get a summary if no query is given.",
+      description:
+        "Search this team's shared memory, or get a summary if no query is given." + teamSuffix,
       inputSchema: { query: z.string().optional() },
     },
     instrumented("recall", async ({ query }) => {
@@ -134,7 +156,8 @@ export async function createStrandedMcpServer(
   server.registerTool(
     "get_activity",
     {
-      description: "List this team's recent agent activity (chat turns and scheduled runs).",
+      description:
+        "List this team's recent agent activity (chat turns and scheduled runs)." + teamSuffix,
       inputSchema: { limit: z.number().int().positive().max(50).optional() },
     },
     instrumented("get_activity", async ({ limit }) => {
@@ -170,6 +193,7 @@ export async function createStrandedMcpServer(
         "Send a message to one of this team's agents. Owners/admins get an immediate reply; " +
         "members get a pending approval - use get_task with the returned id (and this same " +
         "agentName, if one was given) to check status." +
+        teamSuffix +
         rosterSuffix +
         ` Omitting agentName sends to '${DEFAULT_AGENT_NAME}'.`,
       inputSchema: { text: z.string(), agentName: z.string().optional() },
@@ -248,7 +272,9 @@ export async function createStrandedMcpServer(
     {
       description:
         "Check the status of a run_agent request that needed approval. Pass the same " +
-        "agentName run_agent was called with, if any." + rosterSuffix,
+        "agentName run_agent was called with, if any." +
+        teamSuffix +
+        rosterSuffix,
       inputSchema: { taskId: z.string(), agentName: z.string().optional() },
     },
     instrumented("get_task", async ({ taskId, agentName }) => {

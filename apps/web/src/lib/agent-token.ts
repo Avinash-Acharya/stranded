@@ -77,7 +77,28 @@ export async function mintAgentToken(
 // resolved a different way - a better-auth mcp-plugin OAuth session, not a
 // browser session cookie - without duplicating the JWT construction.
 export async function signAgentToken(
-  identity: { userId: string; teamId: string; role: string; agentName?: string },
+  identity: {
+    userId: string;
+    teamId: string;
+    role: string;
+    agentName?: string;
+    // The team's slug, so `agent` can say WHICH team a connection is for.
+    //
+    // Same reason maxAgents is a claim: apps/agent never reads D1, and
+    // TeamDO stores the soul, the agent registry, memory and activity but
+    // not the team's own name - so this is the only way that Worker can
+    // learn it. `teamId` has always been on the token and is useless for
+    // this: it is an opaque better-auth organization id.
+    //
+    // Only the inbound-MCP path passes it, and deliberately so. It exists
+    // for one job - a person in several teams connects the MCP endpoint once
+    // per team, and every connection otherwise describes itself identically,
+    // so the model's only signal is whatever the human typed after
+    // `claude mcp add`. Every other mint site here is a browser-session
+    // proxy route that never reads the claim, and populating it there would
+    // buy a D1 lookup per mint for nothing.
+    teamSlug?: string;
+  },
   env: CloudflareEnv,
 ): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
@@ -85,6 +106,9 @@ export async function signAgentToken(
     teamId: identity.teamId,
     role: identity.role,
     maxAgents: await resolveMaxAgents(env, identity.teamId),
+    // Omitted rather than sent as null when absent - a token that never
+    // carries it is byte-identical to one minted before this claim existed.
+    ...(identity.teamSlug ? { teamSlug: identity.teamSlug } : {}),
     // Literal default, not an import of apps/agent's PRIMARY_AGENT_NAME -
     // the two Workers deliberately share no code (CLAUDE.md), same reason
     // chat/page.tsx's own CURRENT_AGENT_NAME constant is a literal too.

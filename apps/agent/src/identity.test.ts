@@ -15,6 +15,7 @@ function mint(
     sub?: string;
     maxAgents?: unknown;
     agentName?: unknown;
+    teamSlug?: unknown;
   },
   opts: { secret?: string; expiresIn?: string } = {},
 ) {
@@ -24,6 +25,9 @@ function mint(
     role: claims.role,
     maxAgents: "maxAgents" in claims ? claims.maxAgents : 1,
     agentName: claims.agentName,
+    // Omitted unless the test asks for it, matching the real minter: only
+    // the inbound-MCP path sends this claim.
+    ...("teamSlug" in claims ? { teamSlug: claims.teamSlug } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -62,6 +66,7 @@ describe("resolveIdentity", () => {
       role: "owner",
       maxAgents: 1,
       agentName: "agent_default",
+      teamSlug: null,
     });
   });
 
@@ -117,6 +122,7 @@ describe("resolveIdentity", () => {
       role: "member",
       maxAgents: 5,
       agentName: "agent_default",
+      teamSlug: null,
     });
   });
 
@@ -135,6 +141,7 @@ describe("resolveIdentity", () => {
       role: "owner",
       maxAgents: 1,
       agentName: "invoice_watcher",
+      teamSlug: null,
     });
   });
 
@@ -211,6 +218,56 @@ describe("resolveIdentity", () => {
       role: "owner",
       maxAgents: Number.MAX_SAFE_INTEGER,
       agentName: "agent_default",
+      teamSlug: null,
     });
+  });
+});
+
+describe("resolveIdentity - the teamSlug claim", () => {
+  it("carries the slug an MCP caller connected under", async () => {
+    const token = await mint({
+      teamId: "team_a",
+      role: "owner",
+      sub: "user_1",
+      teamSlug: "acme",
+    });
+    expect(await resolveIdentity(requestWithToken(token), env)).toEqual({
+      userId: "user_1",
+      teamId: "team_a",
+      role: "owner",
+      maxAgents: 1,
+      agentName: "agent_default",
+      teamSlug: "acme",
+    });
+  });
+
+  it("is null when absent, which is every non-MCP mint and every older token", async () => {
+    // The claim ships on one mint site only (apps/web's mcp-handler.ts), so
+    // "absent" is the ordinary case here, not a migration state to grow out
+    // of. Anything reading it degrades to saying nothing.
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1" });
+    const identity = await resolveIdentity(requestWithToken(token), env);
+    expect(identity?.teamSlug).toBeNull();
+  });
+
+  it("does not refuse a token carrying a non-string teamSlug", async () => {
+    // A display hint, never an authorisation input - so a malformed one
+    // costs a label, not the request. Contrast maxAgents, which is a real
+    // ceiling and refuses.
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1", teamSlug: 42 });
+    const identity = await resolveIdentity(requestWithToken(token), env);
+    expect(identity).not.toBeNull();
+    expect(identity?.teamSlug).toBeNull();
+  });
+
+  it("never lets the slug stand in for teamId - the DO name comes from teamId alone", async () => {
+    const token = await mint({
+      teamId: "team_a",
+      role: "owner",
+      sub: "user_1",
+      teamSlug: "team_b",
+    });
+    const identity = await resolveIdentity(requestWithToken(token), env);
+    expect(identity?.teamId).toBe("team_a");
   });
 });

@@ -762,6 +762,84 @@ Reproduced first, as a test that fails without the fix: two provider instances o
 the second constructed with an empty static map, exactly as a reload does it. Those tests are in
 `mcp-oauth-provider.test.ts` and are the regression guard.
 
+## An MCP client could not tell which team or which agent it was talking to (10 Sep 2026)
+
+**Asked how a coding agent picks a team when someone is in two, and how it picks an agent
+when a team has five.** Neither had an answer in the product; both were the human's naming
+discipline standing in for a fact the server knew and never said.
+
+**The team half is fixed with a signed claim.** A person in several teams connects
+`/api/mcp/t/{slug}` once per team - one endpoint per team is the whole point of that route,
+since an MCP client holds a long-lived token and never learns the browser switched teams. But
+both connections then described themselves *identically*: same tools, same "this team's shared
+memory", and `MCP_SERVER_NAME` is the same constant for every team in the product. The only
+thing telling them apart was whatever the human typed after `claude mcp add`. `teamSlug` now
+rides the capability token and every tool description names its team.
+
+- **It had to be a claim, because nothing on this side knows the answer.** `agent` never reads
+  D1, and TeamDO holds the soul, the agent registry, memory and activity but **no record of its
+  own team's name**. `teamId` was always on the token and cannot do this job - it is an opaque
+  better-auth organization id, which tells a model nothing. Same reasoning, same shape as
+  `maxAgents`.
+- **Only the inbound-MCP mint sets it.** Every other `mintAgentToken` caller is a browser-session
+  proxy route that never reads the claim, and populating it there would buy a D1 lookup per mint
+  for nothing. So **absent is the ordinary case, not a migration state**, and it resolves to
+  `null` rather than to a placeholder - a wrong team name is worse than no team name.
+- **It is a display hint and never an authorisation input.** A malformed one costs a label, not
+  the request (contrast `maxAgents`, a real ceiling, which refuses). The DO name still derives
+  from `teamId` and only from `teamId`; `identity.test.ts` asserts a token whose slug disagrees
+  with its teamId still resolves to the teamId.
+- **It went on the descriptions, not the advertised server name.** `MCP_SERVER_NAME` is stamped
+  on every `$mcp_*` event and PostHog's `$mcp_server_name` breakdown groups by it, so a per-team
+  name would shatter that into one "server" per customer. Descriptions are also what the model
+  actually reads - a client namespaces tools by the **local** name in its own config, not by what
+  the server calls itself.
+- **No two-phase rollout needed, unlike `iss`/`aud`.** `deploy.mjs` ships agent before web, and
+  the agent side treats absent as null, so the window where agent is new and tokens are old
+  degrades to "no team named" rather than to a 401.
+
+**The agent half is fixed by saying the roster out loud.** `run_agent`/`get_task` take an
+optional `agentName` and fall back to `agent_default`. Nothing ever said what the alternatives
+were: the descriptions were static strings, there is no `list_agents` tool, and a team's real
+names appeared **only in the error you got for guessing one wrong**. On a five-agent team a
+coding agent could reach the primary or discover the other four by failing first.
+
+- **`describeAgentRoster` (`agent-fanout.ts`) is built FROM `agentNamesForFanout`**, so the
+  description can only ever advertise names the two handlers' own guard already accepts. A
+  listed-but-rejected agent would be worse than no list.
+- **The registry is read once per request and shared.** That is what makes
+  `createStrandedMcpServer` async. `run_agent`/`get_task` each used to fetch it themselves and
+  now read it from there, so they pay nothing new; `initialize`, `tools/list`, `recall` and
+  `get_activity` pay one Team DO RPC. Accepted deliberately: **an MCP tool description is static
+  text fixed at registration**, so there is no lazy way to name a team's real agents in one.
+
+**Known gap, deliberately left: the roster says who exists, not what each one is for.** A team
+with "Bot 1" and "Bot 2" is still a coin flip. An agent's purpose lives in
+`agent_profile.instructions` on that agent's **own** DO, and `team_agents` has no column for it -
+so closing this means denormalizing a purpose line onto the registry the way `task_count` and
+`schedule_summary` already are (`updateAgentSummary`), not a fan-out. **Do not fix it with a
+fan-out**: five DO reads on every MCP request is the per-turn cost `/api/team/connections/overview`
+was explicitly designed to avoid by being a page-load read.
+
+**The blast radius is why that gap is tolerable and the team one was not.** Picking the wrong
+agent messages the wrong agent *inside the same team* - same memory, same credentials, cost is a
+wasted turn and one tick of `recordTriggerFire("mcp")`. Picking the wrong team would cross a
+tenant boundary. Different severity, different urgency.
+
+**A taken team name used to dead-end onboarding, same commit.** `organization.slug` is UNIQUE
+across the whole deployment - it is the `{team}` segment above and has to name one team globally -
+so the second team called "Acme" *anywhere in the product* collided, better-auth answered
+`ORGANIZATION_ALREADY_EXISTS`, and `/org/new` rendered "Could not create organization" at someone
+using their own company's name, on the first screen of onboarding. `lib/team-slug.ts` now retries
+with a suffixed slug: the team keeps the typed name, only the slug moves, and nobody types a slug
+from memory since the connect URL is only ever built by `mcpTeamUrl()`. Three details are
+load-bearing - **only `ORGANIZATION_ALREADY_EXISTS` is retried** (the one-team-per-user refusal and
+a 401 are answers, not collisions), **the suffix is random rather than `-2`/`-3`** (a counter has to
+be probed upward, which leaks how many teams share a name and burns the budget on a popular one),
+and **the attempts are bounded at four** - an unbounded retry against a shared unique index is how
+a form spins forever. It also covers a name that slugifies to `""` ("日本語", an emoji), which
+would have created a team whose MCP endpoint was `/api/mcp/t/` and could never be connected to.
+
 ## A dead refresh token could never be reconnected (10 Sep 2026)
 
 **Reported:** the Connections page offering GitHub under "Available vendors", and Connect
