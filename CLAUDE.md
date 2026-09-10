@@ -501,6 +501,44 @@ subscription id later, whatever explains the row.
 Migration `0006_lively_yellowjacket.sql` is additive (`ALTER TABLE user ADD ...`) and backfills
 every existing row to `pro` via the column default.
 
+**The comp now has a date on it, and one module owns the date (10 Sep 2026).** `lib/free-pro.ts`
+holds the tier, both ceilings and one date in three spellings; `ThreeLinesSection`'s bottom strip,
+`CtaSection`'s footnote and `/terms` §3 all read it. Four things about it are load-bearing:
+
+- **Nothing enforces the date and nothing can.** There is no checkout, no Dodo integration, no
+  webhook — the processor is named on both legal pages as *not active today*. `DEFAULT_PLAN` stays
+  `"pro"`, so an account created on 1 October is still comped Pro. The date is a commitment to
+  review, which is why the landing page says the offer runs *to* it and the Terms say the Service
+  is free *at least through* it. **Do not reword the Terms into a promise to start charging** — we
+  could not act on it.
+- **`free-pro.test.ts` fails the morning after it lapses**, and `deploy.mjs` runs the tests, so a
+  deploy cannot ship a page still advertising a date that has passed. That is deliberate: this
+  repo's recurring failure is a claim going stale with nobody noticing, and here the claim is
+  money. To clear it, move the date or delete the offer from the three surfaces and delete the
+  test. Both are two-minute jobs.
+- **The ceilings are duplicated from `PLAN_LIMITS.pro`, not imported.** `plan.ts` imports drizzle
+  at module scope and would drag an ORM into the marketing bundle. The same test asserts the two
+  agree — the trade `feedback.ts` already makes with `BOARD_SUBDOMAIN_APP_HOST`.
+- **Three spellings of the date, none computed.** `toLocaleDateString` formats against the
+  runtime's locale and zone, so a statically rendered page can produce one string on the Worker
+  and another in the reader's browser — a hydration mismatch visible only to people outside your
+  own locale.
+
+It is **one plan stated once, not a tier table**: "no tier table anywhere on `/`" still holds, and
+`PricingSection` stays deleted. `CtaSection`'s footnote used to read "Free forever for one person",
+which described the **free** tier that nothing writes.
+
+**Open beta is stated on the hero and highlighted on `/terms` (10 Sep 2026).** A bordered chip
+above the hero glyph row, because a visitor decides whether this is production-ready in the first
+two seconds and a caveat found further down reads as one that was hidden. On `/terms` it is a
+`.legal-callout` box above everything but the template banner, plus §1 and a retitled §8
+("Availability and Beta Status") — the box is the plain-English copy of a disclaimer and never a
+replacement for one, so both still say it. Two details in that box's CSS: it lives in `globals.css`
+because `.legal-content p` sets colour through a descendant selector that outranks a utility class
+on the element, and **the label text is `--ink`, not `--warn`** — warn measures 3.94:1 on this
+canvas, which is why it was rejected as an accent, and an 11px bold label is where that bites.
+`--warn` carries the caution in the border, the wash and the square instead.
+
 ### What can actually wake an agent (Sep 2026)
 
 Seven triggers exist in code and **all seven are live in production as of 6 Sep 2026** —

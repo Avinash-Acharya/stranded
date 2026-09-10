@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Circle, Square, Triangle } from "lucide-react";
+import { FREE_PRO } from "@/lib/free-pro";
 import { GeometricBg, Reveal } from "./HarmonyComponents";
 
 export function CtaSection() {
@@ -49,7 +50,12 @@ export function CtaSection() {
 
         <Reveal delay={450}>
           <p className="mt-14 font-mono text-[9px] uppercase tracking-[0.2em] text-band-foreground/35 md:text-[11px] md:tracking-[0.3em]">
-            Free forever for one person <span className="mx-2 text-band-foreground/20">·</span> No card
+            {/* Was "Free forever for one person", which described the free
+                tier - 1 agent, 1 person - and nothing writes that tier: every
+                account is created on Pro (plan.ts's DEFAULT_PLAN). It undersold
+                the product to the one reader who had got this far. */}
+            Free {FREE_PRO.tier} until {FREE_PRO.untilShort}{" "}
+            <span className="mx-2 text-band-foreground/20">·</span> No card
             <span className="mx-2 text-band-foreground/20">·</span> Bring your own keys
           </p>
         </Reveal>

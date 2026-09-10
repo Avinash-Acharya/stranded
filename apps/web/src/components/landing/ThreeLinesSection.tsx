@@ -1,5 +1,6 @@
 "use client";
 
+import { FREE_PRO } from "@/lib/free-pro";
 import { Reveal } from "./HarmonyComponents";
 
 const ACCENT = "var(--accent)";
@@ -36,6 +37,19 @@ const LINES: { claim: string; because: string; conclusion?: boolean }[] = [
   },
 ];
 
+// The offer rides on the bottom of this block rather than getting a
+// section, and it is one plan rather than a table of them - the pricing
+// section was deleted at the owner's request and 'no tier table anywhere
+// on /' still holds. What is here is a single strip: everyone is on Pro,
+// comped, here is what Pro is, here is the date it runs to.
+//
+// It belongs on this block specifically. The three lines answer 'flat
+// until when?' structurally - there is nothing underneath us to meter -
+// and this answers the same question in a date. Anywhere else on the page
+// it would be a price claim with no argument attached to it.
+//
+// The date, the tier and both ceilings come from lib/free-pro.ts, which
+// /terms also reads, and a test there fails once the date has passed.
 export function ThreeLinesSection() {
   return (
     <section
@@ -79,6 +93,29 @@ export function ThreeLinesSection() {
                 </p>
               </div>
             ))}
+
+            {/* A fourth cell spanning the three, so it shares the block's
+                one hairline instead of arriving as another bordered box
+                below it. */}
+            <div className="flex flex-col gap-4 bg-paper p-5 md:col-span-3 md:flex-row md:items-baseline md:justify-between md:gap-10 md:p-7">
+              <div>
+                <p
+                  className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
+                  style={{ color: ACCENT }}
+                >
+                  Free until {FREE_PRO.until}
+                </p>
+                <p className="mt-2 text-xl font-light leading-tight tracking-tight md:text-2xl">
+                  Everyone is on {FREE_PRO.tier}, comped.
+                </p>
+              </div>
+
+              <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
+                {FREE_PRO.maxAgents} agents and {FREE_PRO.maxMembers} people per team, all
+                seven triggers, one shared memory, your own model keys and your own MCP
+                servers. No card, and nothing to cancel.
+              </p>
+            </div>
           </div>
         </Reveal>
       </div>

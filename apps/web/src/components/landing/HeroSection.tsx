@@ -51,6 +51,19 @@ export function HeroSection() {
       <GeometricBg />
 
       <div className="z-10 flex w-full flex-col items-center space-y-8 px-4 text-center">
+        {/* Open beta, said once and said first. It is above the glyph row
+            rather than in the footnote at the bottom of the hero because a
+            visitor deciding whether this is production-ready is deciding it
+            in the first two seconds, and a caveat found later reads as one
+            that was hidden. The accent square is the only hue in the hero;
+            /terms carries the same fact at length, in a warn-toned box. */}
+        <Reveal delay={100}>
+          <span className="inline-flex items-center gap-2 border border-ink px-3 py-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-ink/70 md:text-[10px]">
+            <span className="h-1 w-1 bg-[var(--accent)]" />
+            Open beta
+          </span>
+        </Reveal>
+
         <Reveal delay={200}>
           <div className="flex justify-center gap-4">
             <Triangle className="h-4 w-4 stroke-ink" strokeWidth={2} />

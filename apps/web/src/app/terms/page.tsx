@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalShell } from "@/components/legal/legal-shell";
+import { FREE_PRO } from "@/lib/free-pro";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
 
 export const metadata: Metadata = {
@@ -19,7 +20,7 @@ export default function TermsOfServicePage() {
           Terms <span className="italic font-normal">of Service</span>
         </>
       }
-      updated="September 9, 2026"
+      updated="September 10, 2026"
     >
       <p>
         <strong>This is a template, not legal advice.</strong> It has not been reviewed by a
@@ -27,6 +28,30 @@ export default function TermsOfServicePage() {
         <code>src/lib/legal-config.ts</code>, including {governingLaw} — before relying on it
         for a live product or a paid account.
       </p>
+
+      {/* The beta notice is a box rather than a paragraph, and it is up
+          here rather than in section 8, because a person who reads one
+          thing on this page reads the top of it. It uses the warn tokens,
+          which is what they are for - this is a caution, not an error and
+          not decoration - and it says the same thing sections 8 and 10 say
+          in the language a lawyer wants. Both still say it: the callout is
+          the plain-English copy of a disclaimer, never a replacement for
+          one. */}
+      <div className="legal-callout">
+        <p className="legal-callout-label">
+          <span />
+          {productName} is in open beta
+        </p>
+        <p>
+          It is new software under active development, it changes often, and{" "}
+          <strong>it will not always work as you expect</strong>. A scheduled run can be
+          late or missed, a connection to an outside service can drop, a trigger can be
+          rate-limited, and an agent can simply get something wrong. Features can change
+          or be withdrawn. Do not put {productName} in the path of anything that would
+          harm you, your customers or your business if it failed, ran twice, or did the
+          wrong thing — and keep your own copy of anything you could not afford to lose.
+        </p>
+      </div>
 
       <p>
         These Terms of Service (&ldquo;Terms&rdquo;) govern your access to and use of{" "}
@@ -39,7 +64,10 @@ export default function TermsOfServicePage() {
       <h2>1. The Service</h2>
       <p>
         {productName} gives a team shared, persistent memory and the ability to run AI agents
-        that keep working in the background. Access is per-team (&ldquo;organization&rdquo;):
+        that keep working in the background. It is currently in{" "}
+        <strong>open beta</strong> — anyone can sign up, and the Service is early software
+        that may be incomplete, may change, and may fail in ways described in sections 8
+        and 10. Access is per-team (&ldquo;organization&rdquo;):
         you sign in with Google, join or create a team, and manage agents, memory, and
         connected tools within that team.
       </p>
@@ -57,14 +85,20 @@ export default function TermsOfServicePage() {
 
       <h2>3. Plans and Payment</h2>
       <p>
-        <strong>The Service is currently provided free of charge.</strong> Every account is
-        created on our Pro tier and comped while the product is early: the plan limits (agents
-        per team, people per team) are enforced, but no account is billed and we collect no
-        payment details. Because nothing is charged, nothing is refundable.
+        <strong>
+          The Service is provided free of charge, and will remain free at least through{" "}
+          {FREE_PRO.until}.
+        </strong>{" "}
+        Every account is created on our {FREE_PRO.tier} tier and comped while the product is
+        early. The plan limits are enforced — {FREE_PRO.maxAgents} active agents per team and{" "}
+        {FREE_PRO.maxMembers} people per team, counting accepted members and open invitations
+        alike — but no account is billed and we collect no payment details. Because nothing is
+        charged, nothing is refundable.
       </p>
       <p>
-        We may introduce paid plans in future. If we do, we will publish the pricing and give
-        you notice before any charge, and you will be free to stop using the Service instead.
+        We may introduce paid plans after that date. If we do, we will publish the pricing and
+        give you notice before any charge, and you will be free to stop using the Service
+        instead. Nothing you did before {FREE_PRO.until} becomes chargeable afterwards.
         Payments, once they exist, will be processed by Dodo Payments; we will not store your
         full payment card details ourselves. Except where required by law, fees will be
         non-refundable.
@@ -170,12 +204,14 @@ export default function TermsOfServicePage() {
         sends them. Our <Link href="/privacy">Privacy Policy</Link> lists who processes what.
       </p>
 
-      <h2>8. Availability</h2>
+      <h2>8. Availability and Beta Status</h2>
       <p>
-        We do not promise any particular uptime, and the Service is early software under active
-        development. Scheduled work may be delayed, a trigger may be rate-limited, and features
-        may change or be withdrawn. Do not build a process that would cause you harm if an
-        agent did not run on time.
+        The Service is in <strong>open beta</strong>. We do not promise any particular uptime,
+        and it is early software under active development. Scheduled work may be delayed or
+        missed, a trigger may be rate-limited, a connection to a third-party service may stop
+        working until you reconnect it, and features may change or be withdrawn without
+        notice. Do not build a process that would cause you harm if an agent did not run on
+        time, ran more than once, or produced the wrong result.
       </p>
 
       <h2>9. Termination</h2>
