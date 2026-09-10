@@ -13,6 +13,7 @@ import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { EmailTrigger } from "@/components/app/email-trigger";
 import { MailboxTool } from "@/components/app/mailbox-tool";
 import { SlackTrigger } from "@/components/app/slack-trigger";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -596,7 +597,14 @@ export default function AgentEditPage() {
         </Card>
 
         <Card id="slack" className="scroll-mt-24 p-6">
-          <SectionHeader label="Slack" />
+          <SectionHeader
+            label={
+              <>
+                <BrandMark brand="slack" className="h-3.5 w-3.5" />
+                Slack
+              </>
+            }
+          />
           <SlackTrigger agentName={name} canManage={canManage} />
         </Card>
 

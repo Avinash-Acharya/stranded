@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { InfoHint } from "@/components/ui/info-hint";
+import { BrandMark, type BrandMarkName } from "@/components/ui/brand-mark";
 import { cn } from "@/lib/utils";
 
 // Every coding agent that can reach Stranded, not just Claude Code (Sep 2026).
@@ -10,96 +11,32 @@ import { cn } from "@/lib/utils";
 // The product is model-agnostic and MCP-agnostic and says so on the landing
 // page, but the app only ever showed a `claude mcp add` command - so the one
 // place a Cursor or Codex user looked for themselves, they were not there.
-// Anything that speaks MCP works; these are the ones worth naming.
 //
-// Marks are drawn here as inline SVG rather than fetched. Three reasons, in
-// order: a remote logo is a third-party request on an authenticated page, the
-// files would need licensing review one by one, and a hairline mark in
-// currentColor is the only thing that survives this design system's light and
-// dark themes without a per-logo dark variant. They are recognisable
-// silhouettes in the product's own hand, not official brand assets - if that
-// ever matters legally, that is the paragraph to read first.
+// Three tiles, not six. Windsurf, Zed and Cline each had one until Sep 2026
+// and none of them earned it: Windsurf and Cline take the identical
+// `mcpServers` object Cursor does, so their buttons changed the filename
+// printed above the snippet and nothing else, and Zed differs by a single
+// key. That is a sentence, not a picker, and it is now the paragraph under
+// the snippet - which is also truer, because a list of six can never be
+// complete and a client missing from a list reads as unsupported in a way a
+// client missing from a sentence does not.
+//
+// The marks are the vendors' own artwork, served from public/ - see
+// components/ui/brand-mark.tsx for why that is safe on an authenticated page
+// and why none of the three needs a per-theme variant.
 
 type Setup =
   | { kind: "cli"; command: (url: string) => string; note: string }
-  | { kind: "config"; path: string; note: string };
+  | { kind: "json"; path: string; note: string }
+  | { kind: "toml"; path: string; note: string };
 
 interface CodingAgent {
   id: string;
   name: string;
-  mark: (props: { className?: string }) => React.ReactElement;
+  brand: BrandMarkName;
   setup: Setup;
   /** Extra colour that would bloat the card if it were always visible. */
   hint?: string;
-}
-
-/* ------------------------------------------------------------------ marks */
-
-function ClaudeMark({ className }: { className?: string }) {
-  // The asterisk/burst silhouette.
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
-        <path d="M12 3.5v17M4.4 7.75l15.2 8.5M4.4 16.25l15.2-8.5" />
-      </g>
-    </svg>
-  );
-}
-
-function CursorMark({ className }: { className?: string }) {
-  // The cube/pointer wedge.
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-        <path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" />
-        <path d="M12 12 21 7.5M12 12v9.5M12 12 3 7.5" />
-      </g>
-    </svg>
-  );
-}
-
-function CodexMark({ className }: { className?: string }) {
-  // Angle brackets — the plainest "this is a code tool" mark there is.
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M8.5 7 3.5 12l5 5M15.5 7l5 5-5 5" />
-      </g>
-    </svg>
-  );
-}
-
-function WindsurfMark({ className }: { className?: string }) {
-  // A sail.
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M6 19h14M8 19V4l9 11H8" />
-      </g>
-    </svg>
-  );
-}
-
-function ZedMark({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M4 4h16v4L8 20h12" />
-      </g>
-    </svg>
-  );
-}
-
-function ClineMark({ className }: { className?: string }) {
-  // A terminal prompt.
-  return (
-    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden>
-      <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="4.5" width="18" height="15" rx="1" />
-        <path d="M7 9.5l3 2.5-3 2.5M13 15h4" />
-      </g>
-    </svg>
-  );
 }
 
 /* ----------------------------------------------------------------- agents */
@@ -108,7 +45,7 @@ export const CODING_AGENTS: CodingAgent[] = [
   {
     id: "claude-code",
     name: "Claude Code",
-    mark: ClaudeMark,
+    brand: "claude",
     setup: {
       kind: "cli",
       command: (url) => `claude mcp add stranded --transport http ${url}`,
@@ -119,9 +56,9 @@ export const CODING_AGENTS: CodingAgent[] = [
   {
     id: "cursor",
     name: "Cursor",
-    mark: CursorMark,
+    brand: "cursor",
     setup: {
-      kind: "config",
+      kind: "json",
       path: "~/.cursor/mcp.json",
       note: "Settings → MCP → Add new server, or edit the file.",
     },
@@ -130,46 +67,22 @@ export const CODING_AGENTS: CodingAgent[] = [
   {
     id: "codex",
     name: "Codex",
-    mark: CodexMark,
+    brand: "codex",
     setup: {
-      kind: "config",
+      kind: "toml",
       path: "~/.codex/config.toml",
-      note: "Add Stranded under [mcp_servers].",
+      note: "Or run codex mcp add stranded --url <the url above>.",
     },
-  },
-  {
-    id: "windsurf",
-    name: "Windsurf",
-    mark: WindsurfMark,
-    setup: {
-      kind: "config",
-      path: "~/.codeium/windsurf/mcp_config.json",
-      note: "Cascade → MCP servers → Add.",
-    },
-  },
-  {
-    id: "zed",
-    name: "Zed",
-    mark: ZedMark,
-    setup: { kind: "config", path: "settings.json", note: "Under context_servers." },
-  },
-  {
-    id: "cline",
-    name: "Cline",
-    mark: ClineMark,
-    setup: {
-      kind: "config",
-      path: "cline_mcp_settings.json",
-      note: "MCP Servers → Configure.",
-    },
+    hint: "Codex takes TOML here, not the JSON the others use, and picks the HTTP transport on its own from the url. If it asks you to sign in, that is codex mcp login stranded.",
   },
 ];
 
 /* ------------------------------------------------------------------- view */
 
 function JsonSnippet({ url }: { url: string }) {
-  // One shape covers Cursor, Windsurf and Cline — they all take the same
-  // mcpServers object. Printing it once beats three near-identical blocks.
+  // One shape covers Cursor, Windsurf, Cline and most of the rest - they all
+  // take the same mcpServers object, which is exactly why they are one tile
+  // and a sentence rather than four.
   return `{
   "mcpServers": {
     "stranded": {
@@ -177,6 +90,14 @@ function JsonSnippet({ url }: { url: string }) {
     }
   }
 }`;
+}
+
+function TomlSnippet({ url }: { url: string }) {
+  // Codex is the odd one out and used to be handed the JSON block above,
+  // which would not parse in a .toml file. A `url` key and no `command` is
+  // what tells it to use streamable HTTP.
+  return `[mcp_servers.stranded]
+url = "${url}"`;
 }
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -216,13 +137,16 @@ export function CodingAgentSetup({ url, className }: { url: string; className?: 
   const [selected, setSelected] = useState(CODING_AGENTS[0].id);
   const agent = CODING_AGENTS.find((a) => a.id === selected) ?? CODING_AGENTS[0];
   const snippet =
-    agent.setup.kind === "cli" ? agent.setup.command(url) : JsonSnippet({ url });
+    agent.setup.kind === "cli"
+      ? agent.setup.command(url)
+      : agent.setup.kind === "toml"
+        ? TomlSnippet({ url })
+        : JsonSnippet({ url });
 
   return (
     <div className={className}>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+      <div className="grid grid-cols-3 gap-2">
         {CODING_AGENTS.map((a) => {
-          const Mark = a.mark;
           const active = a.id === agent.id;
           return (
             <button
@@ -237,7 +161,7 @@ export function CodingAgentSetup({ url, className }: { url: string; className?: 
                   : "border-border bg-card text-muted-foreground hover:border-border-strong hover:text-foreground",
               )}
             >
-              <Mark className="h-6 w-6" />
+              <BrandMark brand={a.brand} className="h-6 w-6" />
               <span className="text-center text-[11px] font-medium leading-tight">{a.name}</span>
             </button>
           );
@@ -259,9 +183,20 @@ export function CodingAgentSetup({ url, className }: { url: string; className?: 
           <CopyButton value={snippet} label={`Copy ${agent.name} setup`} />
         </div>
 
-        <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
-          {agent.setup.note} Anything that speaks MCP works — these are just the ones we have
-          written the steps for.
+        <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">{agent.setup.note}</p>
+
+        {/* What replaced three tiles that only ever changed a filename. Named
+            paths rather than "check your client's docs": the person reading
+            this is one paste away from being finished, and sending them off
+            to another site is how that stops happening. */}
+        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+          Using something else? Anything that speaks MCP works, and nearly all of them take the
+          same <code className="font-mono text-xs">mcpServers</code> block Cursor does — only the
+          file moves. Windsurf keeps it in{" "}
+          <code className="font-mono text-xs">~/.codeium/windsurf/mcp_config.json</code>, Cline in{" "}
+          <code className="font-mono text-xs">cline_mcp_settings.json</code>. Zed is the one that
+          differs: the same object, nested under{" "}
+          <code className="font-mono text-xs">context_servers</code> in its settings.
         </p>
       </div>
     </div>
@@ -275,15 +210,12 @@ export function CodingAgentSetup({ url, className }: { url: string; className?: 
 export function CodingAgentLogos({ className }: { className?: string }) {
   return (
     <div className={cn("flex flex-wrap items-center gap-x-5 gap-y-3", className)}>
-      {CODING_AGENTS.map((a) => {
-        const Mark = a.mark;
-        return (
-          <span key={a.id} className="flex items-center gap-2 text-muted-foreground">
-            <Mark className="h-4 w-4" />
-            <span className="text-[12px]">{a.name}</span>
-          </span>
-        );
-      })}
+      {CODING_AGENTS.map((a) => (
+        <span key={a.id} className="flex items-center gap-2 text-muted-foreground">
+          <BrandMark brand={a.brand} className="h-4 w-4" />
+          <span className="text-[12px]">{a.name}</span>
+        </span>
+      ))}
     </div>
   );
 }

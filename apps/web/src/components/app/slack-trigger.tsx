@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BrandMark } from "@/components/ui/brand-mark";
 
 // The Slack connection's control panel: install into a workspace, see what has
 // come through, turn it off, disconnect.
@@ -147,6 +148,7 @@ export function SlackTrigger({
               href={settings.installUrl}
               className="rounded-lg inline-flex items-center border border-border-strong bg-foreground px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-background transition-colors hover:bg-background hover:text-foreground"
             >
+              <BrandMark brand="slack" className="mr-2 h-4 w-4" />
               Add to Slack
             </a>
           ) : null}
