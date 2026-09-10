@@ -1,6 +1,7 @@
 "use client";
 
-import { Reveal } from "./HarmonyComponents";
+import { BrandMark, type BrandMarkName } from "@/components/ui/brand-mark";
+import { Mark, Reveal } from "./HarmonyComponents";
 
 // The real endpoint, not a mockup. This block previously showed
 // `mcp.stranded.example/mcp/t/acme` — a host that does not exist and a path
@@ -15,6 +16,18 @@ import { Reveal } from "./HarmonyComponents";
 // Hardcoded rather than read from an env var on purpose: this is marketing
 // copy in a statically-rendered section, and a wrong-but-visible literal is
 // easier to catch in review than an undefined that renders as blank.
+// The clients a visitor scans for. They used to be three words inside the
+// paragraph below; the paragraph now makes the argument and the marks do
+// the recognising, which is the same trade the coding-agent picker in the
+// app makes. The trailing line is what stops the row reading as a
+// supported-clients list - anything that speaks MCP works, and a list
+// implies the ones not on it do not.
+const CLIENTS: [BrandMarkName, string][] = [
+  ["claude", "Claude Code"],
+  ["cursor", "Cursor"],
+  ["codex", "Codex"],
+];
+
 const MCP_HOST = "stranded.page";
 const MCP_PATH = "/api/mcp/t/acme";
 
@@ -49,10 +62,24 @@ export function ConnectSection() {
             </h2>
 
             <p className="max-w-md text-base font-light leading-relaxed text-ink/65 md:text-lg">
-              One line, once. Claude Code, Cursor, Codex — anything that speaks MCP. Your
-              team&rsquo;s memory and every agent it runs turn up as tools in the session you
-              already have open.
+              One line, once, into the terminal you already have open.{" "}
+              <Mark>Your team&rsquo;s memory</Mark> and <Mark>every agent it runs</Mark> turn
+              up as tools in that session.
             </p>
+
+            <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+              {CLIENTS.map(([brand, label]) => (
+                <span key={brand} className="flex items-center gap-2">
+                  <BrandMark brand={brand} className="h-4 w-4" />
+                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink/55">
+                    {label}
+                  </span>
+                </span>
+              ))}
+              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-ink/30">
+                + anything that speaks MCP
+              </span>
+            </div>
           </Reveal>
 
           {/* min-w-0: a grid item defaults to min-width:auto, which lets the

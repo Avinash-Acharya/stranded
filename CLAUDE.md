@@ -1530,6 +1530,39 @@ Two rules the rebuild added, both of which the next pass will be tempted to brea
   component that shows item N only after the reader scrolls past item N−1 is not. That is
   what the feature deck did, and it is why four capabilities were all anyone ever saw.
 
+**The page shows how an agent gets made, and it is a demo (10 Sep 2026).**
+`BuilderSection` sits between the capability grid and the triggers, because the grid is
+what raises "that sounds like a lot of setup" and this answers it in the same breath. It
+loops: you type a sentence, the proposal fills itself in, the badge goes live. Two rules
+it must keep. **Every value in it is a value the product really produces** - the schedule
+is inside the 10-minute floor, the model is BYOK, and there is deliberately no
+"approval before it comments" row, because approvals gate whether an agent may *run* for
+a member and never what a running agent is about to *do*. And **the finished state is the
+resting state**: reduced motion, an IntersectionObserver that never fires, or JS that
+never hydrates all leave the whole proposal on screen. An empty bordered box under a
+heading reading PROPOSED CONFIGURATION looks like a component that failed to load, which
+is why the rows are ghosted rather than hidden even mid-loop.
+
+**Keyword highlighting is a rationed primitive, not a style (10 Sep 2026).** `Mark`
+(`HarmonyComponents.tsx`) draws an `--accent-soft` wash plus an `--accent-line` bar under
+a phrase when it scrolls into view. It exists because a monochrome page in 13-16px light
+type gives a skimming eye nothing to catch on, and the nouns that *are* the product -
+"your team", "one memory", "a fleet of background agents" - were going past unread. Three
+things keep it from becoming decoration: it is **the accent and only the accent**, at
+alphas the tokens already define, so it needs no dark variant and adds no fifth hue; the
+weight sits **under** the glyphs rather than behind them, so contrast does not move; and
+it is **at most two per section**, on words a visitor would use to describe this product
+to someone else. A mark on every other phrase marks nothing.
+
+**Third-party logos on this page: Slack, and the three coding agents, and nothing else
+(10 Sep 2026).** Slack replaced a lucide `Hash` in the trigger grid because it is the one
+trigger on that list that is a company rather than a mechanism, and `ConnectSection`
+carries Claude Code / Cursor / Codex marks with "+ anything that speaks MCP" beside them,
+having dropped the same three names out of the paragraph - say a thing once. Those are
+the only full-colour marks the page gets. The trigger grid's other six stay line glyphs:
+a webhook and an email are concepts, and a second logo would take the first one's job
+away. Marks live in `components/ui/brand-mark.tsx`, served from `public/`.
+
 - **The phrase is "bring your own everything." Never "DIY."** DIY signals cheap and
   unfinished, and it argues the reader straight into "why not wire something free together
   myself" — a fight there is no reason to pick. It is the eyebrow on `ThreeLinesSection`.

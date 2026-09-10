@@ -2,6 +2,7 @@ import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
 import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
 import { CapabilitiesSection } from "@/components/landing/CapabilitiesSection";
+import { BuilderSection } from "@/components/landing/BuilderSection";
 import { TriggersSection } from "@/components/landing/TriggersSection";
 import { ConnectSection } from "@/components/landing/ConnectSection";
 import { CtaSection } from "@/components/landing/CtaSection";
@@ -23,6 +24,10 @@ export const metadata = {
 //   capabilities  every capability, at a glance, in one grid. This replaced a
 //                 scroll-jacked deck that revealed four of eleven features one
 //                 at a time over 240vh.
+//   build         you describe the job in one sentence, the agent proposes
+//                 its own configuration. Here rather than earlier because
+//                 the capability grid is what raises "that sounds like a lot
+//                 of setup", and this answers it in the same breath.
 //   triggers      what wakes an agent, then the workflow before/after for the
 //                 reader who already runs a workflow tool.
 //   connect       the one line you type. The concrete act of adoption.
@@ -42,6 +47,7 @@ export default function Home() {
       <main className="flex-grow bg-[var(--page-bg)]">
         <ThreeLinesSection />
         <CapabilitiesSection />
+        <BuilderSection />
         <TriggersSection />
         <ConnectSection />
         <CtaSection />

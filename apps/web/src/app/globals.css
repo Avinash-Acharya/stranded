@@ -528,6 +528,30 @@ body {
   animation: ripple 4s ease-in-out infinite;
 }
 
+/* The block caret in the landing page's builder demo
+   (components/landing/BuilderSection.tsx). A step function rather than a
+   fade, because a caret that eases is a caret nobody believes - terminals
+   blink hard. Reduced motion parks it solid: the caret marks where the text
+   is being typed, which is information, so it must not disappear. */
+@keyframes caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+.animate-caret {
+  animation: caret-blink 1s steps(1, end) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-caret {
+    animation: none;
+  }
+}
+
 /* ---------------------------------------------------------------------------
    The success tick (components/ui/success-tick.tsx).
 

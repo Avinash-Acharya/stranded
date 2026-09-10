@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Circle, Square, Triangle } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { GeometricBg, Reveal } from "./HarmonyComponents";
+import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
 
 // The headline is "Your agents / never ___" with the last word on rotation.
 // One word per pillar: always-on execution, flat pricing, shared memory, BYOK.
@@ -72,8 +72,8 @@ export function HeroSection() {
           {/* The only body-weight sans above the fold — this is the line that
               makes the hero legible as a product page rather than a poster. */}
           <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            A fleet of background agents for your team and their coding agent, sharing one memory.
-            Flat price, no per-seat, no per-run.
+            <Mark>A fleet of background agents for your team</Mark> and their coding agent,
+            sharing <Mark>one memory</Mark>. Flat price, no per-seat, no per-run.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">

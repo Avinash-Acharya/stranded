@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useReducedMotion } from "motion/react";
 
-export function useReveal() {
+// Generic in the element so a <span> can observe itself too - Mark below
+// needs that, and every existing caller keeps the HTMLDivElement default.
+export function useReveal<T extends HTMLElement = HTMLDivElement>() {
   const [isVisible, setIsVisible] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<T>(null);
 
   useEffect(() => {
     const currentRef = ref.current;
@@ -51,6 +54,58 @@ export function Reveal({
     >
       {children}
     </div>
+  );
+}
+
+/**
+ * A highlighter swipe under a phrase, drawn when the phrase scrolls into
+ * view. The page is monochrome by design and the reader was skimming past
+ * the nouns that are the actual product - "your team", "one memory", "a
+ * fleet of agents" - because a light 13px sentence gives the eye nothing to
+ * catch on (Sep 2026).
+ *
+ * Three things keep it inside the design system rather than turning the page
+ * into a rainbow:
+ *
+ *   - It is the accent and only the accent. --accent-line is the same
+ *     ultramarine that ArtNote and ThreeLinesSection's conclusion already
+ *     spend, at the alpha the tokens already define for a rule, so it
+ *     follows the theme with no dark variant and adds no fifth hue.
+ *   - The weight is in the bar UNDER the text, not behind it. The
+ *     full-height layer is --accent-soft (8% light, 14% dark), which
+ *     gives the phrase a shape at 13px without moving its contrast
+ *     anywhere a checker would notice; --accent-line does the actual
+ *     marking, 0.45em tall and parked on the baseline. A full-strength
+ *     fill behind the glyphs is the usual way a highlighter fails WCAG.
+ *   - It is rationed. A mark on every other phrase marks nothing; the rule
+ *     is at most two per section, on the words a visitor would use to
+ *     describe this product to someone else.
+ *
+ * box-decoration-clone so a phrase that wraps gets a full bar on both lines
+ * instead of one bar stretched across the whole inline box.
+ */
+export function Mark({ children, className = "" }: { children: ReactNode; className?: string }) {
+  const [ref, isVisible] = useReveal<HTMLSpanElement>();
+  const reducedMotion = useReducedMotion();
+  // Reduced motion gets the finished state immediately rather than no state:
+  // the swipe is decoration, the emphasis is content.
+  const drawn = isVisible || Boolean(reducedMotion);
+
+  return (
+    <span
+      ref={ref}
+      className={"box-decoration-clone font-normal text-ink " + className}
+      style={{
+        backgroundImage:
+          "linear-gradient(var(--accent-line), var(--accent-line)), linear-gradient(var(--accent-soft), var(--accent-soft))",
+        backgroundRepeat: "no-repeat",
+        backgroundPosition: "0 92%, 0 0",
+        backgroundSize: drawn ? "100% 0.45em, 100% 100%" : "0% 0.45em, 0% 100%",
+        transition: reducedMotion ? undefined : "background-size 650ms cubic-bezier(0.22, 1, 0.36, 1)",
+      }}
+    >
+      {children}
+    </span>
   );
 }
 

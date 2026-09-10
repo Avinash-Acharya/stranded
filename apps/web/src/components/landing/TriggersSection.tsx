@@ -1,6 +1,7 @@
 "use client";
 
-import { Hash, Mail, MessageSquare, ShieldCheck, Terminal, Timer, Webhook, type LucideIcon } from "lucide-react";
+import { Mail, MessageSquare, ShieldCheck, Terminal, Timer, Webhook, type LucideIcon } from "lucide-react";
+import { BrandMark, type BrandMarkName } from "@/components/ui/brand-mark";
 import { Reveal } from "./HarmonyComponents";
 
 const ACCENT = "var(--accent)";
@@ -23,11 +24,17 @@ const ACCENT = "var(--accent)";
 // Still unverified at the time of writing: a real message actually crossing
 // MX -> Worker -> onEmail -> a turn. The routing rule is right; nobody has
 // watched an email go all the way through.
-const TRIGGERS: { icon: LucideIcon; name: string; how: string }[] = [
+// Six line glyphs and one logo. Slack is the only trigger on this list
+// that is a company rather than a mechanism, and a lucide Hash standing in
+// for it was doing the same job the hand-drawn marks in the coding-agent
+// picker used to do - an approximate shape where the reader is scanning
+// for the thing they already use. It is the one full-colour mark on this
+// page; that is the point, and it is the reason there is not a second.
+const TRIGGERS: { icon?: LucideIcon; brand?: BrandMarkName; name: string; how: string }[] = [
   { icon: Timer, name: "Schedule", how: "nightly, hourly, every 10 min" },
   { icon: Webhook, name: "Webhook", how: "the one you already point somewhere" },
   { icon: Mail, name: "Email", how: "forward it a thread, CC it on one" },
-  { icon: Hash, name: "Slack", how: "mention it, or DM it" },
+  { brand: "slack", name: "Slack", how: "mention it, or DM it" },
   { icon: Terminal, name: "MCP call", how: "your coding agent hands off a job" },
   { icon: MessageSquare, name: "A person", how: "chat, or a message in the app" },
   { icon: ShieldCheck, name: "An approval", how: "the run resumes where it parked" },
@@ -82,15 +89,22 @@ export function TriggersSection() {
               grid reads as complete and the claim lands where the eye already
               stopped. */}
           <div className="grid grid-cols-2 gap-px border border-ink bg-ink md:grid-cols-4">
-            {TRIGGERS.map(({ icon: Icon, name, how }) => (
+            {TRIGGERS.map(({ icon: Icon, brand, name, how }) => (
               <div
                 key={name}
                 className="group flex flex-col gap-3 bg-paper p-4 transition-colors duration-200 hover:bg-[var(--page-bg)] md:p-6"
               >
-                <Icon
-                  strokeWidth={1.25}
-                  className="h-6 w-6 text-ink transition-colors duration-200 group-hover:text-[var(--accent)] md:h-7 md:w-7"
-                />
+                {/* Same box as the line glyphs so the tiles in a row keep
+                    one baseline; the padding is the optical correction, a
+                    solid mark carrying much more ink than a 1.25 stroke. */}
+                {brand ? (
+                  <BrandMark brand={brand} className="h-6 w-6 p-px md:h-7 md:w-7 md:p-0.5" />
+                ) : Icon ? (
+                  <Icon
+                    strokeWidth={1.25}
+                    className="h-6 w-6 text-ink transition-colors duration-200 group-hover:text-[var(--accent)] md:h-7 md:w-7"
+                  />
+                ) : null}
                 <div>
                   <p className="font-mono text-[11px] font-bold uppercase tracking-[0.12em]">
                     {name}

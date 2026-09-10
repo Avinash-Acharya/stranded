@@ -15,7 +15,7 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { Reveal } from "./HarmonyComponents";
+import { Mark, Reveal } from "./HarmonyComponents";
 
 const ACCENT = "var(--accent)";
 
@@ -152,7 +152,8 @@ function HandoffArt() {
 interface Tile {
   icon: LucideIcon;
   title: string;
-  line: string;
+  /** ReactNode, not string, so the two flagship tiles can carry a Mark. */
+  line: ReactNode;
   /** Desktop width in the 6-column grid. */
   span: 2 | 3;
   art?: ReactNode;
@@ -162,14 +163,24 @@ const TILES: Tile[] = [
   {
     icon: Brain,
     title: "One shared memory",
-    line: "Every agent your team runs reads and writes the same memory. Facts, not transcripts — each carrying who decided it, when, and on which run.",
+    line: (
+      <>
+        Every agent your team runs reads and writes <Mark>the same memory</Mark>. Facts, not
+        transcripts — each carrying who decided it, when, and on which run.
+      </>
+    ),
     span: 3,
     art: <MemoryArt />,
   },
   {
     icon: MoonStar,
     title: "It keeps working",
-    line: "Hand off the forty-minute job and close the laptop. The run outlives the session that started it, and reports back when it lands.",
+    line: (
+      <>
+        Hand off the forty-minute job and close the laptop. The run{" "}
+        <Mark>outlives the session that started it</Mark>, and reports back when it lands.
+      </>
+    ),
     span: 3,
     art: <RunningArt />,
   },

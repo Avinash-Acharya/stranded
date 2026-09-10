@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 // share this navbar but do not contain these sections.
 const SECTION_LINKS = [
   { href: "/#features", label: "Features" },
+  { href: "/#build", label: "Build" },
   { href: "/#triggers", label: "Triggers" },
   { href: "/#connect", label: "Connect" },
 ] as const;
