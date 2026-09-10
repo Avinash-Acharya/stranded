@@ -1,5 +1,6 @@
 import { DurableObjectOAuthClientProvider } from "agents/mcp/do-oauth-client-provider";
 import type { StoredOAuthTokens } from "@modelcontextprotocol/client";
+import { errorText } from "./agent-tool-failure";
 import type { TeamDO } from "./team";
 
 // KB §7: "doing an OAuth flow as a client" is fine now - zero paperwork for
@@ -102,6 +103,60 @@ export function brokenVendorIdsFromKeys(keys: Iterable<string>): string[] {
     ids.add(parts[2]);
   }
   return [...ids];
+}
+
+/**
+ * Does a failed connect mean the *stored* grant is dead - as opposed to the
+ * vendor being down, the URL being wrong, or consent simply never having
+ * happened?
+ *
+ * LIVE-CAUGHT 2026-09-10, and a permanent dead end until now: clicking
+ * Connect on a GitHub connection whose refresh token had expired answered
+ * `Failed to connect to "github": Failed to connect to MCP server at
+ * https://api.githubcopilot.com/mcp/: The refresh token passed is incorrect
+ * or expired.` - and would have answered that forever, because nothing in the
+ * product ever deletes a stored token. Reconnect ran the same doomed refresh,
+ * and so did Disconnect-then-Connect: `removeMcpServer` only drops the agent
+ * DO's `cf_agents_mcp_servers` row, while the grant lives in the Team DO under
+ * the provider's own key prefix.
+ *
+ * The MCP SDK already recovers from this on its own - `auth()` catches
+ * `invalid_grant`, calls `invalidateCredentials("tokens")` and re-runs the
+ * flow, which lands on a fresh consent redirect. It never fired for GitHub
+ * because GitHub answers a dead refresh token with HTTP 200 and
+ * `{"error":"bad_refresh_token"}`, and `OAuthError.fromResponse` copies that
+ * string into `code` verbatim - so the SDK's `code === InvalidGrant` branch
+ * misses, and `authInternal`'s catch rethrows instead of falling through to
+ * `startAuthorization`. Everything downstream is the SDK behaving correctly on
+ * a non-standard error code.
+ *
+ * Matched on text because that is all that survives: the failure arrives here
+ * as `new Error("Failed to connect to MCP server at ...: <message>")` built by
+ * the Agents SDK, and the message is the vendor's own `error_description`, the
+ * error code having been dropped on the way. Deliberately narrow, and
+ * deliberately separate from `isAuthFailure` (agent-tool-failure.ts): that one
+ * classifies a *tool call* mid-turn, where the only allowed consequence is
+ * marking the connection broken. Deleting a team's stored credential is a
+ * bigger act and only ever happens on a human's Connect click.
+ */
+export function isDeadGrantError(error: unknown): boolean {
+  const text = (typeof error === "string" ? error : errorText(error)).toLowerCase();
+  if (!text) return false;
+  // The RFC 6749 code every compliant vendor sends, and GitHub's own - which
+  // only ever reaches us as a bare code when a vendor omits the description
+  // the message is otherwise built from.
+  if (text.includes("invalid_grant") || text.includes("bad_refresh_token")) return true;
+  // GitHub's description, and the shape of every other one observed: the
+  // words "refresh token" plus a verdict on it. Requiring both is what keeps
+  // "no refresh token was requested" or a repo name containing "expired" from
+  // wiping a working grant.
+  return (
+    text.includes("refresh token") &&
+    (text.includes("expired") ||
+      text.includes("incorrect") ||
+      text.includes("invalid") ||
+      text.includes("revoked"))
+  );
 }
 
 export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
@@ -227,6 +282,31 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
       };
     }
     return super.clientInformation();
+  }
+
+  // Keyed by clientId too, and the SDK calls it on a fresh instance: `auth()`
+  // invokes it as its own recovery from an `invalid_grant` (see
+  // isDeadGrantError above), at which point nothing has necessarily set the
+  // clientId this class recovers from durable storage. Without this the
+  // recovery deletes nothing at all and silently re-runs the identical dead
+  // refresh.
+  async invalidateCredentials(
+    scope: Parameters<DurableObjectOAuthClientProvider["invalidateCredentials"]>[0],
+  ) {
+    await this.ensureClientId();
+    return super.invalidateCredentials(scope);
+  }
+
+  // Where this provider's token is stored, for the one caller that has to
+  // reason about the key rather than its contents: team.ts's
+  // clearVendorOAuthGrant, which needs to know whether an agent holds a grant
+  // of its own or is reading the legacy team-wide one through
+  // TeamMcpOAuthStorage's fallback - a difference tokens() cannot report by
+  // design. Null when the client id cannot be resolved, in which case there is
+  // no stored grant to find either.
+  async tokenStorageKey(): Promise<string | null> {
+    const clientId = await this.ensureClientId();
+    return clientId ? this.tokenKey(clientId) : null;
   }
 
   async saveClientInformation(

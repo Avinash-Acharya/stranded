@@ -34,6 +34,7 @@ import {
 import {
   UNUSED_CALLBACK_URL,
   VendorMcpOAuthProvider,
+  agentOAuthScope,
   brokenVendorIdsFromKeys,
   createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
@@ -1448,6 +1449,48 @@ export class TeamDO extends Agent<Env> {
     if (!provider) return;
     if (await provider.isBroken()) return;
     await provider.markBroken();
+  }
+
+  // Throw the stored grant away so the next connect starts a fresh consent
+  // flow instead of a doomed refresh.
+  //
+  // The counterpart to markVendorConnectionBroken: that one records that a
+  // grant died, this one is how a human gets out of it. Called from
+  // connectVendor (server.ts) and only when a connect attempt has just failed
+  // with isDeadGrantError - never speculatively, and never from anything the
+  // model can reach. Deleting a working grant would cost someone a consent
+  // round trip; leaving a dead one in place cost them the connection entirely.
+  //
+  // Clears the client info, discovery state and pending code verifiers too
+  // ("all"), not just the token: after a grant this dead, every one of them is
+  // either stale or about to be rewritten by the flow that follows, and a
+  // leftover code verifier is its own way to make the retry fail.
+  async clearVendorOAuthGrant(serverId: string, agentName?: string): Promise<void> {
+    this.ensureReady();
+    await ensureDynamicVendorsLoaded(this.env);
+    const provider = await this.vendorOAuthProvider(serverId, agentName);
+    if (!provider) return;
+    // Did this agent hold a grant of its own, or was it reading the team-wide
+    // legacy one through TeamMcpOAuthStorage's read-only fallback? Asked of
+    // the raw storage, because the scoped provider is built precisely so it
+    // cannot tell the two apart - and asked before anything is deleted.
+    const tokenKey = await provider.tokenStorageKey();
+    const ownGrant =
+      !agentName || !tokenKey
+        ? true
+        : (await this.ctx.storage.get(`${agentOAuthScope(agentName)}${tokenKey}`)) !== undefined;
+    await provider.invalidateCredentials("all");
+    if (!ownGrant) {
+      // The dead grant *is* the legacy team-wide one, so scoped deletes above
+      // removed nothing and the retry would read the same dead token straight
+      // back. This is the one place a write touches the unscoped key, and the
+      // usual objection does not apply: agents still falling back to it share
+      // the single grant that just proved dead, so they lose a connection that
+      // had already stopped working and gain the ability to redo it. An agent
+      // holding its own scoped grant is untouched either way.
+      const legacy = await this.vendorOAuthProvider(serverId);
+      await legacy?.invalidateCredentials("all");
+    }
   }
 
   // Which vendors are currently marked broken, for the Connections screen.

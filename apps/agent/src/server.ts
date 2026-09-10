@@ -145,7 +145,7 @@ import {
 } from "./chat-retention";
 import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
-import { createTeamMcpOAuthStorage, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
+import { createTeamMcpOAuthStorage, isDeadGrantError, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import {
   EXTRACTOR_ATTRIBUTION,
@@ -1485,8 +1485,28 @@ async function connectVendor(
     outcome = await attemptConnect();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (!clearedFirst && /OAuth configuration incomplete/.test(message)) {
+    // Live-caught 2026-09-10, and the one failure here that never recovered on
+    // its own: a stored grant whose refresh_token is dead. The SDK's auth()
+    // tries the refresh before it will consider a new consent flow, the vendor
+    // refuses it, and - for GitHub, whose error code is non-standard enough to
+    // miss the SDK's own invalid_grant recovery - the whole connect throws.
+    // Nothing else in the product deletes a token, so Connect, Reconnect and
+    // Disconnect-then-Connect all reran the identical doomed exchange forever.
+    // See isDeadGrantError for why the SDK's own recovery misses this.
+    //
+    // Clearing the grant is safe *here specifically* because the vendor has
+    // just said, in the response to a real exchange, that the credential is no
+    // longer good - this is not a guess about what a failure might mean, the
+    // same standard the "OAuth configuration incomplete" clear below is held
+    // to. The retry then finds no token, starts a fresh consent flow, and
+    // returns a real authUrl.
+    const deadGrant = isDeadGrantError(message);
+    if (deadGrant || (!clearedFirst && /OAuth configuration incomplete/.test(message))) {
       clearedFirst = true;
+      if (deadGrant) {
+        const team = await getAgentByName(env.TeamDO, teamId);
+        await team.clearVendorOAuthGrant(server.id, agentName);
+      }
       await rpc.removeMcpServer(server.id).catch(() => {});
       try {
         outcome = await attemptConnect();

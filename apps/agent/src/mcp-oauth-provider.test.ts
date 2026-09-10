@@ -5,6 +5,7 @@ import {
   ASSUMED_TOKEN_LIFETIME_SECONDS,
   brokenVendorIdsFromKeys,
   createLocalMcpOAuthStorage,
+  isDeadGrantError,
 } from "./mcp-oauth-provider";
 
 // Minimal in-memory stand-in for the four DurableObjectStorage methods
@@ -414,5 +415,130 @@ describe("per-agent vendor OAuth scoping", () => {
     await legacy.put("/team_dev/github/cid/token", { access_token: "a" });
     expect([...data.keys()]).toEqual(["/team_dev/github/cid/token"]);
     expect(await legacy.get("/team_dev/github/cid/token")).toEqual({ access_token: "a" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A dead grant has to be recoverable (Sep 2026)
+//
+// Reported live: Connect on GitHub answering `Failed to connect to "github":
+// Failed to connect to MCP server at https://api.githubcopilot.com/mcp/: The
+// refresh token passed is incorrect or expired.` - every time, with no way out
+// of it from any product surface. These are the classifier's spec.
+
+describe("isDeadGrantError", () => {
+  it("recognises the exact message GitHub's dead refresh token produces", () => {
+    // Verbatim, wrapper included, as connectVendor's catch sees it.
+    expect(
+      isDeadGrantError(
+        new Error(
+          "Failed to connect to MCP server at https://api.githubcopilot.com/mcp/: " +
+            "The refresh token passed is incorrect or expired.",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("recognises the standard code, and GitHub's own", () => {
+    // The description is what usually reaches us; the bare code is what is
+    // left when a vendor sends no description at all.
+    expect(isDeadGrantError("invalid_grant")).toBe(true);
+    expect(isDeadGrantError("bad_refresh_token")).toBe(true);
+    expect(isDeadGrantError({ message: "The refresh token is invalid" })).toBe(true);
+    expect(isDeadGrantError("The refresh token has been revoked")).toBe(true);
+  });
+
+  it("leaves every other connect failure alone", () => {
+    // None of these mean the stored credential is bad, and clearing it for
+    // them would cost a working connection a consent round trip - or hide a
+    // real outage behind a re-login prompt.
+    expect(isDeadGrantError(new Error("fetch failed"))).toBe(false);
+    expect(isDeadGrantError(new Error("HTTP 503: service unavailable"))).toBe(false);
+    expect(isDeadGrantError(new Error("OAuth configuration incomplete: missing authUrl"))).toBe(
+      false,
+    );
+    expect(isDeadGrantError(new Error("MCP server \"github\" is in failed state"))).toBe(false);
+    expect(isDeadGrantError(null)).toBe(false);
+    expect(isDeadGrantError("")).toBe(false);
+  });
+
+  it("does not fire on a refresh token merely being mentioned", () => {
+    // "refresh token" plus a verdict on it, never one or the other - a tool
+    // error quoting a branch called `expired` must not wipe a grant.
+    expect(isDeadGrantError("no refresh token was issued for this grant")).toBe(false);
+    expect(isDeadGrantError("Repository 'expired-experiments' not found")).toBe(false);
+  });
+});
+
+describe("clearing a dead grant", () => {
+  it("removes the token, so the next connect starts a consent flow instead of a refresh", async () => {
+    const storage = sharedStorage();
+    const provider = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {
+      github: { clientId: "Iv1.real", clientSecret: "s" },
+    });
+    provider.serverId = "github";
+    await saveStaticOAuthClient(storage, "github", { clientId: "Iv1.real", clientSecret: "s" });
+    await provider.saveTokens({ access_token: "a", refresh_token: "dead", token_type: "bearer" });
+
+    await provider.invalidateCredentials("all");
+    expect(await provider.tokens()).toBeUndefined();
+  });
+
+  it("clears on an instance that did not do the connect", async () => {
+    // The case that matters: a human clicking Reconnect lands on whichever
+    // instance is awake, and its in-memory static-client map is empty. Before
+    // ensureClientId ran here, the delete was computed from an unset clientId
+    // and threw the key away instead of the token.
+    const storage = sharedStorage();
+    const connecting = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {
+      github: { clientId: "Iv1.real", clientSecret: "s" },
+    });
+    connecting.serverId = "github";
+    await saveStaticOAuthClient(storage, "github", { clientId: "Iv1.real", clientSecret: "s" });
+    await connecting.saveTokens({ access_token: "a", refresh_token: "dead", token_type: "bearer" });
+
+    const later = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {});
+    later.serverId = "github";
+    await later.invalidateCredentials("all");
+
+    expect(await connecting.tokens()).toBeUndefined();
+  });
+
+  it("reports the token's key, so a caller can tell a scoped grant from the legacy one", async () => {
+    // What clearVendorOAuthGrant (team.ts) needs and tokens() cannot answer:
+    // the scoped storage falls back to the team-wide key on read, so only the
+    // raw key distinguishes "this agent's own grant" from "the one it borrows".
+    const storage = sharedStorage();
+    const provider = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {
+      github: { clientId: "Iv1.real", clientSecret: "s" },
+    });
+    provider.serverId = "github";
+    expect(await provider.tokenStorageKey()).toBe("/team_dev/github/Iv1.real/token");
+
+    const unknown = new VendorMcpOAuthProvider(storage, "team_dev", "https://x.test/cb", {});
+    unknown.serverId = "sentry";
+    expect(await unknown.tokenStorageKey()).toBeNull();
+  });
+
+  it("clearing one agent's grant leaves another agent's alone", async () => {
+    const { storage } = sharedStore();
+    const alice = createLocalMcpOAuthStorage(storage, "researcher");
+    const bob = createLocalMcpOAuthStorage(storage, "migrations");
+    for (const [store, who] of [
+      [alice, "alice"],
+      [bob, "bob"],
+    ] as const) {
+      await saveStaticOAuthClient(store, "github", { clientId: "cid", clientSecret: "s" });
+      const p = new VendorMcpOAuthProvider(store, "team_dev", "https://x.test/cb", {});
+      p.serverId = "github";
+      await p.saveTokens({ access_token: who, refresh_token: "r", token_type: "bearer" });
+    }
+    const aliceProvider = new VendorMcpOAuthProvider(alice, "team_dev", "https://x.test/cb", {});
+    aliceProvider.serverId = "github";
+    await aliceProvider.invalidateCredentials("all");
+
+    const bobProvider = new VendorMcpOAuthProvider(bob, "team_dev", "https://x.test/cb", {});
+    bobProvider.serverId = "github";
+    expect(await bobProvider.tokens()).toMatchObject({ access_token: "bob" });
   });
 });

@@ -762,6 +762,47 @@ Reproduced first, as a test that fails without the fix: two provider instances o
 the second constructed with an empty static map, exactly as a reload does it. Those tests are in
 `mcp-oauth-provider.test.ts` and are the regression guard.
 
+## A dead refresh token could never be reconnected (10 Sep 2026)
+
+**Reported:** the Connections page offering GitHub under "Available vendors", and Connect
+answering `Failed to connect to "github": Failed to connect to MCP server at
+https://api.githubcopilot.com/mcp/: The refresh token passed is incorrect or expired.` Every
+time. There was no way out of it from any surface in the product.
+
+**Nothing in the product ever deleted a stored token.** `removeMcpServer` drops the agent
+DO's `cf_agents_mcp_servers` row and nothing else; the grant lives in the Team DO under the
+provider's own key prefix. So Connect, Reconnect and Disconnect-then-Connect all re-ran the
+identical doomed refresh — `auth()` tries a stored `refresh_token` before it will consider a
+new consent flow — and a grant that died was terminal.
+
+**The SDK does recover from this on its own, and the reason it did not here is one string.**
+`auth()` catches `invalid_grant`, calls `invalidateCredentials("tokens")` and re-runs, landing
+on a fresh consent redirect. GitHub answers a dead refresh token with **HTTP 200** and
+`{"error":"bad_refresh_token"}`, `OAuthError.fromResponse` copies that into `code` verbatim,
+so the `code === InvalidGrant` branch misses and `authInternal` rethrows. Everything after
+that is the SDK behaving correctly on a non-standard code.
+
+- **`isDeadGrantError` (`mcp-oauth-provider.ts`) is the classifier and its tests are the
+  spec.** Matched on text because the code is dropped on the way — the message that reaches
+  `connectVendor`'s catch is the vendor's `error_description` inside the Agents SDK's own
+  wrapper. It requires the words "refresh token" *plus* a verdict on it, or one of the two
+  codes; a tool error quoting a branch called `expired` must never wipe a grant.
+- **It is deliberately not `isAuthFailure`.** That one classifies a *tool call* mid-turn,
+  where the only allowed consequence is marking the connection broken. Deleting a team's
+  stored credential is bigger and happens only on a human's Connect click, after the vendor
+  has refused a real exchange — the same standard the existing "OAuth configuration
+  incomplete" clear is held to.
+- **`invalidateCredentials` had to be overridden.** Like everything else in that class it is
+  keyed by `clientId`, and the SDK calls it on whichever instance is awake — where nothing has
+  set one. It deleted nothing at all and silently re-ran the same dead refresh. Same root
+  cause as "The OAuth token was never lost, only mislaid" above, one method further on.
+- **`clearVendorOAuthGrant` (TeamDO) also clears the legacy team-wide grant, but only when
+  this agent was falling back to it.** Otherwise the scoped delete removes nothing and the
+  retry reads the same dead token straight back. This is the one write that touches the
+  unscoped key: agents still on the fallback share the single grant that just proved dead, so
+  they lose a connection that had already stopped working. An agent holding its own scoped
+  grant is untouched.
+
 ## A failed tool call is written down (Sep 2026)
 
 **A vendor connection whose OAuth grant dies now says so.** Before this it did not, and the
