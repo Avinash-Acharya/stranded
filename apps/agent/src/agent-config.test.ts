@@ -503,6 +503,9 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
         ok: true,
         taskCount: 1,
         scheduleSummary: "every day at 17:30",
+        // A tasks-only patch leaves no profile row, so there is nothing to
+        // derive a purpose from - null, never an invented placeholder.
+        purpose: null,
         changeSummary: "1 task updated (Daily digest)",
       });
       expect(reconcile).toHaveBeenCalledTimes(1);
@@ -556,7 +559,13 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
       "agent_default",
       {},
     );
-    expect(result).toEqual({ ok: true, taskCount: 0, scheduleSummary: null, changeSummary: null });
+    expect(result).toEqual({
+      ok: true,
+      taskCount: 0,
+      scheduleSummary: null,
+      purpose: null,
+      changeSummary: null,
+    });
     expect(reconcile).not.toHaveBeenCalled();
   });
 
@@ -573,6 +582,7 @@ describe("applyConfigPatch - the write path + Global Constraint 6 (reconcile)", 
       ok: true,
       taskCount: 0,
       scheduleSummary: null,
+      purpose: null,
       changeSummary: "1 task removed (Daily digest)",
     });
     expect(reconcile).toHaveBeenCalledTimes(1);
@@ -606,6 +616,7 @@ describe("read path must not resurrect a deliberately emptied task list", () => 
       ok: true,
       taskCount: 0,
       scheduleSummary: null,
+      purpose: null,
       changeSummary: "1 task removed (Daily digest)",
     });
 
@@ -873,5 +884,43 @@ describe("configured_at distinguishes a configured agent from one that merely ha
     const blank = mergeProfilePatch(null, { instructions: "" }, "a", NOW);
     expect(blank.instructions).toBe("");
     expect(blank.configured_at).toBe(NOW);
+  });
+});
+
+describe("applyConfigPatch carries the purpose to the registry", () => {
+  it("derives it from the instructions it just wrote", async () => {
+    const sql = fakeSql(makeDb());
+    const result = await applyConfigPatch(
+      { sql, reconcile: vi.fn(async () => {}), now: () => "now", genId: () => "id" },
+      "agent_default",
+      {
+        profile: {
+          instructions: `Chase overdue invoices.
+
+Always be polite.`,
+        },
+      },
+    );
+    expect(result.ok && result.purpose).toBe("Chase overdue invoices.");
+  });
+
+  it("still reports the current purpose when the patch only touched tasks", () => {
+    // Re-read rather than taken from the merged profile: a tasks-only patch
+    // never builds one, and reporting null there would blank a purpose the
+    // agent still has.
+    const sql = fakeSql(makeDb());
+    return applyConfigPatch(
+      { sql, reconcile: vi.fn(async () => {}), now: () => "now", genId: () => "id" },
+      "agent_default",
+      { profile: { instructions: "Chase overdue invoices." } },
+    ).then(() =>
+      applyConfigPatch(
+        { sql, reconcile: vi.fn(async () => {}), now: () => "now", genId: () => "id" },
+        "agent_default",
+        { tasks: [] },
+      ).then((result) => {
+        expect(result.ok && result.purpose).toBe("Chase overdue invoices.");
+      }),
+    );
   });
 });

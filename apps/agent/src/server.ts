@@ -6087,6 +6087,10 @@ export default {
       await team.updateAgentSummary(name, {
         taskCount: result.taskCount,
         scheduleSummary: result.scheduleSummary,
+        // The registry's answer to "what is this agent for" - read by the
+        // inbound MCP server's roster, where a model is choosing which agent
+        // to message and a name alone is a coin flip.
+        purpose: result.purpose,
       });
       const changeParts: string[] = result.changeSummary ? [result.changeSummary] : [];
       // Per-agent model selection: a sibling field to `profile`/`tasks`, not

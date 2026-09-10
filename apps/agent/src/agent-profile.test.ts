@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   type AgentTaskRow,
+  AGENT_PURPOSE_MAX_LENGTH,
+  agentPurpose,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
   disabledMcpToolsFromRow,
@@ -412,5 +414,72 @@ describe("estimateTokens", () => {
     const charEstimate = block.length / 4;
     const wordEstimate = block.split(/\s+/).filter(Boolean).length * 1.3;
     expect(estimateTokens(block)).toBe(Math.ceil(Math.max(charEstimate, wordEstimate)));
+  });
+});
+
+describe("agentPurpose", () => {
+  it("takes the first line, which is where an instruction block says what it is for", () => {
+    expect(
+      agentPurpose("Chase overdue invoices.\n\nAlways be polite. Never threaten legal action."),
+    ).toBe("Chase overdue invoices.");
+  });
+
+  it("skips leading blank lines rather than returning an empty purpose", () => {
+    expect(agentPurpose("\n   \nChase overdue invoices.")).toBe("Chase overdue invoices.");
+  });
+
+  it("strips the markdown a person actually writes at the top of instructions", () => {
+    expect(agentPurpose("# Billing bot\ndetails")).toBe("Billing bot");
+    expect(agentPurpose("- Chase overdue invoices")).toBe("Chase overdue invoices");
+    expect(agentPurpose("**Chase overdue invoices**")).toBe("Chase overdue invoices");
+    expect(agentPurpose("> Chase overdue invoices")).toBe("Chase overdue invoices");
+  });
+
+  it("is null for instructions that are empty, blank or absent", () => {
+    expect(agentPurpose("")).toBeNull();
+    expect(agentPurpose("   \n  \n ")).toBeNull();
+    expect(agentPurpose(null)).toBeNull();
+    expect(agentPurpose(undefined)).toBeNull();
+    // A line of pure markdown punctuation strips to nothing, and nothing is
+    // a better answer than a stray "#".
+    expect(agentPurpose("###")).toBeNull();
+  });
+
+  it("flattens whitespace, so a stored instruction cannot restructure the tool description it lands in", () => {
+    const purpose = agentPurpose("Chase   overdue\tinvoices");
+    expect(purpose).toBe("Chase overdue invoices");
+    expect(purpose).not.toContain("\t");
+  });
+
+  it("caps a long first line and marks the cut", () => {
+    const purpose = agentPurpose("word ".repeat(200));
+    expect(purpose).not.toBeNull();
+    expect(purpose!.length).toBeLessThanOrEqual(AGENT_PURPOSE_MAX_LENGTH + 3);
+    expect(purpose!.endsWith("...")).toBe(true);
+  });
+
+  it("cuts a long line on a word boundary rather than mid-word", () => {
+    const instructions =
+      "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike " +
+      "november oscar papa quebec romeo sierra tango uniform victor whiskey";
+    const purpose = agentPurpose(instructions);
+    expect(purpose!.endsWith("...")).toBe(true);
+    // The kept text is a real prefix of the instructions, and what follows it
+    // there is a space - i.e. the cut fell between words, not inside one.
+    const kept = purpose!.slice(0, -3);
+    expect(instructions.startsWith(kept)).toBe(true);
+    expect(instructions[kept.length]).toBe(" ");
+  });
+
+  it("does not hunt so far back for a space that the result becomes a fragment", () => {
+    // One enormous token with a space only at the very front: cutting at that
+    // space would return almost nothing, so the hard cut wins instead.
+    const purpose = agentPurpose(`a ${"x".repeat(300)}`);
+    expect(purpose!.length).toBeGreaterThan(AGENT_PURPOSE_MAX_LENGTH * 0.6);
+  });
+
+  it("leaves a line that is exactly at the cap untouched", () => {
+    const exact = "y".repeat(AGENT_PURPOSE_MAX_LENGTH);
+    expect(agentPurpose(exact)).toBe(exact);
   });
 });

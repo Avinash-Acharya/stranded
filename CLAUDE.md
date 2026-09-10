@@ -813,13 +813,41 @@ coding agent could reach the primary or discover the other four by failing first
   `get_activity` pay one Team DO RPC. Accepted deliberately: **an MCP tool description is static
   text fixed at registration**, so there is no lazy way to name a team's real agents in one.
 
-**Known gap, deliberately left: the roster says who exists, not what each one is for.** A team
-with "Bot 1" and "Bot 2" is still a coin flip. An agent's purpose lives in
-`agent_profile.instructions` on that agent's **own** DO, and `team_agents` has no column for it -
-so closing this means denormalizing a purpose line onto the registry the way `task_count` and
-`schedule_summary` already are (`updateAgentSummary`), not a fan-out. **Do not fix it with a
-fan-out**: five DO reads on every MCP request is the per-turn cost `/api/team/connections/overview`
-was explicitly designed to avoid by being a page-load read.
+**The roster says what each agent is FOR, not just that it exists.** A team with "Bot 1" and
+"Bot 2" was otherwise a coin flip, and `run_agent`'s guard only checks that a name EXISTS - a
+valid-but-wrong one sails straight through it. `team_agents.purpose` is one line derived from
+`agent_profile.instructions` by `agentPurpose` (`agent-profile.ts`), denormalized onto the
+registry the way `task_count` and `schedule_summary` already are, written at the single
+`updateAgentSummary` call site on the config-patch path.
+
+- **It is the first line, not a summary.** Generating one would put a model call on the
+  config-save path, and the first line of an instruction block already is, by convention and in
+  every agent this product has made, the sentence saying what the agent does.
+- **Whitespace is flattened and the result capped at 100 chars.** It is interpolated into an MCP
+  tool description that repeats it once per agent and that the model re-reads on every
+  `tools/list`; a newline or a run of markdown would let a stored instruction restructure the
+  text around it. Instructions are first-party config a human confirmed, not fetched third-party
+  content (KB §16), so this is structural hygiene rather than a trust boundary - but it is free.
+- **NULL until an agent's config is next saved, and that is the whole backfill.** Everything
+  reading it degrades to the display name, which is what it showed before. The tempting
+  alternative - reading each agent's instructions live - is **five DO reads on every MCP
+  request**, exactly the per-request cost `/api/team/connections/overview` is a page-load fan-out
+  to avoid. Do not fix the backfill that way either.
+- **The column needed the idempotent `ALTER TABLE` beside `current_stage`'s**, and three test
+  fixtures build this table themselves - `agent-destroy`, `agent-naming`, `team-agents` - so a
+  column added to the DDL and not to them fails as `no such column`, not as a type error.
+
+**Rejected on the way: one MCP endpoint per agent.** `/api/mcp/t/{slug}/a/{agent}` would pin the
+agent in the URL the way the slug pins the team, and it is the wrong shape. Two of the four tools
+(`recall`, `get_activity`) are **team**-scoped, so five agents means five identical copies of the
+same team-memory tool in the model's context; it multiplies OAuth consents by five on a product
+whose onboarding is already the long pole; and it does not remove the choice, it relocates it -
+the model would pick between endpoints on their **local config names**, the same signal as
+`agentName` plus a good display name. The decisive objection is that it would **look like a
+permission boundary and not be one**: the same bearer token is accepted at every path here
+(`withMcpAuth` checks signature and expiry only, and `mcp-team.ts` says the segment is routing,
+never authorization), so connecting only `stranded-billing` would not stop anything reaching
+another agent. A URL that implies scoping it does not enforce is worse than no URL.
 
 **The blast radius is why that gap is tolerable and the team one was not.** Picking the wrong
 agent messages the wrong agent *inside the same team* - same memory, same credentials, cost is a

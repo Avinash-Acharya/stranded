@@ -455,6 +455,7 @@ export class TeamDO extends Agent<Env> {
         task_count       INTEGER NOT NULL DEFAULT 0,
         schedule_summary TEXT,
         current_stage    TEXT,
+        purpose          TEXT,
         created_by       TEXT NOT NULL,
         created_at       TEXT NOT NULL,
         updated_at       TEXT NOT NULL
@@ -465,6 +466,13 @@ export class TeamDO extends Agent<Env> {
     // a DO that created this table before the column existed.
     try {
       this.sql`ALTER TABLE team_agents ADD COLUMN current_stage TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    // Same idiom again, for the roster the inbound MCP server reads out to a
+    // model choosing which agent to message.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN purpose TEXT`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1035,7 +1043,7 @@ export class TeamDO extends Agent<Env> {
 
   async updateAgentSummary(
     name: string,
-    summary: { taskCount: number; scheduleSummary: string | null },
+    summary: { taskCount: number; scheduleSummary: string | null; purpose?: string | null },
   ): Promise<void> {
     this.ensureReady();
     teamAgents.updateAgentSummary(this.sql.bind(this), name, summary);

@@ -46,7 +46,10 @@ export function agentNamesForFanout(
 // handlers already accepts. A description listing an agent the guard then
 // rejects would be worse than no description at all.
 export function describeAgentRoster(
-  agents: readonly Pick<TeamAgentRow, "name" | "display_name" | "is_primary" | "status">[],
+  agents: readonly Pick<
+    TeamAgentRow,
+    "name" | "display_name" | "is_primary" | "status" | "purpose"
+  >[],
 ): string {
   const byName = new Map(agents.map((a) => [a.name, a]));
   return agentNamesForFanout(agents)
@@ -57,7 +60,13 @@ export function describeAgentRoster(
       // in - the model needs the second and recognises the team by the first.
       const label =
         row?.display_name && row.display_name !== name ? ` (${row.display_name})` : "";
-      return `${name}${label}${row?.is_primary ? " [default]" : ""}`;
+      // What the agent is FOR. Names alone are a coin flip on a team whose
+      // agents are called "Bot 1" and "Bot 2", and the handlers' guard only
+      // checks that a name EXISTS - a valid-but-wrong one sails through it.
+      // Absent for any agent whose config has not been saved since the column
+      // shipped, which degrades to exactly the previous behaviour.
+      const purpose = row?.purpose ? ` - ${row.purpose}` : "";
+      return `${name}${label}${row?.is_primary ? " [default]" : ""}${purpose}`;
     })
     .join(", ");
 }

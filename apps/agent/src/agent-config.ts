@@ -5,6 +5,7 @@ import {
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_PROFILE_TOOL_IDS,
   TOOL_CATALOG_ENTRIES,
+  agentPurpose,
 } from "./agent-profile";
 import { validateSchedule } from "./schedule-validation";
 import type { SqlTaggedTemplate } from "./team-agents";
@@ -530,7 +531,15 @@ export async function createFollowupTask(
 }
 
 export type ApplyConfigPatchResult =
-  | { ok: true; taskCount: number; scheduleSummary: string | null; changeSummary: string | null }
+  | {
+      ok: true;
+      taskCount: number;
+      scheduleSummary: string | null;
+      // Derived here rather than by the caller because this is the one place
+      // that knows the instructions were just rewritten - see agentPurpose.
+      purpose: string | null;
+      changeSummary: string | null;
+    }
   | { ok: false; error: string };
 
 /**
@@ -588,6 +597,10 @@ export async function applyConfigPatch(
   return {
     ok: true,
     ...summarizeTasks(getAgentTaskRows(deps.sql)),
+    // Re-read rather than taken from `next` above: a patch that touched only
+    // `tasks` never built one, and the registry still wants the current
+    // purpose rather than null.
+    purpose: agentPurpose(getAgentProfileRow(deps.sql)?.instructions),
     changeSummary: changeParts.length > 0 ? changeParts.join("; ") : null,
   };
 }

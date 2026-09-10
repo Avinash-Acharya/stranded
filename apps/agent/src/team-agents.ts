@@ -45,6 +45,19 @@ export interface TeamAgentRow {
   // placeholder string - the /agents and /agents/:name pages only render a
   // badge when this is non-null.
   current_stage: string | null;
+  // One line saying what this agent is FOR (agent-profile.ts's agentPurpose),
+  // denormalized here from `agent_profile.instructions` on the agent's own DO
+  // - the same pattern task_count/schedule_summary already use, and for the
+  // same reason: the registry is the only place anything can ask about every
+  // agent at once without waking all five.
+  //
+  // NULL until that agent's config is next saved, which is deliberate. The
+  // alternative was reading it live, and a fan-out across five agent DOs on
+  // every inbound MCP request is exactly the per-request cost
+  // /api/team/connections/overview is a page-load read to avoid. Everything
+  // rendering this degrades to the display name, which is what it showed
+  // before the column existed.
+  purpose: string | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -52,7 +65,7 @@ export interface TeamAgentRow {
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
-    SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, created_by, created_at, updated_at
+    SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose, created_by, created_at, updated_at
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -84,12 +97,13 @@ export function registerAgent(
 export function updateAgentSummary(
   sql: SqlTaggedTemplate,
   name: string,
-  summary: { taskCount: number; scheduleSummary: string | null },
+  summary: { taskCount: number; scheduleSummary: string | null; purpose?: string | null },
 ): void {
   sql`
     UPDATE team_agents
     SET task_count = ${summary.taskCount},
         schedule_summary = ${summary.scheduleSummary},
+        purpose = ${summary.purpose ?? null},
         updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;

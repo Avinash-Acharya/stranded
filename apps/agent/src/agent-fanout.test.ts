@@ -99,7 +99,8 @@ describe("describeAgentRoster", () => {
     display_name: string,
     is_primary = 0,
     status: "active" | "archived" | "destroying" = "active",
-  ) => ({ name, display_name, is_primary, status });
+    purpose: string | null = null,
+  ) => ({ name, display_name, is_primary, status, purpose });
 
   it("names the default so a caller knows what omitting agentName does", () => {
     expect(describeAgentRoster([row(PRIMARY_AGENT_NAME, "Assistant", 1)])).toBe(
@@ -149,5 +150,48 @@ describe("describeAgentRoster", () => {
 
   it("is empty rather than a stray separator when the registry read comes back empty", () => {
     expect(describeAgentRoster([])).toBe("");
+  });
+});
+
+describe("describeAgentRoster - the purpose column", () => {
+  const row = (name: string, display_name: string, purpose: string | null) => ({
+    name,
+    display_name,
+    is_primary: 0,
+    status: "active" as const,
+    purpose,
+  });
+
+  it("says what each agent is for, which is the whole point of the column", () => {
+    expect(
+      describeAgentRoster([row("agent_billing-bot", "Billing bot", "Chases overdue invoices")]),
+    ).toBe("agent_billing-bot (Billing bot) - Chases overdue invoices");
+  });
+
+  it("separates two agents a name alone could not tell apart", () => {
+    // The reported case: "Bot 1" and "Bot 2" are a coin flip, and run_agent's
+    // guard only checks a name EXISTS - a valid-but-wrong one sails through.
+    const roster = describeAgentRoster([
+      row("agent_bot-1", "Bot 1", "Triages inbound support email"),
+      row("agent_bot-2", "Bot 2", "Posts the daily revenue summary to Slack"),
+    ]);
+    expect(roster).toContain("Bot 1) - Triages inbound support email");
+    expect(roster).toContain("Bot 2) - Posts the daily revenue summary to Slack");
+  });
+
+  it("degrades to the previous behaviour for an agent whose config predates the column", () => {
+    expect(describeAgentRoster([row("agent_billing-bot", "Billing bot", null)])).toBe(
+      "agent_billing-bot (Billing bot)",
+    );
+  });
+
+  it("mixes agents with and without a purpose without a stray separator", () => {
+    const roster = describeAgentRoster([
+      row("agent_bot-1", "Bot 1", null),
+      row("agent_bot-2", "Bot 2", "Posts the daily revenue summary"),
+    ]);
+    expect(roster).toBe(
+      "agent_bot-1 (Bot 1), agent_bot-2 (Bot 2) - Posts the daily revenue summary",
+    );
   });
 });

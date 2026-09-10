@@ -38,6 +38,7 @@ function makeDb(): DatabaseSync {
       task_count       INTEGER NOT NULL DEFAULT 0,
       schedule_summary TEXT,
       current_stage    TEXT,
+      purpose          TEXT,
       created_by       TEXT NOT NULL,
       created_at       TEXT NOT NULL,
       updated_at       TEXT NOT NULL

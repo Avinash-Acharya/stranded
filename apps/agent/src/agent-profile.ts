@@ -407,3 +407,55 @@ export function buildScheduledTasks(
   }
   return tasks;
 }
+
+/**
+ * One line saying what this agent is FOR, derived from its instructions.
+ *
+ * The registry (`team_agents`) knows every agent's name and display name and
+ * nothing about its job, because the job lives in `agent_profile.instructions`
+ * on that agent's own Durable Object. That was fine while the only reader was
+ * a person looking at /agents, who can open the agent to find out. It stopped
+ * being fine when the inbound MCP server started listing the roster to a
+ * model choosing which agent to send a message to: "Bot 1" and "Bot 2" are a
+ * coin flip, and `run_agent`'s guard only checks that a name EXISTS, never
+ * that it was the intended one.
+ *
+ * Deliberately the first line rather than a summary. Generating one would
+ * mean a model call on the config-save path, and the first line of an
+ * instruction block is already, by convention and in every agent this product
+ * has created, the sentence that says what the agent does.
+ *
+ * WHITESPACE IS FLATTENED AND THE RESULT IS CAPPED, and both matter. This
+ * string is interpolated into an MCP tool description - a newline or a run of
+ * markdown would let a stored instruction restructure the text around it,
+ * and the roster repeats once per agent (up to five on the Pro plan) inside a
+ * description the model re-reads on every tools/list. Instructions are
+ * first-party config a human confirmed, not fetched third-party content
+ * (KB §16), so this is structural hygiene rather than a trust boundary - but
+ * it is free and the alternative is a description whose shape a config write
+ * can change.
+ */
+export const AGENT_PURPOSE_MAX_LENGTH = 100;
+
+export function agentPurpose(instructions: string | null | undefined): string | null {
+  const firstLine = (instructions ?? "")
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        // Markdown a person legitimately writes at the top of an instruction
+        // block: a heading, a bullet, a bolded lead-in. Stripped so the
+        // purpose reads as a sentence rather than as source.
+        .replace(/^\s*[#>\-*+]+\s*/, "")
+        .replace(/\*\*/g, "")
+        .trim(),
+    )
+    .find((line) => line.length > 0);
+  if (!firstLine) return null;
+  const flattened = firstLine.replace(/\s+/g, " ").trim();
+  if (flattened.length <= AGENT_PURPOSE_MAX_LENGTH) return flattened;
+  // Cut on a word boundary where there is one in reach, so the tail is not a
+  // half word - but never search so far back that the result is a fragment.
+  const cut = flattened.slice(0, AGENT_PURPOSE_MAX_LENGTH);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > AGENT_PURPOSE_MAX_LENGTH * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`;
+}
