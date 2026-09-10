@@ -6,14 +6,7 @@ import { authClient } from "@/lib/auth-client";
 import { AuthShell } from "@/components/app/auth-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-
-function slugify(name: string) {
-  return name
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "");
-}
+import { slugCandidates } from "@/lib/team-slug";
 
 export default function NewOrgPage() {
   const router = useRouter();
@@ -53,14 +46,25 @@ export default function NewOrgPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const { data, error } = await authClient.organization.create({
-      name,
-      slug: slugify(name),
-    });
-    if (error || !data) {
-      setError(error?.message ?? "Could not create organization");
+    let created: Awaited<ReturnType<typeof authClient.organization.create>>["data"] = null;
+    let lastError: string | null = null;
+    for (const slug of slugCandidates(name)) {
+      const { data, error } = await authClient.organization.create({ name, slug });
+      if (data && !error) {
+        created = data;
+        break;
+      }
+      lastError = error?.message ?? null;
+      // Only a slug collision is retryable. Anything else - the one-team-per-
+      // user cap's own refusal, a 401, a network failure - is the answer, and
+      // retrying it three more times would just delay showing it.
+      if ((error as { code?: string } | null)?.code !== "ORGANIZATION_ALREADY_EXISTS") break;
+    }
+    if (!created) {
+      setError(lastError ?? "Could not create organization");
       return;
     }
+    const data = created;
     // better-auth does not auto-activate a newly created org in the session.
     await authClient.organization.setActive({ organizationId: data.id });
     // Block 9's activation funnel counts "signup" per-team (fired here, at

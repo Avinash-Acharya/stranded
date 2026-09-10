@@ -29,3 +29,35 @@ export function agentNamesForFanout(
 ): string[] {
   return agents.filter((a) => a.status !== "destroying").map((a) => a.name);
 }
+
+// The same roster, spelled out for a model rather than for a lookup.
+//
+// `run_agent`/`get_task` take an optional `agentName` and fall back to the
+// primary. Nothing ever told the caller what the alternatives were: the tool
+// description was a static string, there is no `list_agents` tool, and the
+// only place a team's real names appeared was the error you got for guessing
+// one wrong. So a coding agent connected to a five-agent team could either
+// hit the primary or discover the other four by failing first - which on a
+// product whose entire distribution is one MCP endpoint is the difference
+// between a tool being used and a tool being findable.
+//
+// Built FROM agentNamesForFanout rather than filtering again, so the
+// description can only ever advertise names the validation in those two
+// handlers already accepts. A description listing an agent the guard then
+// rejects would be worse than no description at all.
+export function describeAgentRoster(
+  agents: readonly Pick<TeamAgentRow, "name" | "display_name" | "is_primary" | "status">[],
+): string {
+  const byName = new Map(agents.map((a) => [a.name, a]));
+  return agentNamesForFanout(agents)
+    .map((name) => {
+      const row = byName.get(name);
+      // The display name is what a person typed and the `name` is what the
+      // parameter takes; they differ (agent-naming.ts slugifies), so both go
+      // in - the model needs the second and recognises the team by the first.
+      const label =
+        row?.display_name && row.display_name !== name ? ` (${row.display_name})` : "";
+      return `${name}${label}${row?.is_primary ? " [default]" : ""}`;
+    })
+    .join(", ");
+}

@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { getAgentByName } from "agents";
 import { z } from "zod";
-import { agentNamesForFanout } from "./agent-fanout";
+import { agentNamesForFanout, describeAgentRoster } from "./agent-fanout";
 import { capture as captureAnalytics } from "./analytics";
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "./mcp-analytics";
 import type { Identity } from "./identity";
@@ -28,13 +28,37 @@ export const STRANDED_MCP_TOOL_NAMES = ["recall", "get_activity", "run_agent", "
 // path today, and runWorkflow()'s own (name, params) shape is already
 // generic enough that a second approval-gated action later is a small
 // addition, not a redesign (KB §14 item 12's log has the detail).
-export function createStrandedMcpServer(
+export async function createStrandedMcpServer(
   identity: Identity,
   env: Env,
   ctx: ExecutionContext,
-): McpServer {
+): Promise<McpServer> {
   const server = new McpServer({ name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION });
   const team: DurableObjectStub<TeamDO> = env.TeamDO.get(env.TeamDO.idFromName(identity.teamId));
+
+  // Read ONCE, here, and used for two things that must not disagree: the
+  // `agentName` roster written into run_agent/get_task's descriptions, and
+  // the guard those two handlers check a supplied name against.
+  //
+  // This is what makes the server async, and it costs one extra Team DO RPC
+  // on the requests that do not otherwise need the registry - `initialize`,
+  // `tools/list`, `recall`, `get_activity`. run_agent and get_task each used
+  // to fetch it themselves and now read it from here, so they pay nothing
+  // new. Accepted deliberately: an MCP tool description is static text fixed
+  // at registration, so there is no lazy way to name a team's real agents in
+  // one, and a roster nobody can see was the actual reported problem.
+  //
+  // Same-request freshness is the same freshness the handlers had - the two
+  // reads were milliseconds apart in the old shape too, and the server is
+  // rebuilt per request (this route is the stateless handler, not McpAgent),
+  // so nothing here outlives a single call.
+  const agents = await team.listAgents();
+  const validNames = agentNamesForFanout(agents);
+  const roster = describeAgentRoster(agents);
+  // A team always has its primary, so this is only ever empty if the registry
+  // read came back empty - in which case say nothing rather than print an
+  // empty list at the model.
+  const rosterSuffix = roster ? ` This team's agents: ${roster}.` : "";
 
   // Emits PostHog's canonical `$mcp_tool_call` around every handler below.
   //
@@ -145,12 +169,13 @@ export function createStrandedMcpServer(
       description:
         "Send a message to one of this team's agents. Owners/admins get an immediate reply; " +
         "members get a pending approval - use get_task with the returned id (and this same " +
-        "agentName, if one was given) to check status.",
+        "agentName, if one was given) to check status." +
+        rosterSuffix +
+        ` Omitting agentName sends to '${DEFAULT_AGENT_NAME}'.`,
       inputSchema: { text: z.string(), agentName: z.string().optional() },
     },
     instrumented("run_agent", async ({ text, agentName }) => {
       const targetName = agentName ?? DEFAULT_AGENT_NAME;
-      const validNames = agentNamesForFanout(await team.listAgents());
       if (!validNames.includes(targetName)) {
         return {
           content: [
@@ -223,12 +248,11 @@ export function createStrandedMcpServer(
     {
       description:
         "Check the status of a run_agent request that needed approval. Pass the same " +
-        "agentName run_agent was called with, if any.",
+        "agentName run_agent was called with, if any." + rosterSuffix,
       inputSchema: { taskId: z.string(), agentName: z.string().optional() },
     },
     instrumented("get_task", async ({ taskId, agentName }) => {
       const targetName = agentName ?? DEFAULT_AGENT_NAME;
-      const validNames = agentNamesForFanout(await team.listAgents());
       if (!validNames.includes(targetName)) {
         return {
           content: [

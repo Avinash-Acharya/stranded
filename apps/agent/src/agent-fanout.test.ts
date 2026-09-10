@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentNamesForFanout } from "./agent-fanout";
+import { agentNamesForFanout, describeAgentRoster } from "./agent-fanout";
 import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 
 describe("agentNamesForFanout", () => {
@@ -90,5 +90,64 @@ describe("approvals fan-out simulation (GET /api/team/approvals' route logic)", 
   it("returns an empty array for a team with no registered agents at all", async () => {
     const approvals = await simulateApprovalsFanout([], {});
     expect(approvals).toEqual([]);
+  });
+});
+
+describe("describeAgentRoster", () => {
+  const row = (
+    name: string,
+    display_name: string,
+    is_primary = 0,
+    status: "active" | "archived" | "destroying" = "active",
+  ) => ({ name, display_name, is_primary, status });
+
+  it("names the default so a caller knows what omitting agentName does", () => {
+    expect(describeAgentRoster([row(PRIMARY_AGENT_NAME, "Assistant", 1)])).toBe(
+      `${PRIMARY_AGENT_NAME} (Assistant) [default]`,
+    );
+  });
+
+  it("gives both spellings - the parameter takes `name`, the human recognises the display name", () => {
+    expect(describeAgentRoster([row("agent_billing-bot", "Billing bot")])).toBe(
+      "agent_billing-bot (Billing bot)",
+    );
+  });
+
+  it("does not repeat itself when the display name is already the name", () => {
+    expect(describeAgentRoster([row("agent_billing-bot", "agent_billing-bot")])).toBe(
+      "agent_billing-bot",
+    );
+  });
+
+  it("lists a five-agent team - the case where guessing the default was the whole problem", () => {
+    const roster = describeAgentRoster([
+      row(PRIMARY_AGENT_NAME, "Assistant", 1),
+      row("agent_billing-bot", "Billing bot"),
+      row("agent_support-bot", "Support bot"),
+      row("agent_ops-bot", "Ops bot"),
+      row("agent_research-bot", "Research bot"),
+    ]);
+    expect(roster).toBe(
+      `${PRIMARY_AGENT_NAME} (Assistant) [default], agent_billing-bot (Billing bot), ` +
+        "agent_support-bot (Support bot), agent_ops-bot (Ops bot), agent_research-bot (Research bot)",
+    );
+  });
+
+  it("never advertises a name the handlers' own guard would reject", () => {
+    // The description and the validation both come off agentNamesForFanout,
+    // so a destroying agent cannot appear in one and be refused by the other.
+    const registry = [
+      row(PRIMARY_AGENT_NAME, "Assistant", 1),
+      row("agent_billing-bot", "Billing bot", 0, "destroying"),
+    ];
+    const roster = describeAgentRoster(registry);
+    expect(roster).not.toContain("agent_billing-bot");
+    for (const name of agentNamesForFanout(registry)) {
+      expect(roster).toContain(name);
+    }
+  });
+
+  it("is empty rather than a stray separator when the registry read comes back empty", () => {
+    expect(describeAgentRoster([])).toBe("");
   });
 });
