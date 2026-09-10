@@ -1226,12 +1226,26 @@ decisions in there are load-bearing:
   and here: an anonymous visitor who returns tomorrow is a new person, so
   anonymous retention is not answerable. Signed-in people are unaffected -
   `AnalyticsIdentity` identifies them from the session on every visit.
-- **Every URL passes through `sanitizeUrl` before it is sent.** Real URLs here
-  carry an invitation id (a credential), `?next=`, OAuth `state`, `?token=`, and
-  agent slugs derived from names a human typed. The query string keeps `utm_*`,
-  `ref` and `gclid` and drops everything else; `/agents/<name>` collapses to
-  `/agents/:name`, which is also the only way Top Pages stays one row per screen
-  instead of one row per agent per team.
+- **Every URL is scrubbed by `sanitize_properties`, not at the call site.**
+  Real URLs here carry an invitation id (a credential), `?next=`, OAuth `state`,
+  `?token=`, and agent slugs derived from names a human typed. The query string
+  keeps `utm_*`, `ref` and `gclid` and drops everything else; `/agents/<name>`
+  collapses to `/agents/:name`, which is also the only way Top Pages stays one
+  row per screen instead of one row per agent per team.
+
+  **Doing this where the pageview is sent was tried first and is not enough.**
+  A preview load of `/?utm_source=verify&id=should_be_stripped` produced a
+  correct `$pageview` sitting beside a `$web_vitals` *and* a `$pageleave` that
+  both carried the raw query string, id and all - the SDK assembles those from
+  `window.location` and they never pass through any code of ours.
+  `sanitize_properties` is the one hook that sees every event. URL keys are
+  matched by **shape** (anything ending `_url`, plus the four PostHog spells
+  differently) because the list is the SDK's and it grows. A foreign referrer
+  passes through untouched - somebody else's URL is the point of that property -
+  but one pointing at our own origin does not, an invitation link being the
+  likeliest internal referrer there is. Anything unparseable is returned as-is,
+  since `$direct` is a real referrer value and destroying it would be worse than
+  the leak.
 
 **Ingestion is proxied same-origin through `/ingest`** (two `beforeFiles`
 rewrites in `next.config.ts` - `/ingest/static/*` to `us-assets.i.posthog.com`
@@ -1260,6 +1274,17 @@ thing the dashboard has to say.
 Aug 2026**, which is when instrumentation shipped: production holds 6 people who
 created an agent, 3 `user_signed_up` rows and 1 `team_created`. Nothing
 backfills it and nothing should - the numbers reconcile from that date forward.
+
+**The dashboards were half the complaint and were fixed in PostHog, not here.**
+*Stranded - product health* filtered on `environment IN (preview, production)`,
+i.e. both at once, which is why `agent_turn_completed` read 163 where production
+was 115; it is production-only now, and four tiles were added that had no data
+to stand on before (landing -> signup -> first turn, visitors and pageviews per
+day, top pages, where visitors come from). PostHog's *Your starter dashboard* -
+seven tiles, all blank, all built on `$pageview` and `$autocapture` - is unpinned
+and renamed rather than deleted; its `$autocapture` tile stays empty by design.
+None of that is in this repo, so it is recorded here: the dashboard descriptions
+carry the same caveats and are the place to read them.
 
 ## One social card, shared by every link (9 Sep 2026)
 
