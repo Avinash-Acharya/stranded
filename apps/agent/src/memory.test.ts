@@ -28,9 +28,54 @@ const SAMPLE_SCHEDULED_TASK_PROMPT =
 // own comment for why this exists (rule 1 is "instructed but not gated" the
 // same way §13's search_context problem was).
 describe("isDurableFactCandidate", () => {
-  it("accepts the extraction prompt's own positive examples", () => {
-    expect(isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.")).toBe(true);
-    expect(isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.")).toBe(true);
+  // These are the extraction prompt's own examples, so they now need a
+  // transcript that actually supports them - see the example-echo block
+  // below for the failure that made that necessary. A team that really does
+  // say "we deploy every Tuesday" must still get the fact written down.
+  it("accepts the extraction prompt's own positive examples when the turn states them", () => {
+    expect(
+      isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.", {
+        turnText: "we deploy every Tuesday\nGot it.",
+      }),
+    ).toBe(true);
+    expect(
+      isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.", {
+        turnText: "our staging DB is in us-east-1\nNoted.",
+      }),
+    ).toBe(true);
+  });
+
+  // 14 Sep 2026, live-caught on /memory: a turn whose entire content was
+  // "rdgrg" -> "ight" wrote `deploy_cadence: The team deploys every
+  // Tuesday.` - the extraction prompt's first example, returned verbatim by
+  // a small model that had nothing real to extract and did not return the
+  // empty list it was asked for. No keyword gate could catch it: the
+  // examples were chosen to look exactly like a good fact.
+  it("rejects an example echoed back off a turn that never said it", () => {
+    expect(
+      isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.", {
+        turnText: "rdgrg\night",
+      }),
+    ).toBe(false);
+    expect(
+      isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.", {
+        turnText: "fff\night",
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects an example when there is no transcript to vouch for it", () => {
+    // Fails closed: nothing can confirm the turn said this, so it is
+    // treated as an echo rather than trusted.
+    expect(isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.")).toBe(false);
+  });
+
+  it("does not reject an ordinary fact that merely resembles an example", () => {
+    expect(
+      isDurableFactCandidate("deploy_cadence", "The team deploys every Thursday.", {
+        turnText: "rdgrg\night",
+      }),
+    ).toBe(true);
   });
 
   it("rejects an empty key", () => {
@@ -183,11 +228,16 @@ describe("isDurableFactCandidate", () => {
 
   it("does not reject a chat-turn fact that heavily overlaps the user's own statement", () => {
     // The exact shape the extraction prompt's own positive example takes -
-    // no promptText is passed for a chat turn, so overlap with userText
-    // (not exercised by isDurableFactCandidate at all here) is irrelevant;
-    // this just confirms the gate's other rules don't accidentally trip on
-    // a near-verbatim echo of what a human said.
-    expect(isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.")).toBe(true);
+    // no promptText is passed for a chat turn, so overlap with userText is
+    // never grounds for rejection on this branch; this confirms the gate's
+    // other rules don't accidentally trip on a near-verbatim echo of what a
+    // human actually said. `turnText` carries that human statement, which
+    // is also what distinguishes this from the example-echo case above.
+    expect(
+      isDurableFactCandidate("staging_region", "Staging DB is in us-east-1.", {
+        turnText: "our staging DB is in us-east-1\nNoted.",
+      }),
+    ).toBe(true);
   });
 });
 
@@ -338,14 +388,31 @@ describe("isDurableFactCandidate: the platform's own prompt is not a team fact",
   // The gate is biased toward over-rejecting, but not toward rejecting every
   // negated sentence or every sentence that names a trigger: these are real,
   // durable team facts and each must still get through.
+  // `turnText` is the human's own words for each - two of these rows are the
+  // extraction prompt's own examples, which the example-echo gate only lets
+  // through when the turn actually states them. Supplying it for every row
+  // keeps this table testing the thing it is for (a real fact gets through)
+  // rather than accidentally testing the echo gate a second time.
   it.each([
-    ["data_residency", "No customer data leaves the EU."],
-    ["staging_policy", "No staging environment is used for hotfixes."],
-    ["deploy_cadence", "The team deploys every Tuesday."],
-    ["staging_region", "Staging DB is in us-east-1."],
-    ["alert_channel", "Deploy webhooks from GitHub go to the #eng-releases channel."],
-    ["oncall", "Priya is on call for the payments service this quarter."],
-  ])("still accepts %s", (key, content) => {
-    expect(isDurableFactCandidate(key, content)).toBe(true);
+    ["data_residency", "No customer data leaves the EU.", "no customer data leaves the EU"],
+    [
+      "staging_policy",
+      "No staging environment is used for hotfixes.",
+      "we never use staging for hotfixes",
+    ],
+    ["deploy_cadence", "The team deploys every Tuesday.", "we deploy every Tuesday"],
+    ["staging_region", "Staging DB is in us-east-1.", "our staging DB is in us-east-1"],
+    [
+      "alert_channel",
+      "Deploy webhooks from GitHub go to the #eng-releases channel.",
+      "deploy webhooks from GitHub go to #eng-releases",
+    ],
+    [
+      "oncall",
+      "Priya is on call for the payments service this quarter.",
+      "Priya has payments oncall this quarter",
+    ],
+  ])("still accepts %s", (key, content, turnText) => {
+    expect(isDurableFactCandidate(key, content, { turnText })).toBe(true);
   });
 });

@@ -160,6 +160,14 @@ export default function PublicAgentChatPage() {
             : "Could not connect to this agent.";
         setMintError(error);
         setStatus("error");
+        // A deleted (or never-existent) agent is a permanent answer, not a
+        // blip - the mint route now probes for it server-side precisely so
+        // this page can stop rather than spend its whole backoff schedule
+        // re-asking a question that already has a final answer. Without
+        // this, the page showed ~33 seconds of "connecting… reconnecting…"
+        // and then a bare "closed" with no reason, which is what the
+        // deleted-agent report actually looked like from the outside.
+        reconnectAttemptsRef.current = MAX_RECONNECT_ATTEMPTS;
         throw new Error("mint failed");
       }
       const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
@@ -173,6 +181,13 @@ export default function PublicAgentChatPage() {
       });
     })();
     connectingRef.current = attempt;
+    // Cleared on failure too, not just on the success path inside `attempt`.
+    // Without this a failed connect leaves the rejected promise parked here
+    // forever, and every later connect() - including a deliberate retry -
+    // returns that same rejection without ever trying again.
+    attempt.catch(() => {
+      connectingRef.current = null;
+    });
     return attempt;
   }
 

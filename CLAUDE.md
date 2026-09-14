@@ -1805,6 +1805,64 @@ is where all six came from.
 The six entries themselves were deleted by hand from /memory. Nothing backfills them: they
 were stamped with a real userId, which is exactly what made them permanent.
 
+## The public chat surface was quietly the builder's chat (14 Sep 2026)
+
+Found by testing the end-user chat the day it shipped. Five separate faults, four of
+them in the same blind spot: **an end-user instance is the same `StrandedAgent` class as the
+builder's own, so every behaviour defaults to the builder's unless something says otherwise.**
+Build-order item 2 got the *addressing* right and left the *behaviour* unexamined.
+
+- **An unconfigured agent offered its visitors builder mode.** `isAgentUnconfigured()` keys on
+  `configured_at === null`, so a builder who published `/<team>/<agent>` before finishing setup
+  handed strangers the agent-*building* conversation — "describe the job you want and I'll
+  configure this agent" — and `propose_config` was in the tool set to back it up
+  (`withProposeConfigIfLive` gates on *unattended* runs; an end-user chat is attended, so it
+  passed). Both halves are now gated on `endUserId === null`: the instructions block and the
+  tool. **Prose is not enforcement** — `propose_config`'s own `name`-field history in this file
+  is the precedent — so removing the instruction without removing the tool would not have been
+  a fix.
+- **End-user turns were mined into the builder's team memory.** `extractAndWriteMemory` ran on
+  every completed turn, so a stranger's conversation wrote rows into a team's durable shared
+  record. Wrong on data separation (the per-organization opaque end-user id exists to draw
+  exactly this line) and wrong on quality (it points the least reliable model in the product at
+  its highest-volume, lowest-signal input). Now skipped entirely when `endUserId !== null`. Per
+  end-user memory, if ever wanted, belongs on that instance's own DO.
+- **The extraction prompt's own few-shot example was written to /memory as a team fact.** A turn
+  reading `"rdgrg"` → `"ight"` produced `deploy_cadence: The team deploys every Tuesday.` — the
+  first example in the extractor's prompt, verbatim, about a team that had never said it. **A
+  small model given nothing to extract does not return the empty list you asked for; it returns
+  the nearest thing you showed it.** No keyword gate could ever have caught this: the examples
+  were chosen to look exactly like a good fact. `EXTRACTION_EXAMPLES` (memory.ts) is now the one
+  source for both the prompt text and `isExtractionExampleEcho`, which rejects a candidate
+  matching an example **unless the transcript shares a significant word with it** — a team that
+  really does deploy every Tuesday still gets the fact. This is the fifth time this file has
+  learned "a new prompt block is a new source of extractable junk"; it is the first time the
+  prompt block was the extractor's own.
+- **Every end-user turn was attributed to `u_dev`.** `currentUserId` is only set on the
+  builder's WebSocket handshake, so the end-user branch fell through `onChatResponse`'s
+  `?? "u_dev"` dev-stub fallback and a real external visitor was indistinguishable from a local
+  dev artifact in the one feed a builder reads. Now `END_USER_ATTRIBUTION`, a constant —
+  **deliberately not the end user's own id**: `triggered_by` is a filter facet
+  (`getActivityFacets`' DISTINCT), and one row per visitor would turn that dropdown into a
+  visitor list, handing the builder the per-end-user identity surface the opaque id exists to
+  withhold. Which end user ran a turn lives in `run_outcomes.end_user_id`, where usage
+  questions belong.
+- **A deleted agent looked like a network problem, forever.** The WS upgrade 404s, but **a
+  browser cannot read the status of a failed WebSocket upgrade** — `close` fires carrying
+  nothing — so the page did what it should for a transient failure and reconnected on its
+  backoff schedule: ~33 seconds of "connecting… reconnecting…" and then a bare "closed" with no
+  reason. `/api/end-user-token` now probes `END_USER_AVAILABILITY_PATH` over the service binding
+  before handing back a token, so the page gets a real 404 to render once. One extra subrequest
+  per *connection*, never per message, and it reuses the end-user token's own auth rather than
+  opening an unauthenticated "does this agent exist" oracle on a public URL.
+
+**Also fixed, and not an end-user issue at all: builder mode presumed every agent is a scheduled
+watcher.** The prompt said "figure out what job it should do: what should it watch or check, how
+often" — so a user answering "no schedule please" was asked what it should monitor, said it
+again, and was asked how often. Three turns, one answer, no progress. A schedule is one of seven
+triggers; it is now explicitly optional, asked at most once, and "no" is a complete answer that
+proposes an empty task list.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

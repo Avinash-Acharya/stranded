@@ -146,6 +146,57 @@ const NEGATIVE_CONFIGURATION_PATTERN =
 
 const MIN_FACT_LENGTH = 12;
 
+// The extraction prompt's own few-shot examples, as data rather than as
+// prose baked into the prompt string - because the model echoes them back
+// as real facts, and the gate below has to know what they are in order to
+// catch that.
+//
+// Live-caught 14 Sep 2026, and it is the exact failure this file has now
+// hit four times: a new prompt block is a new source of extractable junk.
+// Here the prompt block is this extractor's *own* examples. A turn whose
+// real content was "rdgrg" -> "ight" produced
+// `{key: "deploy_cadence", content: "The team deploys every Tuesday."}` -
+// verbatim example #1 - and it landed on /memory as a team fact nobody had
+// ever said. A small model given nothing to extract does not reliably
+// return the empty list the prompt asks for; it returns the nearest thing
+// it was shown.
+//
+// Keeping the examples here (and interpolating them into the prompt) is
+// what stops the gate and the prompt drifting apart - the same
+// one-source-of-truth reasoning describeAgentRoster already applies to the
+// MCP tool descriptions it is built from.
+export const EXTRACTION_EXAMPLES = [
+  { said: "we deploy every Tuesday", key: "deploy_cadence", content: "The team deploys every Tuesday." },
+  { said: "our staging DB is in us-east-1", key: "staging_region", content: "Staging DB is in us-east-1." },
+] as const;
+
+function normalizeForEcho(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// Rejects a candidate that reproduces one of the examples above *and* has
+// no support in the turn it was supposedly extracted from.
+//
+// Deliberately not a flat "never extract this sentence": a team that really
+// does deploy every Tuesday, and says so, must still get that fact written
+// down - the example was picked precisely because it is the shape of a real
+// fact. The discriminator is the transcript. If the turn shares not one
+// significant word with the example, the model did not extract it from the
+// turn; it copied it from its own instructions.
+export function isExtractionExampleEcho(content: string, turnText: string | undefined): boolean {
+  const normalized = normalizeForEcho(content);
+  const example = EXTRACTION_EXAMPLES.find((e) => normalizeForEcho(e.content) === normalized);
+  if (!example) return false;
+  // No transcript to check against - treat a verbatim example as an echo,
+  // since nothing can vouch for it.
+  if (!turnText?.trim()) return true;
+  const turnWords = significantWords(turnText);
+  for (const word of significantWords(example.content)) {
+    if (turnWords.has(word)) return false;
+  }
+  return true;
+}
+
 // Same 2026-08-25 finding, the harder half: two of the five bad entries
 // weren't catchable by any keyword list without an unreasonable false-
 // positive rate - "If the team has already noted an issue as noise... say
@@ -192,10 +243,15 @@ function isRestatementOfPrompt(content: string, promptText: string): boolean {
 export function isDurableFactCandidate(
   key: string,
   content: string,
-  context?: { promptText?: string },
+  context?: { promptText?: string; turnText?: string },
 ): boolean {
   const text = content.trim();
   if (!key.trim() || text.length < MIN_FACT_LENGTH) return false;
+  // Checked before every keyword gate below: an echoed example is a
+  // well-formed, plausible-looking fact by construction - none of the
+  // pattern gates can catch it, because the examples were chosen to look
+  // exactly like the thing this extractor is supposed to produce.
+  if (isExtractionExampleEcho(text, context?.turnText)) return false;
   if (text.endsWith("?")) return false; // questions aren't facts
   if (SELF_REFERENTIAL_PATTERN.test(text)) return false; // "own config" failure mode
   if (TASK_SELF_DESCRIPTION_PATTERN.test(text)) return false; // "own config", 2nd wave
@@ -318,10 +374,13 @@ export async function extractAndWriteMemory(
         `Do NOT extract: greetings, small talk, questions, the assistant describing ` +
         `its own capabilities, or anything that isn't a concrete fact about the team.\n\n` +
         `Examples:\n` +
-        `- "we deploy every Tuesday" -> extract {key: "deploy_cadence", content: "The team deploys every Tuesday."}\n` +
+        EXTRACTION_EXAMPLES.map(
+          (e) => `- "${e.said}" -> extract {key: "${e.key}", content: "${e.content}"}\n`,
+        ).join("") +
         `- "hi" / "how can I help today?" -> extract nothing (empty list)\n` +
-        `- "what's the weather like?" -> extract nothing\n` +
-        `- "our staging DB is in us-east-1" -> extract {key: "staging_region", content: "Staging DB is in us-east-1."}\n\n` +
+        `- "what's the weather like?" -> extract nothing\n\n` +
+        `The examples above are illustrations, not facts about this team. Never ` +
+        `return one of them unless this exchange actually states it.\n\n` +
         `If in doubt, return an empty list - a wrong or trivial entry pollutes the ` +
         `whole team's shared memory, and returning nothing is always safe.` +
         `${existingSubjectsPromptBlock(existingEntries)}\n\n` +
@@ -332,7 +391,14 @@ export async function extractAndWriteMemory(
     // instructional prompt (agent_tasks.prompt / DEFAULT_TASK_PROMPT), never
     // itself a team fact; for a chat turn it's a human's own words, where
     // overlap with the extracted fact is expected and correct.
-    const gateContext = turn.isScheduledRun ? { promptText: turn.userText } : undefined;
+    // `turnText` is passed on every branch, unlike `promptText`: the
+    // example-echo gate needs the transcript to tell "the team said this"
+    // from "the model copied this out of its own prompt", and that question
+    // is just as live on a chat turn as on a scheduled one.
+    const gateContext = {
+      turnText: `${turn.userText}\n${turn.assistantText}`,
+      ...(turn.isScheduledRun ? { promptText: turn.userText } : {}),
+    };
     for (const fact of object.facts) {
       if (!isDurableFactCandidate(fact.key, fact.content, gateContext)) {
         console.log("[memory] gate rejected candidate fact", { key: fact.key, content: fact.content });

@@ -118,6 +118,23 @@ export const SCHEDULER_ATTRIBUTION = "scheduler";
 // resolveMemoryConflict's overwrite and the debug seed route.
 export const EXTRACTOR_ATTRIBUTION = "extractor";
 
+// End-user auth (14 Sep 2026), live-caught: every turn from the public
+// `/<team>/<agent>` chat landed on /activity as `triggered by u_dev` - the
+// hardcoded dev-stub identity from before real auth existed. `currentUserId`
+// is only ever set on the builder's own WebSocket handshake, so the end-user
+// branch fell straight through to onChatResponse's `?? "u_dev"` fallback,
+// which made a real external visitor indistinguishable from a local dev
+// artifact in the one feed a builder reads to find out what happened.
+//
+// A constant, deliberately NOT the end user's own opaque id: the activity
+// feed is the builder's, `triggered_by` is one of its filter facets
+// (getActivityFacets' DISTINCT), and one row per visitor would turn that
+// dropdown into a visitor list - handing a builder exactly the per-end-user
+// identity surface the per-organization opaque id exists to withhold. Which
+// end user ran a turn is recorded in run_outcomes (end_user_id), which is
+// where a usage question belongs.
+export const END_USER_ATTRIBUTION = "end_user";
+
 // Both machine attributions above, as one predicate. A human-authored fact
 // outranks an unattended write and is never a decay candidate; everything
 // the model wrote itself is neither. `scheduler` is still matched because

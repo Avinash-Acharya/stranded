@@ -159,6 +159,7 @@ import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { createTeamMcpOAuthStorage, isDeadGrantError, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import {
+  END_USER_ATTRIBUTION,
   EXTRACTOR_ATTRIBUTION,
   SCHEDULER_ATTRIBUTION,
   TeamDO,
@@ -664,12 +665,26 @@ function builderModeInstructions(
       : "(none are set up on this deployment yet - treat every vendor as case 2b below)";
   return (
   "This agent has no configuration yet. Have a short conversation with the user to figure " +
-  "out what job it should do: what should it watch or check, how often, and which tools it " +
-  "needs. This agent already exists and already has a name - never ask what to call it. " +
+  "out what job it should do, and which tools it needs. " +
+  // Live-caught 14 Sep 2026: this line used to read "what should it watch
+  // or check, how often, and which tools it needs", which presumes every
+  // agent is a scheduled watcher. A user who answered "no schedule please"
+  // was asked "what would you like the agent to monitor or check?", said it
+  // again, and was asked "how often would you like it to perform that
+  // check?" - three turns, same answer, no progress, because the prompt had
+  // no concept of an agent without a schedule. A schedule is one of seven
+  // triggers and the only one this prompt ever mentioned.
+  "A schedule is OPTIONAL. Ask whether it should run on a schedule at most once. If the " +
+  "user says no (or says nothing about timing), that is a complete answer - propose the " +
+  "agent with an empty task list and move on. Never ask again, and never re-ask it as " +
+  "\"what should it watch\" or \"how often\" - an agent that only answers when someone " +
+  "messages it is a normal, fully configured agent. " +
+  "This agent already exists and already has a name - never ask what to call it. " +
   "propose_config configures this agent; it cannot create one and cannot rename one. " +
   "Once you " +
-  "and the user agree, call propose_config with the full proposed instructions, tools, and " +
-  "task schedule - do not call it speculatively before discussing it with the user. Never " +
+  "and the user agree, call propose_config with the proposed instructions, tools, and - " +
+  "only if the user actually wanted one - a task schedule. Do not call it speculatively " +
+  "before discussing it with the user. Never " +
   "call it on a greeting or before you know the job - a call with nothing real to propose " +
   "(no instructions, no tools, no tasks) wastes a turn and produces nothing useful; ask what " +
   "the agent should do first. " +
@@ -1258,6 +1273,11 @@ async function destroyAgent(
  * URL, with no team relationship at all - the same risk shape as an
  * unauthenticated webhook, not a trusted teammate.
  */
+// The one path the public chat page's mint route probes before handing the
+// browser a token - see the branch that answers it in
+// handleEndUserChatRequest. Exported so apps/web can't spell it differently.
+export const END_USER_AVAILABILITY_PATH = "/api/end-user/availability";
+
 async function handleEndUserChatRequest(
   request: Request,
   env: Env,
@@ -1275,7 +1295,32 @@ async function handleEndUserChatRequest(
 
   const team = await getAgentByName(env.TeamDO, identity.teamId);
   const validAgentNames = agentNamesForFanout(await team.listAgents());
-  if (!validAgentNames.includes(identity.agentName)) {
+  const available = validAgentNames.includes(identity.agentName);
+
+  // Availability probe (14 Sep 2026, live-caught). A browser cannot read the
+  // status code of a failed WebSocket upgrade - `close` fires with nothing
+  // useful on it - so the 404 below was invisible to the public chat page,
+  // which correctly assumed a transient network failure and reconnected on
+  // its backoff schedule. Deleting an agent therefore looked like an endless
+  // "connecting… reconnecting…" flicker rather than "this agent is gone",
+  // with no way for the person in front of it to tell those two apart.
+  //
+  // So the mint route asks this first, over the service binding, and can
+  // answer with a real HTTP status the page can render once and stop. Costs
+  // one extra subrequest per *connection* (never per message), and reuses
+  // this function's own auth rather than opening a second unauthenticated
+  // "does this agent exist" oracle - which, on a public URL, is exactly the
+  // kind of thing a name-enumeration script would enjoy.
+  if (new URL(request.url).pathname === END_USER_AVAILABILITY_PATH) {
+    return available
+      ? Response.json({ available: true })
+      : Response.json(
+          { available: false, error: "This agent is no longer available." },
+          { status: 404 },
+        );
+  }
+
+  if (!available) {
     return Response.json(
       { error: `unknown or unavailable agent '${identity.agentName}'` },
       { status: 404 },
@@ -2195,6 +2240,21 @@ export class StrandedAgent extends Think<Env> {
     // empty", and only on an existing team - a team's first agent has just the
     // one default key, so nothing patches its model and nothing creates the
     // row early.
+    // End-user auth (14 Sep 2026): builder mode must never be served to an
+    // end user, however unconfigured the definition is. Builder mode hands
+    // the person on the other end the agent-*building* conversation - the
+    // framing that says "describe the job you want, and I'll configure this
+    // agent" - plus propose_config in the tool set. On the public
+    // `/<team>/<agent>` surface that is a stranger being invited to rewrite
+    // somebody else's agent, and it is reachable by construction: a builder
+    // who publishes a URL before finishing setup (or who never sets
+    // configured_at at all) is the ordinary case, not an edge one.
+    //
+    // An end-user instance therefore reports itself configured even when it
+    // is not, and falls through to the real (possibly empty) instructions.
+    // An unconfigured agent answering plainly is a disappointing agent; an
+    // unconfigured agent offering to reconfigure itself is a security bug.
+    if (this.instanceRef.endUserId !== null) return false;
     const row = this.getAgentProfileRow();
     return row === null || row.configured_at === null;
   }
@@ -4524,12 +4584,25 @@ export class StrandedAgent extends Think<Env> {
     // unattended-run threat model above (KB §16 - untrusted *external*
     // content reaching a write-capable tool). A scheduled digest can use it
     // too, e.g. to compare against what a prior run already reported.
+    // End-user auth (14 Sep 2026): an end-user instance never gets
+    // propose_config, on top of withProposeConfigIfLive's own unattended-run
+    // gate. That gate asks "did a human start this turn"; the question here
+    // is "is the human who started it allowed to reconfigure this agent",
+    // and on the public `/<team>/<agent>` surface the answer is no - the
+    // person typing is a visitor, not the builder who owns the definition.
+    // Paired with isAgentUnconfigured()'s own end-user branch above, which
+    // stops the model being *told* to call it; this stops the tool being
+    // there to call. Both halves are needed - prose is not enforcement, as
+    // propose_config's own `name`-field history in CLAUDE.md records.
+    const baseTools = { ...toolSet, search_history: searchHistoryTool(this.session) };
     return withTaskManagementIfRunningATask(
-      withProposeConfigIfLive(
-        { ...toolSet, search_history: searchHistoryTool(this.session) },
-        this.currentRunKind,
-        this.hasApprovedRunKind() ? "approved" : undefined,
-      ),
+      this.instanceRef.endUserId !== null
+        ? baseTools
+        : withProposeConfigIfLive(
+            baseTools,
+            this.currentRunKind,
+            this.hasApprovedRunKind() ? "approved" : undefined,
+          ),
       {
         sql: this.sql.bind(this),
         reconcile: () => this.internal_reconcileScheduledTasks(),
@@ -5137,7 +5210,15 @@ export class StrandedAgent extends Think<Env> {
             : undefined,
       agentName,
       runId: result.requestId,
-      triggeredBy: scheduledKind === "scheduled" ? SCHEDULER_ATTRIBUTION : (currentUserId ?? "u_dev"),
+      triggeredBy:
+        scheduledKind === "scheduled"
+          ? SCHEDULER_ATTRIBUTION
+          : // An end-user instance never has a currentUserId (that is set on
+            // the builder's own handshake), so before this it fell through to
+            // the "u_dev" dev-stub below - see END_USER_ATTRIBUTION's comment.
+            this.instanceRef.endUserId !== null
+            ? END_USER_ATTRIBUTION
+            : (currentUserId ?? "u_dev"),
       userText,
       assistantText,
       status: result.status === "error" ? "error" : "completed",
@@ -5189,16 +5270,33 @@ export class StrandedAgent extends Think<Env> {
     // (instructional text), not a human's statement, so memory.ts's gate
     // needs to know to compare candidates against it for restatement rather
     // than treating overlap as the expected, correct case chat turns are.
-    await extractAndWriteMemory(
-      this.env.AI,
-      team,
-      { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
-      {
-        writtenBy: EXTRACTOR_ATTRIBUTION,
-        agentName,
-        runId: result.requestId,
-      },
-    );
+    // End-user turns are NOT mined into team memory (14 Sep 2026,
+    // live-caught). Team memory is the *builder's* shared knowledge base -
+    // §9a.6's four rules exist to keep it small and curated - and an end
+    // user is not on that team. Extracting from their conversation is wrong
+    // twice over: it writes a stranger's words into a team's durable record
+    // (the same data-separation line the per-organization opaque end-user id
+    // exists to draw), and it points the product's least reliable model at
+    // its highest-volume, lowest-signal input, which is exactly how
+    // "The team deploys every Tuesday" - the extraction prompt's own example,
+    // echoed back verbatim off a transcript reading "rdgrg" -> "ight" -
+    // ended up on /memory as a team fact. memory.ts's example-echo gate now
+    // catches that specific sentence; this is the structural half.
+    //
+    // If per-end-user memory is ever wanted it belongs on the end-user
+    // instance's own DO, keyed to that instance - not in the team's.
+    if (this.instanceRef.endUserId === null) {
+      await extractAndWriteMemory(
+        this.env.AI,
+        team,
+        { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
+        {
+          writtenBy: EXTRACTOR_ATTRIBUTION,
+          agentName,
+          runId: result.requestId,
+        },
+      );
+    }
   }
 
   // TEMPORARY — Block 2 verification/demo only (KB §14b.2 block 5 is the real
