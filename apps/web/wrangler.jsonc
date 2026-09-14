@@ -61,6 +61,17 @@
       "name": "MCP_REGISTER_LIMITER",
       "namespace_id": "1002",
       "simple": { "limit": 3, "period": 60 }
+    },
+    // End-user auth (14 Sep 2026): /api/end-user-token is a D1 write
+    // (upsertEndUser) on every call, reachable by any signed-in Google
+    // account with no team relationship - same "edge sheds noise, never the
+    // real ceiling" caveat as every other limiter in this product.
+    // apps/agent's PUBLIC_CHAT_LIMITER + TeamDO's recordTriggerFire/
+    // recordInstanceCreation are the real ceilings.
+    {
+      "name": "PUBLIC_CHAT_TOKEN_LIMITER",
+      "namespace_id": "1003",
+      "simple": { "limit": 60, "period": 60 }
     }
   ],
   "vars": {
@@ -124,6 +135,11 @@
           "name": "MCP_REGISTER_LIMITER",
           "namespace_id": "1002",
           "simple": { "limit": 3, "period": 60 }
+        },
+        {
+          "name": "PUBLIC_CHAT_TOKEN_LIMITER",
+          "namespace_id": "1003",
+          "simple": { "limit": 60, "period": 60 }
         }
       ],
       "vars": {
