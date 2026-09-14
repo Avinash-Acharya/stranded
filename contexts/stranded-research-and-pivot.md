@@ -160,6 +160,25 @@ Stranded-hosted chat UI, plus API, plus MCP, plus triggers/schedules. No embed �
 
 **Tier 1 — before anyone ships anything serious**
 - Knowledge/context via retrieval (Cloudflare Vectorize). This is RAG, **not** fine-tuning — do not offer training.
+
+### Knowledge base scoping (verified, Cloudflare docs, Sept 2026)
+
+Builder KB is shared across all instances of a definition. End users can also add their own documents — that is part of what makes an agent feel vertical.
+
+**Scope by metadata, not namespace.** A vector belongs to only one namespace, so spending it on `instance_id` blocks using it for anything else. Metadata has no such limit, and the docs explicitly name tenant/customer ID filtering as the intended use — high-cardinality values are *good* for `$eq` selectivity.
+
+**The one trap:** vectors upserted before a metadata index exists are not in it. Create the `instance_id` metadata index *before* inserting anything, or every vector needs re-upserting.
+
+| Limit | Value (Workers Paid) |
+|---|---|
+| Vectors per index | 20 million (raised from 10M, Aug 2026) |
+| Indexes per account | 50,000 |
+| Metadata indexes per index | 10 |
+| Metadata per vector | 10 KiB |
+
+At ~50–200 vectors per document, one index holds roughly 100,000–400,000 documents across all users. Start with a single index; sharding is a problem for much later.
+
+**Scope decision: keep the built-in KB simple** — paste text, upload a file, point at a URL. Builders with genuinely heavy retrieval needs connect Pinecone, Turbopuffer, or similar via MCP. "Bring your own vector DB" reinforces the BYOK/BYOP story rather than contradicting it. Stranded is the harness; the harness does not need to be everyone's database.
 - Secrets management (Cloudflare Secrets Store)
 - Observability — the biggest "toy vs. trustworthy" divider, and the main defence against support eating the week
 - End-user auth
