@@ -114,22 +114,6 @@ export interface AgentProfileRow {
   // decide what an agent can reach, the model is choosing its own
   // permissions (KB §16).
   recommended_connections: string;
-  // End-user auth (pivot doc §8, build-order item 2, 14 Sep 2026): a counter
-  // on the OWNER instance's row, incremented on every write that changes one
-  // of the fields ProfileResyncFields names below (mergeProfilePatch,
-  // setVendorEnabled, setLlmCredentialId, setVendorToolDenylist - the only
-  // four call sites that construct a row with a real profile_version rather
-  // than carrying an existing one through). An end-user instance's own row
-  // carries whatever version it was last seeded/resynced AT, not a counter
-  // of its own - see profileResyncPatch/cloneProfileForNewInstance below and
-  // server.ts's getProfileVersion/seedProfileFromOwner/applyProfileResync.
-  // This is the pull half of the propagation story: push (a resync fan-out
-  // on every owner save) is the fast path, but a fan-out that silently
-  // missed one instance leaves it stale forever unless something can notice
-  // - comparing this instance's stored value against a fresh
-  // getProfileVersion() call on the owner, at the start of every end-user
-  // turn, is that something.
-  profile_version: number;
 }
 
 /** One connection the onboarding chat decided the agent needs. Advisory
@@ -490,104 +474,32 @@ export function agentPurpose(instructions: string | null | undefined): string | 
   return `${(lastSpace > AGENT_PURPOSE_MAX_LENGTH * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`;
 }
 
-// End-user auth, the agent_profile propagation problem (pivot doc §8,
-// build-order item 2, 14 Sep 2026 - see agent-instance.ts). The
-// definition/instance split shipped addressing and a registry but
-// deliberately left `agent_profile` physically instance-resident - moving it
-// to a shared definition-level store needs a real second instance to test
-// the move against, and end-user auth is the first thing that creates one.
-// That "real second instance" problem is solved here with clone-on-create +
-// resync-on-save rather than the full move: a brand-new end-user instance
-// starts as a copy of the owner's row, and every owner-instance save fans a
-// patch out to every other instance - see server.ts's seedProfileFromOwner/
-// applyProfileResync RPCs for the DO-level wiring this feeds.
+// End-user auth: agent_profile SHARING, not copying (pivot doc §8,
+// build-order item 2, reworked 14 Sep 2026).
 //
-// One field list, used by both the clone (new instance) and the resync
-// (existing instance, after an owner save) paths, so they cannot drift into
-// copying different things - a resync that copied fewer fields than the
-// clone that seeded the same instance would make "seeded" and "in sync"
-// mean two different states.
-export type ProfileResyncFields = Pick<
-  AgentProfileRow,
-  | "instructions"
-  | "tools"
-  | "enabled_vendors"
-  | "model_override"
-  | "disabled_mcp_tools"
-  | "configured_at"
-  | "profile_version"
->;
-
-export function profileResyncPatch(ownerRow: AgentProfileRow): ProfileResyncFields {
-  return {
-    instructions: ownerRow.instructions,
-    tools: ownerRow.tools,
-    enabled_vendors: ownerRow.enabled_vendors,
-    model_override: ownerRow.model_override,
-    disabled_mcp_tools: ownerRow.disabled_mcp_tools,
-    configured_at: ownerRow.configured_at,
-    profile_version: ownerRow.profile_version,
-  };
-}
-
-// The whole owner row, for a brand-new instance that has no row of its own
-// yet - `name`/`updated_at` are the two fields that must NOT be copied
-// verbatim (this instance's own definitionName, and a fresh timestamp);
-// everything else, including `profile_version`, starts as a byte-identical
-// copy of whatever the owner currently has, which is what "seeded" means.
-// `ownerRow: null` (the owner itself has never been configured) seeds an
-// equally-unconfigured instance, using the same defaults writeAgentProfile's
-// other callers fall back to - a blank owner should never appear to produce
-// a *more* configured clone than itself.
-export function cloneProfileForNewInstance(
-  ownerRow: AgentProfileRow | null,
-  definitionName: string,
-): AgentProfileRow {
-  const now = new Date().toISOString();
-  if (!ownerRow) {
-    return {
-      id: 1,
-      name: definitionName,
-      instructions: "",
-      tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
-      enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
-      model_override: null,
-      updated_at: now,
-      disabled_mcp_tools: "{}",
-      recommended_connections: "[]",
-      configured_at: null,
-      profile_version: 1,
-    };
-  }
-  return { ...ownerRow, name: definitionName, updated_at: now };
-}
-
-// The merge half of a resync: applies a ProfileResyncFields patch onto
-// whatever row this instance already has (or the same "brand new" defaults
-// cloneProfileForNewInstance falls back to, if a resync somehow reaches an
-// instance that was never seeded at all - defensive, not an expected path).
-// `id`/`name`/`recommended_connections` are carried through from the
-// instance's own current row, never from the patch - recommended_connections
-// in particular is onboarding-chat advisory text for a human, not part of
-// what keeps an instance's actual behavior in sync with its definition, so a
-// resync must never overwrite it with the owner's (likely stale-for-this-
-// instance, or simply different) copy.
-export function mergeProfileResync(
-  current: AgentProfileRow | null,
-  patch: ProfileResyncFields,
-  definitionName: string,
-): AgentProfileRow {
-  return {
-    id: 1,
-    name: current?.name ?? definitionName,
-    instructions: patch.instructions,
-    tools: patch.tools,
-    enabled_vendors: patch.enabled_vendors,
-    model_override: patch.model_override,
-    updated_at: new Date().toISOString(),
-    disabled_mcp_tools: patch.disabled_mcp_tools,
-    recommended_connections: current?.recommended_connections ?? "[]",
-    configured_at: patch.configured_at,
-    profile_version: patch.profile_version,
-  };
-}
+// There is nothing here any more, and that is the point - this block used to
+// hold `cloneProfileForNewInstance`, `profileResyncPatch`,
+// `mergeProfileResync` and a `profile_version` counter on AgentProfileRow,
+// the machinery of a clone-on-create + push-fan-out + pull-self-heal
+// propagation scheme.
+//
+// It shipped that way because the definition/instance split left
+// `agent_profile` physically instance-resident, so a brand-new end-user
+// instance had an empty config table and something had to fill it. Copying
+// was the conservative choice; three redundant sync paths were the price,
+// and drift was the accepted risk. The risk turned up the same day, in
+// testing: an edit to a definition's instructions did not appear in the
+// end-user chat.
+//
+// An end-user instance now READS the definition's config instead of holding
+// a copy of it - server.ts's `getAgentProfileRow` returns the owner's row
+// (fetched by `refreshDefinitionProfile`, once per turn, over the same one
+// RPC the version check already spent) whenever `endUserId !== null`. One
+// source of truth, so there is no version to compare, no fan-out to miss,
+// no merge that can copy a different field list than the clone did, and no
+// state in which an instance is "seeded" but not "in sync". A builder's
+// save is visible to every end user on their next turn because nothing has
+// to carry it there.
+//
+// The instance still owns what is genuinely per-user - transcript, memory,
+// schedules, connected accounts - which is the split the pivot doc asks for.

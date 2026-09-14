@@ -193,8 +193,8 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
 
 export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
   sql`
-    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections, configured_at, profile_version)
-    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections}, ${row.configured_at}, ${row.profile_version})
+    INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections, configured_at)
+    VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections}, ${row.configured_at})
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name,
       instructions = excluded.instructions,
@@ -204,8 +204,7 @@ export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow):
       updated_at = excluded.updated_at,
       disabled_mcp_tools = excluded.disabled_mcp_tools,
       recommended_connections = excluded.recommended_connections,
-      configured_at = excluded.configured_at,
-      profile_version = excluded.profile_version
+      configured_at = excluded.configured_at
   `;
 }
 
@@ -246,14 +245,6 @@ export function mergeProfilePatch(
     // "configured" means. `?? now` rather than `= now` so it keeps saying when
     // the agent was *first* configured, across every later edit.
     configured_at: current?.configured_at ?? now,
-    // End-user auth (14 Sep 2026): bumped on every call, not only when a
-    // resynced field actually changed - a version that increments on a
-    // recommended_connections-only patch (not itself resynced) costs one
-    // needless pull-check on some end-user instance's next turn; a version
-    // that DOESN'T increment on a real instructions/tools change is the
-    // failure this whole mechanism exists to prevent. See
-    // agent-profile.ts's profile_version doc comment.
-    profile_version: (current?.profile_version ?? 0) + 1,
   };
 }
 

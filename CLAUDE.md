@@ -182,10 +182,13 @@ header now. Full detail and what deliberately did NOT move: "The definition/inst
 what shipped and what didn't" below.
 
 **What's still deferred, on purpose.** `agent_profile` (instructions, tools, model, knowledge)
-still physically lives on the instance DO, not a shared definition store — moving it needs
-multiple real instances to test against, which don't exist until end-user auth ships (60+
-read/write sites in a 7,800-line file with no integration harness; do it then, not
-speculatively now). And `StrandedAgent` still parses `this.name` ad hoc at 30+ call sites
+still physically lives on the instance DO — but it is no longer *copied* to end-user
+instances, which now read the definition's row through one accessor rather than holding a
+clone of it (14 Sep 2026; see "`agent_profile` is shared, not copied" below for what that
+replaced and why the first attempt was wrong). A real physical move to a definition-level
+store is still deferred and now mostly pointless: the sharing seam gets the behaviour a move
+was wanted for, without touching 60+ read/write sites in a 7,800-line file with no
+integration harness. And `StrandedAgent` still parses `this.name` ad hoc at 30+ call sites
 (`this.name.split(":")`) rather than through `parseInstanceKey` — safe today because every
 key in production is 2-segment (owner-only), and loudly flagged at the one place that already
 documented the invariant (`server.ts`, the OAuth-callback redirect) plus in `agent-instance.ts`
@@ -1805,6 +1808,58 @@ is where all six came from.
 The six entries themselves were deleted by hand from /memory. Nothing backfills them: they
 were stamped with a real userId, which is exactly what made them permanent.
 
+## `agent_profile` is shared, not copied (14 Sep 2026 — reworked the day it shipped)
+
+**An end-user instance reads the definition's config. It does not have a copy of it.**
+`server.ts`'s `getAgentProfileRow()` is the one accessor every profile read in that file goes
+through (17 call sites; `agent-config.ts` holds the only other read, and it runs on builder
+writes, which only ever address an owner instance). When `endUserId !== null` it returns the
+owner instance's row, fetched by `refreshDefinitionProfile()` over RPC. A builder's save is
+visible to every end user on their next turn because **nothing has to carry it there.**
+
+**What this replaced, and why the first version was wrong.** Build-order item 2 shipped
+clone-on-create plus a push fan-out on every owner save plus a pull-based `profile_version`
+self-heal — three redundant sync paths, a counter on `AgentProfileRow`, and
+`cloneProfileForNewInstance`/`profileResyncPatch`/`mergeProfileResync` to keep the copy
+honest. The reasoning was that moving `agent_profile` to a definition-level store touches 60+
+sites with no integration harness, so copying was the conservative choice and bounded drift
+was the accepted cost. **The drift turned up the same day, in the first hour of testing: an
+edit to a definition's instructions did not appear in the end-user chat.** The user's question
+— *"why are we cloning the agent to the end user and not just using the same, with a different
+DO?"* — was the right one.
+
+The mistake was scoping. "Move `agent_profile`" is a 60-site migration; **"let one instance
+read another's config" is one accessor**, because the read path was already funnelled. The
+conservative option was the more complicated one.
+
+Three things about it are load-bearing:
+
+- **It costs nothing extra.** The version check it replaced already made one RPC to the owner
+  on every end-user turn. Fetching the row instead of the integer is the same round trip, so
+  sharing the config is not slower than checking whether a copy of it had gone stale.
+- **The cache is in-memory and per-wake, never `this.sql`-backed.** A durable local copy is
+  precisely the clone this deleted; a cache outliving the wake that fetched it is a cache that
+  can go stale with nothing noticing. An eviction costs one RPC on the next turn.
+- **The accessor is synchronous, which is what forces the prefetch.** Its callers are ordinary
+  sync reads and are not worth making async one at a time, so the two async entry points that
+  precede every read on an end-user instance refresh the field first: `configureSession` (per
+  wake, before `ensureVendorMcpServersConnected` and the context providers) and `beforeTurn`
+  (per turn, before model/tool/denylist resolution). **If a third entry point into an
+  end-user turn is ever added, it needs the same call** — a read with no prefetch behind it
+  returns `null`, i.e. an agent with no instructions.
+
+A fetch failure is deliberately silent and non-fatal: the turn keeps whatever this wake
+already had, or answers with no instructions. **A worse answer, never a wrong one, and never a
+stale one** — which is the whole point. `profile_version` survives as a column in the DDL
+because dropping one needs a migration and it costs nothing (same call as
+`chat_retention_days` and `team_settings.retention_days`); nothing reads or writes it.
+
+**Not unit-testable in this repo** — it is DO-to-DO behaviour and there is no
+`@cloudflare/vitest-pool-workers` here. The 9 tests that covered the deleted clone/merge
+helpers are gone rather than rewritten against a fake, since the thing they were the spec for
+no longer exists. Verify by hand: edit a definition's instructions, then send one message in
+an already-open end-user chat.
+
 ## The public chat surface was quietly the builder's chat (14 Sep 2026)
 
 Found by testing the end-user chat the day it shipped. Five separate faults, four of
@@ -2081,9 +2136,11 @@ the other order they get written twice.
    (`identity.ts`) is its strict inverse via a `typ` claim on the same `AGENT_TOKEN_SECRET`; a
    Google-authenticated end user gets an opaque, per-organization id (`end_user` table,
    `apps/web`) that two builders can never correlate across their own two teams. Also shipped:
-   the `agent_profile` propagation problem the definition/instance split deliberately deferred
-   (clone-on-create + push-resync + a pull-based `profile_version` self-heal — see
-   `agent-profile.ts`), multi-instance teardown (`agent-destroy.ts`), and an entitlement event
+   the `agent_profile` problem the definition/instance split deliberately deferred — shipped
+   first as clone-on-create + push-resync + a `profile_version` pull-check, and **reworked the
+   same day into plain sharing** after the drift it accepted turned up in the first hour of
+   testing (see "`agent_profile` is shared, not copied" below) — multi-instance teardown
+   (`agent-destroy.ts`), and an entitlement event
    log (`end_user_entitlement_event`) that records but does not yet enforce anything — the
    future billing ledger, seeded honestly now rather than retrofitted later.
 3. **Path routing — done (14 Sep 2026), at `/<team-slug>/<agent>`** (team-namespaced, not the
