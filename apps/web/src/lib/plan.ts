@@ -18,6 +18,16 @@ import * as schema from "./db/schema";
  * The numbers are KB §11a.1's table, not invented here: Free 1 person /
  * 1 agent, Pro 10 people / 5 agents, Scale unlimited. Change them there
  * first — that table is the spec and this map is its implementation.
+ *
+ * End-user auth (14 Sep 2026): `maxMembers`/`seatsInUse` below count ONLY
+ * `member`/`invitation` rows - an end user of a hosted agent is neither
+ * (schema.ts's `end_user` table is disjoint from both), so end users
+ * structurally cannot count against a team's people-per-team ceiling, which
+ * was never meant for them. This is a fact about the query shape, not a
+ * guard added here - there is nothing to change in this file for it to stay
+ * true. Whether an end-user-count ceiling should exist later, for cost
+ * containment, is an open product question and deliberately NOT decided or
+ * half-built here - see plan.test.ts's trip-wire test.
  */
 export const PLANS = ["free", "pro", "scale"] as const;
 export type Plan = (typeof PLANS)[number];

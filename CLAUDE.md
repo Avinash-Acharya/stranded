@@ -2018,11 +2018,27 @@ the other order they get written twice.
 1. **Definition/instance split — done (14 Sep 2026)**, addressing and registry only. See "The
    definition/instance split — what shipped and what didn't" above for exactly what that
    means and what's still deferred (`agent_profile`'s physical location, `this.name` parsing).
-2. **End-user auth.** Load-bearing for everything downstream, and a *third* identity axis —
-   not a replacement for `resolveIdentity()`, which resolves a **builder** to a team and
-   should keep doing exactly that. Nothing else in the codebase reads a team id directly;
-   that rule is unchanged and now has a sibling.
-3. **Path routing at `/<agent>`**, plus WAF rate limiting.
+2. **End-user auth — done (14 Sep 2026).** A *third* identity axis, not a replacement for
+   `resolveIdentity()` (still resolves a **builder** to a team, unchanged). `resolveEndUserIdentity`
+   (`identity.ts`) is its strict inverse via a `typ` claim on the same `AGENT_TOKEN_SECRET`; a
+   Google-authenticated end user gets an opaque, per-organization id (`end_user` table,
+   `apps/web`) that two builders can never correlate across their own two teams. Also shipped:
+   the `agent_profile` propagation problem the definition/instance split deliberately deferred
+   (clone-on-create + push-resync + a pull-based `profile_version` self-heal — see
+   `agent-profile.ts`), multi-instance teardown (`agent-destroy.ts`), and an entitlement event
+   log (`end_user_entitlement_event`) that records but does not yet enforce anything — the
+   future billing ledger, seeded honestly now rather than retrofitted later.
+3. **Path routing — done (14 Sep 2026), at `/<team-slug>/<agent>`** (team-namespaced, not the
+   pivot doc's literal flat `/<agent>` — agent names stay unique per-team, so no new global
+   name→team index was needed; `organization.slug`, already globally unique, is the routing
+   key). `apps/web/src/app/[team]/[agent]/page.tsx` is a public, unbranded chat client — no
+   `AppShell`, no builder chrome. Rate limiting shipped in the same commit: an edge limiter on
+   both `/api/end-user-token` (web) and the agent Worker's WS-fallback (best-effort, sheds
+   noise only), `TeamDO.recordTriggerFire("chat")` sharing the existing per-team-per-hour
+   budget, and a crude `recordInstanceCreation()` daily cap on brand-new Durable Object
+   creation. **Known, deferred gap:** a team slug matching an existing top-level route
+   (`chat`, `login`, …) is unreachable at `/<slug>/<agent>` — a dead end for that one team,
+   not a security issue; a reserved-word blocklist would close it, not built yet.
 4. **Run-outcome logging** (the new append-only table), **agent metadata** (category,
    description, pricing), the **usage read endpoint**, and the **per-agent analytics panel**.
 5. **Per-instance loop protection.** Max steps per run exists (`loopPolicyStopWhen`); max runs

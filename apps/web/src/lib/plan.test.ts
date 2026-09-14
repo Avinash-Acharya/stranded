@@ -86,3 +86,13 @@ describe("seatsInUse", () => {
     expect(seatsInUse(usage)).toBeGreaterThanOrEqual(PLAN_LIMITS.pro.maxMembers);
   });
 });
+
+// End-user auth (14 Sep 2026): a trip-wire, not a real limit. Confirms this
+// file has NOT quietly grown an end-user-count dimension - if it ever does,
+// this test forces that PR to also revisit plan.ts's own comment on why an
+// end-user ceiling was deliberately left undecided rather than half-built.
+describe("PlanLimits shape (end-user auth trip-wire)", () => {
+  it("has no maxEndUsers-shaped field yet", () => {
+    expect(PLAN_LIMITS.pro).not.toHaveProperty("maxEndUsers");
+  });
+});
