@@ -129,7 +129,13 @@ import {
   PRIMARY_AGENT_NAME,
 } from "./agent-destroy";
 import { CHAT_HTML } from "./chat-ui";
-import { resolveIdentity } from "./identity";
+import { resolveIdentity, resolveEndUserIdentity } from "./identity";
+import {
+  type AgentInstanceRef,
+  instanceKeyFor,
+  ownerInstance,
+  parseInstanceKey,
+} from "./agent-instance";
 import { stageLabelForTool } from "./agent-stage";
 import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
 import { envelopeEvent } from "./mcp-analytics";
@@ -1811,6 +1817,21 @@ function estimateRealToolTokens(key: string, t: { description?: string; inputSch
 }
 
 export class StrandedAgent extends Think<Env> {
+  // Definition/instance split (pivot doc §8, 14 Sep 2026 - see
+  // agent-instance.ts). Parsed once and cached, not re-split on every call:
+  // this.name never changes for a live DO, so a lazily-computed field is
+  // both correct and cheaper than the ~30 independent this.name.split(":")
+  // sites this replaces. Every one of those sites read either the team half
+  // (index 0) or the agent-definition half (index 1, or a slice past the
+  // first colon) and assumed exactly two segments - true for every key in
+  // production before end-user auth, wrong the instant a real
+  // (teamId, definitionName, endUserId) key exists. parseInstanceKey is the
+  // one place both halves agree on how to read this.name now.
+  private _instanceRef: AgentInstanceRef | undefined;
+  private get instanceRef(): AgentInstanceRef {
+    return (this._instanceRef ??= parseInstanceKey(this.name));
+  }
+
   // Defensive against a cold DO wake: without this, a turn could race ahead
   // of `restoreConnectionsFromStorage` and run inference before a
   // previously-connected vendor MCP server's tools are back.
@@ -2431,8 +2452,8 @@ export class StrandedAgent extends Think<Env> {
   /** Read-only view for the settings UI. Never returns the secret to a caller that did not ask to see it. */
   async getWebhookSettings(): Promise<WebhookSettings> {
     const row = this.getWebhookRow();
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.slice(teamId.length + 1);
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const deliveries = row
       ? this.sql<{
           received_at: string;
@@ -2581,7 +2602,7 @@ export class StrandedAgent extends Think<Env> {
     // cannot each sit just under their own cap. No breaker here: the
     // condition is team-wide and tripping one arbitrary hook for it would be
     // guessing at which integration misbehaved.
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     const teamAllowed = await teamDo.recordWebhookFire();
     if (!teamAllowed) {
@@ -2748,8 +2769,8 @@ export class StrandedAgent extends Think<Env> {
    */
   async rotateInbox(): Promise<InboxSettings> {
     this.ensureAgentEmailReady();
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.slice(teamId.length + 1);
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const platform = await getAgentByName(this.env.PlatformDO, "platform");
 
     const existing = this.getInboxRow();
@@ -2921,7 +2942,7 @@ export class StrandedAgent extends Think<Env> {
       return;
     }
 
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     if (!(await teamDo.recordTriggerFire("email"))) {
       const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
@@ -3108,8 +3129,8 @@ export class StrandedAgent extends Think<Env> {
     botUserId: string | null;
   }): Promise<void> {
     this.ensureAgentSlackReady();
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.slice(teamId.length + 1);
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const now = new Date().toISOString();
     const existing = this.getSlackRow();
     if (existing && existing.slack_team_id !== install.slackTeamId) {
@@ -3220,7 +3241,7 @@ export class StrandedAgent extends Think<Env> {
       return { ok: false, reason };
     }
 
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     if (!(await teamDo.recordTriggerFire("slack"))) {
       const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
@@ -3420,7 +3441,7 @@ export class StrandedAgent extends Think<Env> {
     if (!row) return { ok: false, error: "task not found" };
 
     const required = requiredCredentialProviders(row, this.getProfileToolIds());
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const creds = await Promise.all(required.map((p) => team.getCredential(p)));
     if (!creds.every(Boolean)) {
@@ -3578,7 +3599,7 @@ export class StrandedAgent extends Think<Env> {
     // run - passes through beforeTurn, and a scheduled turn is precisely the
     // one a human didn't start and so has no other way to learn about.
     this.setLiveTurn({ startedAt: Date.now(), stage: null });
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
     const credential = await this.resolveLlmCredential(team);
     const resolvedLlm = resolveBYOK(credential);
@@ -3665,8 +3686,8 @@ export class StrandedAgent extends Think<Env> {
     // phantom "thinking" state.
     const live = this.getLiveTurn();
     if (live) this.setLiveTurn({ ...live, stage });
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.split(":")[1] ?? this.name;
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const team = await getAgentByName(this.env.TeamDO, teamId);
     await team.updateAgentStage(agentName, stage);
   }
@@ -3707,8 +3728,8 @@ export class StrandedAgent extends Think<Env> {
   private async recordToolFailure(toolName: string, error: unknown): Promise<void> {
     try {
       const notice = describeToolFailure(toolName, error, Object.keys(this.getMcpServers().servers));
-      const teamId = this.name.split(":")[0];
-      const agentName = this.name.split(":")[1] ?? this.name;
+      const teamId = this.instanceRef.teamId;
+      const agentName = this.instanceRef.definitionName;
       const team = await getAgentByName(this.env.TeamDO, teamId);
       await team.logActivity({
         kind: "system",
@@ -3748,31 +3769,28 @@ export class StrandedAgent extends Think<Env> {
     // Per-agent vendor connections (Aug 2026): both used to point at the
     // team-wide /connections page, back when every connect was hardcoded to
     // agent_default. Now that any agent can connect a vendor from its own
-    // page, the redirect has to land back on *that* agent's page specifically
-    // - `this.name` is always `${teamId}:${agentName}` (confirmed by every
-    // other split(":")[1]/[0] use in this file), so this DO already knows
-    // which agent it's answering as without threading anything extra through
-    // the OAuth round trip itself.
+    // page, the redirect has to land back on *that* agent's page
+    // specifically - `this.instanceRef.definitionName` names it without
+    // threading anything extra through the OAuth round trip itself.
     //
-    // THIS INVARIANT IS ONLY TRUE FOR AN OWNER INSTANCE (definition/instance
-    // split, pivot doc §8, 14 Sep 2026 - see agent-instance.ts). Every
-    // `this.name.split(":")`/`.slice()` site in this file - there are 30+,
-    // grep `this.name.split(":")` - assumes exactly two segments. The day
-    // anything actually addresses an end-user instance
-    // (`agent-instance.ts`'s `instanceKeyFor` with a non-null `endUserId`),
-    // that assumption breaks, mostly silently: `agentName` comes out as
-    // `"def:u:eu1"` instead of `"def"`, and registry lookups keyed on it
-    // just no-op (team-agents.ts's own "no existence check first"
-    // convention) rather than throw. Fix it by moving every one of those
-    // sites onto `parseInstanceKey(this.name)`, done alongside whatever new
-    // call path first mints a real end-user instance - not speculatively
-    // before that exists.
-    const agentName = this.name.split(":")[1];
-    this.mcp.configureOAuthCallback({
-      successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,
-      errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}`,
-    });
-    const teamId = this.name.split(":")[0];
+    // THIS REDIRECT IS OWNER-INSTANCE-ONLY (definition/instance split, pivot
+    // doc §8, 14 Sep 2026 - see agent-instance.ts, and formerly the flagged
+    // site here before the `this.name.split(":")` migration below it was
+    // done, 14 Sep 2026). An end-user instance never initiates a
+    // vendor-connect flow at all - that is a builder-only action from the
+    // Connections page - so configuring an OAuth callback that redirects
+    // into `/agents/<name>`, the builder's own edit page, would be
+    // meaningless (and wrong) for one. Skipped entirely rather than pointed
+    // somewhere else: nothing ever drives a real consent flow to land on an
+    // end-user instance's OAuth-callback path in the first place.
+    const agentName = this.instanceRef.definitionName;
+    if (this.instanceRef.endUserId === null) {
+      this.mcp.configureOAuthCallback({
+        successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,
+        errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}`,
+      });
+    }
+    const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
     await this.syncRetentionSweep();
     await this.ensureVendorMcpServersConnected(team);
@@ -3959,7 +3977,7 @@ export class StrandedAgent extends Think<Env> {
     else ids.delete(vendorId);
     writeAgentProfile(this.sql.bind(this), {
       id: 1,
-      name: current?.name ?? this.name.split(":")[1],
+      name: current?.name ?? this.instanceRef.definitionName,
       instructions: current?.instructions ?? "",
       tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
       enabled_vendors: JSON.stringify([...ids]),
@@ -4004,7 +4022,7 @@ export class StrandedAgent extends Think<Env> {
     const current = this.getAgentProfileRow();
     writeAgentProfile(this.sql.bind(this), {
       id: 1,
-      name: current?.name ?? this.name.split(":")[1],
+      name: current?.name ?? this.instanceRef.definitionName,
       instructions: current?.instructions ?? "",
       tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
       enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
@@ -4038,7 +4056,7 @@ export class StrandedAgent extends Think<Env> {
     else delete denylist[vendorId];
     writeAgentProfile(this.sql.bind(this), {
       id: 1,
-      name: current?.name ?? this.name.split(":")[1],
+      name: current?.name ?? this.instanceRef.definitionName,
       instructions: current?.instructions ?? "",
       tools: current?.tools ?? JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
       enabled_vendors: current?.enabled_vendors ?? JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
@@ -4149,8 +4167,8 @@ export class StrandedAgent extends Think<Env> {
       // its next reload.
     }
 
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.split(":")[1] ?? this.name;
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const team = await getAgentByName(this.env.TeamDO, teamId);
     // Logged so a disappearing transcript is explainable after the fact.
     // Attributed to the scheduler, not to whoever last chatted: nobody
@@ -4209,8 +4227,8 @@ export class StrandedAgent extends Think<Env> {
     scopes?: string[],
   ): Promise<{ id: string; state: string; authUrl?: string }> {
     this.pendingOAuthClients.set(vendorId, { clientId, clientSecret, scopes });
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.split(":")[1];
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     await saveStaticOAuthClient(createTeamMcpOAuthStorage(team, agentName), vendorId, {
       clientId,
@@ -4241,8 +4259,8 @@ export class StrandedAgent extends Think<Env> {
   // whichever vendor's addMcpServer call is in flight is the only one whose
   // entry this needs.
   createMcpOAuthProvider(callbackUrl: string) {
-    const teamId = this.name.split(":")[0];
-    const agentName = this.name.split(":")[1];
+    const teamId = this.instanceRef.teamId;
+    const agentName = this.instanceRef.definitionName;
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     return new VendorMcpOAuthProvider(
       // Scoped to this agent (Sep 2026). This is the line that lets two agents
@@ -4262,7 +4280,7 @@ export class StrandedAgent extends Think<Env> {
     // configureSession(). Fine here: getCredential/setCredential are plain
     // RPC methods that don't depend on the Agent framework's `setName()`
     // step.
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     // Task 1 of the onboarding redesign: reads agent_profile.tools (a JSON
     // array of tool ids) instead of the old hardcoded `[sentryTool]`
@@ -4349,7 +4367,7 @@ export class StrandedAgent extends Think<Env> {
     const profileToolIds = this.getProfileToolIds();
     return buildScheduledTasks(rows, profileToolIds, {
       checkCredentials: async (providers) => {
-        const teamId = this.name.split(":")[0];
+        const teamId = this.instanceRef.teamId;
         const team = await getAgentByName(this.env.TeamDO, teamId);
         const creds = await Promise.all(providers.map((p) => team.getCredential(p)));
         return creds.every(Boolean);
@@ -4367,7 +4385,7 @@ export class StrandedAgent extends Think<Env> {
         // Row 13: deterministic pre-search - see fetchDeterministicKnowledgeContext's
         // own comment for why this exists instead of trusting the model to
         // call search_context (KB §13's verification run: it didn't).
-        const teamId = this.name.split(":")[0];
+        const teamId = this.instanceRef.teamId;
         const team = await getAgentByName(this.env.TeamDO, teamId);
         const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
         const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
@@ -4451,7 +4469,7 @@ export class StrandedAgent extends Think<Env> {
     bucketATools: Array<{ id: string; tokens: number }>;
     totals: { contextTokens: number; toolTokens: number; grandTotal: number };
   }> {
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
 
     const [soul, knowledge, skills] = await Promise.all([
@@ -4564,7 +4582,7 @@ export class StrandedAgent extends Think<Env> {
         now: () => new Date().toISOString(),
         genId: () => crypto.randomUUID(),
       },
-      this.name.split(":")[1] ?? this.name,
+      this.instanceRef.definitionName,
       patch,
     );
   }
@@ -4694,7 +4712,7 @@ export class StrandedAgent extends Think<Env> {
           .join("")
       : "";
 
-    const teamId = this.name.split(":")[0];
+    const teamId = this.instanceRef.teamId;
     // Task 5 of the onboarding redesign: this DO's own registry name (the
     // part of `this.name` after the ':'). Previously this whole function used
     // `this.constructor.name` for the activity log's `agentName` - that's
@@ -4702,7 +4720,7 @@ export class StrandedAgent extends Think<Env> {
     // it's the class name, not the instance name. Every team's activity rows
     // collapsed onto one indistinguishable label, which defeats per-agent
     // attribution the moment a team has more than one agent.
-    const agentName = this.name.split(":")[1] ?? this.name;
+    const agentName = this.instanceRef.definitionName;
     // Same form as configureSession() - not the idFromName/.get() form
     // getTools() uses, to keep this and getScheduledTasks' write path
     // resolving to the exact same DO instance every other read/write here

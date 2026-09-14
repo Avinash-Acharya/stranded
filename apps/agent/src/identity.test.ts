@@ -1,6 +1,6 @@
 import { SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
-import { resolveIdentity } from "./identity";
+import { resolveEndUserIdentity, resolveIdentity } from "./identity";
 
 const SECRET = "test-secret-do-not-use-in-real-env";
 const env = { AGENT_TOKEN_SECRET: SECRET };
@@ -16,6 +16,7 @@ function mint(
     maxAgents?: unknown;
     agentName?: unknown;
     teamSlug?: unknown;
+    typ?: unknown;
   },
   opts: { secret?: string; expiresIn?: string } = {},
 ) {
@@ -28,10 +29,30 @@ function mint(
     // Omitted unless the test asks for it, matching the real minter: only
     // the inbound-MCP path sends this claim.
     ...("teamSlug" in claims ? { teamSlug: claims.teamSlug } : {}),
+    ...("typ" in claims ? { typ: claims.typ } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(opts.expiresIn ?? "5m");
+  if (claims.sub !== undefined) builder = builder.setSubject(claims.sub);
+  return builder.sign(secret);
+}
+
+// Mirrors apps/web/src/lib/end-user-token.ts's actual mint logic.
+function mintEndUser(
+  claims: { teamId?: unknown; sub?: string; agentName?: unknown; teamSlug?: unknown; typ?: unknown },
+  opts: { secret?: string } = {},
+) {
+  const secret = new TextEncoder().encode(opts.secret ?? SECRET);
+  let builder = new SignJWT({
+    typ: "typ" in claims ? claims.typ : "end_user",
+    teamId: claims.teamId,
+    agentName: claims.agentName,
+    ...("teamSlug" in claims ? { teamSlug: claims.teamSlug } : {}),
+  })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuedAt()
+    .setExpirationTime("5m");
   if (claims.sub !== undefined) builder = builder.setSubject(claims.sub);
   return builder.sign(secret);
 }
@@ -269,5 +290,93 @@ describe("resolveIdentity - the teamSlug claim", () => {
     });
     const identity = await resolveIdentity(requestWithToken(token), env);
     expect(identity?.teamId).toBe("team_a");
+  });
+});
+
+// End-user auth (14 Sep 2026): the two resolvers must be strict inverses,
+// each keyed on the same "typ" field in opposite directions.
+describe("resolveIdentity - the typ claim", () => {
+  it("accepts a token with no typ at all (every mint before this claim existed)", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1" });
+    expect(await resolveIdentity(requestWithToken(token), env)).not.toBeNull();
+  });
+
+  it("accepts a token explicitly typed 'builder'", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1", typ: "builder" });
+    expect(await resolveIdentity(requestWithToken(token), env)).not.toBeNull();
+  });
+
+  it("refuses an end_user-typed token even if it happens to carry role/maxAgents", async () => {
+    const token = await mint({
+      teamId: "team_a",
+      role: "owner",
+      sub: "user_1",
+      typ: "end_user",
+    });
+    expect(await resolveIdentity(requestWithToken(token), env)).toBeNull();
+  });
+});
+
+describe("resolveEndUserIdentity", () => {
+  it("resolves a valid end-user token", async () => {
+    const token = await mintEndUser({
+      teamId: "team_a",
+      sub: "eu_1",
+      agentName: "support_bot",
+    });
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toEqual({
+      endUserId: "eu_1",
+      teamId: "team_a",
+      agentName: "support_bot",
+      teamSlug: null,
+    });
+  });
+
+  it("carries teamSlug when the mint set it", async () => {
+    const token = await mintEndUser({
+      teamId: "team_a",
+      sub: "eu_1",
+      agentName: "support_bot",
+      teamSlug: "acme",
+    });
+    const identity = await resolveEndUserIdentity(requestWithToken(token), env);
+    expect(identity?.teamSlug).toBe("acme");
+  });
+
+  it("rejects a builder token - no typ at all is not accepted here, unlike resolveIdentity", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1" });
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toBeNull();
+  });
+
+  it("rejects a builder token explicitly typed 'builder'", async () => {
+    const token = await mint({ teamId: "team_a", role: "owner", sub: "user_1", typ: "builder" });
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toBeNull();
+  });
+
+  it("rejects a token missing agentName", async () => {
+    const token = await mintEndUser({ teamId: "team_a", sub: "eu_1" });
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toBeNull();
+  });
+
+  it("rejects a token missing teamId", async () => {
+    const token = await mintEndUser({ sub: "eu_1", agentName: "support_bot" });
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toBeNull();
+  });
+
+  it("rejects a token signed with the wrong secret", async () => {
+    const token = await mintEndUser(
+      { teamId: "team_a", sub: "eu_1", agentName: "support_bot" },
+      { secret: "a-completely-different-secret" },
+    );
+    expect(await resolveEndUserIdentity(requestWithToken(token), env)).toBeNull();
+  });
+
+  it("resolves a token passed as a WebSocket ?token= query param", async () => {
+    const token = await mintEndUser({
+      teamId: "team_a",
+      sub: "eu_1",
+      agentName: "support_bot",
+    });
+    expect(await resolveEndUserIdentity(requestWithToken(token, "query"), env)).not.toBeNull();
   });
 });

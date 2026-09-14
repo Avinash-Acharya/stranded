@@ -118,6 +118,18 @@ export async function resolveIdentity(
       if (!matches) return null;
     }
 
+    // "typ" (end-user auth, 14 Sep 2026): discriminates a builder token from
+    // an end-user token (resolveEndUserIdentity below) - both are ever only
+    // signed with AGENT_TOKEN_SECRET, so this is the only thing that tells
+    // them apart. Absent is accepted (every token minted before this claim
+    // existed, and every builder token minted after it - agent-token.ts sets
+    // "builder" explicitly, but a stale deploy is not a reason to 401), and
+    // "end_user" is refused here: an end-user token has no role/maxAgents to
+    // satisfy the checks below anyway, but failing fast on typ keeps the two
+    // resolvers strict inverses of each other by construction, not by
+    // accident of which required field happens to be missing.
+    if (payload.typ !== undefined && payload.typ !== "builder") return null;
+
     if (
       typeof payload.sub !== "string" ||
       typeof payload.teamId !== "string" ||
@@ -141,5 +153,77 @@ export async function resolveIdentity(
     };
   } catch {
     return null; // missing/expired/bad signature/malformed — all collapse to null
+  }
+}
+
+/**
+ * End-user auth (pivot doc §8, build-order item 2, 14 Sep 2026) - a THIRD
+ * identity axis, not a replacement for resolveIdentity() above, which keeps
+ * resolving a builder to {userId, teamId, role} exactly as it always has.
+ * Someone who chats with a team's hosted agent, minted by apps/web's
+ * end-user-token.ts, verified here on the same AGENT_TOKEN_SECRET.
+ *
+ * Deliberately no leniency on `typ` here, unlike resolveIdentity's builder
+ * check above: there are no legacy end-user tokens to be lenient about, this
+ * mint path is new. So `typ !== "end_user"` and every other builder-shaped
+ * token is rejected outright - the two resolvers are strict inverses of each
+ * other by construction (both check the same field, in opposite directions),
+ * which is what guarantees a builder token can never be accepted on an
+ * end-user route or vice versa.
+ *
+ * Deliberately no `role`, no `maxAgents` on the returned shape - an end user
+ * can never create an agent or be checked against the per-team agent-count
+ * ceiling, so those claims simply don't exist on this token.
+ */
+export interface EndUserIdentity {
+  endUserId: string;
+  teamId: string;
+  agentName: string;
+  teamSlug: string | null;
+}
+
+export async function resolveEndUserIdentity(
+  request: Request,
+  env: { AGENT_TOKEN_SECRET: string },
+): Promise<EndUserIdentity | null> {
+  const header = request.headers.get("Authorization");
+  const isWebSocketUpgrade =
+    request.headers.get("Upgrade")?.toLowerCase() === "websocket";
+  const token = header?.startsWith("Bearer ")
+    ? header.slice("Bearer ".length)
+    : isWebSocketUpgrade
+      ? new URL(request.url).searchParams.get("token")
+      : null;
+  if (!token) return null;
+
+  try {
+    const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
+    const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+
+    if (payload.iss !== undefined && payload.iss !== EXPECTED_ISSUER) return null;
+    const aud = payload.aud;
+    if (aud !== undefined) {
+      const matches = Array.isArray(aud)
+        ? aud.includes(EXPECTED_AUDIENCE)
+        : aud === EXPECTED_AUDIENCE;
+      if (!matches) return null;
+    }
+
+    if (payload.typ !== "end_user") return null;
+    if (
+      typeof payload.sub !== "string" ||
+      typeof payload.teamId !== "string" ||
+      typeof payload.agentName !== "string"
+    ) {
+      return null;
+    }
+    return {
+      endUserId: payload.sub,
+      teamId: payload.teamId,
+      agentName: payload.agentName,
+      teamSlug: typeof payload.teamSlug === "string" ? payload.teamSlug : null,
+    };
+  } catch {
+    return null;
   }
 }

@@ -455,3 +455,112 @@ export const feedbackVote = sqliteTable(
     index("feedback_vote_postId_idx").on(table.postId),
   ],
 );
+
+// End-user auth (pivot doc §8, build-order item 2, 14 Sep 2026): a THIRD
+// identity axis alongside builder/member. A person who chats with a team's
+// hosted agent, as opposed to someone who owns or works on that team. Reuses
+// the same `user`/`session`/`account` rows and the same Google OAuth client
+// builders already sign in through - one Stranded identity per person
+// regardless of role - rather than a second auth surface.
+//
+// Deliberately not a `member` row and not an `invitation`: nothing in
+// lib/plan.ts's membershipLimit/seatsInUse selects from this table, so an
+// end user can never count against a team's people-per-team ceiling, which
+// was never meant for them (see CLAUDE.md "What the pivot does to this
+// codebase").
+export const endUser = sqliteTable(
+  "end_user",
+  {
+    // Generated fresh here (crypto.randomUUID()), NOT user.id. This is the id
+    // that travels on the wire (the end-user capability token's `sub`) and
+    // into apps/agent's instance-DO addressing (agent-instance.ts's
+    // `endUserId`). Scoping it per-organization rather than reusing the
+    // global user.id means two different builders can never correlate the
+    // same underlying person across their two unrelated teams just by
+    // comparing values - each team only ever sees an id meaningful within
+    // its own roster. The unique index below is what makes this person's
+    // *first* visit to *this* team always resolve back to the same row (and
+    // therefore the same Durable Object instance) on every later visit.
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("end_user_org_user_uidx").on(table.organizationId, table.userId),
+    index("end_user_organizationId_idx").on(table.organizationId),
+    index("end_user_userId_idx").on(table.userId),
+  ],
+);
+
+// An append-only event log, not a boolean flag, because this is the table
+// that becomes the billing ledger once stage-1 BYOP payment integration
+// exists (pivot doc: the builder owns their own payment processor, Stranded
+// only ever exposes a usage-read surface over data already recorded - never
+// a billing system of its own). Scoped per-agent (agentName), not per-team,
+// since a builder may eventually price different agents differently.
+//
+// Current entitlement status for a given (endUserId, agentName) is always
+// derived as "most recent event ordered by occurredAt", never stored as a
+// mutable column on end_user itself - the same reasoning lib/plan.ts's "the
+// subscription is a row, not a constant" already applies to builder plans.
+//
+// Not enforced anywhere yet (14 Sep 2026): every agent is reachable by any
+// signed-in end user regardless of what's recorded here. What ships now is
+// only the data model, seeded honestly - every first-ever visit writes one
+// "granted" event with note "comped - pre-billing", mirroring
+// `user.plan`'s own "a real row, unenforced, ready for billing later"
+// precedent. A future paywall becomes "read the latest event and check it
+// isn't revoked" plus a real webhook writing renewed/revoked events, never a
+// migration or a backfill of data nobody recorded.
+export const endUserEntitlementEvent = sqliteTable(
+  "end_user_entitlement_event",
+  {
+    id: text("id").primaryKey(),
+    endUserId: text("end_user_id")
+      .notNull()
+      .references(() => endUser.id, { onDelete: "cascade" }),
+    agentName: text("agent_name").notNull(),
+    eventType: text("event_type", {
+      enum: ["granted", "renewed", "revoked"],
+    }).notNull(),
+    occurredAt: integer("occurred_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    /** Free text: a future Dodo/Stripe reference id, "comped - pre-billing"
+     *  for now - never parsed, same role as user.plan_note. */
+    note: text("note"),
+  },
+  (table) => [
+    index("end_user_entitlement_event_endUserId_idx").on(table.endUserId),
+    index("end_user_entitlement_event_agentName_idx").on(table.agentName),
+  ],
+);
+
+export const endUserRelations = relations(endUser, ({ one, many }) => ({
+  organization: one(organization, {
+    fields: [endUser.organizationId],
+    references: [organization.id],
+  }),
+  user: one(user, {
+    fields: [endUser.userId],
+    references: [user.id],
+  }),
+  entitlementEvents: many(endUserEntitlementEvent),
+}));
+
+export const endUserEntitlementEventRelations = relations(
+  endUserEntitlementEvent,
+  ({ one }) => ({
+    endUser: one(endUser, {
+      fields: [endUserEntitlementEvent.endUserId],
+      references: [endUser.id],
+    }),
+  }),
+);

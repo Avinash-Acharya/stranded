@@ -103,6 +103,14 @@ export async function signAgentToken(
 ): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
   return new SignJWT({
+    // Explicit rather than implicit-by-absence (14 Sep 2026, end-user auth):
+    // end-user-token.ts's sibling mint path sets "end_user" on the same
+    // secret, and apps/agent's identity.ts tells the two apart by this
+    // field. A builder token minted before this claim existed has no `typ`
+    // at all - resolveIdentity() treats that the same as "builder" (the
+    // same lenient two-phase pattern as iss/aud below), so this is additive,
+    // not a flag day.
+    typ: "builder",
     teamId: identity.teamId,
     role: identity.role,
     maxAgents: await resolveMaxAgents(env, identity.teamId),
