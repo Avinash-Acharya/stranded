@@ -18,6 +18,12 @@ import {
   type SqlTaggedTemplate,
   type TeamAgentRow,
 } from "./team-agents";
+import {
+  type AgentInstanceRow,
+  listInstances,
+  registerInstance,
+} from "./agent-instances";
+import { instanceKeyFor, ownerInstance } from "./agent-instance";
 
 // Task 4 of the onboarding redesign - the plan's required GATE.
 //
@@ -166,6 +172,15 @@ function makeRegistryDb(): DatabaseSync {
       updated_at       TEXT NOT NULL
     )
   `);
+  // Same DDL as team.ts's ensureReady() - end-user auth (14 Sep 2026).
+  db.exec(`
+    CREATE TABLE agent_instances (
+      instance_key    TEXT PRIMARY KEY,
+      definition_name TEXT NOT NULL,
+      end_user_id     TEXT,
+      created_at      TEXT NOT NULL
+    )
+  `);
   return db;
 }
 
@@ -194,10 +209,38 @@ class FakeTeam {
     removeAgent(this.sql, name);
   }
 
+  // End-user auth (14 Sep 2026) - team.ts's listInstancesForDefinition,
+  // against the same real agent_instances table.
+  async listInstancesForDefinition(definitionName: string): Promise<AgentInstanceRow[]> {
+    return listInstances(this.sql, definitionName);
+  }
+
   // Not part of TeamAgentRegistry - the tests use it to set a team up the way
   // the real routes would.
   register(name: string, displayName: string, isPrimary: boolean): void {
     registerAgent(this.sql, name, displayName, isPrimary, "u_owner");
+  }
+
+  // Not part of TeamAgentRegistry either - registers an owner instance row
+  // (mirroring team.ts's own registerAgent) plus one end-user instance for
+  // the same definition, so a test can exercise teardown against more than
+  // one Durable Object.
+  registerEndUserInstance(definitionName: string, teamId: string, endUserId: string): string {
+    registerInstance(
+      this.sql,
+      instanceKeyFor(ownerInstance(teamId, definitionName)),
+      definitionName,
+      null,
+    );
+    return this.registerAdditionalEndUserInstance(definitionName, teamId, endUserId);
+  }
+
+  // Same as above, minus the owner-row registration - for a test that wants
+  // a SECOND end-user instance on a definition that already has one.
+  registerAdditionalEndUserInstance(definitionName: string, teamId: string, endUserId: string): string {
+    const instanceKey = `${teamId}:${definitionName}:u:${endUserId}`;
+    registerInstance(this.sql, instanceKey, definitionName, endUserId);
+    return instanceKey;
   }
 
   forceDestroying(name: string): void {
@@ -220,7 +263,14 @@ function makeHarness(): Harness {
   const team = new FakeTeam(makeRegistryDb());
   const world = new FakeWorld();
   const doId = (name: string) => `${TEAM_ID}:${name}`;
-  const deps: DestroyDeps = { team, getAgentStub: (name) => world.address(doId(name)) };
+  const deps: DestroyDeps = {
+    team,
+    getAgentStub: (name) => world.address(doId(name)),
+    // End-user auth (14 Sep 2026): a full instance_key, not a bare name -
+    // world.address handles either shape identically, same as production's
+    // getAgentByName does.
+    getInstanceStub: (instanceKey) => world.address(instanceKey),
+  };
   return {
     team,
     world,
@@ -387,6 +437,79 @@ describe("destroyRegisteredAgent - the four-step sequence (Task 4)", () => {
     expect(h.world.destroyedIds).toHaveLength(2);
     expect(await h.team.listAgents()).toHaveLength(0);
     expect(h.world.peek(h.doId("analytics-bot"))).toBeNull();
+  });
+});
+
+describe("destroyRegisteredAgent - end-user instances (14 Sep 2026)", () => {
+  it("destroys the owner AND every end-user instance before removing the row", async () => {
+    const h = makeHarness();
+    h.team.register("support-bot", "Support Bot", false);
+    h.world.create(h.doId("support-bot"));
+    const instanceKey = h.team.registerEndUserInstance("support-bot", TEAM_ID, "eu_1");
+    h.world.create(instanceKey);
+
+    const result = await h.destroyAgent("support-bot");
+
+    expect(result).toMatchObject({ ok: true, name: "support-bot" });
+    expect(h.world.destroyedIds).toEqual(
+      expect.arrayContaining([h.doId("support-bot"), instanceKey]),
+    );
+    expect(h.world.destroyedIds).toHaveLength(2);
+    expect(await h.team.listAgents()).toHaveLength(0);
+  });
+
+  it("a failure on the end-user instance blocks the row removal without undoing the owner's destroy", async () => {
+    const h = makeHarness();
+    h.team.register("support-bot", "Support Bot", false);
+    h.world.create(h.doId("support-bot"));
+    const instanceKey = h.team.registerEndUserInstance("support-bot", TEAM_ID, "eu_1");
+    h.world.create(instanceKey);
+    h.world.failDestroyFor.add(instanceKey);
+
+    const result = await h.destroyAgent("support-bot");
+
+    expect(result).toMatchObject({ ok: false, failedStep: "instances" });
+    // The owner's own DO is still confirmed destroyed - one instance's
+    // failure never undoes work already done for a different instance.
+    expect(h.world.destroyedIds).toEqual([h.doId("support-bot")]);
+    // The row survives, in 'destroying' - never silently removed while the
+    // end-user instance's DO is still alive.
+    const rows = await h.team.listAgents();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("destroying");
+  });
+
+  it("one stuck instance does not stop other instances of the same definition from being torn down", async () => {
+    const h = makeHarness();
+    h.team.register("support-bot", "Support Bot", false);
+    h.world.create(h.doId("support-bot"));
+    const stuckKey = h.team.registerEndUserInstance("support-bot", TEAM_ID, "eu_stuck");
+    h.world.create(stuckKey);
+    h.world.failDestroyFor.add(stuckKey);
+    const okKey = h.team.registerAdditionalEndUserInstance("support-bot", TEAM_ID, "eu_ok");
+    h.world.create(okKey);
+
+    const result = await h.destroyAgent("support-bot");
+
+    expect(result).toMatchObject({ ok: false, failedStep: "instances" });
+    // The stuck one is genuinely still alive; the other end-user instance
+    // and the owner were both torn down regardless.
+    expect(h.world.destroyedIds).toEqual(
+      expect.arrayContaining([h.doId("support-bot"), okKey]),
+    );
+    expect(h.world.destroyedIds).not.toContain(stuckKey);
+    expect(h.world.peek(stuckKey)).not.toBeNull();
+  });
+
+  it("a definition with no end-user instances tears down exactly like before (no behavior change)", async () => {
+    const h = makeHarness();
+    h.team.register("analytics-bot", "Analytics Bot", false);
+    h.world.create(h.doId("analytics-bot"));
+
+    const result = await h.destroyAgent("analytics-bot");
+
+    expect(result).toMatchObject({ ok: true });
+    expect(h.world.destroyedIds).toEqual([h.doId("analytics-bot")]);
   });
 });
 

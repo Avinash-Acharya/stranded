@@ -1,4 +1,5 @@
 import type { TeamAgentRow } from "./team-agents";
+import type { AgentInstanceRow } from "./agent-instances";
 
 // Task 4 of the onboarding redesign (see .superpowers/sdd/onboarding-redesign-tasks):
 // the one place that tears an agent down, plus the pure "is this teardown
@@ -26,6 +27,12 @@ import type { TeamAgentRow } from "./team-agents";
 // holds credentials, with no record of its existence anywhere. A row stuck in
 // 'destroying' is the *correct* outcome of any failure here - visible,
 // listable, and retriable (see planRetryDestroy) - never a silent delete.
+//
+// End-user auth (14 Sep 2026) extends this property from "the one owner DO"
+// to "every DO this definition has": a definition can now have more than one
+// Durable Object (agent-instance.ts), and `team_agents`' row must not
+// disappear while ANY of them - owner or end-user instance - is still alive.
+// See the `instances` step in destroyRegisteredAgent below.
 
 /** The primary agent's fixed DO-name segment (`${teamId}:agent_default`),
  *  hardcoded in server.ts's chat/approvals/debug routes since Day 1. Note
@@ -41,22 +48,34 @@ export interface DestroyableAgentStub {
 }
 
 /** The bits of a `DurableObjectStub<TeamDO>` a teardown needs (Task 2's
- *  registry RPCs). */
+ *  registry RPCs, plus end-user auth's instance registry read). */
 export interface TeamAgentRegistry {
   listAgents(): Promise<TeamAgentRow[]>;
   markAgentDestroying(name: string): Promise<void>;
   removeAgent(name: string): Promise<void>;
+  /** End-user auth (14 Sep 2026): which instances exist for this definition,
+   *  so teardown can destroy every one of them, not just the owner - team.ts's
+   *  `listInstancesForDefinition`. */
+  listInstancesForDefinition(definitionName: string): Promise<AgentInstanceRow[]>;
 }
 
 export interface DestroyDeps {
   team: TeamAgentRegistry;
   /** `getAgentByName(env.StrandedAgent, `${teamId}:${name}`)` in production. */
   getAgentStub: (name: string) => Promise<DestroyableAgentStub>;
+  /** End-user auth (14 Sep 2026): resolves a stub from a full, already-
+   *  composed instance key (`agent-instance.ts`'s `instanceKeyFor` output),
+   *  not a bare definition name - `getAgentByName(env.StrandedAgent,
+   *  instanceKey)` in production. A non-owner instance's DO id is never
+   *  `${teamId}:${name}`, so `getAgentStub` above can't address it. */
+  getInstanceStub: (instanceKey: string) => Promise<DestroyableAgentStub>;
 }
 
-/** Which of the four steps failed, for the operator/UI - `mark` and `remove`
- *  are registry writes, `archive`/`destroy` are the agent DO's own RPCs. */
-export type DestroyStep = "mark" | "archive" | "destroy" | "remove";
+/** Which step failed, for the operator/UI - `mark`/`remove` are registry
+ *  writes, `archive`/`destroy`/`instances` are Durable Object RPCs (the
+ *  owner's own, or - for `instances` - one or more of its end-user
+ *  instances'). */
+export type DestroyStep = "mark" | "archive" | "destroy" | "instances" | "remove";
 
 export type DestroyAgentResult =
   | { ok: true; name: string; archiveKey: string }
@@ -83,7 +102,12 @@ function errorText(e: unknown): string {
  *      the isolate (confirmed by reading node_modules/agents' `async
  *      destroy()`). Treated as confirmed only if the RPC resolves without
  *      throwing.
- *   4. `removeAgent(name)` - only now is the row allowed to disappear.
+ *   4. Every OTHER instance of this definition (end-user auth, 14 Sep 2026) -
+ *      `listInstancesForDefinition` + the same archive/destroy sequence as
+ *      step 2/3, one instance at a time. A stuck instance does not stop the
+ *      others from being attempted, but blocks step 5 if any remain undone.
+ *   5. `removeAgent(name)` - only now, with every instance confirmed
+ *      destroyed, is the row allowed to disappear.
  *
  * A failure at any step returns `ok: false` and leaves the row in
  * 'destroying'. It never throws: both callers (single-agent delete and team
@@ -164,6 +188,54 @@ export async function destroyRegisteredAgent(
       console.error("[destroy] destroy() failed", { name, error: message });
       return { ok: false, name, failedStep: "destroy", error: message };
     }
+  }
+
+  // End-user auth (14 Sep 2026): the owner instance above is one of
+  // potentially several Durable Objects this definition has. Every one of
+  // them has to be confirmed destroyed before the registry row disappears -
+  // same safety property this whole module exists to hold, just extended
+  // from "the one owner DO" to "every DO this definition has." Today this is
+  // almost always an empty list (nothing mints an end-user instance for most
+  // definitions), so the common case pays one extra registry read and
+  // nothing else.
+  let instances: AgentInstanceRow[];
+  try {
+    instances = await deps.team.listInstancesForDefinition(name);
+  } catch (e) {
+    console.error("[destroy] listing instances failed", { name, error: errorText(e) });
+    return { ok: false, name, failedStep: "instances", error: errorText(e) };
+  }
+  const instanceFailures: string[] = [];
+  for (const instance of instances) {
+    if (instance.end_user_id === null) continue; // the owner - already destroyed above
+    try {
+      const instanceAgent = await deps.getInstanceStub(instance.instance_key);
+      await instanceAgent.archiveToR2();
+      await instanceAgent.destroy();
+    } catch (e) {
+      // Same "destroyed" abort-race false failure as the owner's destroy()
+      // above - identical root cause, identical fix.
+      const message = errorText(e);
+      if (message === "destroyed") continue;
+      console.error("[destroy] end-user instance destroy failed", {
+        name,
+        instanceKey: instance.instance_key,
+        error: message,
+      });
+      instanceFailures.push(`${instance.instance_key}: ${message}`);
+      // Deliberately does not stop the loop: one stuck instance must not
+      // prevent every other instance of this definition from being torn
+      // down. Whether the definition's own row can be removed is decided
+      // once, after every instance has been attempted.
+    }
+  }
+  if (instanceFailures.length > 0) {
+    return {
+      ok: false,
+      name,
+      failedStep: "instances",
+      error: `${instanceFailures.length} of ${instances.length - 1} end-user instance(s) failed to destroy: ${instanceFailures.join("; ")}`,
+    };
   }
 
   try {

@@ -1170,6 +1170,10 @@ function destroyDeps(env: Env, team: DurableObjectStub<TeamDO>, teamId: string):
   return {
     team,
     getAgentStub: (name: string) => getAgentByName(env.StrandedAgent, `${teamId}:${name}`),
+    // End-user auth (14 Sep 2026): a full instance_key is already
+    // `${teamId}:${name}[:u:${endUserId}]`, composed by instanceKeyFor - not
+    // reassembled from a bare name here, unlike getAgentStub above.
+    getInstanceStub: (instanceKey: string) => getAgentByName(env.StrandedAgent, instanceKey),
   };
 }
 
