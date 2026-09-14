@@ -169,14 +169,28 @@ is proven by reading and not by running, and the two likeliest places for a late
 24-hour timeout, `onWorkflowComplete`'s write-back) both fire long after the request.
 **Exercise it end to end before it goes on a landing page.**
 
-**The Durable Object key is the one thing that becomes a rewrite if deferred.** Every agent
-is `${teamId}:${agentName}`, across 20+ call sites in `server.ts` and `mcp-server.ts`. The
-pivot's definition/instance split (pivot doc §8) makes the DO belong to the **instance** —
-one per end-user, many per definition — while the **definition** (prompt, skills, tools,
-knowledge base) is what gets listed, rated and routed to. A one-shot marketplace call is an
-instance with no prior state; a personal long-lived agent is an instance with a lot of it.
-Same machinery. Build end-user auth or path routing against today's key and you build both
-of them a second time, so the split goes first.
+**The Durable Object key is no longer a rewrite risk — the addressing/registry seam landed on
+14 Sep 2026.** `agent-instance.ts` (`AgentInstanceRef`, `instanceKeyFor`, `parseInstanceKey`)
+is the one place that turns (team, definition, end-user-or-null) into a DO id; the owner
+instance's key is byte-identical to the `${teamId}:${agentName}` every call site computed
+inline before, so nothing running changed identity and no data moved. `agent-instances.ts` +
+TeamDO's new `agent_instances` table is the paired **instance registry** — which DOs exist
+for a definition and who owns each, seeded automatically on `registerAgent`/`removeAgent` and
+lazily backfilled for every agent created before this shipped. `team_agents` stays the
+**definition** registry (name, display name, purpose, status), documented as such in its own
+header now. Full detail and what deliberately did NOT move: "The definition/instance split —
+what shipped and what didn't" below.
+
+**What's still deferred, on purpose.** `agent_profile` (instructions, tools, model, knowledge)
+still physically lives on the instance DO, not a shared definition store — moving it needs
+multiple real instances to test against, which don't exist until end-user auth ships (60+
+read/write sites in a 7,800-line file with no integration harness; do it then, not
+speculatively now). And `StrandedAgent` still parses `this.name` ad hoc at 30+ call sites
+(`this.name.split(":")`) rather than through `parseInstanceKey` — safe today because every
+key in production is 2-segment (owner-only), and loudly flagged at the one place that already
+documented the invariant (`server.ts`, the OAuth-callback redirect) plus in `agent-instance.ts`
+itself, so whoever adds the first real end-user instance finds the warning before shipping a
+silent misroute rather than after.
 
 **Three collisions the pivot doc does not mention, all in live code:**
 
@@ -214,6 +228,57 @@ copy rules further down still govern *how* they get written; what they say is no
 and Pickaxe's users apparently live fine without scheduled runs. The question for five
 builders is *"when your agent needs to run on a schedule, or wait on someone's approval, what
 do you do today?"* — and it comes ahead of every line above.
+
+## The definition/instance split — what shipped and what didn't (14 Sep 2026)
+
+The first build-order item. Scoped down from a full physical migration to the part that is
+both real and safe to ship to a live product with no integration-test harness against real
+Durable Objects: **addressing and the instance registry**, not moving `agent_profile` itself.
+
+**What shipped, all in `apps/agent`:**
+
+- **`agent-instance.ts`** — `AgentInstanceRef { teamId, definitionName, endUserId }` and
+  `instanceKeyFor()` / `parseInstanceKey()`. The owner instance's key
+  (`endUserId: null`) is **byte-identical** to the `${teamId}:${agentName}` every call site
+  computed inline before this existed — introducing it moved no data and changed no running
+  DO's identity. The end-user branch (`${teamId}:${name}:u:${endUserId}`) is written, tested
+  and not yet called from anywhere.
+- **`agent-instances.ts`** + a new `agent_instances` table in `TeamDO` (`team.ts`'s
+  `ensureReady()`, right beside `team_agents`') — the **instance** registry: which DOs exist
+  for a definition, and who owns each (`end_user_id = NULL` = the builder's own instance, the
+  only kind that exists today). `registerAgent` seeds the owner row; `removeAgent` clears
+  every instance row for that definition; `listAgents` lazily backfills a row for every
+  definition registered before this table existed (same read-through idiom already used for
+  the legacy OAuth-grant fallback).
+- `team-agents.ts` and `agent-profile.ts` got header comments naming which side of the split
+  they are (`team_agents` = definition registry; `agent_profile` = definition *data*, still
+  physically instance-resident — see below) — vocabulary now matches architecture.
+- 17 new tests (`agent-instance.test.ts`, `agent-instances.test.ts`), full suite green
+  (33 files, 713 tests), `tsc --noEmit` clean, changes confined to `apps/agent`.
+
+**What deliberately did NOT ship, and why:**
+
+- **`agent_profile` (instructions, tools, model, knowledge) was not moved off the instance
+  DO.** That is the physical half of the split — a definition-level store multiple instances
+  could share — and it touches 60+ read/write sites across a 7,800-line `server.ts` with no
+  `@cloudflare/vitest-pool-workers` to catch a mistake before production does. There is also
+  nothing to share it *with* yet: zero definitions have a second instance. Move it once
+  end-user auth creates a real second instance to test the move against.
+- **`StrandedAgent` still parses its own `this.name` ad hoc, not through `parseInstanceKey`.**
+  Found while building this: 30+ call sites in `server.ts` do `this.name.split(":")[0]` /
+  `[1]` / `.slice(teamId.length + 1)` — two subtly different idioms, both assuming exactly two
+  colon-delimited segments. That's true for every key in production today (owner-only) and
+  breaks, mostly silently, the day an end-user-suffixed key is ever actually constructed
+  (`agentName` comes out as `"def:u:eu1"`, and registry lookups keyed on it just no-op rather
+  than throw). Flagged loudly in both `agent-instance.ts`'s header and at `server.ts`'s
+  OAuth-callback redirect (the one place that already asserted the two-segment invariant in
+  prose) — grep `this.name.split(":")` before wiring up the first real end-user instance, and
+  migrate every hit to `parseInstanceKey()` in that same change.
+- **Tearing down a multi-instance definition isn't handled.** `removeAgent` clears every
+  `agent_instances` *row* for a destroyed definition, but doesn't destroy the Durable Objects
+  behind any non-owner rows — there are none yet. `agent-destroy.ts`'s teardown will need to
+  enumerate `agent_instances` the way it already enumerates `team_agents`
+  (`destroyAllTeamAgents`) once that's a real scenario.
 
 ## Decided architecture (KB §14a)
 
@@ -1913,7 +1978,9 @@ builder who is not us can ship on.
 first. End-user auth and path routing are both written against the Durable Object key, and in
 the other order they get written twice.
 
-1. **Definition/instance split.** The DO belongs to the instance, not the team-and-name pair.
+1. **Definition/instance split — done (14 Sep 2026)**, addressing and registry only. See "The
+   definition/instance split — what shipped and what didn't" above for exactly what that
+   means and what's still deferred (`agent_profile`'s physical location, `this.name` parsing).
 2. **End-user auth.** Load-bearing for everything downstream, and a *third* identity axis —
    not a replacement for `resolveIdentity()`, which resolves a **builder** to a team and
    should keep doing exactly that. Nothing else in the codebase reads a team id directly;

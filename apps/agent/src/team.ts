@@ -39,6 +39,8 @@ import {
   createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
 import { getPlatformSecret } from "./platform";
+import * as agentInstances from "./agent-instances";
+import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
 import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers, dynamicVendors, findVendorMcpServer, ensureDynamicVendorsLoaded } from "./tools/mcp-servers";
@@ -476,6 +478,19 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // The paired INSTANCE registry to team_agents' DEFINITION registry
+    // above - definition/instance split, pivot doc §8 (14 Sep 2026). See
+    // agent-instance.ts's header for the full reasoning and agent-
+    // instances.ts for the CRUD this table backs. `end_user_id` is NULL for
+    // the builder's own "owner instance" - the only kind that exists today.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_instances (
+        instance_key    TEXT PRIMARY KEY,
+        definition_name TEXT NOT NULL,
+        end_user_id     TEXT,
+        created_at      TEXT NOT NULL
+      )
+    `;
     this.ready = true;
   }
 
@@ -1028,7 +1043,20 @@ export class TeamDO extends Agent<Env> {
   // thing.
   async listAgents(): Promise<TeamAgentRow[]> {
     this.ensureReady();
-    return teamAgents.listAgents(this.sql.bind(this));
+    const rows = teamAgents.listAgents(this.sql.bind(this));
+    // Lazy backfill for every definition registered before agent_instances
+    // existed (every agent created before 14 Sep 2026) - see
+    // backfillOwnerInstance's own comment for why this is safe to run on
+    // every call rather than once. Cheap: an INSERT OR IGNORE per row
+    // against a small per-team table.
+    for (const row of rows) {
+      agentInstances.backfillOwnerInstance(
+        this.sql.bind(this),
+        instanceKeyFor(ownerInstance(this.name, row.name)),
+        row.name,
+      );
+    }
+    return rows;
   }
 
   async registerAgent(
@@ -1039,6 +1067,18 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     teamAgents.registerAgent(this.sql.bind(this), name, displayName, isPrimary, createdBy);
+    // Every definition starts with exactly one instance: the builder's own.
+    // See agent-instance.ts - this is the only kind of instance anything in
+    // this product creates today. Safe to run unconditionally right after
+    // the insert above: if that insert didn't throw, `name` was just proven
+    // fresh, so this key is guaranteed fresh too (registerInstance would
+    // throw on a collision, same as team_agents' own PRIMARY KEY).
+    agentInstances.registerInstance(
+      this.sql.bind(this),
+      instanceKeyFor(ownerInstance(this.name, name)),
+      name,
+      null,
+    );
   }
 
   async updateAgentSummary(
@@ -1057,10 +1097,22 @@ export class TeamDO extends Agent<Env> {
   async markAgentDestroying(name: string): Promise<void> {
     this.ensureReady();
     teamAgents.markAgentDestroying(this.sql.bind(this), name);
+    // Instance rows are NOT marked destroying here - they're removed
+    // outright in removeAgent below, once the DO is actually confirmed
+    // gone. Same "row disappears only after destroy() is confirmed" contract
+    // team_agents itself holds (agent-destroy.ts's module comment).
   }
 
   async removeAgent(name: string): Promise<void> {
     this.ensureReady();
+    // KNOWN GAP: today this always removes exactly one row (the owner
+    // instance), since nothing mints a second instance yet. Once end-user
+    // instances exist, this only cleans the registry - it does not destroy
+    // the Durable Objects behind them. agent-destroy.ts's teardown will need
+    // to enumerate agent_instances and destroy each one first, the same way
+    // it already enumerates team_agents (destroyAllTeamAgents) instead of a
+    // fixed name list.
+    agentInstances.removeInstancesForDefinition(this.sql.bind(this), name);
     teamAgents.removeAgent(this.sql.bind(this), name);
   }
 

@@ -22,6 +22,14 @@
 // this table because "reject a duplicate name" is a PRIMARY KEY constraint,
 // not app-level logic - a fake that didn't actually enforce it wouldn't be
 // testing real behavior.
+//
+// DEFINITION vs INSTANCE (pivot doc §8, 14 Sep 2026): this table is the
+// agent DEFINITION registry - name, display name, purpose, status; what a
+// builder created and what would be listed/rated. The paired INSTANCE
+// registry - which Durable Objects exist for a definition, and who each one
+// belongs to - is `agent-instances.ts` / `agent_instances`. See
+// `agent-instance.ts`'s header for the full reasoning and the addressing
+// function (`instanceKeyFor`) both sides build on.
 
 export type SqlTaggedTemplate = {
   <T = Record<string, unknown>>(

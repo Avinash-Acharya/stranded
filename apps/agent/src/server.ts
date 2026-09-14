@@ -3753,6 +3753,20 @@ export class StrandedAgent extends Think<Env> {
     // other split(":")[1]/[0] use in this file), so this DO already knows
     // which agent it's answering as without threading anything extra through
     // the OAuth round trip itself.
+    //
+    // THIS INVARIANT IS ONLY TRUE FOR AN OWNER INSTANCE (definition/instance
+    // split, pivot doc §8, 14 Sep 2026 - see agent-instance.ts). Every
+    // `this.name.split(":")`/`.slice()` site in this file - there are 30+,
+    // grep `this.name.split(":")` - assumes exactly two segments. The day
+    // anything actually addresses an end-user instance
+    // (`agent-instance.ts`'s `instanceKeyFor` with a non-null `endUserId`),
+    // that assumption breaks, mostly silently: `agentName` comes out as
+    // `"def:u:eu1"` instead of `"def"`, and registry lookups keyed on it
+    // just no-op (team-agents.ts's own "no existence check first"
+    // convention) rather than throw. Fix it by moving every one of those
+    // sites onto `parseInstanceKey(this.name)`, done alongside whatever new
+    // call path first mints a real end-user instance - not speculatively
+    // before that exists.
     const agentName = this.name.split(":")[1];
     this.mcp.configureOAuthCallback({
       successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,

@@ -15,6 +15,20 @@ import { imapTool } from "./tools/imap";
 // `this.sql` CREATE TABLE / SELECT / INSERT glue itself stays in
 // server.ts's `StrandedAgent`, mirroring how `agent_meta`
 // (ensureAgentMetaReady) is already done there.
+//
+// DEFINITION vs INSTANCE (pivot doc §8, 14 Sep 2026 - see agent-instance.ts):
+// `instructions`, `tools`, `enabled_vendors` and `model_override` below are
+// conceptually DEFINITION data - what the builder authored, what would be
+// listed/rated in a marketplace - even though physically this table still
+// lives on the agent's own (instance) Durable Object, the same place its
+// schedules/triggers/transcript do. That physical split - moving this data
+// to a store multiple instances of one definition could share - is
+// deliberately NOT done yet: nothing creates a second instance of any
+// definition today, so there is nothing to share it with, and the move
+// would touch 60+ read/write sites in a single 7,800-line file with no
+// integration test harness for a benefit that doesn't exist until end-user
+// auth ships the first non-owner instance. Do it then, against a real
+// second instance to test with - not speculatively now.
 
 export interface AgentProfileRow {
   id: number;
