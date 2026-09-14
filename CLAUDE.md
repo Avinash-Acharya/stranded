@@ -1808,6 +1808,55 @@ is where all six came from.
 The six entries themselves were deleted by hand from /memory. Nothing backfills them: they
 were stamped with a real userId, which is exactly what made them permanent.
 
+## The system prompt is frozen, and editing instructions did not thaw it (14 Sep 2026)
+
+**Reported as "instructions don't propagate to the end-user chat", twice — and it was never
+the end-user plumbing.** The `agent_profile` sharing rework below was the second wrong answer
+to it (the clone/resync scheme was the first). Both were built on a comment in `server.ts`
+that said the `instructions` context block's provider *"re-reads `agent_profile` fresh once
+per turn"*. **It does not, and it never did.** Checked against the SDK rather than assumed,
+which is what should have happened the first time:
+
+- `ContextManager.load()` is documented **"Called once at session init"**. It calls each
+  block's `provider.get()` once and bakes the result into a static string.
+- `configureSession` is documented **"Called once during `onStart`"** — once per DO wake, not
+  per turn.
+- The only thing that re-runs a provider is `session.refreshSystemPrompt()`, and Think calls
+  it in exactly three places, all of them about skills fingerprints or extension unloads.
+  **Never per turn.**
+- This agent calls **`.withCachedPrompt()`**, so `freezeSystemPrompt()` returns the *stored*
+  prompt when one exists. The prompt is therefore frozen **durably, in DO storage** — it
+  survives hibernation, eviction and reconnects. That is why no amount of reloading ever
+  fixed it, and why "it works for the builder" was only ever survivorship bias.
+
+So the sequence was: builder edits instructions → row updates → every read of the row returns
+the new text → **and the model keeps being sent a prompt assembled before the edit, forever.**
+
+**The fix is to rebuild the prompt when, and only when, the text actually changes.**
+`_sessionInstructions` records what the block was built from (recorded inside the provider
+itself, the exact moment the content is frozen); `syncSessionInstructions()` compares and
+calls `refreshSystemPrompt()` on a difference. It runs from two places: the config write path
+(so a builder's own next message uses the new instructions) and `beforeTurn` (so an end-user
+instance, which never sees the write, self-heals). An unchanged prompt is never rebuilt, so a
+steady-state turn pays nothing and the cached prefix is only broken when its content genuinely
+changed — which is the same shape Think uses for its own skills block.
+
+**One wrinkle worth knowing before touching `beforeTurn`.** Think assembles the system prompt
+*before* calling `beforeTurn` (`_prepareInferenceInvocation` calls `freezeSystemPrompt()`
+first), so refreshing there alone would always land one turn late — indistinguishable, for the
+person who just edited their agent and sent a message, from not working at all. `beforeTurn`
+therefore returns the refreshed prompt as `system` for that one turn. It carries Think's own
+capability block across by splitting on the sentence `_systemPromptForTurn` itself keys on
+("You are running inside a Think agent."), so the turn is byte-identical to what Think would
+have assembled; if that marker ever moves, the fallback is correct instructions minus some
+boilerplate about tool use, never stale instructions.
+
+**The general lesson, and it is the third time this file has recorded a version of it:** a
+comment asserting SDK behaviour is not evidence of SDK behaviour. This one was load-bearing
+for two separate designs and cost two rounds of building the wrong fix. The wrangler-types
+entry above says the same thing about a "circular generics" theory that was also invented.
+**Open `node_modules` and read it.**
+
 ## `agent_profile` is shared, not copied (14 Sep 2026 — reworked the day it shipped)
 
 **An end-user instance reads the definition's config. It does not have a copy of it.**

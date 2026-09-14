@@ -2259,6 +2259,73 @@ export class StrandedAgent extends Think<Env> {
   // cannot be a *stale* one, which is the failure mode this rework exists to
   // remove. Nothing in here may throw: it runs on the turn path, and a
   // config fetch that killed a turn would be worse than the degradation.
+  // The exact text the `instructions` context block was built from, for the
+  // session currently loaded on this wake. `undefined` means the session has
+  // not loaded its blocks yet, in which case there is nothing to resync -
+  // whatever load() reads will be current by definition.
+  private _sessionInstructions: string | undefined;
+
+  // The one expression for "what should this agent's instructions block say
+  // right now", shared by the context provider and the staleness check so
+  // they cannot answer differently.
+  private resolveInstructionsText(): string {
+    return this.isAgentUnconfigured() && !this.isUnattendedRun()
+      ? builderModeInstructions(oneClickVendorSummary())
+      : this.getAgentInstructions();
+  }
+
+  /**
+   * Rebuilds the system prompt when this agent's instructions have changed
+   * since the session was loaded.
+   *
+   * Needed because context providers are read once at session init, not per
+   * turn (see the `instructions` block's own comment for the full finding).
+   * Without this, an edit made while a chat is open is invisible until the
+   * Durable Object is evicted and woken again.
+   *
+   * Called from beforeTurn, so this is *before* a turn rather than during
+   * one - Global Constraint 4 forbids refreshing mid-stream, not refreshing
+   * between turns. And it fires only when the text actually differs, which
+   * is the same condition under which the customer's cached prompt prefix
+   * was going to be invalidated anyway: an unchanged prompt is never
+   * rebuilt, so a steady-state turn pays nothing. Think uses this identical
+   * shape for its own skills block (`skillsFingerprint` -> refresh).
+   *
+   * Non-fatal: a failed rebuild leaves the previous prompt in place, which
+   * is the behaviour that existed before this function did.
+   */
+  private async syncSessionInstructions(currentSystem?: string): Promise<string | undefined> {
+    if (this._sessionInstructions === undefined) return undefined;
+    if (this.resolveInstructionsText() === this._sessionInstructions) return undefined;
+    try {
+      const refreshed = await this.session.refreshSystemPrompt();
+      if (currentSystem === undefined) return undefined;
+      // refreshSystemPrompt() updates the stored prompt, but THIS turn's
+      // system string was already assembled from the old one before
+      // beforeTurn ran (Think's _prepareInferenceInvocation calls
+      // freezeSystemPrompt() first), so without handing it back the fix
+      // would always land one turn late - which for the person who just
+      // edited their agent and sent a message is indistinguishable from it
+      // not working.
+      //
+      // Think appends a generic capability block after the session prompt
+      // and keys on this exact sentence to avoid doing it twice
+      // (_systemPromptForTurn). Carrying the tail across keeps this turn's
+      // prompt byte-identical to what Think would have built itself. If that
+      // marker ever moves, the fallback is the refreshed prompt without the
+      // block: correct instructions, one turn missing some boilerplate about
+      // tool use, rather than a crash or stale instructions.
+      const marker = "You are running inside a Think agent.";
+      const tail = currentSystem.indexOf(marker);
+      return tail >= 0 ? `${refreshed.trimEnd()}\n\n${currentSystem.slice(tail)}` : refreshed;
+    } catch (error) {
+      console.log("[instructions] system-prompt refresh failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+  }
+
   private async refreshDefinitionProfile(): Promise<void> {
     if (this.instanceRef.endUserId === null) return;
     try {
@@ -2272,10 +2339,13 @@ export class StrandedAgent extends Think<Env> {
     }
   }
 
-  // Read fresh every call (Global Constraint 4 / configureSession below) -
-  // never cached on an instance field, so a profile edit (Task 6's write
-  // route) takes effect on the very next turn's context, the same way
-  // team.getSoul() already works for the existing `soul` block.
+  // Reads the row fresh on every call - but note what that does and does not
+  // buy, because the comment here used to overclaim it (14 Sep 2026). This
+  // function being fresh does NOT mean the model sees fresh instructions:
+  // the `instructions` context block calls it once, at session load, and the
+  // resulting prompt is frozen into the prompt store (withCachedPrompt).
+  // Only refreshSystemPrompt() rebuilds that - see syncSessionInstructions()
+  // and the context block's own comment in configureSession.
   private getAgentInstructions(): string {
     return this.getAgentProfileRow()?.instructions ?? "";
   }
@@ -3897,6 +3967,14 @@ export class StrandedAgent extends Think<Env> {
       await this.refreshDefinitionProfile();
     }
 
+    // Both instance kinds, deliberately. The end-user case is the one that
+    // was reported (an edit never reaching a public chat), but an owner
+    // instance has exactly the same staleness: a builder with their chat
+    // open in one tab and the edit form in another was reading a system
+    // prompt frozen at whenever that DO last woke. See the `instructions`
+    // context block in configureSession for why.
+    const refreshedSystem = await this.syncSessionInstructions(ctx.system);
+
     const credential = await this.resolveLlmCredential(team);
     const resolvedLlm = resolveBYOK(credential);
     // Live-caught bloat investigation (Aug 2026): activeTools is the AI
@@ -3936,7 +4014,8 @@ export class StrandedAgent extends Think<Env> {
       totalToolTokens,
       grandTotal: systemTokens + totalToolTokens,
     };
-    if (!resolvedLlm) return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen(), activeTools };
+    if (!resolvedLlm)
+      return { model: noLlmKeyModel(), stopWhen: loopPolicyStopWhen(), activeTools, ...(refreshedSystem ? { system: refreshedSystem } : {}) };
     // `providerOptions` is undefined unless this credential stored an effort
     // level, and an undefined key is the same as an absent one to Think -
     // so a team that never touched the setting sends byte-for-byte the same
@@ -3946,6 +4025,11 @@ export class StrandedAgent extends Think<Env> {
       providerOptions: resolvedLlm.providerOptions,
       stopWhen: loopPolicyStopWhen(),
       activeTools,
+      // Only present on the turn an instructions edit is first noticed -
+      // every other turn leaves Think's own assembly untouched, so the
+      // cached prompt prefix this agent depends on (withCachedPrompt) is
+      // only ever broken when its content genuinely changed.
+      ...(refreshedSystem ? { system: refreshedSystem } : {}),
     };
   }
 
@@ -4119,21 +4203,36 @@ export class StrandedAgent extends Think<Env> {
     return session
       .withContext("soul", { provider: teamSoul(team) })
       // Task 1 of the onboarding redesign: this agent's own editable
-      // instructions, alongside the team-wide `soul` block above. Same
-      // provider-function pattern (Global Constraint 4: no mid-turn
-      // system-prompt refresh) - `get()` re-reads agent_profile fresh once
-      // per turn, never mutated mid-stream.
+      // instructions, alongside the team-wide `soul` block above.
+      //
+      // THIS PROVIDER IS CALLED ONCE PER SESSION, NOT ONCE PER TURN, AND THE
+      // COMMENT HERE SAID THE OPPOSITE FOR WEEKS (14 Sep 2026, live-caught).
+      // It read "`get()` re-reads agent_profile fresh once per turn, never
+      // mutated mid-stream", which is not what the SDK does: `ContextManager`
+      // .load() is documented "Called once at session init", bakes each
+      // provider's return value into a static block, and is re-run only by
+      // `refreshSystemPrompt()` - which Think itself calls for exactly three
+      // things, all of them skills or extension unloads, never per turn. So
+      // a config edit was invisible to any session that was already open,
+      // until the DO happened to be evicted and woken again. That is the
+      // "instructions don't propagate" report, and it was never the end-user
+      // plumbing it looked like: builder chats had it too, just masked by
+      // reloading the page more often. syncSessionInstructions() below is the
+      // fix. Do not re-word this back into a claim that it re-reads per turn.
       .withContext("instructions", {
         description: "This agent's own operating instructions",
         // Task 7: builder-mode framing takes over in place of (nonexistent)
-        // real instructions until this agent has an agent_profile row -
-        // read fresh every call, same Global Constraint 4 reasoning as
-        // getAgentInstructions() itself already documents.
+        // real instructions until this agent has an agent_profile row.
         provider: {
-          get: async () =>
-            this.isAgentUnconfigured() && !this.isUnattendedRun()
-              ? builderModeInstructions(oneClickVendorSummary())
-              : this.getAgentInstructions(),
+          get: async () => {
+            const text = this.resolveInstructionsText();
+            // What this session's prompt is actually built from - the one
+            // value syncSessionInstructions() compares against. Recorded
+            // here rather than guessed at the call site because this is the
+            // exact moment the content is frozen into the block.
+            this._sessionInstructions = text;
+            return text;
+          },
         },
       })
       .withContext("guardrails", {
@@ -4916,6 +5015,13 @@ export class StrandedAgent extends Think<Env> {
       this.instanceRef.definitionName,
       patch,
     );
+    // The stored system prompt (withCachedPrompt) is what a turn is actually
+    // built from, and nothing rebuilds it on its own - so a write that
+    // changed the instructions has to say so, or this agent keeps answering
+    // from the prompt it froze before the edit. beforeTurn's own staleness
+    // check would eventually catch it; doing it here means the builder's
+    // next message uses the new instructions without the check having to.
+    if (result.ok && patch.profile) await this.syncSessionInstructions();
     return result;
   }
 
