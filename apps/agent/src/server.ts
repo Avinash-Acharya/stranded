@@ -779,6 +779,47 @@ function noLlmKeyModel(): MockLanguageModelV4 {
   });
 }
 
+// End-user auth (14 Sep 2026): same canned-response idiom as noLlmKeyModel
+// above, for the one case beforeTurn needs to refuse an end-user turn
+// outright rather than run it - TeamDO.recordTriggerFire("chat") is over
+// budget. A refused turn still costs nothing to run (no real model call),
+// so this degrades exactly the way an unconfigured LLM key already does,
+// rather than needing a new "abort the turn" mechanism this hook doesn't
+// otherwise support.
+const CHAT_RATE_LIMITED_MESSAGE =
+  "This agent has reached its message limit for the moment - please try again shortly.";
+
+function chatRateLimitedModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: CHAT_RATE_LIMITED_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "chat-rate-limited" },
+          { type: "text-delta", id: "chat-rate-limited", delta: CHAT_RATE_LIMITED_MESSAGE },
+          { type: "text-end", id: "chat-rate-limited" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
 // Multi-provider BYOK, generalized from an Anthropic-only default that was
 // never actually required by the KB (it consistently says generic "bring
 // your own model key" - the Anthropic-only build was an unstated assumption,
@@ -1200,6 +1241,91 @@ async function destroyAgent(
   const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${name}`);
   await agent.releaseInboundRoutes();
   return destroyRegisteredAgent(destroyDeps(env, team, teamId), name);
+}
+
+/**
+ * End-user auth's public chat surface (pivot doc §8, build-order items 2/3,
+ * 14 Sep 2026) - the WS-fallback branch for a token that failed
+ * resolveIdentity() but passes resolveEndUserIdentity() instead. Mirrors the
+ * builder chat fallback below it (validate the agent name against the real
+ * registry, address a DO, forward the request) with three differences that
+ * are the whole point of this function: it addresses the caller's own
+ * end-user *instance*, not the owner; it seeds that instance's config from
+ * the owner on every connection (idempotent, cheap once seeded); and it is
+ * rate-limited and instance-creation-capped, because unlike a builder's own
+ * token this one is reachable by any signed-in Google account that finds the
+ * URL, with no team relationship at all - the same risk shape as an
+ * unauthenticated webhook, not a trusted teammate.
+ */
+async function handleEndUserChatRequest(
+  request: Request,
+  env: Env,
+  identity: { endUserId: string; teamId: string; agentName: string },
+): Promise<Response> {
+  // Layer 1 (edge, best-effort, sheds noise - never the real ceiling, same
+  // caveat as every other limiter in this file): checked before anything
+  // that would create or address a Durable Object.
+  const edgeLimited = await env.PUBLIC_CHAT_LIMITER.limit({
+    key: `${identity.teamId}:${identity.agentName}`,
+  });
+  if (!edgeLimited.success) {
+    return Response.json({ error: "Too many requests - try again shortly." }, { status: 429 });
+  }
+
+  const team = await getAgentByName(env.TeamDO, identity.teamId);
+  const validAgentNames = agentNamesForFanout(await team.listAgents());
+  if (!validAgentNames.includes(identity.agentName)) {
+    return Response.json(
+      { error: `unknown or unavailable agent '${identity.agentName}'` },
+      { status: 404 },
+    );
+  }
+
+  const instanceKey = instanceKeyFor({
+    teamId: identity.teamId,
+    definitionName: identity.agentName,
+    endUserId: identity.endUserId,
+  });
+
+  // Layer 3: the crude per-team daily cap on brand-new instance creation
+  // (team.ts's own comment on recordInstanceCreation has the full reasoning)
+  // - charged ONLY the first time this exact (definitionName, endUserId)
+  // pair is ever seen, never against a returning visitor reconnecting to
+  // their own already-registered instance.
+  const alreadyRegistered = await team.hasInstance(instanceKey);
+  if (!alreadyRegistered) {
+    const allowed = await team.recordInstanceCreation();
+    if (!allowed) {
+      return Response.json(
+        { error: "This agent has reached its daily limit for new visitors - try again tomorrow." },
+        { status: 429 },
+      );
+    }
+    // Registered BEFORE the DO is ever addressed, not after: getAgentByName
+    // below creates the Durable Object as a side effect of addressing it, so
+    // registering first means agent_instances never lags behind a DO that
+    // already exists - the same ordering registerAgent's own owner-instance
+    // registration already follows.
+    await team.registerEndUserInstance(instanceKey, identity.agentName, identity.endUserId);
+  }
+
+  const agent = await getAgentByName(env.StrandedAgent, instanceKey);
+  // Idempotent (agent-profile.ts's own comment) - safe to call on every
+  // connection rather than only the first, so a resync that was missed by
+  // the push-based fan-out (agent_profile propagation, Phase 4) still gets
+  // caught here rather than only at the next turn's own pull-based check.
+  await agent.seedProfileFromOwner();
+
+  // A new, distinct header from the builder path's X-Stranded-User-Id -
+  // keeps "attribution always comes from resolveIdentity()'s userId"
+  // literally true rather than overloaded, and lets onConnect/activity
+  // logging make an explicit choice about end-user attribution rather than
+  // silently reusing builder-attribution semantics. Internal, Worker-to-DO
+  // only - never attacker-controlled, same reasoning as X-Stranded-User-Id's
+  // own comment below.
+  const headers = new Headers(request.headers);
+  headers.set("X-Stranded-End-User-Id", identity.endUserId);
+  return agent.fetch(new Request(request, { headers }));
 }
 
 /**
@@ -3619,6 +3745,36 @@ export class StrandedAgent extends Think<Env> {
     this.setLiveTurn({ startedAt: Date.now(), stage: null });
     const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
+
+    // End-user auth (14 Sep 2026), owner-instance turns unaffected: an
+    // end-user turn is metered against the team's shared trigger budget
+    // (recordTriggerFire's own comment has the full reasoning for why
+    // "chat" shares this counter rather than getting its own) and, on the
+    // fast path back from being stale, self-heals its own agent_profile
+    // before the turn actually runs. Both checks are skipped entirely for
+    // an owner instance - unmetered, unchanged from before this shipped.
+    if (this.instanceRef.endUserId !== null) {
+      const allowed = await team.recordTriggerFire("chat");
+      if (!allowed) {
+        return { model: chatRateLimitedModel(), stopWhen: loopPolicyStopWhen() };
+      }
+      // The pull half of the agent_profile propagation story (agent-
+      // profile.ts's own comment on profile_version): push (the resync
+      // fan-out on an owner's save) is best-effort and can silently miss an
+      // instance, so this instance checks the owner's current version on
+      // every turn and re-seeds itself if it's behind - cheap (one integer)
+      // in the common case where nothing changed since the last check.
+      const owner = await getAgentByName(
+        this.env.StrandedAgent,
+        instanceKeyFor(ownerInstance(teamId, this.instanceRef.definitionName)),
+      );
+      const ownerVersion = await owner.getProfileVersion();
+      const ownProfile = this.getAgentProfileRow();
+      if (!ownProfile || ownProfile.profile_version < ownerVersion) {
+        await this.seedProfileFromOwner();
+      }
+    }
+
     const credential = await this.resolveLlmCredential(team);
     const resolvedLlm = resolveBYOK(credential);
     // Live-caught bloat investigation (Aug 2026): activeTools is the AI
@@ -5012,6 +5168,39 @@ export class StrandedAgent extends Think<Env> {
 // `wrangler types` can't infer the DO class for its own binding, so it emits
 // an untyped `DurableObjectNamespace`. Narrow it here rather than casting at
 // every call site.
+//
+// RUNNING `npx wrangler types` IN THIS APP REQUIRES A FOLLOW-UP STEP, AND
+// SKIPPING IT PRODUCES A CONFUSING, WIDESPREAD FALSE FAILURE (14 Sep 2026,
+// live-caught). `worker-configuration.d.ts` is gitignored/per-machine, and
+// every property this `declare global` block hand-declares below
+// (CREDENTIAL_KEY, PLATFORM_ADMIN_SECRET, AGENT_TOKEN_SECRET, the R2
+// buckets, SLACK_LIMITER, HOOK_IP_LIMITER, ...) is ALSO emitted by
+// `wrangler types` - most of them with a different type (this block
+// deliberately marks several optional, e.g. `SLACK_LIMITER?: RateLimit`,
+// matching how they're actually read with `?.`/`if (env.X)`; the generated
+// file always emits them required). TypeScript's interface-merge rules
+// require every declaration of a shared property to agree, and when they
+// don't, the failure is NOT a clean error at the conflicting property - it
+// is a single unrelated-looking diagnostic (confirmed: `platform.ts`'s
+// `Type 'Env' does not satisfy the constraint 'Cloudflare.Env'`, pointing at
+// whichever conflicting property tsc happened to check first) plus dozens
+// of cascading `Property 'X' does not exist on type
+// 'DurableObjectStub<Agent<Env, unknown, Record<string, unknown>>>'` errors
+// everywhere a DO stub is used in this file - the DO class binding itself
+// silently widens to `Think`'s own base `Agent<Env,...>` type once `Env`'s
+// self-consistency breaks, with no diagnostic at the actual cause. Trying to
+// "fix" that by removing this whole block, or by hand-editing the DO
+// bindings' generic argument, does nothing - confirmed by testing both,
+// independently, against this exact failure.
+//
+// The real fix: after every `wrangler types`, delete every property from
+// the freshly generated `worker-configuration.d.ts` that this block below
+// also declares (both interfaces in that file - the top-level one and the
+// `env.preview`-scoped one), leaving each property declared in exactly ONE
+// place. `StrandedAgent`/`TeamDO`/`PlatformDO` specifically must end up as
+// a bare `DurableObjectNamespace` there (no generic argument) - never a
+// class-typed one - so this block's own narrowing is the only place that
+// says what class they are.
 declare global {
   interface Env {
     StrandedAgent: DurableObjectNamespace<StrandedAgent>;
@@ -5696,7 +5885,19 @@ export default {
     }
 
     const identity = await resolveIdentity(request, env);
-    if (!identity) return new Response("Unauthorized", { status: 401 });
+    if (!identity) {
+      // End-user auth (14 Sep 2026): a token that isn't a builder token
+      // might be an end-user one instead - the two resolvers are strict
+      // inverses of each other (identity.ts), so this adds no new surface
+      // to a request that's neither: it still falls through to the same
+      // 401 below. Handled and returned here, never falling through into
+      // the huge builder-gated region beneath this block (debug routes, MCP,
+      // every /api/team/agent/* proxy) - an end-user token must never reach
+      // any of those.
+      const endUserIdentity = await resolveEndUserIdentity(request, env);
+      if (endUserIdentity) return handleEndUserChatRequest(request, env, endUserIdentity);
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     // One choke point for every /debug/* route below - they are dev aids
     // with no role gate of their own, on a Worker any member can reach with

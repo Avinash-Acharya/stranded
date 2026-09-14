@@ -47,6 +47,21 @@ export function listInstances(sql: SqlTaggedTemplate, definitionName: string): A
   `;
 }
 
+// End-user auth (14 Sep 2026): a targeted single-row check, for the hot path
+// (server.ts's WS-fallback branch, once per connection attempt) that only
+// needs "does this exact instance already exist" - not the whole
+// definition's roster listInstances above returns. Deliberately separate
+// rather than `listInstances(...).some(...)`: that would fetch every
+// instance of a definition on every single end-user connection, which is
+// the per-request cost /api/team/connections/overview's own comment already
+// calls out as the thing to avoid.
+export function hasInstance(sql: SqlTaggedTemplate, instanceKey: string): boolean {
+  const rows = sql<{ instance_key: string }>`
+    SELECT instance_key FROM agent_instances WHERE instance_key = ${instanceKey} LIMIT 1
+  `;
+  return rows.length > 0;
+}
+
 /**
  * Strict insert for a genuinely new instance - throws on a duplicate
  * `instance_key` via the table's own PRIMARY KEY constraint, same

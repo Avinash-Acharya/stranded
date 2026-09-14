@@ -941,11 +941,21 @@ export class TeamDO extends Agent<Env> {
    * question ("what is actually using the budget") has an answer without
    * splitting the ceiling.
    *
+   * `"chat"` joined the list on 14 Sep 2026 (end-user auth, build-order item
+   * 2), for exactly the reason the paragraph above the "mcp" one gives:
+   * a new trigger kind gets a share of this one shared ceiling, never its
+   * own counter. Called ONLY for end-user turns, deliberately never for a
+   * signed-in builder's own /chat - that risk shape is different (a trusted,
+   * plan-gated team member typing to themselves) from an arbitrary Google
+   * account reaching a public agent page for the first time, which is
+   * structurally closer to an unauthenticated webhook than to a teammate.
+   * See server.ts's end-user WS-fallback branch for the one call site.
+   *
    * Returns whether this fire is allowed, and counts it either way: the point
    * is to bound spend across the team, and a refused fire still proves the
    * team is over.
    */
-  async recordTriggerFire(kind: "webhook" | "email" | "slack" | "mcp"): Promise<boolean> {
+  async recordTriggerFire(kind: "webhook" | "email" | "slack" | "mcp" | "chat"): Promise<boolean> {
     this.ensureReady();
     this.sql`
       CREATE TABLE IF NOT EXISTS team_webhook_rate (
@@ -982,6 +992,54 @@ export class TeamDO extends Agent<Env> {
   /** The original name, kept so the webhook path reads the way it always did. */
   async recordWebhookFire(): Promise<boolean> {
     return this.recordTriggerFire("webhook");
+  }
+
+  /**
+   * A crude, per-team daily ceiling on brand-new end-user Durable Object
+   * creation (end-user auth, 14 Sep 2026) - a different problem from
+   * recordTriggerFire's per-message budget above. Any signed-in Google
+   * account can otherwise spawn an unbounded number of Durable Objects
+   * against any public agent the moment its URL exists, at zero cost to the
+   * caller and real cost to the team's LLM budget the moment each one starts
+   * chatting - the same abuse surface an unclaimed reserved word would be.
+   *
+   * Called ONLY when a (definitionName, endUserId) pair has no existing
+   * `agent_instances` row - see server.ts's end-user WS-fallback branch. An
+   * existing visitor reconnecting must never count against this cap, only a
+   * genuinely new instance does; that check happens at the call site, not
+   * here, since it needs `agent_instances`, a different table.
+   *
+   * `INSTANCE_CREATIONS_PER_DAY`'s value is a placeholder, not a measured
+   * number - there is no production traffic yet to size it against, same
+   * honest gap TEAM_WEBHOOK_FIRES_PER_HOUR's own history carries.
+   */
+  async recordInstanceCreation(): Promise<boolean> {
+    this.ensureReady();
+    const INSTANCE_CREATIONS_PER_DAY = 100;
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS instance_creation_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM instance_creation_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      INSTANCE_CREATIONS_PER_DAY,
+      DAY_MS,
+    );
+    this.sql`
+      INSERT INTO instance_creation_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
   }
 
   async logActivity(entry: ActivityEntry): Promise<void> {
@@ -1091,6 +1149,32 @@ export class TeamDO extends Agent<Env> {
   async listInstancesForDefinition(definitionName: string): Promise<agentInstances.AgentInstanceRow[]> {
     this.ensureReady();
     return agentInstances.listInstances(this.sql.bind(this), definitionName);
+  }
+
+  // The targeted single-row check the WS-fallback's instance-creation-cap
+  // decision needs, once per end-user connection - see agent-instances.ts's
+  // hasInstance for why this stays separate from listInstancesForDefinition.
+  async hasInstance(instanceKey: string): Promise<boolean> {
+    this.ensureReady();
+    return agentInstances.hasInstance(this.sql.bind(this), instanceKey);
+  }
+
+  // Registers a brand-new end-user instance row - the counterpart to
+  // registerAgent's owner-instance registration above, but standalone since
+  // an end-user instance is minted on a completely different call path (the
+  // WS-fallback branch, on a genuinely new visitor) with no `team_agents`
+  // write alongside it. Without this, agent_instances would never learn a
+  // real end-user instance exists at all - Phase 4's resync fan-out and
+  // Phase 5's teardown both enumerate this table to find instances to act
+  // on, so a definition with an unregistered instance would silently never
+  // resync or destroy it.
+  async registerEndUserInstance(
+    instanceKey: string,
+    definitionName: string,
+    endUserId: string,
+  ): Promise<void> {
+    this.ensureReady();
+    agentInstances.registerInstance(this.sql.bind(this), instanceKey, definitionName, endUserId);
   }
 
   async updateAgentSummary(

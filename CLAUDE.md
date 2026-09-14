@@ -575,6 +575,43 @@ in the corner**:
 user on production, and that is not a bug — but it means preview can never exercise the
 first-run path. Test onboarding on production with an account that has no team there.
 
+## `npx wrangler types` in `apps/agent` needs a follow-up step, or tsc fails confusingly (14 Sep 2026)
+
+**Symptom:** after running `npx wrangler types` in `apps/agent` (to pick up a new binding in
+`wrangler.jsonc`), `npx tsc --noEmit` produces dozens of errors that look totally unrelated to
+the binding just added — one `platform.ts` error like `Type 'Env' does not satisfy the
+constraint 'Cloudflare.Env'` naming some other property entirely, plus dozens of
+`Property 'X' does not exist on type 'DurableObjectStub<Agent<Env, unknown, Record<string,
+unknown>>>'` scattered across `server.ts` at call sites that were untouched.
+
+**Root cause, confirmed by isolating each variable in turn:** `worker-configuration.d.ts` is
+gitignored/per-machine (never committed), and `server.ts` has its own hand-written
+`declare global { interface Env { ... } }` block that narrows several properties itself
+(`SLACK_LIMITER?: RateLimit`, `HOOK_IP_LIMITER?: RateLimit`, `CREDENTIAL_KEY`,
+`PLATFORM_ADMIN_SECRET`, `AGENT_TOKEN_SECRET`, the R2 buckets, `ENVIRONMENT`, ... — see the
+comment directly above that block for the full list). A regenerated `worker-configuration.d.ts`
+declares most of those same properties too, usually with a **different** type (e.g. required
+where the hand block marks it optional, because the code reads it with `?.`/`if (env.X)`).
+TypeScript's declaration-merging rule requires every declaration of a shared property to agree,
+and when they don't, **the diagnostic never points at the actual conflicting property** — it
+surfaces as one `Cloudflare.Env` constraint error naming whichever property tsc happens to check
+first, plus a cascade of DO-stub methods silently "disappearing" everywhere `StrandedAgent`/
+`TeamDO`/`PlatformDO` stubs are used, because `Env`'s self-inconsistency poisons the resolution
+of `StrandedAgent extends Think<Env>`'s own generic. **Neither of the two tempting fixes works**:
+removing the hand-written block, or hand-editing the DO bindings' generic type argument —
+confirmed by testing both, independently, against this exact failure.
+
+**The actual fix:** after every `wrangler types`, open the fresh `worker-configuration.d.ts` and
+delete every property from its two `Env` interfaces (the top-level one and the
+`env.preview`-scoped one) that `server.ts`'s own `declare global` block also declares, so each
+property is declared in exactly one place. `StrandedAgent`/`TeamDO`/`PlatformDO` must end up as
+a bare `DurableObjectNamespace` there (no generic argument) — current wrangler (4.130) tries to
+self-type them from the `main` entry point, which is exactly the kind of duplicate declaration
+this whole failure is about; `server.ts`'s own block is the only place that should say what
+class they are. This is a manual, per-regeneration step — nothing automates it — so the fastest
+diagnosis when `tsc` breaks right after a `wrangler types` run is to check exactly this, not to
+start reading the (real, but downstream) DO-stub errors as if they were the cause.
+
 ## Reasoning effort comes from the provider, not from us (8 Sep 2026)
 
 A team could already choose provider, key and model. It can now choose **reasoning effort**

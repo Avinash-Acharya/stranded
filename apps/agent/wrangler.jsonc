@@ -148,6 +148,17 @@
       "name": "SLACK_LIMITER",
       "namespace_id": "2002",
       "simple": { "limit": 100, "period": 60 }
+    },
+    // End-user auth (14 Sep 2026): the public /<team>/<agent> chat page's
+    // WS-fallback branch, keyed `<teamId>:<agentName>` same as
+    // WEBHOOK_LIMITER above - sheds a burst against one team's public agent
+    // before it reaches a Durable Object. Same caveat as every limiter here:
+    // best-effort, not the real ceiling - TeamDO.recordTriggerFire("chat")
+    // and recordInstanceCreation() are that.
+    {
+      "name": "PUBLIC_CHAT_LIMITER",
+      "namespace_id": "2004",
+      "simple": { "limit": 30, "period": 60 }
     }
   ],
   "durable_objects": {
@@ -233,6 +244,11 @@
           "name": "SLACK_LIMITER",
           "namespace_id": "2002",
           "simple": { "limit": 100, "period": 60 }
+        },
+        {
+          "name": "PUBLIC_CHAT_LIMITER",
+          "namespace_id": "2004",
+          "simple": { "limit": 30, "period": 60 }
         }
       ],
       "vars": {
