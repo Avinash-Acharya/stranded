@@ -62,7 +62,8 @@ function makeDb(): DatabaseSync {
       disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
       recommended_connections TEXT NOT NULL DEFAULT '[]',
         chat_retention_days INTEGER NOT NULL DEFAULT 0,
-      configured_at      TEXT
+      configured_at      TEXT,
+      profile_version    INTEGER NOT NULL DEFAULT 1
     )
   `);
   db.exec(`
@@ -123,6 +124,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     disabled_mcp_tools: "{}",
     recommended_connections: "[]",
     configured_at: null,
+    profile_version: 1,
     ...overrides,
   };
 }
@@ -299,6 +301,7 @@ describe("mergeProfilePatch", () => {
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     const merged = mergeProfilePatch(current, { instructions: "new instructions" }, "agent_default", "now");
     expect(merged.instructions).toBe("new instructions");
@@ -403,6 +406,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v1");
     writeAgentProfile(sql, {
@@ -416,6 +420,7 @@ describe("SQL CRUD against a real embedded SQLite (agent_profile / agent_tasks)"
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     });
     expect(getAgentProfileRow(sql)?.instructions).toBe("v2");
   });
@@ -838,6 +843,7 @@ describe("configured_at distinguishes a configured agent from one that merely ha
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     });
 
     const row = getAgentProfileRow(sql);

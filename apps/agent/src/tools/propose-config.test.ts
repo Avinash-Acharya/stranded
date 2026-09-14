@@ -47,7 +47,8 @@ function makeDb(): DatabaseSync {
       disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
       recommended_connections TEXT NOT NULL DEFAULT '[]',
         chat_retention_days INTEGER NOT NULL DEFAULT 0,
-      configured_at      TEXT
+      configured_at      TEXT,
+      profile_version    INTEGER NOT NULL DEFAULT 1
     )
   `);
   db.exec(`

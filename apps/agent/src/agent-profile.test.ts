@@ -1,16 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  type AgentProfileRow,
   type AgentTaskRow,
   AGENT_PURPOSE_MAX_LENGTH,
   agentPurpose,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
+  cloneProfileForNewInstance,
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
   extractSearchKeywords,
   llmCredentialIdFromRow,
+  mergeProfileResync,
   parseToolIds,
+  profileResyncPatch,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -78,6 +82,7 @@ describe("agent_profile.tools -> tool set (brief item 3)", () => {
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     const toolIds = profileToolIdsFromRow(profileRow);
     expect(toolIds).toEqual(["imap"]);
@@ -111,6 +116,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(enabledVendorIdsFromRow(row)).toEqual([]);
   });
@@ -127,6 +133,7 @@ describe("agent_profile.enabled_vendors (Final verdict on tool connectivity, Aug
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(enabledVendorIdsFromRow(row)).toEqual(["github"]);
     expect(parseToolIds("{}", ["sentry"])).toEqual(["sentry"]);
@@ -154,6 +161,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -170,6 +178,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       disabled_mcp_tools: JSON.stringify({ github: ["delete_repo", "create_gist"] }),
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({ github: ["delete_repo", "create_gist"] });
   });
@@ -186,6 +195,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       disabled_mcp_tools: "not json",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -202,6 +212,7 @@ describe("disabledMcpToolsFromRow (live-caught bloat investigation, Aug 2026)", 
       disabled_mcp_tools: JSON.stringify(["github"]),
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(disabledMcpToolsFromRow(row)).toEqual({});
   });
@@ -224,6 +235,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm");
   });
@@ -240,6 +252,7 @@ describe("llmCredentialIdFromRow (per-agent model selection)", () => {
       disabled_mcp_tools: "{}",
       recommended_connections: "[]",
       configured_at: null,
+      profile_version: 1,
     };
     expect(llmCredentialIdFromRow(row)).toBe("llm:groq-fast");
   });
@@ -481,5 +494,111 @@ describe("agentPurpose", () => {
   it("leaves a line that is exactly at the cap untouched", () => {
     const exact = "y".repeat(AGENT_PURPOSE_MAX_LENGTH);
     expect(agentPurpose(exact)).toBe(exact);
+  });
+});
+
+// End-user auth's agent_profile propagation (pivot doc §8, 14 Sep 2026):
+// clone-on-create + resync-on-save. See the module header on
+// cloneProfileForNewInstance/profileResyncPatch/mergeProfileResync for the
+// full design; these tests are the spec for the field list agreement the
+// whole mechanism depends on.
+
+function ownerRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
+  return {
+    id: 1,
+    name: "support_bot",
+    instructions: "You triage support tickets.",
+    tools: JSON.stringify(["imap"]),
+    enabled_vendors: JSON.stringify(["github"]),
+    model_override: "llm:fast",
+    updated_at: "2026-09-14T00:00:00.000Z",
+    disabled_mcp_tools: JSON.stringify({ github: ["delete_repo"] }),
+    recommended_connections: JSON.stringify([{ vendorId: "github", label: "GitHub", reason: "issues" }]),
+    configured_at: "2026-09-01T00:00:00.000Z",
+    profile_version: 7,
+    ...overrides,
+  };
+}
+
+describe("cloneProfileForNewInstance", () => {
+  it("copies every resync field, including profile_version, verbatim from the owner", () => {
+    const clone = cloneProfileForNewInstance(ownerRow(), "support_bot");
+    expect(clone.instructions).toBe("You triage support tickets.");
+    expect(clone.tools).toBe(JSON.stringify(["imap"]));
+    expect(clone.enabled_vendors).toBe(JSON.stringify(["github"]));
+    expect(clone.model_override).toBe("llm:fast");
+    expect(clone.disabled_mcp_tools).toBe(JSON.stringify({ github: ["delete_repo"] }));
+    expect(clone.configured_at).toBe("2026-09-01T00:00:00.000Z");
+    expect(clone.profile_version).toBe(7);
+  });
+
+  it("overrides name to the instance's own definitionName, never the owner's", () => {
+    const clone = cloneProfileForNewInstance(ownerRow({ name: "support_bot" }), "support_bot");
+    expect(clone.name).toBe("support_bot");
+  });
+
+  it("stamps a fresh updated_at rather than copying the owner's", () => {
+    const clone = cloneProfileForNewInstance(ownerRow({ updated_at: "2020-01-01T00:00:00.000Z" }), "x");
+    expect(clone.updated_at).not.toBe("2020-01-01T00:00:00.000Z");
+  });
+
+  it("seeds an equally-unconfigured instance when the owner has no row yet", () => {
+    const clone = cloneProfileForNewInstance(null, "brand_new");
+    expect(clone.instructions).toBe("");
+    expect(clone.configured_at).toBeNull();
+    expect(clone.profile_version).toBe(1);
+    expect(clone.name).toBe("brand_new");
+  });
+});
+
+describe("profileResyncPatch", () => {
+  it("carries exactly the resync fields, and only those", () => {
+    const patch = profileResyncPatch(ownerRow());
+    expect(patch).toEqual({
+      instructions: "You triage support tickets.",
+      tools: JSON.stringify(["imap"]),
+      enabled_vendors: JSON.stringify(["github"]),
+      model_override: "llm:fast",
+      disabled_mcp_tools: JSON.stringify({ github: ["delete_repo"] }),
+      configured_at: "2026-09-01T00:00:00.000Z",
+      profile_version: 7,
+    });
+    // Never leaks recommended_connections or name - those stay
+    // instance-local, never overwritten by a resync (mergeProfileResync
+    // below carries them through from the receiving instance's own row).
+    expect(patch).not.toHaveProperty("recommended_connections");
+    expect(patch).not.toHaveProperty("name");
+  });
+});
+
+describe("mergeProfileResync", () => {
+  it("applies every patch field onto the current row", () => {
+    const current = ownerRow({ name: "support_bot", profile_version: 3 });
+    const patch = profileResyncPatch(ownerRow({ instructions: "New instructions", profile_version: 9 }));
+    const merged = mergeProfileResync(current, patch, "support_bot");
+    expect(merged.instructions).toBe("New instructions");
+    expect(merged.profile_version).toBe(9);
+  });
+
+  it("keeps the receiving instance's own recommended_connections, never the patch's", () => {
+    const current = ownerRow({ recommended_connections: JSON.stringify([{ vendorId: null, label: "Local note", reason: "r" }]) });
+    const patch = profileResyncPatch(ownerRow());
+    const merged = mergeProfileResync(current, patch, "support_bot");
+    expect(merged.recommended_connections).toBe(
+      JSON.stringify([{ vendorId: null, label: "Local note", reason: "r" }]),
+    );
+  });
+
+  it("falls back to the same defaults as a brand-new instance when there is no current row", () => {
+    const patch = profileResyncPatch(ownerRow());
+    const merged = mergeProfileResync(null, patch, "support_bot");
+    expect(merged.name).toBe("support_bot");
+    expect(merged.recommended_connections).toBe("[]");
+  });
+
+  it("stamps a fresh updated_at", () => {
+    const patch = profileResyncPatch(ownerRow());
+    const merged = mergeProfileResync(ownerRow({ updated_at: "2020-01-01T00:00:00.000Z" }), patch, "x");
+    expect(merged.updated_at).not.toBe("2020-01-01T00:00:00.000Z");
   });
 });

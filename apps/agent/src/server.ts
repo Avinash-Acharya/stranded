@@ -36,8 +36,10 @@ import { createMcpHandler } from "agents/mcp/server";
 import {
   type AgentProfileRow,
   type AgentTaskRow,
+  type ProfileResyncFields,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
+  cloneProfileForNewInstance,
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
@@ -46,8 +48,10 @@ import {
   estimateTokens,
   extractSearchKeywords,
   llmCredentialIdFromRow,
+  mergeProfileResync,
   parseRecommendedConnections,
   type RecommendedConnection,
+  profileResyncPatch,
   profileToolIdsFromRow,
   requiredCredentialProviders,
   resolveTools,
@@ -1943,7 +1947,8 @@ export class StrandedAgent extends Think<Env> {
         disabled_mcp_tools TEXT NOT NULL DEFAULT '{}',
         recommended_connections TEXT NOT NULL DEFAULT '[]',
         chat_retention_days INTEGER NOT NULL DEFAULT 0,
-        configured_at      TEXT
+        configured_at      TEXT,
+        profile_version    INTEGER NOT NULL DEFAULT 1
       )
     `;
     // Pre-launch dev data only (same call made for the Secrets Store root-key
@@ -1985,6 +1990,15 @@ export class StrandedAgent extends Think<Env> {
         SET configured_at = updated_at
         WHERE configured_at IS NULL AND instructions <> ''
       `;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    // End-user auth (14 Sep 2026): every row that predates this column reads
+    // back the DEFAULT 1, same as a brand-new agent's first-ever write - both
+    // are "nothing has resynced against this yet", which is the correct
+    // starting point either way.
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN profile_version INTEGER NOT NULL DEFAULT 1`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -3989,7 +4003,9 @@ export class StrandedAgent extends Think<Env> {
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
       configured_at: current?.configured_at ?? null,
+      profile_version: (current?.profile_version ?? 0) + 1,
     });
+    await this.resyncEndUserInstances();
   }
 
   // "Forget this custom server" (Aug 2026): the read this agent's own DO can
@@ -4034,7 +4050,9 @@ export class StrandedAgent extends Think<Env> {
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
       configured_at: current?.configured_at ?? null,
+      profile_version: (current?.profile_version ?? 0) + 1,
     });
+    await this.resyncEndUserInstances();
   }
 
   private getDisabledMcpTools(): Record<string, string[]> {
@@ -4068,7 +4086,9 @@ export class StrandedAgent extends Think<Env> {
       // is not configuring an agent - see configured_at on AgentProfileRow for
       // the bug that came from conflating the two.
       configured_at: current?.configured_at ?? null,
+      profile_version: (current?.profile_version ?? 0) + 1,
     });
+    await this.resyncEndUserInstances();
   }
 
   // ------------------------------------------------------------------
@@ -4575,7 +4595,7 @@ export class StrandedAgent extends Think<Env> {
   // from there, not duplicated here.
   async applyConfigPatch(patch: ConfigPatchBody): Promise<ApplyConfigPatchResult> {
     this.ensureAgentProfileReady();
-    return applyAgentConfigPatch(
+    const result = await applyAgentConfigPatch(
       {
         sql: this.sql.bind(this),
         reconcile: () => this.internal_reconcileScheduledTasks(),
@@ -4585,6 +4605,103 @@ export class StrandedAgent extends Think<Env> {
       this.instanceRef.definitionName,
       patch,
     );
+    if (result.ok && patch.profile) await this.resyncEndUserInstances();
+    return result;
+  }
+
+  // ------------------------------------------------------------------
+  // End-user auth: agent_profile propagation (pivot doc §8, 14 Sep 2026)
+  // ------------------------------------------------------------------
+  //
+  // agent-profile.ts's header explains why this stays clone-on-create +
+  // resync-on-save rather than a real physical move of agent_profile to a
+  // shared definition-level store. The four RPCs below are the whole of
+  // that mechanism.
+
+  // Cross-instance RPC surface for the owner's own row - deliberately public
+  // (getAgentProfileRow above stays private, for this instance's own reads),
+  // read fresh every call like every other agent_profile read in this file.
+  async getProfileForClone(): Promise<AgentProfileRow | null> {
+    this.ensureAgentProfileReady();
+    return this.getAgentProfileRow();
+  }
+
+  // The cheap half of the pull-based self-heal: an end-user instance can ask
+  // "has the owner changed since I last synced" for the cost of one integer,
+  // not a whole profile fetch - see the call site in beforeTurn/onChatResponse
+  // (wherever an end-user turn actually starts, wired in Phase 6/7) for why
+  // that distinction matters on a per-turn hot path.
+  async getProfileVersion(): Promise<number> {
+    this.ensureAgentProfileReady();
+    return this.getAgentProfileRow()?.profile_version ?? 0;
+  }
+
+  // Seeds (or re-seeds) THIS instance's own agent_profile row from the owner
+  // instance of the same definition. Idempotent by construction - safe to
+  // call unconditionally on every end-user-instance creation/wake rather than
+  // gating on "is this really new" (agent-destroy.ts's teardown already
+  // documents the same "wasteful, never destructive" posture for its own
+  // retries). A no-op on an owner instance - there's nothing to seed itself
+  // from.
+  async seedProfileFromOwner(): Promise<void> {
+    this.ensureAgentProfileReady();
+    if (this.instanceRef.endUserId === null) return;
+    const ownerKey = instanceKeyFor(
+      ownerInstance(this.instanceRef.teamId, this.instanceRef.definitionName),
+    );
+    const owner = await getAgentByName(this.env.StrandedAgent, ownerKey);
+    const ownerRow = await owner.getProfileForClone();
+    writeAgentProfile(
+      this.sql.bind(this),
+      cloneProfileForNewInstance(ownerRow, this.instanceRef.definitionName),
+    );
+  }
+
+  // The receiving half of a resync fan-out (resyncEndUserInstances below) -
+  // called on every OTHER instance of a definition right after the owner's
+  // own write succeeds. Merges rather than replaces: recommended_connections
+  // and this instance's own `id`/`name` are carried through from whatever
+  // row already exists here, never from the patch - see
+  // mergeProfileResync's own comment for why.
+  async applyProfileResync(patch: ProfileResyncFields): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    writeAgentProfile(
+      this.sql.bind(this),
+      mergeProfileResync(current, patch, this.instanceRef.definitionName),
+    );
+  }
+
+  // The push half of propagation: fans a resync out to every other instance
+  // of this definition right after an owner-instance save. Best-effort and
+  // never allowed to fail the save it followed - a builder's config save
+  // must always appear to succeed from their side, and a fan-out that missed
+  // one instance is caught by that instance's own pull-based check on its
+  // next turn (getProfileVersion/seedProfileFromOwner above), not by retrying
+  // here. Guarded to owner-instance callers only: an end-user instance never
+  // reaches any of the write paths that call this (setVendorEnabled/
+  // setLlmCredentialId/setVendorToolDenylist/applyConfigPatch are all
+  // reachable only from the builder's own web routes), so this check is
+  // belt-and-suspenders, not the enforcement point.
+  private async resyncEndUserInstances(): Promise<void> {
+    if (this.instanceRef.endUserId !== null) return;
+    const ownerRow = this.getAgentProfileRow();
+    if (!ownerRow) return;
+    const patch = profileResyncPatch(ownerRow);
+    const team = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
+    const instances = await team.listInstancesForDefinition(this.instanceRef.definitionName);
+    for (const instance of instances) {
+      if (instance.end_user_id === null) continue; // the owner itself
+      try {
+        const stub = await getAgentByName(this.env.StrandedAgent, instance.instance_key);
+        await stub.applyProfileResync(patch);
+      } catch {
+        // Swallowed on purpose - see this method's own doc comment. A
+        // failed fan-out leaves that one instance stale until its own next
+        // turn's pull-based check catches up, not a reason to fail this
+        // save or block the other instances in this loop.
+      }
+    }
   }
 
   // Live-caught (Aug 2026): a `propose_config` confirm-card showed "Confirm"

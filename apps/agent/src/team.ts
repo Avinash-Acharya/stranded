@@ -1081,6 +1081,18 @@ export class TeamDO extends Agent<Env> {
     );
   }
 
+  // End-user auth (14 Sep 2026): the read agent-profile.ts's resync fan-out
+  // (server.ts's applyConfigPatch/setVendorEnabled/setLlmCredentialId/
+  // setVendorToolDenylist) and agent-destroy.ts's teardown both need - "which
+  // instances exist for this definition, and who owns each" is exactly what
+  // agent_instances was built to answer (see agent-instances.ts's own header
+  // - "stage 2/3 ... have real data to read instead of nothing"), so this is
+  // that read, not a new index.
+  async listInstancesForDefinition(definitionName: string): Promise<agentInstances.AgentInstanceRow[]> {
+    this.ensureReady();
+    return agentInstances.listInstances(this.sql.bind(this), definitionName);
+  }
+
   async updateAgentSummary(
     name: string,
     summary: { taskCount: number; scheduleSummary: string | null; purpose?: string | null },
