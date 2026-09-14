@@ -4,6 +4,7 @@ import { Think } from "@cloudflare/think";
 import type {
   ChatResponseResult,
   Session,
+  StepContext,
   ThinkScheduledTasks,
   ToolCallContext,
   ToolCallResultContext,
@@ -2032,6 +2033,18 @@ export class StrandedAgent extends Think<Env> {
   // operator/agent-authored, not user data.
   private _lastTurnDebug: LastTurnDebug | undefined;
 
+  // Run-outcome logging (build order item 4, 14 Sep 2026): accumulated
+  // across onStepEnd's calls for the turn in progress, read and cleared by
+  // onChatResponse - the same "set during a turn, read back at its own
+  // onChatResponse" pattern currentRunKind/currentTaskName already use
+  // safely as a plain field. This is NOT the currentUserId bug (see that
+  // field's own comment): that one crossed a real hibernation gap between
+  // two separate DO wakes (connect, then a later message); onStepEnd and
+  // the onChatResponse call closing the same turn are both part of one
+  // continuous turn-processing execution, with no idle gap for hibernation
+  // to evict the instance in between.
+  private _turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
+
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
   // onConnect but read back as undefined in onChatResponse on real
@@ -3879,6 +3892,21 @@ export class StrandedAgent extends Think<Env> {
     if (!ctx.success) await this.recordToolFailure(ctx.toolName, ctx.error);
   }
 
+  // Run-outcome logging's token source. Fires after every step (initial,
+  // continue, tool-result) with that step's own usage - accumulated here
+  // rather than read once at the end, because a multi-step turn (tool
+  // calls, compaction) has more than one step and only the sum is the
+  // turn's real cost. See _turnUsage's own comment for why a plain field is
+  // safe across these two hooks specifically.
+  onStepEnd(ctx: StepContext): void {
+    const usage = ctx.usage;
+    if (!usage) return;
+    const acc = (this._turnUsage ??= { inputTokens: 0, outputTokens: 0, totalTokens: 0 });
+    acc.inputTokens += usage.inputTokens ?? 0;
+    acc.outputTokens += usage.outputTokens ?? 0;
+    acc.totalTokens += usage.totalTokens ?? 0;
+  }
+
   // A failed tool call, written down.
   //
   // This hook used to take `_ctx` and discard it, which is how a GitHub
@@ -5011,6 +5039,8 @@ export class StrandedAgent extends Think<Env> {
     const approvedRunKind = this.getAndClearCurrentRunKind();
     const kind = scheduledKind ?? "chat";
     const currentUserId = this.getCurrentUserId();
+    const turnUsage = this._turnUsage;
+    this._turnUsage = undefined;
 
     // The Slack half of the round trip. Everything else about a turn ends
     // here on screen; a Slack turn has to end in the thread the question was
@@ -5111,6 +5141,24 @@ export class StrandedAgent extends Think<Env> {
       userText,
       assistantText,
       status: result.status === "error" ? "error" : "completed",
+    });
+
+    // Build order item 4 (14 Sep 2026): the durable, unpruned record
+    // marketplace ranking will read later - see run-outcomes.ts's header.
+    // Written for every turn this hook sees (aborted turns already returned
+    // above), same "every turn, not just successes" reasoning the analytics
+    // capture above already uses - a team whose turns all error looks
+    // identical to a healthy one if only successes are counted.
+    await team.recordRunOutcome({
+      agentName,
+      endUserId: this.instanceRef.endUserId,
+      kind,
+      status: result.status === "error" ? "error" : "completed",
+      runId: result.requestId,
+      durationMs: liveTurn ? Date.now() - liveTurn.startedAt : null,
+      inputTokens: turnUsage?.inputTokens ?? null,
+      outputTokens: turnUsage?.outputTokens ?? null,
+      totalTokens: turnUsage?.totalTokens ?? null,
     });
 
     if (result.status !== "completed") return;
@@ -6379,7 +6427,8 @@ export default {
       // the DO, so a stale or forged `:name` must not be able to resurrect
       // (or newly conjure) a live, scheduled, billing agent as a side
       // effect of a plain GET, let alone a PATCH.
-      const validNames = agentNamesForFanout(await team.listAgents());
+      const agentRows = await team.listAgents();
+      const validNames = agentNamesForFanout(agentRows);
       if (!validNames.includes(name)) {
         return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
       }
@@ -6387,9 +6436,16 @@ export default {
 
       if (request.method === "GET") {
         const config = await agent.getAgentEditConfig();
+        // Build order item 4's listing metadata - lives on the registry
+        // (team_agents), not this agent's own DO, so it comes from the
+        // listAgents() row already fetched above rather than a second RPC.
+        const registryRow = agentRows.find((r) => r.name === name);
         return Response.json({
           name,
           ...config,
+          category: registryRow?.category ?? null,
+          description: registryRow?.description ?? null,
+          pricingNote: registryRow?.pricing_note ?? null,
           toolCatalog: TOOL_CATALOG_ENTRIES,
           // Per-agent model selection: bundled into the same GET so the
           // edit page's model picker doesn't need a second round-trip -
@@ -6402,6 +6458,11 @@ export default {
         ConfigPatchBody & {
           displayName?: string;
           llmCredentialId?: string | null;
+          // Build order item 4: listing metadata, a whole-object write like
+          // displayName below - see team-agents.ts's setAgentMetadata.
+          category?: string | null;
+          description?: string | null;
+          pricingNote?: string | null;
           // Reload-safety bookkeeping for propose_config's confirm-card -
           // see recordAppliedProposal above. Carried on this PATCH rather
           // than sent as its own request so the record can't be lost between
@@ -6477,6 +6538,21 @@ export default {
         await team.setAgentDisplayName(name, body.displayName.trim());
         changeParts.push(`renamed to "${body.displayName.trim()}"`);
       }
+      // Build order item 4's listing metadata. Any one of the three present
+      // on the body triggers a write of all three - the edit form shows
+      // them together, so a save always carries the form's whole current
+      // state, same as `profile` above.
+      if ("category" in body || "description" in body || "pricingNote" in body) {
+        const registryRow = agentRows.find((r) => r.name === name);
+        await team.setAgentMetadata(name, {
+          category: body.category !== undefined ? body.category : (registryRow?.category ?? null),
+          description:
+            body.description !== undefined ? body.description : (registryRow?.description ?? null),
+          pricingNote:
+            body.pricingNote !== undefined ? body.pricingNote : (registryRow?.pricing_note ?? null),
+        });
+        changeParts.push("listing details updated");
+      }
       // Activity log entry (KB §9d.1's customer-facing feed): a config PATCH
       // never used to write a row here at all - "who changed what on this
       // agent's instructions/tools/schedule" was invisible on /activity.
@@ -6517,6 +6593,45 @@ export default {
         );
       }
       return Response.json({ ok: true, taskCount: result.taskCount, scheduleSummary: result.scheduleSummary });
+    }
+
+    // Build order item 4's usage read endpoint + the per-agent analytics
+    // panel's data source, one and the same - pivot doc §7/§11: "a usage
+    // read API or webhook keyed by end-user ID... a read endpoint over data
+    // already recorded, not a billing system." `endUserId` narrows to one
+    // end user's own usage; omitted, it's the whole agent's window (what
+    // the analytics panel shows). No role gate, same as the config route's
+    // GET side - any team member can view.
+    //
+    // Known, deferred gap: this is only reachable through an authenticated
+    // builder session (proxied via apps/web, same as every other
+    // /api/team/* route). A builder's own external backend cannot call it
+    // yet - that needs a server-to-server API-key auth scheme, a separate
+    // decision this pass doesn't invent. What ships here satisfies the
+    // analytics panel and a builder checking usage from inside the product.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/usage") &&
+      request.method === "GET"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "usage") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const sinceDaysParam = url.searchParams.get("days");
+      const sinceDays = sinceDaysParam ? Number.parseInt(sinceDaysParam, 10) : undefined;
+      const endUserId = url.searchParams.get("endUserId") ?? undefined;
+      const usage = await team.getAgentUsage(name, {
+        sinceDays: Number.isFinite(sinceDays) ? sinceDays : undefined,
+        endUserId,
+      });
+      return Response.json({ name, ...usage });
     }
 
     // Which propose_config proposals in this agent's transcript have already

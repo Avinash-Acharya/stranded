@@ -169,7 +169,10 @@ function makeRegistryDb(): DatabaseSync {
       purpose          TEXT,
       created_by       TEXT NOT NULL,
       created_at       TEXT NOT NULL,
-      updated_at       TEXT NOT NULL
+      updated_at       TEXT NOT NULL,
+      category         TEXT,
+      description      TEXT,
+      pricing_note     TEXT
     )
   `);
   // Same DDL as team.ts's ensureReady() - end-user auth (14 Sep 2026).
@@ -566,6 +569,9 @@ describe("retry-destroy for a row stuck in 'destroying' (Task 4)", () => {
         created_by: "u_owner",
         created_at: "2026-08-21T00:00:00.000Z",
         updated_at: "2026-08-21T00:00:00.000Z",
+        category: null,
+        description: null,
+        pricing_note: null,
       },
     ];
     expect(planRetryDestroy(rows, PRIMARY_AGENT_NAME).ok).toBe(true);

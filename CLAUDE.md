@@ -2039,8 +2039,27 @@ the other order they get written twice.
    creation. **Known, deferred gap:** a team slug matching an existing top-level route
    (`chat`, `login`, …) is unreachable at `/<slug>/<agent>` — a dead end for that one team,
    not a security issue; a reserved-word blocklist would close it, not built yet.
-4. **Run-outcome logging** (the new append-only table), **agent metadata** (category,
-   description, pricing), the **usage read endpoint**, and the **per-agent analytics panel**.
+4. **Run-outcome logging, agent metadata, usage read endpoint, analytics panel — done
+   (14 Sep 2026).** `run_outcomes` (`run-outcomes.ts`, TeamDO SQLite) is the durable,
+   append-only record — never pruned, unlike `activity_log` — written once per turn from the
+   agent DO's own `onChatResponse`, right beside `logActivity`: agent name, end-user id (null
+   for the builder's owner instance), trigger kind, status, duration, and token counts
+   (accumulated across steps via a new `onStepEnd` override). **"Cost" is deliberately not
+   computed** — BYOK means five providers plus arbitrary custom endpoints, each with their own
+   (and frequently changing) per-token pricing, and inventing a price table now is exactly the
+   trap this file already names elsewhere ("hardcoded competitor pricing went stale inside
+   three weeks"). Token counts are the honest, durable primitive; a dollar figure is a
+   maintained price table away, not built this pass. **Agent metadata** (category,
+   description, pricing note) is three new nullable columns on `team_agents` — free text, no
+   fixed taxonomy yet, for the eventual stage-2 listing page; `pricing_note` is descriptive
+   only and enforces nothing, matching BYOP (Stranded is not in the money flow). **The usage
+   read endpoint** (`GET /api/team/agent/:name/usage?days=&endUserId=`) is the pivot doc's
+   "usage read API... keyed by end-user ID" obligation, satisfied for the one caller that
+   exists today: the per-agent **analytics panel** on `/agents/:name` (runs, errors, distinct
+   end users, tokens, last 7 days), reached through the same authenticated builder-session
+   proxy every other `/api/team/*` route uses. **Known, deferred gap:** a builder's own
+   external backend cannot call this endpoint yet — that needs a server-to-server API-key auth
+   scheme, a separate decision this pass doesn't invent.
 5. **Per-instance loop protection.** Max steps per run exists (`loopPolicyStopWhen`); max runs
    per instance per hour does not. Workers subrequest limits do **not** cover this — an
    alarm-driven loop across fifty runs is fifty individually legal requests. A looping agent

@@ -15,6 +15,7 @@ import { MailboxTool } from "@/components/app/mailbox-tool";
 import { SlackTrigger } from "@/components/app/slack-trigger";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
+import { AgentAnalytics } from "@/components/app/agent-analytics";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -65,6 +66,13 @@ type ConfigResponse = {
   llmConfigs: LlmConfigEntry[];
   llmCredentialId: string;
   chatRetentionDays: number;
+  // Build order item 4's listing metadata (14 Sep 2026) - lives on the team
+  // registry, not this agent's own DO, but bundled into this same GET so
+  // the edit form doesn't need a second round-trip (same reasoning
+  // llmConfigs is already bundled here for).
+  category: string | null;
+  description: string | null;
+  pricingNote: string | null;
   error?: string;
 };
 
@@ -87,6 +95,8 @@ type EditableTask = {
 // being a reasonable way to get back to one of them.
 const AGENT_TOC_ITEMS = [
   { id: "settings", label: "Settings" },
+  { id: "analytics", label: "Analytics" },
+  { id: "listing", label: "Listing" },
   { id: "tasks", label: "Tasks" },
   { id: "webhook", label: "Webhook" },
   { id: "email", label: "Email" },
@@ -148,6 +158,9 @@ export default function AgentEditPage() {
 
   const [displayName, setDisplayName] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [category, setCategory] = useState("");
+  const [description, setDescription] = useState("");
+  const [pricingNote, setPricingNote] = useState("");
   const [tasks, setTasks] = useState<EditableTask[]>([]);
   const [llmConfigs, setLlmConfigs] = useState<LlmConfigEntry[]>([]);
   const [selectedLlmId, setSelectedLlmId] = useState("");
@@ -177,6 +190,9 @@ export default function AgentEditPage() {
     setDisplayName(summary?.displayName ?? name);
     setIsPrimary(Boolean(summary?.isPrimary));
     setInstructions(config.instructions);
+    setCategory(config.category ?? "");
+    setDescription(config.description ?? "");
+    setPricingNote(config.pricingNote ?? "");
     // A stored tools id outside the real catalog (e.g. a hallucinated
     // "bash" from a since-rejected propose_config proposal, back when
     // the write path didn't check catalog membership yet) has no
@@ -228,6 +244,9 @@ export default function AgentEditPage() {
         // (mailbox-tool.tsx) writes it directly, and sending a copy loaded
         // when this form mounted would undo a toggle made since.
         profile: { instructions },
+        category: category.trim() || null,
+        description: description.trim() || null,
+        pricingNote: pricingNote.trim() || null,
         tasks: tasks.map((t) => ({
           id: t.id,
           name: t.name,
@@ -416,6 +435,44 @@ export default function AgentEditPage() {
                 can&apos;t be recovered.
               </p>
             </div>
+          </Card>
+
+          <Card id="analytics" className="scroll-mt-24 p-6">
+            <SectionHeader label="Analytics" />
+            <AgentAnalytics agentName={name} />
+          </Card>
+
+          <Card id="listing" className="scroll-mt-24 space-y-5 p-6">
+            <SectionHeader label="Listing" />
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              Shown when this agent is listed on Stranded (stage 2 — not live yet). Optional for
+              now.
+            </p>
+            <Field label="Category">
+              <Input
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                placeholder="e.g. customer support, research, coding"
+              />
+            </Field>
+            <Field label="Description">
+              <Textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="What this agent does, for someone who isn't you."
+              />
+            </Field>
+            <Field
+              label="Pricing note"
+              hint="Descriptive only — Stranded doesn't process payments or enforce this. You bill your own users through your own processor."
+            >
+              <Input
+                value={pricingNote}
+                onChange={(e) => setPricingNote(e.target.value)}
+                placeholder="e.g. Free, or $5/mo via my own Stripe"
+              />
+            </Field>
           </Card>
 
           <Card id="tasks" className="scroll-mt-24 p-6">

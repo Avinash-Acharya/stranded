@@ -69,11 +69,20 @@ export interface TeamAgentRow {
   created_by: string;
   created_at: string;
   updated_at: string;
+  // Build order item 4 (14 Sep 2026): listing metadata for the eventual
+  // stage-2 marketplace page. Free text, builder-set, NULL until a builder
+  // fills them in via the edit form - see team.ts's ensureReady for why
+  // there's no fixed category taxonomy yet. `pricing_note` is descriptive
+  // only, never enforced - Stranded is not in the money flow (BYOP).
+  category: string | null;
+  description: string | null;
+  pricing_note: string | null;
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
-    SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose, created_by, created_at, updated_at
+    SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
+           created_by, created_at, updated_at, category, description, pricing_note
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -148,6 +157,24 @@ export function setAgentDisplayName(sql: SqlTaggedTemplate, name: string, displa
   sql`
     UPDATE team_agents
     SET display_name = ${displayName}, updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+// Build order item 4's listing metadata - see TeamAgentRow's own comment.
+// Same no-existence-check posture as updateAgentSummary/updateAgentStage: a
+// write racing removeAgent just matches zero rows.
+export function setAgentMetadata(
+  sql: SqlTaggedTemplate,
+  name: string,
+  metadata: { category: string | null; description: string | null; pricingNote: string | null },
+): void {
+  sql`
+    UPDATE team_agents
+    SET category = ${metadata.category},
+        description = ${metadata.description},
+        pricing_note = ${metadata.pricingNote},
+        updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;
 }

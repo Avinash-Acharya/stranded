@@ -61,7 +61,10 @@ function makeDb(): DatabaseSync {
       purpose          TEXT,
       created_by       TEXT NOT NULL,
       created_at       TEXT NOT NULL,
-      updated_at       TEXT NOT NULL
+      updated_at       TEXT NOT NULL,
+      category         TEXT,
+      description      TEXT,
+      pricing_note     TEXT
     )
   `);
   return db;

@@ -14,6 +14,12 @@ import {
   type ActivityQueryInput,
 } from "./activity-log";
 import {
+  getUsageSummary as getUsageSummaryRow,
+  recordRunOutcome as recordRunOutcomeRow,
+  type RunOutcomeEntry,
+  type UsageSummary,
+} from "./run-outcomes";
+import {
   decryptSecret,
   encryptSecret,
   generateDek,
@@ -491,6 +497,55 @@ export class TeamDO extends Agent<Env> {
         created_at      TEXT NOT NULL
       )
     `;
+    // Build order item 4 (14 Sep 2026): the durable, append-only run record
+    // marketplace ranking needs and cannot be backfilled - see
+    // run-outcomes.ts's header for why this is a separate table from
+    // activity_log (and never pruned) rather than a repurposing of it.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS run_outcomes (
+        id            TEXT PRIMARY KEY,
+        agent_name    TEXT NOT NULL,
+        end_user_id   TEXT,
+        kind          TEXT NOT NULL,
+        status        TEXT NOT NULL,
+        run_id        TEXT NOT NULL,
+        duration_ms   INTEGER,
+        input_tokens  INTEGER,
+        output_tokens INTEGER,
+        total_tokens  INTEGER,
+        created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `;
+    // Backs getUsageSummary's agent_name + created_at-range filter - same
+    // shape as activity_log's own index, same reason.
+    this.sql`
+      CREATE INDEX IF NOT EXISTS idx_run_outcomes_agent_created
+      ON run_outcomes (agent_name, created_at DESC)
+    `;
+    // Build order item 4's other half: agent metadata (category,
+    // description, pricing note) for the eventual listing page (stage 2).
+    // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
+    // that created team_agents before these columns existed. Free text, not
+    // an enum - same call as `purpose`: a fixed taxonomy is a product
+    // decision for when there's more than a handful of listed agents to
+    // sort, not something to invent now. `pricing_note` is descriptive only
+    // (mirrors user.plan_note's free-text precedent) - Stranded is not in
+    // the money flow (BYOP, closed decision), so nothing here is enforced.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN category TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN description TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN pricing_note TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     this.ready = true;
   }
 
@@ -1177,6 +1232,25 @@ export class TeamDO extends Agent<Env> {
     agentInstances.registerInstance(this.sql.bind(this), instanceKey, definitionName, endUserId);
   }
 
+  // Written once per turn from the agent DO's own onChatResponse, right
+  // alongside logActivity - see run-outcomes.ts's header for why this is a
+  // separate, unpruned table rather than another activity_log column.
+  async recordRunOutcome(entry: RunOutcomeEntry): Promise<void> {
+    this.ensureReady();
+    recordRunOutcomeRow(this.sql.bind(this), entry);
+  }
+
+  // The usage read endpoint's + analytics panel's shared query. `endUserId`
+  // narrows to one end user's own usage (the pivot doc's BYOP obligation);
+  // omitted, it's the whole agent's last-N-days summary the panel shows.
+  async getAgentUsage(
+    agentName: string,
+    input: { sinceDays?: number | null; endUserId?: string | null } = {},
+  ): Promise<UsageSummary> {
+    this.ensureReady();
+    return getUsageSummaryRow(this.sql.bind(this), { ...input, agentName });
+  }
+
   async updateAgentSummary(
     name: string,
     summary: { taskCount: number; scheduleSummary: string | null; purpose?: string | null },
@@ -1215,6 +1289,18 @@ export class TeamDO extends Agent<Env> {
   async setAgentDisplayName(name: string, displayName: string): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentDisplayName(this.sql.bind(this), name, displayName);
+  }
+
+  // Build order item 4's listing metadata (category, description, pricing
+  // note) - a whole-object write like the config PATCH's `profile`, not a
+  // per-field setter: the edit form shows all three together and saves them
+  // together, so there's no partial-update case to support.
+  async setAgentMetadata(
+    name: string,
+    metadata: { category: string | null; description: string | null; pricingNote: string | null },
+  ): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentMetadata(this.sql.bind(this), name, metadata);
   }
 
   // Lazily creates and returns this team's DEK. DOs are single-threaded only
