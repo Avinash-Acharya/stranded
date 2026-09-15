@@ -46,6 +46,10 @@ Reference material, in precedence order:
   file and `wrangler.jsonc` win.
 - `contexts/llms.txt` — an index of Cloudflare Agents SDK documentation pages (the `llms.txt`
   format), used as a link reference into `developers.cloudflare.com/agents/`. always verify the theory by visiting this docs.
+- `contexts/engineering-history.md` — the full incident write-ups for issues this file only
+  summarizes below. Lowest precedence: a historical record, not a decision source. Follow a
+  "full detail in engineering-history.md" pointer when you need the forensic trail; otherwise
+  the summary here is enough.
 
 **When asked to start implementing:** feed the agent §9a.4, §9c and §14a of the KB verbatim
 for the engineering shape, and the pivot doc's §8 for what is being built now. **Not §14b** —
@@ -181,19 +185,16 @@ lazily backfilled for every agent created before this shipped. `team_agents` sta
 header now. Full detail and what deliberately did NOT move: "The definition/instance split —
 what shipped and what didn't" below.
 
-**What's still deferred, on purpose.** `agent_profile` (instructions, tools, model, knowledge)
-still physically lives on the instance DO — but it is no longer *copied* to end-user
-instances, which now read the definition's row through one accessor rather than holding a
-clone of it (14 Sep 2026; see "`agent_profile` is shared, not copied" below for what that
-replaced and why the first attempt was wrong). A real physical move to a definition-level
-store is still deferred and now mostly pointless: the sharing seam gets the behaviour a move
-was wanted for, without touching 60+ read/write sites in a 7,800-line file with no
-integration harness. And `StrandedAgent` still parses `this.name` ad hoc at 30+ call sites
-(`this.name.split(":")`) rather than through `parseInstanceKey` — safe today because every
-key in production is 2-segment (owner-only), and loudly flagged at the one place that already
-documented the invariant (`server.ts`, the OAuth-callback redirect) plus in `agent-instance.ts`
-itself, so whoever adds the first real end-user instance finds the warning before shipping a
-silent misroute rather than after.
+**What was deferred here shipped later, once end-user auth created a real second instance to
+build it against.** `agent_profile` (instructions, tools, model, knowledge) still physically
+lives on the instance DO, but it is no longer *copied* to end-user instances — they read the
+definition's row through one accessor instead of holding a clone (14 Sep 2026; see
+"`agent_profile` is shared, not copied" below for what that replaced and why the first attempt
+was wrong). A real physical move to a definition-level store is now mostly pointless: the
+sharing seam gets the behaviour a move was wanted for, without touching 60+ read/write sites
+in a 7,800-line file with no integration harness. `StrandedAgent`'s ad hoc `this.name` parsing
+was migrated to `this.instanceRef` (via `parseInstanceKey`) in the same pass that added
+end-user auth, per the plan of doing the two together rather than speculatively in advance.
 
 **Three collisions the pivot doc does not mention, all in live code:**
 
@@ -202,10 +203,11 @@ silent misroute rather than after.
   Marketplace ranking needs a durable, append-only run-outcome record — success/failure,
   latency, cost, end-user id. That is a **new table**, not a change to `pruneActivityLog`,
   which is correctly scoped to `activity_log` alone and should stay that way.
-- **The 10-people-per-team cap will refuse end users.** `plan.ts` enforces `membershipLimit`
-  on accept/add and at `beforeCreateInvitation`. End users are not members and must never be
-  counted as them — but nothing in the code knows there is such a thing as an end user yet.
-  The first builder with eleven users hits a Pro-plan ceiling that was never meant for them.
+- **The 10-people-per-team cap must never count end users, and it doesn't.** `plan.ts`
+  enforces `membershipLimit` on accept/add and at `beforeCreateInvitation`, reading only
+  `member`/`invitation`. The `end_user` table added with end-user auth (14 Sep 2026) is
+  disjoint from both, so this was confirmed rather than fixed — see `plan.ts`'s own
+  header comment.
 - **`PlatformDO` is a single global Durable Object**, already recorded below as the hardest
   scaling ceiling in the system. Public path routing at `stranded.page/<agent>` must not
   resolve definitions through it.
@@ -214,13 +216,13 @@ silent misroute rather than after.
 territory. All three inbound channels are already built, live in production and cost nothing
 to keep — that line means *do not pitch them*, not delete them.
 
-**Not in the repo at all yet**, in the pivot's own priority order: end-user auth, path
-routing at `/<agent>`, knowledge ingestion and retrieval (there is no Vectorize binding —
-checked), run-outcome logging, a usage read API keyed by end-user id, a per-agent analytics
-panel, agent metadata (category, description, pricing), and the listing page. Loop protection
-is **partly** there: `loopPolicyStopWhen()` bounds a single run and
+**Still not in the repo**, in the pivot's own priority order: knowledge ingestion and
+retrieval (there is no Vectorize binding — checked), and the listing page beyond "coming
+soon". End-user auth, path routing, run-outcome logging, the usage read API, the per-agent
+analytics panel and agent metadata all shipped 14 Sep 2026 — see "Build order" below. Loop
+protection is **partly** there: `loopPolicyStopWhen()` bounds a single run and
 `TeamDO.recordTriggerFire()` bounds runs per hour per team — what is missing is a
-per-*instance* cap, which is a different key.
+per-*instance* cap, which is a different key (build order item 5).
 
 **Every customer-facing surface still describes the old product.** The landing page, `/terms`
 §3, `/privacy`, `PLATFORM_CAPABILITIES` in `apps/agent/src/server.ts`, and the MCP tool
@@ -238,50 +240,16 @@ The first build-order item. Scoped down from a full physical migration to the pa
 both real and safe to ship to a live product with no integration-test harness against real
 Durable Objects: **addressing and the instance registry**, not moving `agent_profile` itself.
 
-**What shipped, all in `apps/agent`:**
-
-- **`agent-instance.ts`** — `AgentInstanceRef { teamId, definitionName, endUserId }` and
-  `instanceKeyFor()` / `parseInstanceKey()`. The owner instance's key
-  (`endUserId: null`) is **byte-identical** to the `${teamId}:${agentName}` every call site
-  computed inline before this existed — introducing it moved no data and changed no running
-  DO's identity. The end-user branch (`${teamId}:${name}:u:${endUserId}`) is written, tested
-  and not yet called from anywhere.
-- **`agent-instances.ts`** + a new `agent_instances` table in `TeamDO` (`team.ts`'s
-  `ensureReady()`, right beside `team_agents`') — the **instance** registry: which DOs exist
-  for a definition, and who owns each (`end_user_id = NULL` = the builder's own instance, the
-  only kind that exists today). `registerAgent` seeds the owner row; `removeAgent` clears
-  every instance row for that definition; `listAgents` lazily backfills a row for every
-  definition registered before this table existed (same read-through idiom already used for
-  the legacy OAuth-grant fallback).
-- `team-agents.ts` and `agent-profile.ts` got header comments naming which side of the split
-  they are (`team_agents` = definition registry; `agent_profile` = definition *data*, still
-  physically instance-resident — see below) — vocabulary now matches architecture.
-- 17 new tests (`agent-instance.test.ts`, `agent-instances.test.ts`), full suite green
-  (33 files, 713 tests), `tsc --noEmit` clean, changes confined to `apps/agent`.
-
-**What deliberately did NOT ship, and why:**
-
-- **`agent_profile` (instructions, tools, model, knowledge) was not moved off the instance
-  DO.** That is the physical half of the split — a definition-level store multiple instances
-  could share — and it touches 60+ read/write sites across a 7,800-line `server.ts` with no
-  `@cloudflare/vitest-pool-workers` to catch a mistake before production does. There is also
-  nothing to share it *with* yet: zero definitions have a second instance. Move it once
-  end-user auth creates a real second instance to test the move against.
-- **`StrandedAgent` still parses its own `this.name` ad hoc, not through `parseInstanceKey`.**
-  Found while building this: 30+ call sites in `server.ts` do `this.name.split(":")[0]` /
-  `[1]` / `.slice(teamId.length + 1)` — two subtly different idioms, both assuming exactly two
-  colon-delimited segments. That's true for every key in production today (owner-only) and
-  breaks, mostly silently, the day an end-user-suffixed key is ever actually constructed
-  (`agentName` comes out as `"def:u:eu1"`, and registry lookups keyed on it just no-op rather
-  than throw). Flagged loudly in both `agent-instance.ts`'s header and at `server.ts`'s
-  OAuth-callback redirect (the one place that already asserted the two-segment invariant in
-  prose) — grep `this.name.split(":")` before wiring up the first real end-user instance, and
-  migrate every hit to `parseInstanceKey()` in that same change.
-- **Tearing down a multi-instance definition isn't handled.** `removeAgent` clears every
-  `agent_instances` *row* for a destroyed definition, but doesn't destroy the Durable Objects
-  behind any non-owner rows — there are none yet. `agent-destroy.ts`'s teardown will need to
-  enumerate `agent_instances` the way it already enumerates `team_agents`
-  (`destroyAllTeamAgents`) once that's a real scenario.
+`agent-instance.ts` (`AgentInstanceRef`, `instanceKeyFor`, `parseInstanceKey`) is the one
+place that turns (team, definition, end-user-or-null) into a DO id — the owner instance's key
+is byte-identical to the `${teamId}:${agentName}` every call site computed inline before, so
+introducing it moved no data. `agent-instances.ts` + TeamDO's `agent_instances` table is the
+paired **instance registry**; `team_agents` stays the **definition** registry. Both since-
+superseded gaps this pass deliberately left open — `agent_profile` still living on the
+instance DO, and `this.name` being parsed ad hoc instead of through `parseInstanceKey` — were
+closed once end-user auth shipped a real second instance to build the migration against; see
+"`agent_profile` is shared, not copied" and "What the pivot does to this codebase" above. Full
+build detail (test counts, exact call sites): `contexts/engineering-history.md`.
 
 ## Decided architecture (KB §14a)
 
@@ -518,102 +486,49 @@ client holds a long-lived token and cannot be asked to pick.
 
 ### "Google login is broken on production" — a shadowed cookie, and one wrong diagnosis (6 Sep 2026)
 
-**Reported:** preview signs in fine, production "doesn't hit the backend after you choose the
-account" and "sends me back to the login page."
+**Root cause: two session cookies, and better-auth reads the wrong one.** A browser that
+signed in before `6c268cf` (31 Aug, the feedback board's subdomain enabled
+`crossSubDomainCookies`) holds both a host-only and a `Domain=.stranded.page` session cookie;
+`getCookie` takes the first match, the stale one, and it never self-heals. Preview was immune
+only because its cookie was renamed (`stranded-preview`) and has no legacy twin. **The trap
+re-arms on any future change to the session cookie's name, `Domain` or `Path`** — treat that
+as a breaking migration, never a config tweak, and test in **incognito**, not another account.
 
-**The first diagnosis in this file was wrong, and the wrong version stood here for several
-hours.** It claimed the sign-in worked and the user was merely looking at a confusing no-team
-screen, citing `/api/auth/organization/list` and `get-full-organization` returning **200** as
-proof the session was real. Those endpoints had in fact returned **401 on every single call
-production ever served** — 8 of 8 across 20 hours, never one 200. The redirect to `/login` was
-real. Read the paragraph below on how to check this properly; the technique is sound, it was
-the reading of it that was invented.
-
-**Root cause: two session cookies, and better-auth reads the wrong one.** Before `6c268cf`
-(31 Aug, the feedback board's subdomain) production set its session cookie **host-only** — no
-`Domain` attribute. That commit enabled `crossSubDomainCookies`, so it now sets
-`Domain=.stranded.page`. A browser that signed in before 31 Aug holds **both**, sends both, and
-`cookies/index.mjs`'s `getCookie` takes the first match — the stale one. It never self-heals:
-each new sign-in writes a fresh session row and updates the *other* cookie, which is why the
-`session` table fills up with valid rows that nothing can use.
-
-- **Preview was immune by accident.** `02903b7` renamed preview's cookie to `stranded-preview`
-  to stop it colliding with production's on the shared parent domain. A brand-new name has no
-  legacy twin, so preview could never reproduce this — the single reason "works on preview,
-  not production" was so misleading here.
-- **It follows the cookie jar, not the account.** Two different accounts 401'd from the
-  affected profile; a third signed in cleanly in incognito minutes later. That is the test:
-  **incognito**, not another account.
-- **New users were never affected**, so this needed no code fix — only clearing the cookies.
-  The blast radius was browsers that signed in before 31 Aug, all of which were the owner's.
-- **The trap re-arms on any change to the session cookie's name, `Domain` or `Path`.** Next
-  time it takes out every logged-in user at once, silently, with no way for them to work out
-  why. Treat such a change as a breaking migration, never a config tweak.
-
-**How to actually tell whether a session is real.** `get-session` returns 200 with a null body
-either way and tells you nothing. `organization/list` and `get-full-organization` return 401
-with no session — but so does everything else, so a 401 alone only says "no session", not why.
-The decisive step is a **status-code breakdown over time**, not a single page load:
-`query_worker_observability`, `view: "calculations"`, grouped by `$metadata.trigger` **and**
-`$workers.event.response.status`. Eight 401s and zero 200s is a broken environment; a mix is a
-broken browser. Checking one request would have shown the same 401 and proved nothing.
-
-Real UI problems were also found and fixed on the way, and they stand on their own — the first
-screen after a sign-in genuinely was unreadable, it just was not the cause. At the time
-`stranded-control-prod` held users but **zero `organization` and zero `member` rows**, so every
-successful sign-in did land on `/org`'s no-team screen, which was `AuthShell` — the login page's
-own centred card, frame and logo — captioned "Almost there / No active team yet" with **"Log in"
-in the corner**:
-
-- **`AuthShell` is used by signed-out *and* signed-in screens.** The signed-in ones (`/org`
-  no-team, `/org` pick-a-team, `/org/new`) now pass `onCrossLinkClick` and get **Sign out** —
-  the only useful sideways exit when you are already authenticated. Offering "Log in" to
-  someone who just logged in is what made this unfalsifiable from the user's side.
-- **The no-team screen leads with "You're signed in"** and shows the account's email, because
-  the first job of the first screen after a sign-in is to confirm the sign-in.
-- `/org/new` read `canCreate` off a non-ok body, so a 401 rendered "You already have a team"
-  at someone with none. Non-ok now fails open, matching what its own comment always claimed.
+**How to actually tell whether a session is real:** a single request proves nothing (`401`
+means "no session" whether the environment is broken or the browser is). Use a **status-code
+breakdown over time** (`query_worker_observability`, grouped by `$metadata.trigger` and
+`$workers.event.response.status`) — all-401 is a broken environment, a mix is a broken
+browser. The first wrong diagnosis here assumed one 200 proved a real session when the
+endpoint had 401'd on every call for 20 hours; the technique above is what would have caught
+it. Full narrative: `contexts/engineering-history.md`.
 
 **Production and preview do not share a database.** A person with teams on preview is a new
-user on production, and that is not a bug — but it means preview can never exercise the
-first-run path. Test onboarding on production with an account that has no team there.
+user on production — test onboarding on production with an account that has no team there.
 
 ## `npx wrangler types` in `apps/agent` needs a follow-up step, or tsc fails confusingly (14 Sep 2026)
 
-**Symptom:** after running `npx wrangler types` in `apps/agent` (to pick up a new binding in
-`wrangler.jsonc`), `npx tsc --noEmit` produces dozens of errors that look totally unrelated to
-the binding just added — one `platform.ts` error like `Type 'Env' does not satisfy the
-constraint 'Cloudflare.Env'` naming some other property entirely, plus dozens of
-`Property 'X' does not exist on type 'DurableObjectStub<Agent<Env, unknown, Record<string,
-unknown>>>'` scattered across `server.ts` at call sites that were untouched.
+**Symptom:** after running `npx wrangler types` in `apps/agent`, `npx tsc --noEmit` produces
+dozens of errors that look unrelated to the binding just added — a `Cloudflare.Env` constraint
+error naming some untouched property, plus DO-stub methods "disappearing" across `server.ts`.
 
-**Root cause, confirmed by isolating each variable in turn:** `worker-configuration.d.ts` is
-gitignored/per-machine (never committed), and `server.ts` has its own hand-written
-`declare global { interface Env { ... } }` block that narrows several properties itself
-(`SLACK_LIMITER?: RateLimit`, `HOOK_IP_LIMITER?: RateLimit`, `CREDENTIAL_KEY`,
-`PLATFORM_ADMIN_SECRET`, `AGENT_TOKEN_SECRET`, the R2 buckets, `ENVIRONMENT`, ... — see the
-comment directly above that block for the full list). A regenerated `worker-configuration.d.ts`
-declares most of those same properties too, usually with a **different** type (e.g. required
-where the hand block marks it optional, because the code reads it with `?.`/`if (env.X)`).
-TypeScript's declaration-merging rule requires every declaration of a shared property to agree,
-and when they don't, **the diagnostic never points at the actual conflicting property** — it
-surfaces as one `Cloudflare.Env` constraint error naming whichever property tsc happens to check
-first, plus a cascade of DO-stub methods silently "disappearing" everywhere `StrandedAgent`/
-`TeamDO`/`PlatformDO` stubs are used, because `Env`'s self-inconsistency poisons the resolution
-of `StrandedAgent extends Think<Env>`'s own generic. **Neither of the two tempting fixes works**:
-removing the hand-written block, or hand-editing the DO bindings' generic type argument —
-confirmed by testing both, independently, against this exact failure.
+**Root cause:** `worker-configuration.d.ts` is gitignored/per-machine, and `server.ts` has its
+own hand-written `declare global { interface Env { ... } }` block narrowing several properties
+itself. A freshly regenerated `worker-configuration.d.ts` re-declares many of the same
+properties with a **different** type (e.g. required where the hand block says optional).
+TypeScript's declaration-merging requires every declaration of a shared property to agree, and
+when they don't, the diagnostic never points at the actual conflicting property — it surfaces
+as one `Cloudflare.Env` error naming whichever property tsc checks first, plus `Env`'s
+self-inconsistency poisoning `StrandedAgent extends Think<Env>`'s own generic resolution.
+Confirmed neither "remove the hand-written block" nor "hand-edit the DO bindings' generic type
+argument" fixes it.
 
-**The actual fix:** after every `wrangler types`, open the fresh `worker-configuration.d.ts` and
-delete every property from its two `Env` interfaces (the top-level one and the
-`env.preview`-scoped one) that `server.ts`'s own `declare global` block also declares, so each
-property is declared in exactly one place. `StrandedAgent`/`TeamDO`/`PlatformDO` must end up as
-a bare `DurableObjectNamespace` there (no generic argument) — current wrangler (4.130) tries to
-self-type them from the `main` entry point, which is exactly the kind of duplicate declaration
-this whole failure is about; `server.ts`'s own block is the only place that should say what
-class they are. This is a manual, per-regeneration step — nothing automates it — so the fastest
-diagnosis when `tsc` breaks right after a `wrangler types` run is to check exactly this, not to
-start reading the (real, but downstream) DO-stub errors as if they were the cause.
+**The actual fix, a manual step every time:** open the fresh `worker-configuration.d.ts` and
+delete every property from its two `Env` interfaces (top-level + `env.preview`) that
+`server.ts`'s own `declare global` block also declares, so each property is declared in
+exactly one place. `StrandedAgent`/`TeamDO`/`PlatformDO` must end up as a bare
+`DurableObjectNamespace` there (no generic argument) — wrangler tries to self-type them from
+the `main` entry point, which is the same duplicate-declaration problem. Nothing automates
+this, so check it first whenever `tsc` breaks right after a `wrangler types` run.
 
 ## Reasoning effort comes from the provider, not from us (8 Sep 2026)
 
@@ -677,11 +592,10 @@ enforced; only the billing is absent.
 | Agents per team | **5** (active only — archiving frees a slot) | `apps/agent` `planAgentCreation()`, reading the `maxAgents` claim on the capability token |
 | People per team | **10** (members + live pending invitations) | `web` — better-auth `membershipLimit` on accept/add, and `beforeCreateInvitation` at invite time |
 
-**Both ceilings count builders, and the pivot introduces someone they must never count
-(14 Sep 2026).** An end-user of a hosted agent is not a team member, and the first builder
-with eleven of them would otherwise hit a Pro-plan limit that was never meant for them. See
-"What the pivot does to this codebase". Nothing in `plan.ts` knows an end user exists yet, so
-this is a trap waiting for the commit that adds end-user auth, not a bug today.
+**Both ceilings count builders, never end users (confirmed 14 Sep 2026).** An end-user of a
+hosted agent is not a team member. `plan.ts`'s `teamSeatUsage`/`seatsInUse` only ever select
+from `member`/`invitation`; the `end_user` table added with end-user auth is disjoint from
+both, so this needed no code change — `plan.ts`'s own header comment records the check.
 
 The numbers are KB §11a.1's Pro row, not new ones. Free (1/1) and Scale (unlimited) exist in
 the map and are unreachable today because nothing writes a plan other than the default.
@@ -752,15 +666,12 @@ canvas, which is why it was rejected as an accent, and an 11px bold label is whe
 
 ### What can actually wake an agent (Sep 2026)
 
-Seven triggers exist in code and **all seven are live in production as of 6 Sep 2026** —
-schedule, MCP call, a person in chat, an approval, webhook, email and Slack. Email and Slack
-were the last two, and each needed a manual step that is now done; see "Email and Slack"
-below for what those were and what is still unverified.
-
-Five triggers are built: a **schedule** (`agent_tasks` + `this.schedule`, 15-minute floor
-below), an **MCP call** from a coding agent (`/api/mcp/t/[team]`), a **person** in chat, an
-**approval** resuming a parked run (`runWorkflow("RUN_AGENT_APPROVAL")` → `runApprovedTurn`),
-and an inbound **webhook**.
+**Seven triggers exist in code and all seven are live in production**: schedule
+(`agent_tasks` + `this.schedule`, 10-minute floor below), an MCP call from a coding agent
+(`/api/mcp/t/[team]`), a person in chat, an approval resuming a parked run
+(`runWorkflow("RUN_AGENT_APPROVAL")` → `runApprovedTurn`), an inbound webhook, email and
+Slack. Full production-cutover history (dates, verification steps, the landing-copy drift
+that taught "copy follows verification, not code landing"): `contexts/engineering-history.md`.
 
 The webhook is `POST /hook/<teamId>/<agentName>` on the agent Worker — unauthenticated by
 necessity (GitHub cannot mint a capability token), so like `/mcp/callback` the route's only
@@ -770,102 +681,18 @@ didn't create". Pure logic lives in `agent-webhook.ts` with its own tests; stora
 and the turn are in `StrandedAgent`. It returns 202 without waiting for the turn, because a
 provider that does not get a prompt 2xx retries, and that is how one push becomes three runs.
 
-**Email used to not be a trigger; now it is, once a routing rule exists.** The IMAP tool is
-still read-only and *polled* during a scheduled run — that is a different thing and always was.
-`onEmail`/`routeAgentEmail` are now wired (below). Until an Email Routing rule actually
-delivers to the agent Worker, `EMAIL_DOMAIN` stays unset and the whole feature reports itself
-unavailable rather than half-working.
-
-**The landing page says seven, and as of 6 Sep 2026 that is true (it briefly was not).**
-`TriggersSection.tsx`'s trigger list (it was `WorkflowSection.tsx` until the 8 Sep 2026
-rebuild) used to be the list that worked *for a customer today*,
-not the list that compiles — it said six with email in it for two deploys before anyone
-noticed, and the rule written down after that was "the copy moves when the setup step is done
-and the channel is verified end to end, not when the code lands."
-
-The copy went to seven *before* either channel worked in production — the owner's call, made
-knowingly. The gap was then closed from the other end within the hour: the production Slack
-app was created and its secrets set, `EMAIL_DOMAIN` moved to the top level, production was
-deployed, and the zone catch-all was repointed at `stranded-agent`. So:
-
-- **Do not "correct" the landing copy back to five.** All seven are real now.
-- **The rule that copy follows verification still stands for the eighth trigger.** It was
-  overridden here with the risk stated and a same-day plan to make it true, which is a
-  different thing from the earlier drift, where the page claimed email for two deploys because
-  nobody noticed.
-
-### Email and Slack — switched on in production (6 Sep 2026)
-
-Both follow the webhook's shape exactly, because it is the same job: a credential a human
-creates, an unattended turn, a delivery log, a fire cap, a breaker. Pure logic in
-`agent-email.ts` / `agent-slack.ts` with their own tests (100 unit tests); storage and the turn
-in `server.ts`.
-
-**Each needs one thing only a person can do, and both degrade to "unavailable" without it:**
-
-| | the manual step | the vars |
-|---|---|---|
-| Email | an Email Routing catch-all delivering to an agent Worker — **preview 5 Sep, moved to production 6 Sep 2026** | `EMAIL_DOMAIN` |
-| Slack | a Slack app created at api.slack.com — **preview app 5 Sep, production app 6 Sep 2026** | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` |
-
-**Production state, 6 Sep 2026 — both live.** All three Slack secrets are set on
-`stranded-agent`, `EMAIL_DOMAIN` sits at the top level of `apps/agent/wrangler.jsonc`,
-production is deployed, and the zone catch-all points at `stranded-agent`. The ordering that
-was followed matters if this is ever moved again: **the var ships first, the catch-all is
-repointed second** — reversed, unmatched mail reaches a Worker with no email handler and
-bounces in the window between.
-
-**Preview's `EMAIL_DOMAIN` is now unset and preview no longer serves agent mail.** One zone,
-one catch-all, so only one environment can have it; setting the var in both is the specific
-mistake that hands preview users addresses whose mail is delivered to production.
-
-**What is verified, and what is not.** Production's `/slack/events` was proved live by
-signing a real `url_verification` challenge with the production signing secret (200, challenge
-echoed; a wrong signature gets 401). The email path is **verified only as far as the routing
-rule** — an actual message crossing MX → Worker → `onEmail` → a turn has still never been
-observed on any environment. Send one to a created production agent address before believing
-the landing page on this point.
-
-**The catch-all is the only way to route generated addresses, and a zone has exactly one.**
-Email Routing's named rules are literal-match with no wildcards, so an address nobody has typed
-into the dashboard can only arrive through the catch-all. `stranded.page`'s now points at
-`stranded-agent` (it was *disabled, action: drop* until 5 Sep 2026, then
-`stranded-agent-preview` for a day). Consequences worth
-knowing before changing anything:
-
-- **Named rules still win.** `support@`, `contact@` and `stranded@` forward to their real
-  inboxes exactly as before. Only otherwise-unmatched mail reaches the Worker.
-- **Unmatched mail now bounces instead of vanishing.** It used to be dropped silently; it now
-  reaches `onEmail`, finds no route, and is rejected. That is a visible change to anyone who
-  mistypes an address at this domain.
-- **Preview and production cannot both serve agent mail on this domain.** One zone, one
-  catch-all. Moving it to production means repointing the catch-all *and* moving `EMAIL_DOMAIN`
-  out of `env.preview` in the same change — never adding it to both, which would hand
-  production users addresses whose mail goes to preview.
-- Reversible in one API call: `PUT /zones/{id}/email/routing/rules/catch_all` with
-  `{"enabled": false, "matchers":[{"type":"all"}], "actions":[{"type":"drop"}]}`.
-
-**Slack gets a second app for production, not a moved URL.** A Slack app has exactly one
-Event Subscriptions Request URL and Slack ships no dev/staging sandbox, so one app cannot serve
-both Workers. This is *not* the email catch-all constraint repeated: a zone has one catch-all
-and no more, whereas nothing stops an account having two Slack apps. The preview app
-(`11991344153638.12021668141120`, created 5 Sep 2026) stays; production gets its own app with
-its own three secrets.
-
-Repointing the one app's URL instead would look like it worked and quietly orphan every
-install: `slack_routes` lives in `PlatformDO`, and the two environments are separate Workers
-with separate Durable Object namespaces, so production's index would be empty and every event
-would land as an unconnected workspace — answered 200 and dropped. Reconnecting means
-installing again through production's own **Add to Slack** button, because that link is what
-carries the signed team/agent state. Name the apps so a workspace holding both can tell the
-bots apart, and note that only the production app is the one to submit if the app is ever
-distributed publicly. Redirect URLs, unlike the Request URL, are a list — but sharing them
-across environments buys nothing once the events can only go one place.
+**Email is receive-only, IMAP-polling is a separate thing.** The IMAP tool is read-only and
+*polled* during a scheduled run; `onEmail`/`routeAgentEmail` (the trigger) is a different path
+entirely. Until an Email Routing catch-all actually delivers to the agent Worker,
+`EMAIL_DOMAIN` stays unset and the feature reports itself unavailable rather than half-working.
+**One zone has exactly one catch-all**, so preview and production can never both serve agent
+mail on `stranded.page` at once — moving it means repointing the catch-all *and* moving
+`EMAIL_DOMAIN` out of `env.preview` in the same change, never adding it to both.
 
 **Inbound email only. Sending is deliberately absent** — Cloudflare marks Email Sending as
-beta ("Email Sending Beta for outbound transactional emails"), so there is no `send_email`
-binding, no `sendEmail`/`replyToEmail` call, and `buildEmailMessage()` tells the agent in its
-own prompt that it cannot reply so it does not offer to. Adding sending later is additive.
+beta, so there is no `send_email` binding, no `sendEmail`/`replyToEmail` call, and
+`buildEmailMessage()` tells the agent in its own prompt that it cannot reply so it does not
+offer to. Adding sending later is additive.
 
 - **The address is the credential.** There is no header an ordinary mail client can be made to
   attach, so an unguessable local part is all there is: 26 lowercase base32 characters (~130
@@ -989,241 +816,64 @@ anything that must react faster, and the pricing fine print says so out loud.
 
 ## The OAuth token was never lost, only mislaid (5 Sep 2026)
 
-**Symptom:** connect GitHub, it says `ready`; reload the page, it says `authenticating`; every
-time, and only reconnecting appeared to fix it. Same root cause as the silent tool failures.
-
-Everything `DurableObjectOAuthClientProvider` stores is keyed by **clientId** — `tokens()` is
-literally `if (!this._clientId_) return undefined`. The only thing that ever set it on
-`VendorMcpOAuthProvider` was the synchronous `set serverId` hook reading `staticClients`, which
-comes from `server.ts`'s `pendingOAuthClients`: **an in-memory Map that does not survive DO
-eviction.** So the instance that finished the consent flow could read its own token and the very
-next instance could not. The SDK saw no token, concluded the server needed authorizing, and the
-badge fell back to `authenticating`. Reconnecting "worked" only because it repopulated the map.
-
-`saveStaticOAuthClient` had been durably recording `serverId -> clientId` at connect time all
-along — it was just only ever consulted by `clientInformation()`. Every clientId-keyed path
-(`tokens`, `saveTokens`, `isBroken`, `markBroken`) now recovers through one `ensureClientId()`.
-
-**The base class's getters throw rather than return undefined when unset**, which is why
-`peek()` exists — do not "simplify" it into a truthiness check.
-
-Reproduced first, as a test that fails without the fix: two provider instances over one storage,
-the second constructed with an empty static map, exactly as a reload does it. Those tests are in
-`mcp-oauth-provider.test.ts` and are the regression guard.
+`DurableObjectOAuthClientProvider` storage is keyed by **clientId**, and the only thing that
+ever set it (`server.ts`'s `pendingOAuthClients`) was an in-memory Map that does not survive
+DO eviction — so the instance that finished a consent flow could read its own token and the
+next instance couldn't, showing `authenticating` forever until a manual reconnect. Every
+clientId-keyed path (`tokens`, `saveTokens`, `isBroken`, `markBroken`) now recovers through one
+`ensureClientId()`, which reads the durable `serverId -> clientId` mapping that was already
+being written, just never consulted outside `clientInformation()`. **The base class's getters
+throw rather than return undefined when unset** — do not "simplify" `peek()` into a truthiness
+check. Full narrative: `contexts/engineering-history.md`.
 
 ## An MCP client could not tell which team or which agent it was talking to (10 Sep 2026)
 
-**Asked how a coding agent picks a team when someone is in two, and how it picks an agent
-when a team has five.** Neither had an answer in the product; both were the human's naming
-discipline standing in for a fact the server knew and never said.
-
-**The team half is fixed with a signed claim.** A person in several teams connects
-`/api/mcp/t/{slug}` once per team - one endpoint per team is the whole point of that route,
-since an MCP client holds a long-lived token and never learns the browser switched teams. But
-both connections then described themselves *identically*: same tools, same "this team's shared
-memory", and `MCP_SERVER_NAME` is the same constant for every team in the product. The only
-thing telling them apart was whatever the human typed after `claude mcp add`. `teamSlug` now
-rides the capability token and every tool description names its team.
-
-- **It had to be a claim, because nothing on this side knows the answer.** `agent` never reads
-  D1, and TeamDO holds the soul, the agent registry, memory and activity but **no record of its
-  own team's name**. `teamId` was always on the token and cannot do this job - it is an opaque
-  better-auth organization id, which tells a model nothing. Same reasoning, same shape as
-  `maxAgents`.
-- **Only the inbound-MCP mint sets it.** Every other `mintAgentToken` caller is a browser-session
-  proxy route that never reads the claim, and populating it there would buy a D1 lookup per mint
-  for nothing. So **absent is the ordinary case, not a migration state**, and it resolves to
-  `null` rather than to a placeholder - a wrong team name is worse than no team name.
-- **It is a display hint and never an authorisation input.** A malformed one costs a label, not
-  the request (contrast `maxAgents`, a real ceiling, which refuses). The DO name still derives
-  from `teamId` and only from `teamId`; `identity.test.ts` asserts a token whose slug disagrees
-  with its teamId still resolves to the teamId.
-- **It went on the descriptions, not the advertised server name.** `MCP_SERVER_NAME` is stamped
-  on every `$mcp_*` event and PostHog's `$mcp_server_name` breakdown groups by it, so a per-team
-  name would shatter that into one "server" per customer. Descriptions are also what the model
-  actually reads - a client namespaces tools by the **local** name in its own config, not by what
-  the server calls itself.
-- **No two-phase rollout needed, unlike `iss`/`aud`.** `deploy.mjs` ships agent before web, and
-  the agent side treats absent as null, so the window where agent is new and tokens are old
-  degrades to "no team named" rather than to a 401.
-
-**The agent half is fixed by saying the roster out loud.** `run_agent`/`get_task` take an
-optional `agentName` and fall back to `agent_default`. Nothing ever said what the alternatives
-were: the descriptions were static strings, there is no `list_agents` tool, and a team's real
-names appeared **only in the error you got for guessing one wrong**. On a five-agent team a
-coding agent could reach the primary or discover the other four by failing first.
-
-- **`describeAgentRoster` (`agent-fanout.ts`) is built FROM `agentNamesForFanout`**, so the
-  description can only ever advertise names the two handlers' own guard already accepts. A
-  listed-but-rejected agent would be worse than no list.
-- **The registry is read once per request and shared.** That is what makes
-  `createStrandedMcpServer` async. `run_agent`/`get_task` each used to fetch it themselves and
-  now read it from there, so they pay nothing new; `initialize`, `tools/list`, `recall` and
-  `get_activity` pay one Team DO RPC. Accepted deliberately: **an MCP tool description is static
-  text fixed at registration**, so there is no lazy way to name a team's real agents in one.
-
-**The roster says what each agent is FOR, not just that it exists.** A team with "Bot 1" and
-"Bot 2" was otherwise a coin flip, and `run_agent`'s guard only checks that a name EXISTS - a
-valid-but-wrong one sails straight through it. `team_agents.purpose` is one line derived from
-`agent_profile.instructions` by `agentPurpose` (`agent-profile.ts`), denormalized onto the
-registry the way `task_count` and `schedule_summary` already are, written at the single
-`updateAgentSummary` call site on the config-patch path.
-
-- **It is the first line, not a summary.** Generating one would put a model call on the
-  config-save path, and the first line of an instruction block already is, by convention and in
-  every agent this product has made, the sentence saying what the agent does.
-- **Whitespace is flattened and the result capped at 100 chars.** It is interpolated into an MCP
-  tool description that repeats it once per agent and that the model re-reads on every
-  `tools/list`; a newline or a run of markdown would let a stored instruction restructure the
-  text around it. Instructions are first-party config a human confirmed, not fetched third-party
-  content (KB §16), so this is structural hygiene rather than a trust boundary - but it is free.
-- **NULL until an agent's config is next saved, and that is the whole backfill.** Everything
-  reading it degrades to the display name, which is what it showed before. The tempting
-  alternative - reading each agent's instructions live - is **five DO reads on every MCP
-  request**, exactly the per-request cost `/api/team/connections/overview` is a page-load fan-out
-  to avoid. Do not fix the backfill that way either.
-- **The column needed the idempotent `ALTER TABLE` beside `current_stage`'s**, and three test
-  fixtures build this table themselves - `agent-destroy`, `agent-naming`, `team-agents` - so a
-  column added to the DDL and not to them fails as `no such column`, not as a type error.
-
-**Rejected on the way: one MCP endpoint per agent.** `/api/mcp/t/{slug}/a/{agent}` would pin the
-agent in the URL the way the slug pins the team, and it is the wrong shape. Two of the four tools
-(`recall`, `get_activity`) are **team**-scoped, so five agents means five identical copies of the
-same team-memory tool in the model's context; it multiplies OAuth consents by five on a product
-whose onboarding is already the long pole; and it does not remove the choice, it relocates it -
-the model would pick between endpoints on their **local config names**, the same signal as
-`agentName` plus a good display name. The decisive objection is that it would **look like a
-permission boundary and not be one**: the same bearer token is accepted at every path here
-(`withMcpAuth` checks signature and expiry only, and `mcp-team.ts` says the segment is routing,
-never authorization), so connecting only `stranded-billing` would not stop anything reaching
-another agent. A URL that implies scoping it does not enforce is worse than no URL.
-
-**The blast radius is why that gap is tolerable and the team one was not.** Picking the wrong
-agent messages the wrong agent *inside the same team* - same memory, same credentials, cost is a
-wasted turn and one tick of `recordTriggerFire("mcp")`. Picking the wrong team would cross a
-tenant boundary. Different severity, different urgency.
-
-**A taken team name used to dead-end onboarding, same commit.** `organization.slug` is UNIQUE
-across the whole deployment - it is the `{team}` segment above and has to name one team globally -
-so the second team called "Acme" *anywhere in the product* collided, better-auth answered
-`ORGANIZATION_ALREADY_EXISTS`, and `/org/new` rendered "Could not create organization" at someone
-using their own company's name, on the first screen of onboarding. `lib/team-slug.ts` now retries
-with a suffixed slug: the team keeps the typed name, only the slug moves, and nobody types a slug
-from memory since the connect URL is only ever built by `mcpTeamUrl()`. Three details are
-load-bearing - **only `ORGANIZATION_ALREADY_EXISTS` is retried** (the one-team-per-user refusal and
-a 401 are answers, not collisions), **the suffix is random rather than `-2`/`-3`** (a counter has to
-be probed upward, which leaks how many teams share a name and burns the budget on a popular one),
-and **the attempts are bounded at four** - an unbounded retry against a shared unique index is how
-a form spins forever. It also covers a name that slugifies to `""` ("日本語", an emoji), which
-would have created a team whose MCP endpoint was `/api/mcp/t/` and could never be connected to.
+**The team half:** `teamSlug` now rides the capability token and every tool description names
+its team, because `agent` never reads D1 and TeamDO holds no record of its own team's name.
+It's a display hint only, never an authorisation input — the DO name still derives from
+`teamId` alone. **The agent half:** `describeAgentRoster` (`agent-fanout.ts`) says out loud
+what agents a team has and what each is *for* (`team_agents.purpose`, the first line of
+`agent_profile.instructions`, capped at 100 chars and flattened) — before this, a coding agent
+on a five-agent team could only discover the other four by guessing wrong first. **Rejected:**
+one MCP endpoint per agent — it would look like a permission boundary (`stranded-billing` vs.
+`stranded-support`) without being one, since the same bearer token is accepted at every path.
+Same commit also fixed a taken team name dead-ending onboarding (`organization.slug` is
+globally unique; `lib/team-slug.ts` now retries with a bounded, randomly-suffixed slug rather
+than spinning forever against a collision). Full narrative: `contexts/engineering-history.md`.
 
 ## A dead refresh token could never be reconnected (10 Sep 2026)
 
-**Reported:** the Connections page offering GitHub under "Available vendors", and Connect
-answering `Failed to connect to "github": Failed to connect to MCP server at
-https://api.githubcopilot.com/mcp/: The refresh token passed is incorrect or expired.` Every
-time. There was no way out of it from any surface in the product.
-
-**Nothing in the product ever deleted a stored token.** `removeMcpServer` drops the agent
-DO's `cf_agents_mcp_servers` row and nothing else; the grant lives in the Team DO under the
-provider's own key prefix. So Connect, Reconnect and Disconnect-then-Connect all re-ran the
-identical doomed refresh — `auth()` tries a stored `refresh_token` before it will consider a
-new consent flow — and a grant that died was terminal.
-
-**The SDK does recover from this on its own, and the reason it did not here is one string.**
-`auth()` catches `invalid_grant`, calls `invalidateCredentials("tokens")` and re-runs, landing
-on a fresh consent redirect. GitHub answers a dead refresh token with **HTTP 200** and
-`{"error":"bad_refresh_token"}`, `OAuthError.fromResponse` copies that into `code` verbatim,
-so the `code === InvalidGrant` branch misses and `authInternal` rethrows. Everything after
-that is the SDK behaving correctly on a non-standard code.
-
-- **`isDeadGrantError` (`mcp-oauth-provider.ts`) is the classifier and its tests are the
-  spec.** Matched on text because the code is dropped on the way — the message that reaches
-  `connectVendor`'s catch is the vendor's `error_description` inside the Agents SDK's own
-  wrapper. It requires the words "refresh token" *plus* a verdict on it, or one of the two
-  codes; a tool error quoting a branch called `expired` must never wipe a grant.
-- **It is deliberately not `isAuthFailure`.** That one classifies a *tool call* mid-turn,
-  where the only allowed consequence is marking the connection broken. Deleting a team's
-  stored credential is bigger and happens only on a human's Connect click, after the vendor
-  has refused a real exchange — the same standard the existing "OAuth configuration
-  incomplete" clear is held to.
-- **`invalidateCredentials` had to be overridden.** Like everything else in that class it is
-  keyed by `clientId`, and the SDK calls it on whichever instance is awake — where nothing has
-  set one. It deleted nothing at all and silently re-ran the same dead refresh. Same root
-  cause as "The OAuth token was never lost, only mislaid" above, one method further on.
-- **`clearVendorOAuthGrant` (TeamDO) also clears the legacy team-wide grant, but only when
-  this agent was falling back to it.** Otherwise the scoped delete removes nothing and the
-  retry reads the same dead token straight back. This is the one write that touches the
-  unscoped key: agents still on the fallback share the single grant that just proved dead, so
-  they lose a connection that had already stopped working. An agent holding its own scoped
-  grant is untouched.
-- **The recovery runs up to twice per click, and the second pass is the whole point.** An
-  agent with its own scoped grant on top of a legacy team-wide one has *two* grants that can
-  be dead, and clearing the scoped one only hands the retry the legacy one underneath. The
-  first version cleared once and shipped; preview then showed it exactly - `502` (cleared the
-  scoped grant, retry hit the legacy one), `200` on the next click (by then reading the legacy
-  grant, which the rule above will only touch once the agent has none of its own). One pass
-  per layer is one click. It terminates because each pass deletes a grant and there are only
-  ever those two, and it still cannot delete a *live* grant: the retry after the scoped clear
-  reads the legacy one, and if that works the loop never runs again.
-- **A 502 from this route now logs why.** It used to leave nothing behind anywhere - the only
-  record was the sentence in the clicker's browser, which is why the diagnosis above started
-  from an error string pasted by hand.
-
-**GitHub throttles its token endpoint, and diagnosing this used a lot of it.** After the fix
-landed, consent completed and the code-for-token exchange came back `HTTP 429 ... "Access to
-this site has been restricted. Please wait a few minutes before you try again."` - github.com's
-secondary rate limit, not an OAuth error at all, which is why it renders as a zod parse failure
-wrapped around a raw body. Worth knowing before debugging a connect problem by clicking:
-**each click can spend up to three token-endpoint calls** (the attempt plus two grant-clearing
-retries), each Retry re-consents and exchanges a fresh code, and roughly a dozen of those
-within twenty minutes is enough to get restricted. The recovery loop does not fire on a 429 -
-`isDeadGrantError` deliberately does not match it, so a throttled vendor is never mistaken for
-a dead credential - but the arithmetic is still the reason to wait rather than retry.
+GitHub answers a dead refresh token with **HTTP 200** and `{"error":"bad_refresh_token"}`,
+which doesn't match any code the Agents SDK's `auth()` recognizes as `invalid_grant` — so its
+built-in recovery never fired, and Connect/Reconnect/Disconnect-then-Connect all re-ran the
+same doomed refresh forever. `isDeadGrantError` (`mcp-oauth-provider.ts`, text-matched, tested)
+now classifies this distinctly from `isAuthFailure` (a mid-turn tool failure, which only marks
+a connection broken — never deletes a credential). Deleting is bigger and happens only on a
+human's Connect click. **Recovery can take two clicks**, because an agent can hold both its
+own scoped grant and a dead legacy team-wide fallback — the first clears the scoped grant, the
+second clears the legacy one once the retry falls through to it. Terminates because each pass
+deletes a grant and there are only ever those two. GitHub throttles its token endpoint (each
+click spends up to three token calls), so a burst of retries within twenty minutes can trip a
+`429` that looks like a parse failure — `isDeadGrantError` deliberately doesn't match `429`, so
+a throttled vendor is never mistaken for a dead credential. Full narrative:
+`contexts/engineering-history.md`.
 
 ## A failed tool call is written down (Sep 2026)
 
-**A vendor connection whose OAuth grant dies now says so.** Before this it did not, and the
-gap was found the hard way: a GitHub connection 401'd on every call for an unknown length of
-time while `/activity` stayed empty, the Connections badge stayed green, and the only record
-anywhere was an OTel span reading `"error": "Error"` with no message. Reconnecting by hand was
-the only thing that fixed it, and nothing said that was what to do.
+**A vendor connection whose OAuth grant dies now says so**, closing three holes: (1)
+`afterToolCall` used to discard its context and record nothing on failure — it now writes an
+activity row for every failed tool call; (2) a mid-turn 401 (the MCP transport re-auths, fails,
+throws) never used to mark the connection broken, only the *proactive* refresh path did —
+`recordToolFailure` now marks it too; (3) the broken mark was invisible — `/api/team/connections`
+now reports `broken` per vendor and the card offers Reconnect.
 
-Three separate holes, all now closed:
-
-- **`afterToolCall` discarded its context.** It took `_ctx` and only pushed a stage label, so
-  every failed tool call in the product's history went unrecorded. Think hands that hook a
-  discriminated `ctx.success` / `ctx.error`. It now writes an activity row for *every* failure.
-- **A mid-turn 401 never marked the connection broken.** `markBroken()` had exactly one caller,
-  the catch inside `doRefreshVendorOAuthConnection` — the *proactive* path. A grant that died
-  between two wakes is found the other way round: the MCP SDK's transport hits a 401, re-auths,
-  fails (`client/middleware.js`), and throws. `recordToolFailure` now marks it, so the next wake
-  stops re-attempting a dead token.
-- **The broken mark was invisible.** `isBroken()` was read in one place, `needsProactiveRefresh`'s
-  own gate. `/api/team/connections` now reports `broken` per vendor and the card offers Reconnect.
-
-**Only an auth failure marks a connection broken, and that line is the point.** A tool that
-fails because the model asked for a repository that does not exist must never disable a working
-connection; `isAuthFailure()` is deliberately narrow, matching phrases the SDK and OAuth servers
-actually emit rather than guessing. Its tests are the specification — read them before widening it.
-
-**`broken` is deliberately not folded into `connected`.** The connection really is live and its
-tools really are advertised to the model; what is dead is the grant. Reporting it as
-disconnected would move the card into "Available vendors" and lose the difference between
-"never set up" and "set up, and stopped working" — different problems, different copy.
-
-**Nothing in `recordToolFailure` may throw.** It runs inside the turn, and a logging failure
-that killed a turn would be worse than the silence it replaces. The whole body is in a
-`try`/`catch` that swallows.
-
-Related: `needsProactiveRefresh` no longer gives up when a vendor omits `expires_in`. It applies
-`ASSUMED_TOKEN_LIFETIME_SECONDS` (8h, GitHub's user-to-server lifetime) instead. Safe because
-the check above it already requires a `refresh_token`, and a genuinely non-expiring token is
-issued without one.
-
-**The span is not the place a human finds this out, and never will be.** `storeMessages` /
-`storeTools` stay off (KB §9d.2, third-party PII), so the trace can only ever say that
-*something* errored. That is exactly why the activity row exists.
+**Only an auth failure marks a connection broken.** A tool failing because the model asked for
+a nonexistent repo must never disable a working connection — `isAuthFailure()` is deliberately
+narrow (matches phrases the SDK/OAuth servers actually emit); its tests are the spec. `broken`
+is deliberately not folded into `connected` — the connection is live, the grant is dead, and
+those are different copy. Nothing in `recordToolFailure` may throw (whole body try/catch),
+since a logging failure killing the turn would be worse than the silence it replaces. Full
+narrative: `contexts/engineering-history.md`.
 
 ## The model is told what this platform is (9 Sep 2026)
 
@@ -1284,35 +934,16 @@ bypass**: `teamId` only ever comes from the verified capability token and every 
 `${teamId}:${name}`, so isolation is structural rather than check-dependent. Four fixes came
 out of it, plus the limiter keys above.
 
-- **`rejectUnsafeVendorUrl` moved to its own module** (`vendor-url.ts`, 42 tests) and had a
-  dead branch in it the whole time it was inline: `new URL("https://[::1]/").hostname` is
-  `"[::1]"` — **brackets included** — so `host === "::1"` never matched and IPv6 loopback
-  walked straight through. Now also covers `fc00::/7`, `fe80::/10`, CGNAT, `0.0.0.0/8`, and
-  IPv4-mapped IPv6 in **both** spellings, because the URL parser rewrites `::ffff:127.0.0.1`
-  into `::ffff:7f00:1` and matching only the dotted form catches nothing real. It guards the
-  custom MCP URL *and* the custom LLM `baseURL` — the second is where the team's API key gets
-  sent, which is why it earns tests. **It checks the URL as written and never resolves a
-  name**; that is tolerable only because a Worker's `fetch` egresses to the public internet.
-  Add a Tunnel, Hyperdrive or private-network binding and that reasoning expires.
-- **`?token=` is read only on real WebSocket upgrades.** The doc comment always said the query
-  param was for the handshake specifically (a browser cannot set a header there); the code took
-  it on any request, so every route accepted a capability token in its URL — and a token in a
-  query string is a token in an access log, a proxy log and a browser history. Knock-on: the
-  Day-1 static chat page at `/` was only reachable via `/?token=`, so it moved above the
-  identity gate and behind `ENABLE_DEBUG_ROUTES` rather than re-opening the param for GETs.
-- **Capability tokens carry `iss`/`aud`** (`stranded-web` → `stranded-agent`). Verified
-  **leniently on purpose**: absent is accepted, wrong is refused. `deploy.mjs` ships agent
-  before web, so requiring them outright would 401 every request for the length of one deploy.
-  Phase two — pass them to `jwtVerify` and delete the block — is safe five minutes after web
-  deploys, since that is the token TTL. It is a two-phase rollout, not a half-finished check.
-- **Dependencies:** the scary `npm audit` numbers are dev-only. Runtime `better-auth@1.6.29`
-  and `drizzle-orm@0.45.2` are both *past* their advisory ranges; the vulnerable 1.4.21/0.41.0
-  copies exist only under `@better-auth/cli`, a devDependency. The one genuinely runtime-
-  reachable issue was `fast-uri` (`agents` → MCP SDK → `ajv`), fixed by `npm audit fix`, which
-  also moved wrangler 4.123 → 4.130 within its existing range. **The count went 14 → 18 and
-  that is not a regression** — newer wrangler pulls newer miniflare/esbuild/sharp, each with
-  its own dev-tooling advisory. Check what a package is *reachable from* before acting on a
-  severity label.
+Four fixes, detail in `contexts/engineering-history.md`: `rejectUnsafeVendorUrl` (its own
+module, `vendor-url.ts`, 42 tests) had a dead branch letting IPv6 loopback through
+(`new URL("https://[::1]/").hostname` includes the brackets) — now covers CGNAT, link-local and
+both IPv4-mapped-IPv6 spellings, and guards the custom LLM `baseURL` too, since that's where
+the team's API key gets sent; `?token=` is now read only on real WebSocket upgrades, not any
+request; capability tokens carry `iss`/`aud`, verified leniently (absent accepted, wrong
+refused) as a two-phase rollout around `deploy.mjs`'s agent-before-web ordering; and the scary
+`npm audit` count is dev-only (`better-auth`/`drizzle-orm` runtime versions are already past
+their advisory ranges) — check what a package is *reachable from* before acting on a severity
+label.
 
 Verified sound and deliberately left alone: constant-time compares on `PLATFORM_ADMIN_SECRET`
 and the webhook secret; Slack HMAC over the raw body with a timestamp window, taking the
@@ -1391,203 +1022,48 @@ flat-rate the product removed a vendor to avoid.
 
 ## Analytics: the whole top of the funnel was missing (10 Sep 2026)
 
-Reported as "PostHog is unreadable, and the accuracy is bad." Both halves were
-true and neither was a dashboard problem. Checked against the project, not assumed:
-
-| | before |
-|---|---|
-| events, all time, both environments | ~227, from at most 6 people |
-| `$pageview` | **zero, ever** |
-| `$identify` | **zero, ever** |
-| `$mcp_*` (any of them) | **zero, ever** |
-
-So three of the eight tiles on the hand-built *Stranded - product health*
-dashboard were structurally blank, and all seven tiles of PostHog's own starter
-dashboard were blank permanently, because they are built on `$pageview`. Session
-Replay and Web Analytics were both switched on in the project and receiving
-nothing. Every person in the UI was a bare UUID.
-
-**`posthog-js` now runs in `apps/web`, and it is the first client-side tracking
-in the product.** `lib/posthog-browser.ts` holds the config and the pure
-helpers; `components/app/analytics-provider.tsx` is the client half. Five
-decisions in there are load-bearing:
-
-- **The environment comes from `window.location.hostname`, never a
-  `NEXT_PUBLIC_` variable.** `npm run deploy` and `npm run deploy:preview` run
-  the same `next build`, so a baked value would be *identical in both Workers* -
-  preview would report itself as production with no symptom. This is the
-  wrangler-`--env` trap from the deploy section arriving through a third door.
-  An unrecognised host resolves to `"unknown"`, matching `analytics.ts`, and a
-  test asserts `preview.stranded.page` cannot pass as production (it is a
-  suffix match away from doing so - next.config.ts's unanchored-regex lesson).
-- **Autocapture is off, everywhere.** It reports the text of what was clicked,
-  which on these screens is a team name, an agent's display name, a memory
-  entry, a line of transcript. The setting is global at init - there is no
-  per-route switch - so it is off rather than on where it would be harmless.
-- **Session recording runs on the marketing paths only**, started and stopped
-  per route. A replay of `/` is worth having; a replay of `/memory` is a video
-  of a team's knowledge base. Not solved with `maskAllText`: a masking rule one
-  selector away from leaking is the wrong shape of defence for this.
-- **`persistence: "sessionStorage"`, so no cookie and no consent banner** on a
-  page whose own rule is that nothing may hide content. `memory` was the
-  stricter option and was **rejected**: it regenerates the id on every page
-  *load*, so one three-page visit becomes three "users" and every visitor count
-  is inflated by an unrecoverable factor - it would have been a *new* accuracy
-  bug shipped to fix an accuracy complaint. The real cost is stated on `/privacy`
-  and here: an anonymous visitor who returns tomorrow is a new person, so
-  anonymous retention is not answerable. Signed-in people are unaffected -
-  `AnalyticsIdentity` identifies them from the session on every visit.
-- **Every URL is scrubbed by `sanitize_properties`, not at the call site.**
-  Real URLs here carry an invitation id (a credential), `?next=`, OAuth `state`,
-  `?token=`, and agent slugs derived from names a human typed. The query string
-  keeps `utm_*`, `ref` and `gclid` and drops everything else; `/agents/<name>`
-  collapses to `/agents/:name`, which is also the only way Top Pages stays one
-  row per screen instead of one row per agent per team.
-
-  **Doing this where the pageview is sent was tried first and is not enough.**
-  A preview load of `/?utm_source=verify&id=should_be_stripped` produced a
-  correct `$pageview` sitting beside a `$web_vitals` *and* a `$pageleave` that
-  both carried the raw query string, id and all - the SDK assembles those from
-  `window.location` and they never pass through any code of ours.
-  `sanitize_properties` is the one hook that sees every event. URL keys are
-  matched by **shape** (anything ending `_url`, plus the four PostHog spells
-  differently) because the list is the SDK's and it grows. A foreign referrer
-  passes through untouched - somebody else's URL is the point of that property -
-  but one pointing at our own origin does not, an invitation link being the
-  likeliest internal referrer there is. Anything unparseable is returned as-is,
-  since `$direct` is a real referrer value and destroying it would be worse than
-  the leak.
-
-**Ingestion is proxied same-origin through `/ingest`** (two `beforeFiles`
-rewrites in `next.config.ts` - `/ingest/static/*` to `us-assets.i.posthog.com`
-first, then the catch-all to `us.i.posthog.com`; reversed, the recorder script
-404s and takes session replay with it and nothing else). The audience is
-developers, who block third-party analytics hosts at a rate that would make the
-count wrong by an amount nobody can measure - and unmeasurable is worse than
-large, because it cannot be corrected for. **The product-health dashboard's
-description says ad blockers do not affect it; that is now true of the Worker
-events only.**
-
-**`/privacy` was already describing this before it existed** - it claimed
-"page views" and "cookies or local storage set by PostHog" while there was no
-browser SDK at all. Same failure class as the legal-page pass of 9 Sep 2026, one
-section further on. It is now accurate, including the no-cookie statement, and
-the PostHog row says replay is public-pages-only.
-
-**The MCP zero is not a telemetry bug and must not be "fixed" as one.** The path
-is wired end to end (`mcp-handler.ts` -> `env.AGENT.fetch("https://agent/mcp")`
--> `envelopeEvent`), `$mcp_auth_failed` is silent too, and `agent_turn_completed`
-from the same Worker arrives fine. No MCP client has ever completed a request
-against either environment. That is a product fact and it is the most important
-thing the dashboard has to say.
-
-**The activation funnel cannot be computed for anyone who signed up before 31
-Aug 2026**, which is when instrumentation shipped: production holds 6 people who
-created an agent, 3 `user_signed_up` rows and 1 `team_created`. Nothing
-backfills it and nothing should - the numbers reconcile from that date forward.
-
-**The dashboards were half the complaint and were fixed in PostHog, not here.**
-*Stranded - product health* filtered on `environment IN (preview, production)`,
-i.e. both at once, which is why `agent_turn_completed` read 163 where production
-was 115; it is production-only now, and four tiles were added that had no data
-to stand on before (landing -> signup -> first turn, visitors and pageviews per
-day, top pages, where visitors come from). PostHog's *Your starter dashboard* -
-seven tiles, all blank, all built on `$pageview` and `$autocapture` - is unpinned
-and renamed rather than deleted; its `$autocapture` tile stays empty by design.
-None of that is in this repo, so it is recorded here: the dashboard descriptions
-carry the same caveats and are the place to read them.
+Before this, `$pageview`/`$identify`/`$mcp_*` were zero, ever, in PostHog — client-side
+tracking didn't exist. `posthog-js` now runs in `apps/web` (`lib/posthog-browser.ts`,
+`components/app/analytics-provider.tsx`). Load-bearing decisions: environment comes from
+`window.location.hostname`, never a baked `NEXT_PUBLIC_` variable (preview and production run
+the identical build); autocapture is off everywhere (it reports clicked *text*, which on this
+product is a team name or memory entry); session recording runs only on marketing paths;
+`persistence: "sessionStorage"` (no cookie, no consent banner — `memory` persistence was tried
+and rejected for inflating visitor counts); every URL is scrubbed by `sanitize_properties`
+globally, not at each call site, because `$web_vitals`/`$pageleave` are assembled by the SDK
+from `window.location` directly and bypass any call-site fix. **The MCP-events-zero is a real
+product fact, not a telemetry bug** — the path is wired end to end and no MCP client has ever
+completed a request against either environment. Full narrative:
+`contexts/engineering-history.md`.
 
 ## One social card, shared by every link (9 Sep 2026)
 
-Before this the site had **no social metadata at all** — no `metadataBase`, no `openGraph`,
-no `twitter`, and the root layout's entire metadata was `{ title: "Stranded" }`. Every link
-anyone pasted into Slack, X, iMessage, WhatsApp, Discord or LinkedIn rendered as a bare URL.
-
-The card is `apps/web/public/og.png`, **committed, not generated per request**, and declared
-once on the root layout so every route inherits it. Next merges metadata per segment: a page
-that sets only `title` and `description` — which is all of `/privacy`, `/terms` and
-`/contact` do — keeps the layout's `openGraph`/`twitter`. So a route added later gets the
-card by default rather than by someone remembering.
-
-**The same image everywhere is the decision, not laziness.** Nearly every route is behind a
-login, so a crawler following a shared `/agents` or `/chat` link is served the login page; a
-per-page card would advertise a page the reader cannot open. What someone pasting a Stranded
-link is sharing is the product.
-
-**Static, because of who fetches it.** Crawlers fetch cold, with a short timeout and no
-cookies, and several give up quietly and show nothing. A committed PNG on Workers Assets
-answers in one hop. Generating it through `next/og` per request would put satori plus a resvg
-WASM blob on the Worker to produce a byte-identical image every time.
-
-`scripts/generate-og.mjs` renders it — `npm run og -w apps/web`, by hand, never in the build.
-It borrows `next/og`'s own bundled satori/resvg rather than adding a dependency. Three things
-in it are load-bearing:
-
-- **Fonts are fetched as `.woff`, not `.woff2`.** satori reads ttf/otf/woff and not woff2, and
-  Google's CSS API decides which to hand you from the `User-Agent` — so the script sends an
-  ancient one on purpose. Without the real Inter and JetBrains Mono the card silently renders
-  in a fallback face, which is the failure that looks fine until you compare it to the page.
-- **satori has no `inset` shorthand.** A box laid out with `inset: 0` collapses to zero and
-  takes its children with it — which is exactly what happened to the `GeometricBg` rings on
-  the first two renders: no error, just an empty background. Use explicit
-  `top`/`left`/`width`/`height`.
-- **The ring alphas are deliberately higher than `HarmonyComponents`'.** The hero animates
-  those rings, so 10/8/5% black registers there. A still has no motion to catch the eye and
-  they vanished entirely at OG scale; 13/10/7% is the same whisper on a page that does not move.
-
-**`metadataBase` is the production host, on preview too.** So a preview link advertises
-`https://stranded.page/og.png`, which 404s until production has been deployed with this
-change - the card cannot be tested in a real Slack unfurl from preview. That is the accepted
-cost of one canonical host: the alternative leaks `preview.stranded.page` into any preview
-link someone shares, and the image is byte-identical anyway. Verify with `curl` against
-preview (the tags are there and correct) and in a real unfurl only after production ships.
-
-The design is the hero reduced to a still — same `--page-bg`/`--ink`, same inset hairline
-frame, same triangle/square/circle glyph row, same thin uppercase headline, with the rotating
-word frozen on **"sleep."** because that is the pillar the product name is about. If the hero
-changes, this file does not follow automatically; re-run the script.
+`apps/web/public/og.png` is committed, not generated per request, and declared once on the
+root layout so every route inherits it by default (Next merges metadata per segment). Same
+image everywhere is deliberate — nearly every route is behind a login, so a per-page card
+would advertise a page the reader can't open. Rendered by `scripts/generate-og.mjs`
+(`npm run og -w apps/web`, by hand, never in the build) — re-run it if the hero changes,
+since nothing does that automatically. `metadataBase` is the production host even on preview,
+so a preview-shared link's card 404s until production has shipped the same change. Gotchas if
+touching the script again: satori needs `.woff` not `.woff2`, and has no `inset` shorthand
+(`inset: 0` silently collapses a box — use explicit `top`/`left`/`width`/`height`). Full
+narrative: `contexts/engineering-history.md`.
 
 ## The legal pages described a different product (9 Sep 2026)
 
 Both pages still carry their "template, not legal advice" banner and both still need counsel
-and the two placeholders in `src/lib/legal-config.ts`. What changed is that they now describe
-*this* product. Every claim below was checked against code, not assumed:
-
-- **They named a payment processor that processes nothing.** Terms §3 said "Some features
-  require a paid subscription… fees are non-refundable" and pointed at a **pricing page that
-  does not exist** — there is no `/pricing` route and no link to one anywhere in `src`.
-  Privacy listed Dodo Payments as a live sub-processor receiving data. Grep finds `dodo` in
-  exactly three files: the two legal pages, and one comment in `schema.ts`. There is no SDK, no
-  checkout, no webhook. Both pages now say plainly that every account is comped Pro, nothing is
-  charged, and no payment details are collected — with Dodo listed as *not active today*.
-- **The largest data flow in the product was undisclosed.** BYOK means a team's prompts,
-  instructions, recalled memory and everything an agent reads go to **their** model provider on
-  every run. Privacy now has a second table naming Anthropic, OpenAI, OpenRouter, Groq and
-  "a custom endpoint you supply" (the five `LlmProvider` values in `server.ts`), each linked to
-  its own policy, and says outright that this is the biggest flow of their data anywhere here.
-- **Three collection paths were missing entirely.** The landing page's `capture-email` route
-  (unauthenticated, stores address + company), the feedback board (display name visible to
-  other signed-in users), and — the significant one — **content arriving from third parties**
-  through an agent's email address, webhook or Slack connection. Those senders are not users
-  and have never agreed to anything. The policy now says so and puts telling them on the
-  customer, with a matching paragraph under GDPR making them the controller.
-- **Retention was vaguer than the code.** At the time of that pass chat history never
-  expired and `destroyAgent()`'s R2 snapshot outlived the agent with nothing to delete it.
-  The first half was then fixed rather than documented (below); the policy now states both
-  fixed windows, and what the snapshot does and does not contain.
-
-**The permissions clause is the one that was actually asked for**, and it is now Terms §4 with
-its own heading rather than a paragraph. Its five bullets are all true of the code: agents run
-unattended by design; a pasted key carries whatever scope the customer chose at the provider
-and we cannot narrow it; model output is probabilistic and fetched content is fenced as data
-but no such defence is complete; and we cannot reverse a call that already reached a third
-party. Then the conclusion — loss caused by access the customer granted is a configuration
-they chose. A matching **indemnification** section (§12) was added, since a liability section
-without one only defends against the customer's own claims. The liability cap gained a
-`USD 100` floor because "what you paid us in twelve months" is currently zero for everyone.
-
-**§4 says out loud that approvals do not gate tool calls.** That is the honest disclosure and
-it is the one a customer would otherwise assume the other way — see the next section.
+and the two placeholders in `src/lib/legal-config.ts`. Checked against code, not assumed, and
+fixed: a payment processor (Dodo) that processes nothing and a `/pricing` route that doesn't
+exist — replaced with the comped-Pro-plan reality; BYOK (the largest data flow in the product)
+was undisclosed — Privacy now names all five `LlmProvider` values; three collection paths were
+missing (`capture-email`, the feedback board, and content arriving from third parties via an
+agent's email/webhook/Slack — those senders never agreed to anything, so the policy puts
+telling them on the customer). Terms §4 (permissions — agents run unattended, a pasted key
+carries whatever scope the customer chose, we cannot reverse a call that already reached a
+third party) and §12 (indemnification) were added the same pass, plus a `USD 100` liability
+floor since "what you paid us in twelve months" is currently zero for everyone. **§4 says out
+loud that approvals do not gate tool calls** — see the next section. Full narrative:
+`contexts/engineering-history.md`.
 
 ## Approvals: correct, deployed, and never once executed (9 Sep 2026)
 
@@ -1670,62 +1146,26 @@ so its filter can never offer a range it has already deleted out of.
 
 ## Connections are per agent, and nothing could see them (9 Sep 2026)
 
-**The reported symptom:** "the connection of an agent doesn't show up until I visit the
-specific agent — do you not get the connection from the table, or do you check for real?"
+**An agent's triggers and vendor connections are rows/live state inside *its own* Durable
+Object** (`agent_webhook`, `agent_inbox`, `agent_slack`, `getMcpServers()`) — the Team DO's
+`team_agents` registry deliberately holds no config. So there was never a query that could
+answer "which agents have what connected" until `GET /api/team/connections/overview` fanned
+out to every agent's lean `getConnectionSummary()` (bounded by the 5-agent plan cap, called on
+page load, never per turn). **Mirroring an index onto the Team DO instead would be worse** —
+a stale cached row claiming a connection that no longer works is exactly the failure mode "A
+failed tool call is written down" is about; a connection's health is only knowable by asking
+the thing holding it. Three consumers now share this one query (`lib/connections-overview.ts`):
+/connections' "By agent" section, the fleet graph's trigger column, and whatever comes next —
+the fleet graph previously fired one request per agent from an effect; now it fires none.
 
-**The answer is the second, and there is no table.** An agent's triggers are rows in *its own*
-Durable Object (`agent_webhook`, `agent_inbox`, `agent_slack`), and its vendor connections are
-live MCP client state held inside that object — `getMcpServers()`, not a row anywhere. The
-Team DO's `team_agents` registry is a pointer index (name, display name, status, two display
-hints) and deliberately holds no config. So there was never a query that could answer "which
-agents have what connected", and every surface that tried either showed one agent's state or
-showed nothing.
-
-**The fix is a fan-out, not a new index.** `GET /api/team/connections/overview` asks every
-agent for a lean `getConnectionSummary()` and returns the lot. Bounded by the plan's 5-agent
-cap, called on page load and never per turn — the same shape and justification as
-`/api/team/approvals`. `agentNamesForFanout` is what stops the read resurrecting a
-`destroying` agent.
-
-**Mirroring an index onto the Team DO was the alternative and is worse.** It would be a cache
-of live state: a stale row would claim a connection that no longer works, which is precisely
-the failure mode "A failed tool call is written down" was written about. A connection's health
-is only knowable by asking the thing holding it.
-
-`getConnectionSummary` is deliberately **not** the three `*Settings` objects concatenated —
-each of those runs a 20-row delivery query and returns a secret. An overview needs neither,
-and paying for both once per agent per page load is how a summary becomes the expensive read
-on the page.
-
-Three consumers now share one query key (`lib/connections-overview.ts`): /connections' "By
-agent" section, the fleet graph's trigger column, and whatever comes next. The fleet graph
-previously fired **N** `/api/team/connections?agent=` requests from an effect; it fires none.
-
-## What the Overview and Connections screens show now (9 Sep 2026)
-
-- **The fleet graph's first column was the Team node; it is now triggers.** The team node
-  restated the org name already in the sidebar and held one link, on a page whose entire job
-  is "what is my fleet doing" — while *how does anything reach these agents* was answered
-  nowhere. One node per inbound channel any agent actually has, with a real edge to each agent
-  that has it. The team's model key moved onto the agent node, which had been claiming
-  `Model: team default` as a hardcoded string without reading anything.
-- **Only channels somebody set up are drawn.** Chat, a schedule and an MCP `run_agent` call
-  reach every agent and so distinguish none of them; drawing them turns a diagram of this
-  fleet into a diagram of the product.
-- **"Connected on <agent>" is gone from the vendor node.** It restated the edge already drawn
-  to that agent and said nothing about whether the connection works. The badge now carries
-  health — **"Sign-in expired — reconnect"** vs "Working" — because a vendor can be connected
-  and advertising its tools while the grant behind it is dead, which is the failure that goes
-  unnoticed for weeks. Which agents use it is still there, demoted to the line beneath.
-- **Every trigger surface distinguishes "set up" from "will actually fire."** `live` is
-  `enabled && !tripped`. A trigger someone believes is live and is not is the whole reason
-  this screen exists, so a disabled one reads "Off" and a breaker-tripped one reads
-  "Stopped — rate limit", never a green badge either way.
-- **/connections lost two sections.** "Available tools" was a generic catalog UI for a catalog
-  of exactly one (IMAP), and "Vendor connections (GitHub, Sentry, custom MCP servers)" was a
-  section whose entire content was a paragraph saying the thing is somewhere else. The new
-  "By agent" section shows what each agent actually has and links straight to it, which is
-  what the pointer section was trying to be.
+The same pass replaced the fleet graph's Team node with a triggers column (one node per
+inbound channel actually set up, not every channel that reaches every agent — drawing those
+would diagram the product, not the fleet), added a broken-grant health badge to vendor nodes
+("Sign-in expired — reconnect" vs "Working"), and made every trigger surface distinguish "set
+up" from "will actually fire" (`live` is `enabled && !tripped`, so a breaker-tripped trigger
+reads "Stopped — rate limit," never a green badge). `/connections` lost two catalog-of-one
+sections ("Available tools", generic "Vendor connections") in favor of the "By agent" section
+built on the same fan-out. Full narrative: `contexts/engineering-history.md`.
 
 ## IMAP moved in with the email trigger (9 Sep 2026)
 
@@ -1755,58 +1195,20 @@ Save cannot clobber a toggle made here with the value it happened to mount with.
 
 ## Team memory wrote down the system prompt, and called it the user's words (9 Sep 2026)
 
-**Found on /memory, six entries, two runs a minute apart, every one of them
-`PLATFORM_CAPABILITIES` paraphrased back as a team fact:** *"No webhook is used"*,
-*"No schedule is used for the agent"*, *"The team prefers a minimal schedule (e.g., every 15
-minutes) over instant response via webhook"*, *"The maximum number of agents is 5"*. Three of
-them contradicted each other about scheduling, two were the absence of a configuration, and
-one had already gone stale on the way in - it says 15 minutes, and the floor became 10 the
-day before.
-
-This is the 2026-08-25 failure (`DEFAULT_TASK_PROMPT` restated as knowledge) recurring
-against a **different prompt**. `PLATFORM_CAPABILITIES` shipped the previous day and is
-prepended to `AGENT_GUARDRAILS` on every turn, so it is a standing supply of fluent
-declarative non-facts sitting in every transcript the extractor reads. **A new prompt block
-is a new source of extractable junk - budget a gate for it in the same commit.**
-
-Four things were wrong and all four are fixed.
-
-- **An identical restatement was treated as a supersede.** `setKnowledgeEntry`'s upsert ran
-  unconditionally, so re-extracting the same sentence copied `content` into
-  `superseded_value` (the doubled, struck-through row on /memory that exposed all of this),
-  reset `created_at`, logged an activity row for nothing, and reset `last_retrieved`. That
-  last one **inverts rule 4**: decay measures the grace period from `created_at`, so a fact
-  the model re-derives every run restarts its own clock every run and can never be evicted,
-  while a good fact nobody restates ages normally and is what gets dropped at the cap. Junk
-  was immortal precisely because it was junk. `classifyRestatement` (`knowledge-decay.ts`) is
-  now the rule, pure and tested: `write` / `skip` / `reattribute`.
-- **A chat turn attributed the model's inference to the human who was typing.** Row 16 of the
-  memory build-out fixed this for *scheduled* runs and left the chat branch alone, so /memory
-  told people they had personally written sentences a small model inferred from their
-  conversation. Extraction now writes `EXTRACTOR_ATTRIBUTION` on both branches. **A real
-  userId in `written_by` now means a human actually decided the fact** - today only via
-  `resolveMemoryConflict`'s overwrite and the debug seed route.
-- **That false attribution was load-bearing, twice.** `findColdestEligibleEntry` only ever
-  evicts machine-written entries and the precedence check refuses to let an unattended write
-  supersede a human-authored subject - so the largest producer of model-written facts was the
-  one producer neither mechanism could touch. `isUnattributedWrite` covers both attributions;
-  `"scheduler"` stays in the set because every row written before this carries it.
-- **Two new gates in `memory.ts`**, added the way the previous two waves were - the exact
-  phrases that got through, by name, not a paraphrase of them.
-  `PLATFORM_RESTATEMENT_PATTERN` catches the platform's own vocabulary;
-  `NEGATIVE_CONFIGURATION_PATTERN` catches "no X is used", because the absence of a
-  configuration is true until somebody clicks Create and then is a lie that outlives the
-  click - and nothing will ever contradict it in a later transcript, since nobody says "a
-  webhook is used" out loud once one exists.
-
-**`isRestatementOfPrompt` cannot be the fix here and pointing it at `PLATFORM_CAPABILITIES`
-would make things worse.** Its ratio is *how many of the fact's words appear in the prompt*,
-so a 350-word platform description made of common product nouns would reject a large share of
-every real fact a team ever states. It is also deliberately not applied to chat turns, which
-is where all six came from.
-
-The six entries themselves were deleted by hand from /memory. Nothing backfills them: they
-were stamped with a real userId, which is exactly what made them permanent.
+`PLATFORM_CAPABILITIES` (prepended to every turn's prompt) got paraphrased back to /memory as
+team facts — *"No webhook is used"*, three of them contradicting each other about scheduling.
+**The general lesson, recurring for the fifth time in this file: a new prompt block is a new
+source of extractable junk — budget a gate for it in the same commit.** Four fixes:
+`classifyRestatement` (`knowledge-decay.ts`) stops an identical restatement from resetting
+`created_at` on upsert, which had inverted the decay rule and made junk facts immortal
+precisely because they were restated every run; `EXTRACTOR_ATTRIBUTION` now applies on the
+chat branch too, not just scheduled runs, so a model's inference is never shown as something a
+human personally wrote; and two new gates in `memory.ts` — `PLATFORM_RESTATEMENT_PATTERN`
+(the platform's own vocabulary) and `NEGATIVE_CONFIGURATION_PATTERN` ("no X is used", true
+only until someone clicks Create, and nothing ever contradicts it afterward since nobody says
+"a webhook is used" once one exists). `isRestatementOfPrompt`'s word-overlap ratio was
+considered and rejected for this — a 350-word platform description made of common product
+nouns would reject real facts too. Full narrative: `contexts/engineering-history.md`.
 
 ## The system prompt is frozen, and editing instructions did not thaw it (14 Sep 2026)
 
