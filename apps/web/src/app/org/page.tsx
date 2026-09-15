@@ -571,9 +571,15 @@ export default function OrgPage() {
       <section id="connect" className="scroll-mt-24">
         <SectionHeader label="Connect your terminal" />
         <Card className="p-6">
+          {/* This is a tool for the builder, not part of what they ship - and
+              its copy used to read as the product ("give your coding agent
+              this team's shared memory" was the old pitch, verbatim). What it
+              actually is: your own coding agent reaching into this workspace.
+              Nobody using a published agent ever touches it. */}
           <p className="mb-2 text-[13px] leading-relaxed text-foreground/70">
-            Give your coding agent this team&rsquo;s shared memory. Each member runs it
-            themselves and keeps their own permissions.
+            Reach this workspace from your own coding agent — what your agents have
+            learned, what they have been doing, and running one on demand. This is for
+            building; it is not part of what the people using your agents see.
           </p>
           <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
             Pick your tool — the steps change, the endpoint doesn&rsquo;t.

@@ -168,12 +168,22 @@ pays.
 
 Checked against the code, not assumed.
 
-**The differentiators are already built.** Scheduled runs (`schedule-validation.ts`,
-`agent_tasks` + `this.schedule()`, 10-minute floor), long-running and multi-day work (DO
-hibernation plus `RunAgentApprovalWorkflow`'s 24-hour timeout), mid-run human approval
-(`workflows/run-agent-approval.ts`, `decideRunAgentApproval`), and BYOK at cost across five
-providers. Those are exactly the four gaps the research found in Pickaxe, so this pivot is a
-repositioning of working code far more than it is a rebuild.
+**Three of the four differentiators are built. The fourth is not the thing the pivot doc
+says it is (corrected 15 Sep 2026).** Scheduled runs (`schedule-validation.ts`, `agent_tasks` +
+`this.schedule()`, 10-minute floor), long-running and multi-day work (DO hibernation plus
+`RunAgentApprovalWorkflow`'s 24-hour timeout), and BYOK at cost across five providers are real.
+
+**"Mid-run human approval" is not.** What `workflows/run-agent-approval.ts` actually does is
+gate a **team member's** `run_agent` MCP call behind an **owner/admin** decision - a
+collaboration permission from the product this used to be. It decides *who may start a run*,
+before the run; it has never decided *what a running agent is about to do*, and no end user is
+anywhere near it. The landing-page rules below already record the narrow half of this ("approvals
+gate whether an agent may run for a member and never what a running agent is about to do"), but
+the headline claim was left standing in both this file and CLAUDE.md, and pivot doc §4 still
+prints it in the competitive table against Pickaxe. **It is a gap, not a feature**, and the
+pause-and-ask-a-human checkpoint that would satisfy the claim has to be built against
+`beforeTurn` or the tool-call boundary, for the *builder* or the *end user* - not for a
+teammate.
 
 **The headline feature has never once run.** See "Approvals: correct, deployed, and never
 once executed" below — zero workflow instances in either environment, ever, because the only

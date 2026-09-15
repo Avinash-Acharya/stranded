@@ -135,14 +135,33 @@ function NavLinks({
   pathname,
   onNavigate,
   pendingApprovals,
+  hasCollaborators,
 }: {
   pathname: string;
   onNavigate?: () => void;
   pendingApprovals: number;
+  hasCollaborators: boolean;
 }) {
+  // APPROVALS IS HIDDEN FROM A SOLO BUILDER, and it is not a cosmetic choice.
+  // Despite the name, this page is not the pivot's "an agent pauses mid-run
+  // and asks a human" - that is not what is built. What is built gates a *team
+  // member's* `run_agent` MCP call behind an owner/admin decision
+  // (RunAgentApprovalWorkflow), which is a collaboration permission from the
+  // product this used to be. An approval can therefore only ever exist on a
+  // team with more than one person in it, so for the builder working alone -
+  // which the pivot expects to be most of them - this tab was a permanent
+  // empty page in the main navigation. It reappears the moment a second person
+  // is on the team, and the route never went anywhere.
+  const groups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter(
+      (item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0,
+    ),
+  })).filter((group) => group.items.length > 0);
+
   return (
     <>
-      {NAV_GROUPS.map((group) => (
+      {groups.map((group) => (
         <div key={group.label ?? "primary"} className={group.label ? "mt-6" : undefined}>
           {group.label && (
             <p className="mb-1 px-4 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
@@ -238,6 +257,10 @@ export function AppShell({
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  // More than one person on the team. Drives whether the collaboration
+  // surfaces are worth navigation space - see NavLinks. `org.members` is
+  // already loaded for the team switcher, so this costs nothing.
+  const hasCollaborators = (org?.members?.length ?? 1) > 1;
   // undefined = not checked yet (or nothing to check - no active org),
   // null = confirmed missing, string = set. Stays undefined on a fetch
   // failure - a network hiccup fails open rather than locking someone out
@@ -430,7 +453,11 @@ export function AppShell({
         )}
 
         <nav className="flex-1 overflow-y-auto py-4">
-          <NavLinks pathname={pathname} pendingApprovals={pendingApprovals} />
+          <NavLinks
+            pathname={pathname}
+            pendingApprovals={pendingApprovals}
+            hasCollaborators={hasCollaborators}
+          />
         </nav>
 
         <div className="border-t border-border p-4">
@@ -493,6 +520,7 @@ export function AppShell({
               pathname={pathname}
               onNavigate={() => setMobileOpen(false)}
               pendingApprovals={pendingApprovals}
+              hasCollaborators={hasCollaborators}
             />
           </nav>
           <div className="border-t border-border p-4">

@@ -19,8 +19,12 @@ contexts/    strategy doc, KB, full engineering reference, doc index
 
 **Pivoted 14 Sep 2026**: from "operational memory for a team's AI agents" to a **harness for
 vertical AI agents** with a marketplace endgame ("OpenRouter for AI agents"). Agents live at
-`stranded.page/<team-slug>/<agent>`. The four differentiators — scheduled runs, multi-day
-work, mid-run human approval, BYOK — are already built. **The landing page is the one
+`stranded.page/<team-slug>/<agent>`. Of the four differentiators, **three are built** —
+scheduled runs, multi-day work, BYOK. **"Mid-run human approval" is not**: what exists
+(`RunAgentApprovalWorkflow`) gates a team *member's* `run_agent` call behind an owner/admin
+decision, which is a collaboration permission, decides who may *start* a run rather than what a
+running agent may *do*, involves no end user, and has never executed in either environment.
+Treat it as a gap; pivot doc §4 still claims it against Pickaxe. **The landing page is the one
 customer-facing surface still describing the old product** (checked 15 Sep 2026, not assumed:
 `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP tool descriptions are all correct
 now). Rewriting it is a positioning call, deliberately left to the user. Full detail:
