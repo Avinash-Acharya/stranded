@@ -5633,12 +5633,17 @@ declare global {
     // secret - reading it is `await env.CREDENTIAL_KEY.get()`, not a direct
     // string (confirmed against @cloudflare/workers-types' own declaration).
     CREDENTIAL_KEY: SecretsStoreSecret;
-    // Gate for /debug/platform-secret only (below) - independent of team
-    // identity entirely, since PlatformDO is a single, cross-tenant store: a
-    // per-team capability token must never be sufficient to read or
-    // overwrite every team's shared vendor client secret. Set via
-    // `wrangler secret put PLATFORM_ADMIN_SECRET` in production, `.dev.vars`
-    // locally.
+    // Gate for every operator route on this Worker - /debug/platform-secret,
+    // /admin/vendors*, /admin/agents* (the kill switch) and /admin/whoami -
+    // independent of team identity entirely, since all of them act across
+    // tenants: a per-team capability token must never be sufficient to read
+    // or overwrite every team's shared vendor client secret, nor to suspend
+    // somebody else's agent. Set via `wrangler secret put
+    // PLATFORM_ADMIN_SECRET` in production, `.dev.vars` locally.
+    //
+    // It lives on THIS Worker and only this one. `apps/web`'s /api/platform/*
+    // routes verify against it through /admin/whoami over the AGENT service
+    // binding rather than holding a second copy - see that route for why.
     PLATFORM_ADMIN_SECRET: string;
     AGENT_TOKEN_SECRET: string;
     // Product analytics (analytics.ts). Both optional at the type level and
@@ -5844,6 +5849,48 @@ export default {
       if (!vendorId) return Response.json({ error: "vendorId query param is required" }, { status: 400 });
       await getPlatformDO(env).deletePlatformSecret(vendorId);
       return Response.json({ ok: true });
+    }
+
+    // Checks PLATFORM_ADMIN_SECRET and says nothing else.
+    //
+    // This exists so that the OTHER half of pivot doc §10's "visibility into
+    // what is running" can live in `apps/web` without a second copy of the
+    // secret. Cross-team visibility has to start from the list of teams, and
+    // that list is in web's D1 - but the secret is a Worker secret, typed by
+    // hand into exactly one Worker, and putting it in two means two things to
+    // rotate and two places to leak it from. So web's /api/platform/* routes
+    // take the secret from the caller's header, verify it here through the
+    // AGENT service binding, and then forward that same header on the
+    // per-team calls they fan out. Web never stores it.
+    //
+    // Deliberately returns no data at all beyond the environment name. It is
+    // an authentication oracle by construction - that is its entire job - and
+    // the timing-safe compare plus the secret's length are what make that
+    // acceptable, exactly as on every other route in this block.
+    if (url.pathname === "/admin/whoami") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          headers: {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, OPTIONS",
+            "access-control-allow-headers": "content-type, x-platform-admin-secret",
+          },
+        });
+      }
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
+        return Response.json(
+          { error: "Unauthorized" },
+          { status: 401, headers: { "access-control-allow-origin": "*" } },
+        );
+      }
+      return Response.json(
+        { ok: true, environment: env.ENVIRONMENT ?? "unknown" },
+        { headers: { "access-control-allow-origin": "*" } },
+      );
     }
 
     // Admin dashboard (apps/admin, a separate static-only Worker whose URL

@@ -1,4 +1,4 @@
-<title>Stranded - Vendor Admin</title>
+<title>Stranded - Operator Console</title>
 <meta name="robots" content="noindex, nofollow" />
 <style>
   * { box-sizing: border-box; }
@@ -50,8 +50,9 @@
   .hint { font-size: 11px; color: #888; }
 </style>
 
-<h1>Stranded — Vendor Admin</h1>
-<p class="sub">Adds/edits/removes bucket-C vendor MCP catalog entries in PlatformDO. Not linked from the public site — keep this URL private.</p>
+<h1>Stranded — Operator Console</h1>
+<p class="sub">Platform visibility, the agent kill switch, and the bucket-C vendor MCP catalog
+  (PlatformDO). Not linked from the public site — keep this URL private.</p>
 
 <fieldset>
   <legend>Connection</legend>
@@ -67,10 +68,33 @@
   </select>
   <label>Agent worker base URL</label>
   <input id="baseUrl" placeholder="https://stranded-agent.stranded.workers.dev" />
+  <!-- The cross-team overview below reads the team list from web's D1, which
+       the agent Worker deliberately cannot see. Same secret: web verifies it
+       against agent over the service binding rather than holding a copy. -->
+  <label>Web worker base URL</label>
+  <input id="webBaseUrl" placeholder="https://stranded.page" />
   <label>Admin secret (PLATFORM_ADMIN_SECRET)</label>
   <input id="secret" type="password" placeholder="x-platform-admin-secret" />
   <button id="connectBtn">Connect</button>
   <div id="connectMsg" class="msg"></div>
+</fieldset>
+
+<!-- Pivot doc §10's "visibility into what is running", the cross-team half.
+     Every team on the platform and every agent each one has registered, with
+     the same suspend/restore action as the by-team panel below. -->
+<fieldset id="platformSection" style="display:none">
+  <legend>Platform — everything running</legend>
+  <div id="platformSummary" class="hint"></div>
+  <div id="platformMsg" class="msg"></div>
+  <div id="platformList"></div>
+  <div class="row">
+    <button id="platformPrevBtn" class="secondary" type="button">← Previous</button>
+    <button id="platformNextBtn" class="secondary" type="button">Next →</button>
+    <button id="platformRefreshBtn" class="secondary" type="button">Refresh</button>
+  </div>
+  <p class="hint">Reads the team list from web's D1 and then asks the agent Worker for each team's
+    registry. One team that fails to load says so on its own row instead of blanking the page —
+    this screen is usually open because something is already wrong.</p>
 </fieldset>
 
 <fieldset id="listSection" style="display:none">
@@ -150,7 +174,9 @@
 <script>
   const $ = (id) => document.getElementById(id);
   let baseUrl = "";
+  let webBaseUrl = "";
   let secret = "";
+  let platformOffset = 0;
 
   function headers(extra) {
     return Object.assign({ "x-platform-admin-secret": secret }, extra || {});
@@ -171,6 +197,15 @@
     preview: "https://stranded-agent-preview.stranded.workers.dev",
   };
 
+  // The `web` Worker's public origin, per environment - the custom domains,
+  // not the workers.dev names, because that is what BETTER_AUTH_URL is set to
+  // in each environment's wrangler.jsonc and therefore what is certain to be
+  // serving. Only /api/platform/* is used from here.
+  const WEB_URLS = {
+    production: "https://stranded.page",
+    preview: "https://preview.stranded.page",
+  };
+
   function applyEnvSelection() {
     const env = $("envSelect").value;
     const known = AGENT_URLS[env];
@@ -179,10 +214,16 @@
       // hand-typed. "custom" stays free for a local `wrangler dev` origin.
       $("baseUrl").value = known;
       $("baseUrl").readOnly = true;
+      $("webBaseUrl").value = WEB_URLS[env];
+      $("webBaseUrl").readOnly = true;
     } else {
       $("baseUrl").readOnly = false;
+      $("webBaseUrl").readOnly = false;
       if (Object.values(AGENT_URLS).includes($("baseUrl").value)) {
         $("baseUrl").value = "";
+      }
+      if (Object.values(WEB_URLS).includes($("webBaseUrl").value)) {
+        $("webBaseUrl").value = "";
       }
     }
   }
@@ -190,7 +231,11 @@
   const savedEnv = localStorage.getItem("adminEnv") || "production";
   $("envSelect").value = savedEnv;
   $("baseUrl").value = localStorage.getItem("adminAgentBaseUrl") || AGENT_URLS.production;
+  $("webBaseUrl").value = localStorage.getItem("adminWebBaseUrl") || WEB_URLS.production;
   applyEnvSelection();
+  if (savedEnv === "custom" && localStorage.getItem("adminWebBaseUrl")) {
+    $("webBaseUrl").value = localStorage.getItem("adminWebBaseUrl");
+  }
   if (savedEnv === "custom" && localStorage.getItem("adminAgentBaseUrl")) {
     // Only "custom" restores a saved URL now. It used to be everything except
     // production, back when preview had no known origin - but preview is a
@@ -206,6 +251,7 @@
 
   $("connectBtn").addEventListener("click", async () => {
     baseUrl = $("baseUrl").value.replace(/\/$/, "");
+    webBaseUrl = $("webBaseUrl").value.replace(/\/$/, "");
     secret = $("secret").value;
     if (!baseUrl || !secret) {
       showMsg($("connectMsg"), "Base URL and secret are both required.", false);
@@ -218,6 +264,7 @@
         return;
       }
       localStorage.setItem("adminAgentBaseUrl", baseUrl);
+      localStorage.setItem("adminWebBaseUrl", webBaseUrl);
       localStorage.setItem("adminEnv", $("envSelect").value);
       sessionStorage.setItem("adminSecret", secret);
       showMsg($("connectMsg"), "Connected.", true);
@@ -226,10 +273,100 @@
       $("killSection").style.display = "";
       $("killTeamId").value = localStorage.getItem("adminKillTeamId") || "";
       await loadVendors();
+      // The cross-team overview needs `web` as well as `agent`, and web can
+      // be down or mid-deploy while agent is fine. Its own panel only appears
+      // if it actually answered, so a failure there never looks like the
+      // vendor console failing to connect.
+      if (webBaseUrl) {
+        platformOffset = 0;
+        await loadPlatform();
+      }
     } catch (e) {
       showMsg($("connectMsg"), "Connect failed: " + e.message, false);
     }
   });
+
+  // --- Platform overview (pivot doc §10, cross-team half) -----------------
+  $("platformRefreshBtn").addEventListener("click", () => loadPlatform());
+  $("platformNextBtn").addEventListener("click", () => loadPlatform(platformOffset + PLATFORM_LIMIT));
+  $("platformPrevBtn").addEventListener("click", () =>
+    loadPlatform(Math.max(0, platformOffset - PLATFORM_LIMIT)),
+  );
+
+  const PLATFORM_LIMIT = 25;
+
+  async function loadPlatform(offset) {
+    if (typeof offset === "number") platformOffset = offset;
+    let data;
+    try {
+      const res = await fetch(
+        webBaseUrl + "/api/platform/agents?limit=" + PLATFORM_LIMIT + "&offset=" + platformOffset,
+        { headers: headers() },
+      );
+      if (!res.ok) {
+        showMsg($("platformMsg"), "Platform load failed: " + res.status + " " + (await res.text()), false);
+        return;
+      }
+      data = await res.json();
+    } catch (e) {
+      showMsg($("platformMsg"), "Platform load failed: " + e.message, false);
+      return;
+    }
+    $("platformSection").style.display = "";
+    const s = data.summary;
+    $("platformSummary").textContent =
+      s.teams + " team(s) on this page of " + data.total + " · " +
+      s.agents + " agent(s) — " + s.active + " active, " + s.suspended + " suspended, " +
+      s.archived + " archived" + (s.failed ? " · " + s.failed + " team(s) failed to load" : "");
+    $("platformMsg").className = "msg";
+    $("platformPrevBtn").disabled = platformOffset === 0;
+    $("platformNextBtn").disabled = data.nextOffset === null;
+
+    const list = $("platformList");
+    list.innerHTML = "";
+    if (!data.teams || data.teams.length === 0) {
+      list.innerHTML = '<p class="hint">No teams on this page.</p>';
+      return;
+    }
+    for (const team of data.teams) {
+      const block = document.createElement("div");
+      block.style.marginBottom = "14px";
+      const head = document.createElement("div");
+      head.className = "vendor";
+      head.innerHTML =
+        '<div class="meta"><div>' +
+        escapeHtml(team.name) +
+        ' <span class="id">/' + escapeHtml(team.slug) + '</span></div>' +
+        '<div class="id">' + escapeHtml(team.teamId) + " · " + team.memberCount +
+        " member(s) · " + team.agents.length + " agent(s)" +
+        (team.error ? " · LOAD FAILED: " + escapeHtml(team.error) : "") +
+        "</div></div>";
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.className = "secondary";
+      useBtn.textContent = "Use id";
+      // Fills the by-team panel below, which is still the place to work when
+      // the operator already knows which team they came for.
+      useBtn.addEventListener("click", () => {
+        $("killTeamId").value = team.teamId;
+        localStorage.setItem("adminKillTeamId", team.teamId);
+        loadAgents();
+      });
+      head.appendChild(useBtn);
+      block.appendChild(head);
+
+      for (const a of team.agents) {
+        block.appendChild(agentRow(a, team.teamId, () => loadPlatform()));
+      }
+      list.appendChild(block);
+    }
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+    );
+  }
 
   // --- Kill switch (pivot doc §10) ---------------------------------------
   $("killLoadBtn").addEventListener("click", () => loadAgents());
@@ -257,42 +394,62 @@
     }
     showMsg($("killMsg"), "Loaded " + data.agents.length + " agent(s).", true);
     for (const a of data.agents) {
-      const row = document.createElement("div");
-      row.className = "vendor";
-      const state = a.suspendedAt
-        ? "SUSPENDED " + a.suspendedAt + " — " + (a.suspendedReason || "no reason recorded")
-        : a.status;
-      row.innerHTML =
-        '<div class="meta"><div>' +
-        (a.displayName || a.name) +
-        "</div><div class=\"id\">" +
-        a.name +
-        " · " +
-        state +
-        "</div></div>";
-      const btn = document.createElement("button");
-      btn.type = "button";
-      if (a.suspendedAt) {
-        btn.className = "secondary";
-        btn.textContent = "Restore";
-        btn.addEventListener("click", () => setSuspension(a.name, null));
-      } else {
-        btn.className = "danger";
-        btn.textContent = "Suspend";
-        btn.addEventListener("click", () => {
-          // A reason is required by the route too - asked here so the refusal
-          // isn't the first time an operator learns that, mid-incident.
-          const reason = prompt("Why is " + a.name + " being suspended? (recorded, not shown to visitors)");
-          if (reason && reason.trim()) setSuspension(a.name, reason.trim());
-        });
-      }
-      row.appendChild(btn);
-      list.appendChild(row);
+      list.appendChild(agentRow(a, teamId, () => loadAgents()));
     }
   }
 
-  async function setSuspension(name, reason) {
-    const teamId = $("killTeamId").value.trim();
+  // One row, used by both the by-team panel and the platform overview, so the
+  // two cannot drift on what a suspended agent looks like or what the button
+  // does.
+  //
+  // Built with textContent, not innerHTML: `displayName` and `suspendedReason`
+  // are builder- and operator-written free text, and this console runs holding
+  // the platform admin secret in sessionStorage. That is the one page on which
+  // a stored-markup bug is worth the most to an attacker.
+  function agentRow(a, teamId, onDone) {
+    const row = document.createElement("div");
+    row.className = "vendor";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const title = document.createElement("div");
+    title.textContent = a.displayName || a.name;
+    const sub = document.createElement("div");
+    sub.className = "id";
+    sub.textContent =
+      a.name +
+      " · " +
+      (a.suspendedAt
+        ? "SUSPENDED " + a.suspendedAt + " — " + (a.suspendedReason || "no reason recorded")
+        : a.status) +
+      (a.scheduleSummary ? " · " + a.scheduleSummary : "");
+    meta.appendChild(title);
+    meta.appendChild(sub);
+    row.appendChild(meta);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    if (a.suspendedAt) {
+      btn.className = "secondary";
+      btn.textContent = "Restore";
+      btn.addEventListener("click", () => setSuspension(teamId, a.name, null, onDone));
+    } else {
+      btn.className = "danger";
+      btn.textContent = "Suspend";
+      btn.addEventListener("click", () => {
+        // A reason is required by the route too - asked here so the refusal
+        // isn't the first time an operator learns that, mid-incident.
+        const reason = prompt("Why is " + a.name + " being suspended? (recorded, not shown to visitors)");
+        if (reason && reason.trim()) setSuspension(teamId, a.name, reason.trim(), onDone);
+      });
+    }
+    row.appendChild(btn);
+    return row;
+  }
+
+  // Always against the agent Worker directly, never through web's platform
+  // routes: web only ever reads. The suspend/restore write has exactly one
+  // implementation, on the Worker that owns the registry.
+  async function setSuspension(teamId, name, reason, onDone) {
     const url =
       baseUrl + "/admin/agents/" + encodeURIComponent(name) + "/suspend?teamId=" + encodeURIComponent(teamId);
     const res = await fetch(url, {
@@ -305,7 +462,7 @@
       return;
     }
     showMsg($("killMsg"), reason === null ? "Restored " + name + "." : "Suspended " + name + ".", true);
-    await loadAgents();
+    if (onDone) await onDone();
   }
 
   async function loadVendors() {
