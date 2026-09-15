@@ -1755,7 +1755,8 @@ the harness), payment integration, custom domains, and any listing page beyond "
 verification before publishing, visibility into what is running, and a kill switch. Free
 hosting with open signup invites phishing and spam; path-based hosting limits the blast
 radius, but a flagged domain still breaks everything at once. Check what Pickaxe's ToS does
-here first. **Three of the four shipped 15 Sep 2026; one is blocked:**
+here first. **All four are closed as of 15 Sep 2026 — three built, one satisfied by the
+sign-in method:**
 
 - **Reserved-word blocklist — done.** `RESERVED_TEAM_SLUGS` (`team-slug.ts`) closes two
   unrelated holes with one list: the route collision this file already flagged (a team slugged
@@ -1797,14 +1798,29 @@ here first. **Three of the four shipped 15 Sep 2026; one is blocked:**
   by-team panel; both now render an agent through one shared builder using `textContent` rather
   than `innerHTML`, since display names and suspension reasons are free text on the one page that
   holds the admin secret.
-- **Email verification before publishing — blocked on a product decision, not on code.**
-  `emailVerified` already exists (better-auth's default column) and better-auth ships
-  `requireEmailVerification`/`sendVerificationEmail`. What does not exist is **any** way to
-  send mail: inbound-only is a deliberate standing decision (Cloudflare Email Sending is beta,
-  so there is no `send_email` binding anywhere). So this needs a sending provider chosen first
-  — Cloudflare's beta, or Resend/Postmark. Gate **publishing**, not signup, per §10's own
-  wording: the friction belongs at the moment an agent becomes reachable by strangers, not on
-  the first screen of onboarding.
+- **Email verification before publishing — closed 15 Sep 2026 by the sign-in method, and
+  deliberately NOT built.** **Google is the only way into Stranded** (`auth.ts`'s
+  `socialProviders`: no `emailAndPassword`, no second provider), and better-auth's Google
+  provider maps Google's own `email_verified` claim straight onto the `emailVerified` column
+  — checked in `node_modules`, not assumed:
+  `@better-auth/core/dist/social-providers/google.mjs` → `emailVerified: user.email_verified`.
+  So no unverified address can reach an account at all, and there is nothing for a verification
+  mail to prove that Google has not already proven.
+
+  **The decision (user, 15 Sep 2026): do not add a mail-sending provider for this.** Building it
+  would mean a third-party dependency and a recurring bill to re-verify an address a stronger
+  party verified for free — and the abuse budget is better spent where the money actually goes
+  (an agent is a Durable Object, a schedule and inference on our AI bindings; creation is not
+  free). Inbound-only stays the standing decision: there is still no `send_email` binding
+  anywhere, and nothing should quietly add one.
+
+  **What this does NOT cover, stated plainly:** Google accounts are themselves cheap to create,
+  so this raises the floor rather than closing the door. What actually bounds abuse is the other
+  three items on this list plus the per-team rate ceilings and the plan cap — and, if a burst
+  ever arrives, Turnstile at `/org/new` is the next lever, free and already on Cloudflare. **If a
+  second sign-in method is ever added, this item reopens the same day**: `emailVerified` would
+  stop being true-by-construction, and the gate it was meant to sit behind (publishing, per
+  §10's own wording — not signup) would have to be written for real.
 
 The legal pages were brought in line the same day (Terms §1/§5/§9, Privacy §1) — the
 impersonation prohibition, the agent-level suspension right, and the end-user collection path

@@ -73,6 +73,11 @@ rules below — both closed, not up for reinterpretation.
   happened once, deliberately, to preview). `web`/`admin` are free to rename.
 - **`agent` never reads D1 for auth** — it trusts only the capability token from
   `resolveIdentity()`/`resolveEndUserIdentity()`. Nothing else should read a team ID directly.
+- **Google is the only sign-in method**, and that is load-bearing, not a convenience: it is what
+  makes `emailVerified` true by construction and lets §10's "email verification before
+  publishing" ship as *nothing to build* (decided 15 Sep 2026 — no mail provider, no recurring
+  bill). Adding a second provider reopens that abuse gate in the same commit. There is still no
+  way to send mail anywhere in the codebase; keep it that way unless a feature actually needs it.
 - Light theme by default, dark supported, a toggle on every page. Never a literal
   `bg-white`/`text-black`/hex color — use the token system (`--page-bg`, `--ink`, `--paper`,
   shadcn's `bg-background`/`text-foreground`). Status color goes through `text-err`/
