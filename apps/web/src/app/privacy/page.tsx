@@ -28,7 +28,7 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>1. Information We Collect</h2>
-      <p>We collect information in four ways:</p>
+      <p>We collect information in five ways:</p>
       <ul>
         <li>
           <strong>Account information.</strong> Sign-in is Google-only. When you sign in we
@@ -50,6 +50,20 @@ export default function PrivacyPolicyPage() {
           your team&rsquo;s agent and is sent to the model provider you chose, exactly like
           anything you type yourself. <strong>You decide what to point at an agent, and telling
           those senders is your responsibility, not ours.</strong>
+        </li>
+        <li>
+          <strong>Conversations with an agent someone else published.</strong> You can sign in
+          with Google to use an agent built by another {productName} customer, without having a
+          team of your own. If you do, we receive your name, email address and profile picture
+          from Google, and we store your conversation with that agent so it is there when you
+          come back. <strong>Your messages are sent to the model provider that builder chose,
+          under that builder&rsquo;s own API key</strong> — so the builder, and that provider,
+          both see what you write. The builder can see your conversations with their agent. They
+          cannot export you as a contact, and the identifier we give them for you is specific to
+          their team: two builders cannot compare notes and work out that you are the same
+          person. Treat an agent the way you would treat any website run by a stranger, and do
+          not send it passwords, card numbers, or anything you would not want its author to
+          read.
         </li>
         <li>
           <strong>Usage data.</strong> Product analytics — page views, feature usage, device

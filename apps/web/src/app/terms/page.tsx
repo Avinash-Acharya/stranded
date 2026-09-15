@@ -63,13 +63,29 @@ export default function TermsOfServicePage() {
 
       <h2>1. The Service</h2>
       <p>
-        {productName} gives a team shared, persistent memory and the ability to run AI agents
-        that keep working in the background. It is currently in{" "}
+        {productName} is a hosting and orchestration service for AI agents. You supply the model
+        API key, the instructions, the knowledge and the connections; we provide the
+        infrastructure that runs them — scheduled runs, work that continues over hours or days,
+        checkpoints that pause for a person&rsquo;s approval, sign-in for the people who use your
+        agent, and the handling of tokens for the services you connect. It is currently in{" "}
         <strong>open beta</strong> — anyone can sign up, and the Service is early software
         that may be incomplete, may change, and may fail in ways described in sections 8
-        and 10. Access is per-team (&ldquo;organization&rdquo;):
-        you sign in with Google, join or create a team, and manage agents, memory, and
-        connected tools within that team.
+        and 10.
+      </p>
+      <p>
+        There are two ways to be here, and these Terms cover both. As a{" "}
+        <strong>builder</strong>, you sign in with Google, join or create a team
+        (&ldquo;organization&rdquo;), and build, configure and run agents within it; everything
+        below about your agents, your keys and your content is addressed to you. As an{" "}
+        <strong>end user</strong>, you sign in with Google to use an agent someone else built and
+        published — you do not need a team, and the agent&rsquo;s behaviour, purpose and output
+        are that builder&rsquo;s responsibility rather than ours (see sections 4 and 7).
+      </p>
+      <p>
+        A published agent is reachable at a URL on this domain of the form{" "}
+        <code>{siteUrl}/&lt;team&gt;/&lt;agent&gt;</code>. Being hosted here is not an
+        endorsement by us, and we do not review or vet what a builder&rsquo;s agent does before
+        it is published.
       </p>
 
       <h2>2. Eligibility and Accounts</h2>
@@ -178,6 +194,10 @@ export default function TermsOfServicePage() {
           probe, scan, or test the security of the Service without authorization.</li>
         <li>Use an agent to send spam, distribute malware, or abuse a connected third-party
           service&rsquo;s own terms.</li>
+        <li>Publish an agent that impersonates {productName}, another business, or another
+          person, or that solicits passwords, payment details or other credentials from the
+          people who use it. Agents are hosted on a shared domain, so a page that misleads its
+          visitors puts every other builder&rsquo;s agent at risk as well as your own.</li>
         <li>Point an agent at content you have no right to send us or to send to your chosen
           model provider.</li>
         <li>Reverse engineer, decompile, or resell the Service except as we expressly permit.</li>
@@ -220,6 +240,14 @@ export default function TermsOfServicePage() {
         suspend or terminate access if you violate these Terms, if required by law, or if
         continuing to provide the Service to you would create a legal or security risk. We will
         try to give notice where practical.
+      </p>
+      <p>
+        That includes <strong>suspending an individual agent</strong> — stopping it from running
+        and making it unreachable to the people who use it — without suspending your account or
+        your other agents. Because agents share one domain, we may do this immediately and
+        without prior notice where an agent appears to be phishing, impersonating someone, or
+        otherwise putting the Service or its other users at risk, and tell you afterwards. A
+        suspension does not delete your agent or its configuration.
       </p>
 
       <h2>10. Disclaimers</h2>
