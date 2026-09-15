@@ -267,7 +267,13 @@ export function ProposeConfigCard({
       {unconnected.length > 0 && (
         <p className="mb-3 border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
           Needs {unconnected.map((p) => p.label).join(", ")} connected before this will work —{" "}
-          <Link href="/connections" className="underline">
+          {/* The agent's OWN Triggers tab, not the org-wide page. Pasted
+              credentials are connected where they are used now; `/connections`
+              is model keys. */}
+          <Link
+            href={`/agents/${encodeURIComponent(currentAgentName)}/triggers`}
+            className="underline"
+          >
             connect it
           </Link>
           .

@@ -173,8 +173,15 @@ export function AgentConnectStep({
         >
           {neededTools.length + neededConnections.length > 0 ? "Skip for now" : "Continue"}
         </button>
-        <LinkButton href="/connections" variant="ghost" size="sm">
-          Connections →
+        {/* This agent's own Connections tab, not the org-wide page: what a
+            person leaving this step wants is the rest of THIS agent's wiring,
+            and `/connections` is model keys now. */}
+        <LinkButton
+          href={`/agents/${encodeURIComponent(agentName)}/connections`}
+          variant="ghost"
+          size="sm"
+        >
+          All connections →
         </LinkButton>
       </div>
     </Card>

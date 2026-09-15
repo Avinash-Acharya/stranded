@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { Button, LinkButton } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 
 // The IMAP mailbox reader, sitting under the email trigger it belongs with.
@@ -65,6 +65,7 @@ export function MailboxTool({
   const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -92,6 +93,30 @@ export function MailboxTool({
   useEffect(load, [load]);
 
   const enabled = tools?.includes(TOOL_ID) ?? false;
+
+  /** Removes the org's stored mailbox credential. Confirmed, because it is
+   *  shared: one click here silences this tool on every agent that uses it,
+   *  and the details cannot be recovered - only pasted again. */
+  async function disconnect() {
+    if (
+      !confirm(
+        "Disconnect this mailbox? Every agent in this org that reads it stops being able to, " +
+          "and the details can't be recovered — you would have to paste them again.",
+      )
+    )
+      return;
+    setDisconnecting(true);
+    setError(null);
+    const res = await fetch(`/api/team/credential/${encodeURIComponent(TOOL_ID)}`, {
+      method: "DELETE",
+    });
+    setDisconnecting(false);
+    if (!res.ok) {
+      setError("Couldn't disconnect the mailbox — try again.");
+      return;
+    }
+    load();
+  }
 
   async function toggle() {
     if (tools === null) return;
@@ -228,14 +253,49 @@ export function MailboxTool({
             </Button>
           )}
 
+          {/* DISCONNECT LIVES HERE NOW (15 Sep 2026). This used to point at
+              the team-wide Connections page, whose "Connected" section was the
+              only place a pasted credential could be removed - and that
+              section is gone, because per-agent wiring moved to the agent's
+              own Connections tab and what is left org-wide is model keys.
+              Left as it was, this was a link to a section that no longer
+              exists and a capability with no remaining route to it.
+              Mail is the ONE pasted-credential provider this product has
+              (TOOL_CATALOG_ENTRIES is a list of one), so the honest fix is to
+              put the control where the credential is actually used rather than
+              keep a page alive to host it. The copy still says the credential
+              is org-wide, because it is - one mailbox, shared by every agent
+              that has this tool switched on - and disconnecting it here
+              disconnects it everywhere. That is exactly the ambiguity the
+              per-agent split exists to remove, so it gets said out loud
+              instead of being implied by which page the button is on. */}
           {canManage && provider.connected && (
-            <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
-              The mailbox credential is team-wide — change or disconnect it on{" "}
-              <LinkButton href="/connections" variant="ghost" size="sm" className="px-1">
-                Connections
-              </LinkButton>
-              .
-            </p>
+            <div className="mt-4">
+              <p className="mb-2 text-[13px] leading-relaxed text-muted-foreground">
+                One mailbox, shared by every agent in this org that has this switched on — so
+                disconnecting it here disconnects it for all of them. Reconnect by pasting new
+                details.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowForm(true)}
+                >
+                  Change details
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disconnecting}
+                  onClick={disconnect}
+                >
+                  {disconnecting ? "Disconnecting…" : "Disconnect"}
+                </Button>
+              </div>
+            </div>
           )}
 
           {canManage && showForm && (
