@@ -25,6 +25,8 @@ export default function OrgPage() {
   const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
   const [inviteResult, setInviteResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [offboardConfirm, setOffboardConfirm] = useState("");
   const [offboarding, setOffboarding] = useState(false);
   const [offboardError, setOffboardError] = useState<string | null>(null);
@@ -171,6 +173,39 @@ export default function OrgPage() {
     router.push("/login");
   }
 
+  // Fetched into a blob rather than left to a plain <a download>, for one
+  // reason: an anchor navigates, so a refusal (not an owner, or past the
+  // hourly window) would replace this page with raw JSON in a browser tab.
+  // This way the same refusal is a sentence under the button, and the success
+  // path still ends in the browser's own save dialog.
+  async function onExport() {
+    setExporting(true);
+    setExportError(null);
+    try {
+      const res = await fetch("/api/team/export");
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setExportError(data.error ?? "Could not build the export.");
+        return;
+      }
+      // The filename the agent Worker chose, so the file on disk matches what
+      // the archive says it is. Falls back only if the header is missing.
+      const disposition = res.headers.get("content-disposition") ?? "";
+      const named = /filename="([^"]+)"/.exec(disposition)?.[1];
+      const blob = await res.blob();
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = named ?? "stranded-export.json";
+      link.click();
+      URL.revokeObjectURL(href);
+    } catch {
+      setExportError("Something went wrong — try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   async function onOffboard() {
     setOffboarding(true);
     setOffboardError(null);
@@ -311,6 +346,7 @@ export default function OrgPage() {
           ...(pendingInvitations.length > 0 ? [{ id: "pending-invitations", label: "Invitations" }] : []),
           { id: "invite", label: "Invite" },
           { id: "connect", label: "Connect" },
+          ...(canManageMembers ? [{ id: "export", label: "Export" }] : []),
           ...(isOwner ? [{ id: "danger-zone", label: "Danger" }] : []),
         ]}
       />
@@ -517,6 +553,42 @@ export default function OrgPage() {
         </Card>
       </section>
 
+      {/* Pivot doc §10: "Agent definitions and knowledge bases are exportable.
+          User data is not. State both plainly." The Danger zone below has been
+          telling people to "export anything you need first" since it shipped,
+          with nothing on the other end of the sentence - the only archive that
+          existed ran as part of deleting the team and went to a bucket the
+          builder never saw. */}
+      {canManageMembers && (
+        <section id="export" className="scroll-mt-24">
+          <SectionHeader label="Export" />
+          <Card className="p-6">
+            <p className="mb-4 text-[13px] leading-relaxed text-foreground/70">
+              One JSON file with every agent on this team: its instructions, its enabled
+              tools, its scheduled tasks, and every knowledge document in full — the original
+              text, not the embeddings.
+            </p>
+            <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
+              It does not contain your end users, their conversations or their identifiers,
+              and it contains no credentials of any kind — no model keys, no connected-account
+              tokens, no webhook secrets. The file itself lists what it leaves out, so whoever
+              opens it later does not have to guess.
+            </p>
+            {exportError && (
+              <p
+                role="alert"
+                className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err"
+              >
+                {exportError}
+              </p>
+            )}
+            <Button onClick={onExport} disabled={exporting}>
+              {exporting ? "Building export…" : "Download export"}
+            </Button>
+          </Card>
+        </section>
+      )}
+
       {isOwner && (
         <section id="danger-zone" className="scroll-mt-24 border-t-2 border-err-line/30 pt-10">
           <SectionHeader label={<span className="text-err">Danger zone</span>} />
@@ -524,7 +596,7 @@ export default function OrgPage() {
             <p className="mb-4 text-[13px] text-foreground/70">
               Permanently deletes this team: removes every member and destroys every agent,
               its memory, and its stored credentials. This cannot be undone, and nothing here
-              is recoverable afterwards — export anything you need first.
+              is recoverable afterwards — download the export above first.
             </p>
             <Field label={`Type "${org.name}" to confirm`}>
               <Input

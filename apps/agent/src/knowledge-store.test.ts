@@ -4,6 +4,7 @@ import {
   agentsWithKnowledge,
   countKnowledgeDocs,
   deleteKnowledgeDoc,
+  exportKnowledgeDocs,
   getKnowledgeDoc,
   insertKnowledgeDoc,
   knowledgeDocRefs,
@@ -146,5 +147,38 @@ describe("teardown helpers", () => {
   it("reports nothing for a team that has ingested nothing", () => {
     expect(agentsWithKnowledge(sql)).toEqual([]);
     expect(knowledgeDocRefs(sql, "support")).toEqual([]);
+  });
+});
+
+describe("export paging", () => {
+  // The one query that returns bodies. Paged because an unpaged version is
+  // 10 MB in a single RPC payload for one maxed-out agent.
+  it("returns the body, unlike every other read here", () => {
+    insertKnowledgeDoc(sql, doc({ body: "the whole thing" }));
+    const [row] = exportKnowledgeDocs(sql, "support", 10, 0);
+    expect(row.body).toBe("the whole thing");
+  });
+
+  it("walks the table in oldest-first order without repeating or skipping", () => {
+    for (let i = 0; i < 7; i++) {
+      insertKnowledgeDoc(
+        sql,
+        doc({ id: `d${i}`, created_at: `2026-09-1${i}T00:00:00.000Z` }),
+      );
+    }
+    const seen: string[] = [];
+    for (let offset = 0; ; offset += 3) {
+      const page = exportKnowledgeDocs(sql, "support", 3, offset);
+      seen.push(...page.map((r) => r.id));
+      if (page.length < 3) break;
+    }
+    expect(seen).toEqual(["d0", "d1", "d2", "d3", "d4", "d5", "d6"]);
+  });
+
+  it("never pages into another agent's documents", () => {
+    insertKnowledgeDoc(sql, doc({ id: "mine" }));
+    insertKnowledgeDoc(sql, doc({ id: "theirs", agent_name: "sales" }));
+    const page = exportKnowledgeDocs(sql, "support", 50, 0);
+    expect(page.map((r) => r.id)).toEqual(["mine"]);
   });
 });

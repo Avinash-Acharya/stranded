@@ -2,9 +2,11 @@ import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
 import {
   evaluateRateWindow,
+  EXPORTS_PER_HOUR,
   KNOWLEDGE_INGESTS_PER_HOUR,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
 } from "./agent-webhook";
+import type { ExportKnowledgeDoc } from "./agent-export";
 import {
   chunkText,
   deriveTitle,
@@ -21,6 +23,7 @@ import {
 import {
   countKnowledgeDocs,
   deleteKnowledgeDoc,
+  exportKnowledgeDocs,
   getKnowledgeDoc,
   insertKnowledgeDoc,
   knowledgeDocRefs,
@@ -643,6 +646,16 @@ export class TeamDO extends Agent<Env> {
         count             INTEGER NOT NULL
       )
     `;
+    // The export window (see recordExport). A third rate table rather than a
+    // kind inside trigger_fires, for the same reason the one above is separate:
+    // it meters our cost, not the customer's.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS export_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
     this.ready = true;
   }
 
@@ -689,16 +702,52 @@ export class TeamDO extends Agent<Env> {
   // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." Excludes
   // credentials/vault_key on purpose - an offboarding team's stored API keys
   // should not survive as a permanent R2 object, encrypted or not.
+  //
+  // THE AGENT REGISTRY AND THE KNOWLEDGE BASE WERE BOTH MISSING until 15 Sep
+  // 2026. This is the snapshot taken immediately before `destroy()`, and it
+  // held the team's memory and activity but not the list of what agents even
+  // existed, nor a single document a builder had loaded - the two things pivot
+  // doc §10 names as the things that survive offboarding. Found while building
+  // the export (agent-export.ts), which is the non-destructive counterpart.
+  //
+  // DOCUMENT BODIES GO TO THEIR OWN OBJECTS, one per document, referenced by
+  // key from the manifest. A maxed-out team is ~50 MB of body text, and
+  // building that as one JSON string inside a Durable Object is the failure
+  // mode that would hit exactly when a team is largest - i.e. when losing the
+  // archive matters most. One object per document keeps every write bounded by
+  // MAX_DOC_CHARS and needs no size reasoning at all.
   async archiveToR2(reason: string): Promise<string> {
     this.ensureReady();
     const teamId = this.name;
+    const takenAt = new Date().toISOString();
     const soul = await this.getSoul();
     const knowledge = this.sql`SELECT * FROM knowledge_meta`;
     const activity = this.sql`SELECT * FROM activity_log`;
-    const key = `team-archives/${teamId}/${new Date().toISOString()}.json`;
+    // The agent definitions: the registry row, plus the documents' metadata.
+    // Instructions and tasks live on each agent's own DO and are archived by
+    // its own archiveToR2 - reaching across to fetch them from here would wake
+    // every agent DO a second time, during teardown, for no gain.
+    const agents = teamAgents.listAgents(this.sql.bind(this));
+    const prefix = `team-archives/${teamId}/${takenAt}`;
+    const documents: Array<Record<string, unknown>> = [];
+    for (const agent of agents) {
+      let offset = 0;
+      for (;;) {
+        const page = exportKnowledgeDocs(this.sql.bind(this), agent.name, 5, offset);
+        for (const row of page) {
+          const bodyKey = `${prefix}/knowledge/${agent.name}/${row.id}.txt`;
+          await this.env.ARCHIVE.put(bodyKey, row.body);
+          const { body: _body, ...meta } = row;
+          documents.push({ ...meta, bodyKey });
+        }
+        if (page.length < 5) break;
+        offset += page.length;
+      }
+    }
+    const key = `${prefix}.json`;
     await this.env.ARCHIVE.put(
       key,
-      JSON.stringify({ reason, teamId, soul, knowledge, activity }),
+      JSON.stringify({ reason, teamId, takenAt, soul, knowledge, activity, agents, documents }),
     );
     return key;
   }
@@ -1219,6 +1268,56 @@ export class TeamDO extends Agent<Env> {
         window_started_at = ${next.windowStartedAt}, count = ${next.count}
     `;
     return allowed;
+  }
+
+  /**
+   * The per-team export window. See `EXPORTS_PER_HOUR`.
+   *
+   * Counts a refused attempt too, same as every other window here.
+   */
+  async recordExport(): Promise<boolean> {
+    this.ensureReady();
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM export_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      EXPORTS_PER_HOUR,
+    );
+    this.sql`
+      INSERT INTO export_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  /**
+   * One page of an agent's knowledge, bodies included - the export's only
+   * reader of the document text (agent-export.ts explains the paging).
+   *
+   * Shaped into the export's own camelCase type here rather than in the route,
+   * so the wire format a builder ends up holding is defined in one place and
+   * cannot drift with the column names.
+   */
+  async exportKnowledgePage(
+    agentName: string,
+    limit: number,
+    offset: number,
+  ): Promise<ExportKnowledgeDoc[]> {
+    this.ensureReady();
+    return exportKnowledgeDocs(this.sql.bind(this), agentName, limit, offset).map((row) => ({
+      id: row.id,
+      title: row.title,
+      sourceKind: row.source_kind,
+      sourceRef: row.source_ref,
+      charCount: row.char_count,
+      chunkCount: row.chunk_count,
+      createdAt: row.created_at,
+      text: row.body,
+    }));
   }
 
   // ------------------------------------------------- knowledge (Tier 1, §9)

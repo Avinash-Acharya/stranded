@@ -95,6 +95,31 @@ export function deleteKnowledgeDoc(sql: SqlTaggedTemplate, agentName: string, id
 }
 
 /**
+ * One page of documents WITH their bodies, for the export (agent-export.ts).
+ *
+ * The one query here that deliberately returns `body`, and the reason it is
+ * paged at all: fifty 200 KB documents is 10 MB in a single RPC payload, for
+ * one agent. `created_at ASC` rather than the list view's DESC because this is
+ * an archive ordering, and because a stable ascending sort is what makes
+ * OFFSET paging safe against a concurrent insert - a new document lands at the
+ * end, where it cannot shift a page the caller has already read.
+ */
+export function exportKnowledgeDocs(
+  sql: SqlTaggedTemplate,
+  agentName: string,
+  limit: number,
+  offset: number,
+): KnowledgeDocRow[] {
+  return sql<KnowledgeDocRow>`
+    SELECT id, agent_name, title, source_kind, source_ref, body, char_count, chunk_count,
+           created_by, created_at
+      FROM agent_knowledge_docs
+     WHERE agent_name = ${agentName}
+     ORDER BY created_at ASC, id ASC
+     LIMIT ${limit} OFFSET ${offset}`;
+}
+
+/**
  * Every document for an agent, ids and chunk counts only.
  *
  * Used by the two paths that have to clean up Vectorize - deleting an agent,

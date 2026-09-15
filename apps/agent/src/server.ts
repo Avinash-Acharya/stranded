@@ -69,6 +69,7 @@ import {
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
   INSTANCE_RUNS_PER_HOUR,
+  EXPORTS_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
   readPresentedSecret,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
@@ -181,6 +182,7 @@ import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
 import { collectRetrievedText, searchKnowledgeTool } from "./tools/search-knowledge";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
+import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
 import { extractKnowledgeSource } from "./knowledge-source";
 
 export { TeamDO } from "./team";
@@ -4019,16 +4021,42 @@ export class StrandedAgent extends Think<Env> {
   // wrapper here on purpose - the offboarding orchestrator (apps/web) calls
   // this, then deletes D1 rows, then calls the SDK's own inherited
   // destroy() directly, in that order (see server.ts's offboard routes).
+  // THE DEFINITION ITSELF WAS MISSING UNTIL 15 Sep 2026. This snapshot runs
+  // immediately before an agent is destroyed, and it held agent_meta plus the
+  // approval tables - not the instructions, not the enabled tools, not a
+  // single scheduled task. So the one thing pivot doc §10 promises survives
+  // offboarding ("agent definitions... are exportable") was the one thing the
+  // pre-destruction archive did not contain. Found while building the
+  // non-destructive export (agent-export.ts); the knowledge half of the same
+  // gap is fixed in TeamDO.archiveToR2, which is where knowledge lives.
+  //
+  // `agent_profile` is read through the shared accessor rather than as a raw
+  // SELECT so this cannot quietly archive an end-user instance's view of a
+  // definition it does not own.
   async archiveToR2(): Promise<string> {
     this.ensureAgentMetaReady();
     this.ensureApprovalsReady();
+    // Called here, unlike on the GET config route (whose comment explains why
+    // it can rely on onStart having run): this is the last thing to touch an
+    // agent before it is destroyed forever, and a missing table throwing here
+    // would fail the teardown it is supposed to protect. The DDL is
+    // idempotent, so the cost of being sure is one no-op statement.
+    this.ensureAgentProfileReady();
     const meta = this.sql`SELECT * FROM agent_meta`;
     const approvals = this.sql`SELECT * FROM run_agent_approvals`;
     const audit = this.sql`SELECT * FROM approval_audit`;
+    const definition = {
+      instructions: this.getAgentInstructions(),
+      tools: this.getProfileToolIds(),
+      tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
+      recommendedConnections: parseRecommendedConnections(
+        this.getAgentProfileRow()?.recommended_connections,
+      ),
+    };
     const key = `agent-archives/${this.name}/${new Date().toISOString()}.json`;
     await this.env.ARCHIVE.put(
       key,
-      JSON.stringify({ agentName: this.name, meta, approvals, audit }),
+      JSON.stringify({ agentName: this.name, definition, meta, approvals, audit }),
     );
     return key;
   }
@@ -7708,6 +7736,108 @@ export default {
       if (!key) return Response.json({ error: "Not found" }, { status: 404 });
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       return Response.json(await team.purgeKnowledgeEntry(key));
+    }
+
+    // Export (pivot doc §10, "Offboarding": agent definitions and knowledge
+    // bases are exportable, user data is not). The non-destructive counterpart
+    // to the offboarding archive - same material, but the builder gets the
+    // file, and their team still exists afterwards.
+    //
+    // OWNER/ADMIN, although a member can already read any one agent's config
+    // and its document list through the routes above. The difference is not
+    // secrecy, it is portability: this produces one file containing every
+    // agent's instructions and every document's full text, which is the shape
+    // that leaves in a resignation email. Same gate offboarding itself has,
+    // one rung down.
+    //
+    // STREAMED, NOT ASSEMBLED. agent-export.ts explains why in full; the short
+    // version is that a maxed-out team is ~50 MB of document text and this
+    // Worker has 128 MB. Nothing here holds more than one page of documents.
+    if (url.pathname === "/api/team/export" && request.method === "GET") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      if (!(await team.recordExport())) {
+        return Response.json(
+          { error: `Too many exports - the limit is ${EXPORTS_PER_HOUR} an hour.` },
+          { status: 429 },
+        );
+      }
+
+      const exportedAt = new Date().toISOString();
+      const source: ExportSource = {
+        teamId: identity.teamId,
+        teamSlug: identity.teamSlug,
+        exportedAt,
+        listAgents: async () =>
+          // agentNamesForFanout's filter, applied for its usual reason: an
+          // agent already being torn down has no definition worth writing into
+          // a file, and addressing its DO would recreate it.
+          (await team.listAgents())
+            .filter((row) => agentNamesForFanout([row]).length === 1)
+            .map((row) => ({
+              name: row.name,
+              displayName: row.display_name,
+              isPrimary: row.is_primary === 1,
+              status: row.status,
+              purpose: row.purpose,
+              category: row.category,
+              description: row.description,
+              pricingNote: row.pricing_note,
+              createdAt: row.created_at,
+              updatedAt: row.updated_at,
+            })),
+        getDefinition: async (name) => {
+          const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+          const config = await agent.getAgentEditConfig();
+          return {
+            instructions: config.instructions,
+            tools: config.tools,
+            // Reshaped rather than passed through: the raw rows carry
+            // last_run_at/last_run_status, which are run history, not
+            // definition - and `llmCredentialId`, which is a pointer into a
+            // vault this file must not describe.
+            tasks: config.tasks.map((task) => ({
+              name: task.name,
+              schedule: task.schedule,
+              timezone: task.timezone,
+              prompt: task.prompt,
+              tools: task.tools ? (JSON.parse(task.tools) as string[]) : null,
+              enabled: task.enabled === 1,
+            })),
+            recommendedConnections: config.recommendedConnections,
+            chatRetentionDays: config.chatRetentionDays,
+          };
+        },
+        knowledgePage: (name, limit, offset) => team.exportKnowledgePage(name, limit, offset),
+      };
+
+      const encoder = new TextEncoder();
+      const chunks = exportJsonChunks(source);
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const next = await chunks.next();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(encoder.encode(next.value));
+        },
+        // A cancelled download (a closed tab, a dropped connection) must stop
+        // the paging loop rather than leave it walking the whole team's
+        // documents into a stream nobody is reading.
+        cancel: () => void chunks.return(undefined),
+      });
+
+      return new Response(body, {
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "content-disposition": `attachment; filename="${exportFileName(identity.teamSlug, identity.teamId, exportedAt)}"`,
+          // Never a cached copy of somebody's whole team.
+          "cache-control": "no-store",
+        },
+      });
     }
 
     if (url.pathname === "/api/team/activity" && request.method === "GET") {

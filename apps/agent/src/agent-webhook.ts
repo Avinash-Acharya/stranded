@@ -379,3 +379,22 @@ export function webhookPath(teamId: string, agentName: string): string {
 export function webhookUrl(publicBase: string, teamId: string, agentName: string): string {
   return `${publicBase.replace(/\/$/, "")}${webhookPath(teamId, agentName)}`;
 }
+
+/**
+ * The per-team cap on full exports (pivot doc §10, "Offboarding").
+ *
+ * Its own counter for the same reason `KNOWLEDGE_INGESTS_PER_HOUR` is: this
+ * spends nothing of the customer's - no turn, no model call, no BYOK key -
+ * and everything of ours. One export reads the whole team: a registry read,
+ * one DO round trip per agent for its definition, and a paged walk of every
+ * knowledge body, up to ~50 MB for a maxed-out team. Metering that against the
+ * trigger budget would let a builder downloading their own data stop their own
+ * agents from running, which is an absurd trade.
+ *
+ * WHY 6 AN HOUR. An export is a deliberate act with a file at the end of it,
+ * not something a page polls: a builder does it before offboarding, before a
+ * risky change, or on a backup habit. Six leaves room to retry a failed
+ * download several times over and still refuses a script looping on it.
+ * Counted per team, not per member, because the cost is the team's data.
+ */
+export const EXPORTS_PER_HOUR = 6;

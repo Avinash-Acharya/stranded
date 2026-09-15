@@ -1822,6 +1822,43 @@ sign-in method:**
   stop being true-by-construction, and the gate it was meant to sit behind (publishing, per
   §10's own wording — not signup) would have to be written for real.
 
+**Offboarding's export — built 15 Sep 2026, after the audit above found it missing.** §10 says
+*"agent definitions and knowledge bases are exportable"*, and neither was. `archiveToR2` existed
+on both DOs, but it is a pre-deletion snapshot, not an export: it runs only as part of
+destructive offboarding, writes to an R2 key the builder never sees, and held `team_soul` +
+`knowledge_meta` + `activity_log` on the team side and `agent_meta` + approvals on the agent
+side. The instructions, the tasks and the knowledge base were in none of them — while the Danger
+zone's own copy had been saying "export anything you need first" since the day it shipped.
+
+**Both halves fixed.** `GET /api/team/export` (owner/admin, proxied by web) is the
+non-destructive one: one JSON file, every definition, every document in full. The archive now
+carries the same material, so the last snapshot before a `destroy()` finally contains the thing
+worth keeping.
+
+**It streams, and that is not premature.** A maxed-out team is 5 agents x 50 docs x 200 KB =
+~50 MB against a 128 MB Worker, and `JSON.stringify` over a structure that size is two or three
+copies of it at once — a ceiling that would be hit by precisely the builder with the most to
+lose. So `exportJsonChunks` is an async generator over an injected `ExportSource` (four async
+functions, so the paging loop and the comma placement are testable in plain node), knowledge is
+read `KNOWLEDGE_PAGE_SIZE` documents at a time, and peak memory is one page rather than one team.
+The paging loop is deliberately **not** bounded by `MAX_DOCS_PER_AGENT`: raising that cap later
+would silently turn this into an export that stops halfway, which is the worst bug this code
+could have. The team archive solves the same size problem differently — one R2 object per
+document body, referenced by key from the manifest — because a Durable Object assembling 50 MB
+during teardown fails exactly when the archive matters most.
+
+**What it leaves out is stated inside the file.** No end user, no end-user conversation, no
+end-user identifier (§6: builders can export their agent definition, not their users), and no
+credential of any kind — an export is a file that gets emailed and dropped in shared drives. Task
+rows are reshaped rather than passed through, which drops `last_run_*` (run history, not
+definition) and `llmCredentialId` (a pointer into the vault). `EXPORT_EXCLUDES` ships as a field
+in the JSON so whoever opens it later does not have to infer what is missing.
+
+`EXPORTS_PER_HOUR` (6) is its own counter, the second deliberate exception to the shared
+`recordTriggerFire` budget and for the identical reason `KNOWLEDGE_INGESTS_PER_HOUR` is: an
+export spends no turn and no BYOK key, only our DO time and subrequests. Metering it against the
+trigger budget would let a builder downloading their own data stop their own agents from running.
+
 The legal pages were brought in line the same day (Terms §1/§5/§9, Privacy §1) — the
 impersonation prohibition, the agent-level suspension right, and the end-user collection path
 that shipped on 14 Sep and was disclosed nowhere. Knowledge ingestion added a sixth collection
