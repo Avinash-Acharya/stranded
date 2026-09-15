@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -11,18 +10,15 @@ import {
   Brain,
   LayoutDashboard,
   MessageSquare,
-  Menu,
   Plug,
   ShieldCheck,
   Users,
-  X,
-  type LucideIcon,
 } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
-import { ThemeToggle } from "@/components/app/theme-toggle";
 import { UsernameGate } from "@/components/app/username-gate";
 import { TeamSwitcher } from "@/components/app/team-switcher";
+import { NavShell, type NavGroup } from "@/components/app/nav-shell";
 import { feedbackUrl } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 
@@ -34,8 +30,6 @@ import { cn } from "@/lib/utils";
 // most tempting and where a palette turns into a toy fastest - shape does
 // the work, and the active row still inverts to the solid slab, which is
 // this system's own way of saying "here".
-type NavItem = { href: string; label: string; icon: LucideIcon };
-type NavGroup = { label: string | null; items: NavItem[] };
 
 // GROUPED SINCE 15 Sep 2026, AND THE GROUPING IS THE POINT. It was eight flat
 // peers in this order: Overview, Team, Agents, Connections, Chat, Memory,
@@ -78,8 +72,6 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
 ];
-
-const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 // KB §14c item 12: nothing previously signalled an owner/admin that a new
 // approval was waiting - they had to remember to open /approvals. This is
@@ -131,111 +123,62 @@ async function fetchLlmConfigCount(): Promise<number> {
   return data.configs?.length ?? 0;
 }
 
-function NavLinks({
-  pathname,
-  onNavigate,
-  pendingApprovals,
-  hasCollaborators,
-}: {
-  pathname: string;
-  onNavigate?: () => void;
-  pendingApprovals: number;
-  hasCollaborators: boolean;
-}) {
-  // APPROVALS IS HIDDEN FROM A SOLO BUILDER, and it is not a cosmetic choice.
-  // Despite the name, this page is not the pivot's "an agent pauses mid-run
-  // and asks a human" - that is not what is built. What is built gates a *team
-  // member's* `run_agent` MCP call behind an owner/admin decision
-  // (RunAgentApprovalWorkflow), which is a collaboration permission from the
-  // product this used to be. An approval can therefore only ever exist on a
-  // team with more than one person in it, so for the builder working alone -
-  // which the pivot expects to be most of them - this tab was a permanent
-  // empty page in the main navigation. It reappears the moment a second person
-  // is on the team, and the route never went anywhere.
-  const groups = NAV_GROUPS.map((group) => ({
+/**
+ * The builder nav, with the two things that vary by team resolved: which
+ * approvals badge to draw, and whether the Approvals row exists at all.
+ *
+ * APPROVALS IS HIDDEN FROM A SOLO BUILDER, and it is not a cosmetic choice.
+ * Despite the name, this page is not the pivot's "an agent pauses mid-run and
+ * asks a human" - that is not what is built. What is built gates a *team
+ * member's* `run_agent` MCP call behind an owner/admin decision
+ * (RunAgentApprovalWorkflow), which is a collaboration permission from the
+ * product this used to be. An approval can therefore only ever exist on a team
+ * with more than one person in it, so for the builder working alone - which
+ * the pivot expects to be most of them - this tab was a permanent empty page
+ * in the main navigation. It reappears the moment a second person is on the
+ * team, and the route never went anywhere.
+ */
+function builderNavGroups(pendingApprovals: number, hasCollaborators: boolean): NavGroup[] {
+  return NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter(
-      (item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0,
-    ),
+    items: group.items
+      .filter((item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0)
+      // The one place the accent appears in the shell. A count that means
+      // "someone is blocked on you" is exactly the thing worth spending the
+      // product's only colour on.
+      .map((item) => (item.href === "/approvals" ? { ...item, badge: pendingApprovals } : item)),
   })).filter((group) => group.items.length > 0);
+}
 
+/**
+ * The feedback board, on every page of the app - the point of a shortcut is
+ * that you can report the thing wherever you hit it, not that you can find it
+ * if you go looking.
+ *
+ * A plain anchor, not next/link: the board is a different hostname
+ * (feedback.stranded.page, routed in next.config.ts), so a client-side
+ * navigation would try to route it inside this app and 404. The URL is derived
+ * from the host the person is already on rather than plumbed through as an env
+ * var, which also keeps it working under `next dev`, where feedbackUrl falls
+ * back to the in-app path.
+ *
+ * `from` is the page being left, so the board's "Back to app" returns here
+ * rather than to the app's front door - which on production is the marketing
+ * landing page, and read as having been signed out.
+ */
+function FeedbackLink({ pathname }: { pathname: string }) {
   return (
-    <>
-      {groups.map((group) => (
-        <div key={group.label ?? "primary"} className={group.label ? "mt-6" : undefined}>
-          {group.label && (
-            <p className="mb-1 px-4 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
-              {group.label}
-            </p>
-          )}
-          {group.items.map((item) => {
-        const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-        const badge = item.href === "/approvals" && pendingApprovals > 0 ? pendingApprovals : null;
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onNavigate}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "group flex items-center gap-3 border-l-2 px-4 py-2.5",
-              "font-mono text-[11px] uppercase tracking-widest transition-colors",
-              active
-                ? "border-foreground bg-foreground font-bold text-background"
-                : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
-            )}
-          >
-            <Icon className="h-4 w-4 shrink-0" />
-            <span className="flex-1 truncate">{item.label}</span>
-            {/* The one place the accent appears in the shell. A count that
-                means "someone is blocked on you" is exactly the thing worth
-                spending the product's only colour on. */}
-            {badge !== null && (
-              <span
-                className={cn(
-                  "ml-1 flex h-[18px] min-w-[18px] items-center justify-center px-1.5",
-                  "font-sans text-[11px] font-bold normal-case tracking-normal",
-                  active ? "bg-background text-foreground" : "bg-accent text-white",
-                )}
-                aria-label={`${badge} pending approval${badge === 1 ? "" : "s"}`}
-              >
-                {badge > 9 ? "9+" : badge}
-              </span>
-            )}
-          </Link>
-        );
-          })}
-        </div>
-      ))}
-
-      {/* The feedback board, on every page of the app - the point of a
-          shortcut is that you can report the thing wherever you hit it,
-          not that you can find it if you go looking.
-
-          A plain anchor, not next/link: the board is a different hostname
-          (feedback.stranded.page, routed in next.config.ts), so a client-side
-          navigation would try to route it inside this app and 404. The URL
-          is derived from the host the person is already on rather than
-          plumbed through as an env var, which also keeps it working under
-          `next dev`, where feedbackUrl falls back to the in-app path.
-
-          `from` is the page being left, so the board's "Back to app" returns
-          here rather than to the app's front door - which on production is
-          the marketing landing page, and read as having been signed out. */}
-      <a
-        href={feedbackUrl(typeof window === "undefined" ? "" : window.location.origin, {
-          from: pathname,
-        })}
-        onClick={onNavigate}
-        className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <span>Feedback</span>
-        <span aria-hidden className="ml-2 text-[11px]">
-          ↗
-        </span>
-      </a>
-    </>
+    <a
+      href={feedbackUrl(typeof window === "undefined" ? "" : window.location.origin, {
+        from: pathname,
+      })}
+      className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+    >
+      <span>Feedback</span>
+      <span aria-hidden className="ml-2 text-[11px]">
+        ↗
+      </span>
+    </a>
   );
 }
 
@@ -437,119 +380,21 @@ export function AppShell({
   }
 
   return (
-    <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
+    <>
       {identity}
-      {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex dark:border-r">
-        <Link
-          href="/org"
-          className="flex items-center gap-3 border-b border-border px-5 py-5 transition-colors hover:bg-muted"
-        >
-          <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
-          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
-        </Link>
-        {org && (
-          <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} />
-        )}
-
-        <nav className="flex-1 overflow-y-auto py-4">
-          <NavLinks
-            pathname={pathname}
-            pendingApprovals={pendingApprovals}
-            hasCollaborators={hasCollaborators}
-          />
-        </nav>
-
-        <div className="border-t border-border p-4">
-          <p className="mb-3 truncate px-1 font-mono text-[11px] tracking-wide text-muted-foreground">
-            {session?.user?.email}
-          </p>
-          <ThemeToggle className="mb-2" />
-          <button
-            onClick={onSignOut}
-            className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
-          >
-            Sign out
-          </button>
-        </div>
-
-        <div className="flex items-center justify-center gap-4 border-t border-border px-5 py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-          <Link href="/contact" className="hover:text-foreground">
-            Contact
-          </Link>
-          <Link href="/terms" className="hover:text-foreground">
-            Terms
-          </Link>
-          <Link href="/privacy" className="hover:text-foreground">
-            Privacy
-          </Link>
-        </div>
-      </aside>
-
-      {/* Mobile top bar */}
-      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 md:hidden dark:border-b">
-        <Link href="/org" className="flex items-center gap-2">
-          <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
-          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
-        </Link>
-        <button
-          onClick={() => setMobileOpen((v) => !v)}
-          className="relative flex h-9 w-9 items-center justify-center"
-          aria-label="Toggle menu"
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          {!mobileOpen && pendingApprovals > 0 && (
-            <span
-              className="absolute right-1 top-1 h-2 w-2 rounded-full bg-accent"
-              aria-label={`${pendingApprovals} pending approval${pendingApprovals === 1 ? "" : "s"}`}
-            />
-          )}
-        </button>
-      </div>
-      {mobileOpen && (
-        <div className="fixed inset-x-0 top-[49px] z-30 border-b-2 border-foreground bg-card md:hidden dark:border-b">
-          {org && (
-            <TeamSwitcher
-              activeOrgId={org.id}
-              activeOrgName={org.name}
-              onNavigate={() => setMobileOpen(false)}
-            />
-          )}
-          <nav className="py-2">
-            <NavLinks
-              pathname={pathname}
-              onNavigate={() => setMobileOpen(false)}
-              pendingApprovals={pendingApprovals}
-              hasCollaborators={hasCollaborators}
-            />
-          </nav>
-          <div className="border-t border-border p-4">
-            <ThemeToggle className="mb-2" />
-            <button
-              onClick={onSignOut}
-              className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
-            >
-              Sign out
-            </button>
-          </div>
-          <div className="flex items-center justify-center gap-4 border-t border-border py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-            <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
-              Contact
-            </Link>
-            <Link href="/terms" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
-              Terms
-            </Link>
-            <Link href="/privacy" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
-              Privacy
-            </Link>
-          </div>
-        </div>
-      )}
-
-      <main className="flex-1 px-5 pb-16 pt-20 md:ml-60 md:px-10 md:pb-16 md:pt-10">
+      <NavShell
+        groups={builderNavGroups(pendingApprovals, hasCollaborators)}
+        pathname={pathname}
+        homeHref="/org"
+        email={session?.user?.email}
+        onSignOut={onSignOut}
+        aside={org ? <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} /> : undefined}
+        navAfter={<FeedbackLink pathname={pathname} />}
+        hasAlert={pendingApprovals > 0}
+      >
         {children}
-      </main>
-    </div>
+      </NavShell>
+    </>
   );
 }
 

@@ -2,6 +2,7 @@ import { SignJWT } from "jose";
 import { createAuth } from "@/lib/auth";
 import { AGENT_TOKEN_AUDIENCE, AGENT_TOKEN_ISSUER, AGENT_TOKEN_TTL_SECONDS } from "@/lib/agent-token";
 import { grantInitialEntitlement, upsertEndUser } from "@/lib/end-user";
+import { findEndUserTeamBySlug } from "@/lib/my-agents";
 import { resolveTeamIdBySlug } from "@/lib/team-lookup";
 
 /**
@@ -42,6 +43,62 @@ export async function signEndUserToken(
 export type MintedEndUserToken =
   | { ok: true; token: string; teamId: string }
   | { ok: false; status: number; error: string };
+
+/**
+ * A token for a team this person is ALREADY a customer of (per-customer
+ * dashboard and the end-user MCP endpoint, 15 Sep 2026).
+ *
+ * THE DIFFERENCE FROM `mintEndUserToken` BELOW IS THE POINT, and it is not
+ * cosmetic. That one is the public chat page's mint and is deliberately
+ * self-provisioning: a stranger opening `/acme/triage` gets an `end_user` row
+ * written on the spot, because that first visit *is* the signup. This one
+ * refuses instead. Every caller of this is asking about a relationship that
+ * must already exist ("my connections", "my usage", "my agents"), so creating
+ * one here would enroll somebody into a team they have never used as a side
+ * effect of a read - and, on the MCP endpoint, would turn "connect your coding
+ * agent" into a way to mint a live token for any team slug in the product.
+ *
+ * NO `agentName`, deliberately. A dashboard spans every agent in a team, and
+ * an MCP client names its target per call, so there is no single agent this
+ * token is "for". The claim is still present and still a string (`""`) because
+ * `resolveEndUserIdentity` requires one; what it is NOT is a default that a
+ * route could silently fall back to. A route on the other side that needs an
+ * agent takes it as a parameter and validates it against the team's real
+ * registry - which is the same enforcement point the chat path uses, since the
+ * `agentName` claim was never the authorization boundary there either.
+ *
+ * Also no entitlement write, for the same reason: `grantInitialEntitlement` is
+ * a first-visit event and this is not a first visit.
+ */
+export async function mintEndUserTeamToken(
+  env: CloudflareEnv,
+  headers: Headers,
+  params: { teamSlug: string },
+): Promise<MintedEndUserToken> {
+  const auth = createAuth(env);
+  const session = await auth.api.getSession({ headers });
+  if (!session) return { ok: false, status: 401, error: "unauthenticated" };
+
+  const team = await findEndUserTeamBySlug(env.DB, {
+    userId: session.user.id,
+    slug: params.teamSlug,
+  });
+  // 404 rather than 403, and deliberately the same answer for "no such team"
+  // and "you have never used it" - this is reachable by anyone signed in, so
+  // separating the two would make it a probe for which team slugs exist.
+  if (!team) {
+    return { ok: false, status: 404, error: `You do not use any agents from "${params.teamSlug}".` };
+  }
+
+  const teamId = await resolveTeamIdBySlug(env.DB, team.slug);
+  if (!teamId) return { ok: false, status: 404, error: `No team "${params.teamSlug}"` };
+
+  const token = await signEndUserToken(
+    { endUserId: team.endUserId, teamId: teamId.teamId, agentName: "", teamSlug: team.slug },
+    env,
+  );
+  return { ok: true, token, teamId: teamId.teamId };
+}
 
 export async function mintEndUserToken(
   env: CloudflareEnv,

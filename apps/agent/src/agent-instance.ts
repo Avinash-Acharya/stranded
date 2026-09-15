@@ -101,6 +101,51 @@ export function instanceKeyFor(ref: AgentInstanceRef): string {
 }
 
 /**
+ * The name this instance's *credentials* are shelved under in the team vault
+ * (`mcp-oauth-provider.ts`'s `agentOAuthScope`, which wraps this in `/a/...`).
+ *
+ * Deliberately NOT `instanceKeyFor`. That key names a Durable Object and
+ * leads with `teamId`; this names a shelf inside one team's vault, which is
+ * already scoped to that team by construction - repeating the team id inside
+ * it would just make every key longer.
+ *
+ * THE END-USER SUFFIX IS THE WHOLE POINT, and it is a correctness boundary,
+ * not a tidiness one. Before it existed, an end-user instance resolved its
+ * vendor OAuth grant under `/a/<definitionName>` - the builder's own shelf -
+ * so the first end user to connect Gmail would have overwritten the builder's
+ * grant, and every end user who connected nothing would have been silently
+ * acting as the builder. Nothing could reach that path (an end user had no
+ * connect route at all), which is why it was latent rather than live; the
+ * end-user connections surface is what made it reachable, so this shipped in
+ * the same commit.
+ *
+ * `definitionName` can never contain "/" (agent-naming.ts's `slugify`), so
+ * the two shapes are disjoint the same way the DO key's two shapes are.
+ */
+export function instanceScopeName(ref: AgentInstanceRef): string {
+  return ref.endUserId === null
+    ? ref.definitionName
+    : `${ref.definitionName}/${END_USER_MARKER}/${ref.endUserId}`;
+}
+
+/**
+ * Whether a scope name produced above belongs to an end user rather than to
+ * the builder's own instance.
+ *
+ * Exists so the vault proxy can decide the legacy-fallback question *from the
+ * scope itself* rather than from a flag every call site has to remember to
+ * pass. There are six call sites and the wrong default on any one of them is
+ * a visitor silently using the builder's connected account - the kind of
+ * invariant that has to hold by construction, not by review.
+ *
+ * `definitionName` can never contain "/" (agent-naming.ts's `slugify`), so a
+ * "/" is only ever the separator this module put there.
+ */
+export function isEndUserScopeName(scopeName: string): boolean {
+  return scopeName.split("/")[1] === END_USER_MARKER;
+}
+
+/**
  * The inverse of `instanceKeyFor`. Not used anywhere in production yet -
  * `StrandedAgent` still parses `this.name` ad hoc (see the module warning) -
  * this exists so that migration has a correct, tested function to move onto

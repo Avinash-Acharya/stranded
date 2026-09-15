@@ -136,6 +136,7 @@ import { resolveIdentity, resolveEndUserIdentity } from "./identity";
 import {
   type AgentInstanceRef,
   instanceKeyFor,
+  instanceScopeName,
   ownerInstance,
   parseInstanceKey,
 } from "./agent-instance";
@@ -154,6 +155,15 @@ import {
 } from "./chat-retention";
 import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
+import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-end-user";
+import { claimEndUserInstance } from "./end-user-instance";
+import {
+  endUserConnections,
+  endUserMayConnect,
+  pendingConnectionCount,
+  type VendorFacts,
+  type VendorLiveState,
+} from "./end-user-connections";
 import { createTeamMcpOAuthStorage, isDeadGrantError, saveStaticOAuthClient, VendorMcpOAuthProvider } from "./mcp-oauth-provider";
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import {
@@ -1360,6 +1370,18 @@ async function destroyAgent(
 // handleEndUserChatRequest. Exported so apps/web can't spell it differently.
 export const END_USER_AVAILABILITY_PATH = "/api/end-user/availability";
 
+// Everything the per-customer dashboard reads (15 Sep 2026). One prefix, so
+// the fetch handler's end-user branch can tell "this is a dashboard call"
+// from "this is the chat socket" without listing every route twice.
+const END_USER_API_PREFIX = "/api/end-user/";
+
+// The end user's own inbound MCP endpoint - their coding agent talking to
+// their own instances. Deliberately a different path from the builder's
+// `/mcp`: they carry different token types and advertise different tools, and
+// one path that branches on which token arrived is one refactor away from
+// advertising the builder's `run_agent` to a customer.
+const END_USER_MCP_PATH = "/mcp/u";
+
 async function handleEndUserChatRequest(
   request: Request,
   env: Env,
@@ -1457,38 +1479,18 @@ async function handleEndUserChatRequest(
     );
   }
 
-  const instanceKey = instanceKeyFor({
+  const instance: AgentInstanceRef = {
     teamId: identity.teamId,
     definitionName: identity.agentName,
     endUserId: identity.endUserId,
-  });
-
-  // Layer 3: the crude per-team daily cap on brand-new instance creation
-  // (team.ts's own comment on recordInstanceCreation has the full reasoning)
-  // - charged ONLY the first time this exact (definitionName, endUserId)
-  // pair is ever seen, never against a returning visitor reconnecting to
-  // their own already-registered instance.
-  const alreadyRegistered = await team.hasInstance(instanceKey);
-  if (!alreadyRegistered) {
-    const allowed = await team.recordInstanceCreation();
-    if (!allowed) {
-      return Response.json(
-        { error: "This agent has reached its daily limit for new visitors - try again tomorrow." },
-        { status: 429 },
-      );
-    }
-    // Registered BEFORE the DO is ever addressed, not after: getAgentByName
-    // below creates the Durable Object as a side effect of addressing it, so
-    // registering first means agent_instances never lags behind a DO that
-    // already exists - the same ordering registerAgent's own owner-instance
-    // registration already follows.
-    await team.registerEndUserInstance(instanceKey, identity.agentName, identity.endUserId);
-  }
+  };
+  const capped = await claimEndUserInstance(team, instance);
+  if (!capped.ok) return Response.json({ error: capped.error }, { status: capped.status });
 
   // No config to seed onto this instance: it reads the definition's own
   // profile at turn time instead of holding a copy (server.ts's
   // getAgentProfileRow). Creating the DO is all this needs to do.
-  const agent = await getAgentByName(env.StrandedAgent, instanceKey);
+  const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
 
   // A new, distinct header from the builder path's X-Stranded-User-Id -
   // keeps "attribution always comes from resolveIdentity()'s userId"
@@ -1500,6 +1502,374 @@ async function handleEndUserChatRequest(
   const headers = new Headers(request.headers);
   headers.set("X-Stranded-End-User-Id", identity.endUserId);
   return agent.fetch(new Request(request, { headers }));
+}
+
+/**
+ * THE PER-CUSTOMER DASHBOARD'S READ/WRITE SURFACE (pivot doc §1/§3,
+ * 15 Sep 2026) - `/api/end-user/*`, alongside the end user's own inbound MCP
+ * endpoint below it.
+ *
+ * This is the other half of end-user auth. What shipped on 14 Sep gave a
+ * customer exactly one thing: a chat box at `/<team>/<agent>`. The pivot sells
+ * "your customers sign up, pay, and get their own dashboard on day one" and
+ * names the per-customer dashboard as one of the two months of work a builder
+ * skips by being here - and it did not exist. These routes are what it reads.
+ *
+ * FOUR RULES, each of which is a difference from the builder's own
+ * `/api/team/*` block directly below:
+ *
+ *  1. **The agent name is never taken from the token alone.** An end-user
+ *     token carries one `agentName` (whichever agent the browser was on when
+ *     it was minted), but a dashboard spans every agent this person uses in a
+ *     team. So each route takes its own `agent` parameter and validates it
+ *     against `agentNamesForFanout(team.listAgents())` - the single
+ *     enforcement point every other name-taking route in this file uses. Not a
+ *     weakening: a token for team T could always be re-minted for any agent in
+ *     T (the mint route checks no entitlement), so validating per call states
+ *     the authority that already existed rather than implying a narrower one.
+ *  2. **Every Durable Object addressed here is the CALLER'S OWN instance**,
+ *     built from `identity.endUserId`, which comes off a signed token and can
+ *     never be supplied by the request. No route takes an end-user id as a
+ *     parameter, which makes "one customer reading another's dashboard"
+ *     unrepresentable rather than merely guarded against.
+ *  3. **Nothing here spends the builder's model key except `run`**, and that
+ *     one goes through `beforeTurn` like every other trigger, so it is already
+ *     charged to the team's shared hourly budget and to this instance's own
+ *     run ceiling. The reads get their own edge limiter keyed on the person
+ *     rather than on the agent, so one busy agent's dashboard traffic cannot
+ *     shed another customer's chat message.
+ *  4. **A suspended agent answers as it does on the chat page** - 403 with no
+ *     reason (pivot doc §10's kill switch). Checked once, here, rather than
+ *     once per branch, so a route added later cannot skip it.
+ */
+async function handleEndUserApiRequest(
+  request: Request,
+  env: Env,
+  identity: { endUserId: string; teamId: string; agentName: string; teamSlug: string | null },
+  url: URL,
+): Promise<Response> {
+  // Keyed on the PERSON, not on `<team>:<agent>` like the chat limiter. A
+  // dashboard is several reads in a burst and a popular agent has many
+  // customers, so sharing the chat bucket would let one person opening their
+  // dashboard shed somebody else's message. Same standing caveat as every
+  // limiter in this file: it sheds noise, it is not the ceiling.
+  const edgeLimited = await env.END_USER_API_LIMITER.limit({ key: identity.endUserId });
+  if (!edgeLimited.success) {
+    return Response.json({ error: "Too many requests - try again shortly." }, { status: 429 });
+  }
+
+  const team = await getAgentByName(env.TeamDO, identity.teamId);
+  const agentRows = await team.listAgents();
+  const validNames = agentNamesForFanout(agentRows);
+  const route = url.pathname.slice(END_USER_API_PREFIX.length);
+
+  // The dashboard's home read: every agent in this team, plus what THIS
+  // person has run on each. One call per team rather than one per agent -
+  // both halves come from the registry rows already read above plus a single
+  // grouped query, so listing ten agents costs no more than listing one and
+  // wakes no agent Durable Object at all.
+  if (route === "overview" && request.method === "GET") {
+    const briefs = await team.getEndUserAgentBriefs(identity.endUserId);
+    const byName = new Map(briefs.map((b) => [b.agentName, b]));
+    return Response.json({
+      teamSlug: identity.teamSlug,
+      agents: agentRows
+        .filter((row) => validNames.includes(row.name))
+        .map((row) => {
+          const brief = byName.get(row.name);
+          return {
+            name: row.name,
+            displayName: row.display_name ?? row.name,
+            // Builder-authored and public by construction - the same metadata
+            // the public chat page already shows and the stage-2 listing is
+            // destined to. Nothing operational travels: no task count, no
+            // schedule, no stage, no suspension reason.
+            purpose: row.purpose ?? null,
+            category: row.category ?? null,
+            description: row.description ?? null,
+            pricingNote: row.pricing_note ?? null,
+            // Stated rather than hidden. A customer whose agent was switched
+            // off deserves to know that is why it stopped answering; the
+            // reason itself is still withheld, per the kill switch's rule.
+            suspended: Boolean(row.suspended_at),
+            runCount: brief?.runCount ?? 0,
+            errorCount: brief?.errorCount ?? 0,
+            lastRunAt: brief?.lastRunAt ?? null,
+          };
+        }),
+    });
+  }
+
+  // This person's own recent runs. Content-free: `run_outcomes` stores no turn
+  // text at all, which is exactly why it - and not the activity log - is what
+  // a customer's history is built from.
+  if (route === "runs" && request.method === "GET") {
+    const agentParam = url.searchParams.get("agent");
+    if (agentParam && !validNames.includes(agentParam)) {
+      return Response.json({ error: "unknown or unavailable agent" }, { status: 404 });
+    }
+    const limitParam = Number.parseInt(url.searchParams.get("limit") ?? "", 10);
+    const runs = await team.listEndUserRuns(identity.endUserId, {
+      agentName: agentParam,
+      limit: Number.isFinite(limitParam) ? limitParam : null,
+    });
+    return Response.json({
+      runs: runs.map((run) => ({
+        agentName: run.agent_name,
+        kind: run.kind,
+        status: run.status,
+        durationMs: run.duration_ms,
+        totalTokens: run.total_tokens,
+        createdAt: run.created_at,
+      })),
+    });
+  }
+
+  // Everything below is about ONE agent, so resolve and validate it once.
+  const bodyAgent =
+    request.method === "GET"
+      ? null
+      : ((
+          await request
+            .clone()
+            .json<{ agent?: string }>()
+            .catch(() => ({}) as { agent?: string })
+        ).agent ?? null);
+  const agentName = (request.method === "GET" ? url.searchParams.get("agent") : bodyAgent)
+    ?? identity.agentName;
+  if (!validNames.includes(agentName)) {
+    return Response.json({ error: `unknown or unavailable agent '${agentName}'` }, { status: 404 });
+  }
+  if (await team.getAgentSuspension(agentName)) {
+    return Response.json({ error: SUSPENDED_MESSAGE }, { status: 403 });
+  }
+
+  const instance: AgentInstanceRef = {
+    teamId: identity.teamId,
+    definitionName: agentName,
+    endUserId: identity.endUserId,
+  };
+
+  if (route === "usage" && request.method === "GET") {
+    // Answered from the TEAM's own `run_outcomes` table, so it deliberately
+    // does NOT claim an instance: asking "how much have I used this" must not
+    // be what brings the thing being asked about into existence. A customer
+    // who has never run this agent correctly gets a summary of zero.
+
+    const daysParam = Number.parseInt(url.searchParams.get("days") ?? "", 10);
+    // `endUserId` is forced from the token and never read from the query. This
+    // is the same underlying query the builder's usage endpoint runs; the only
+    // thing stopping it answering about somebody else is that this route gives
+    // the caller no way to name one.
+    const usage = await team.getAgentUsage(agentName, {
+      sinceDays: Number.isFinite(daysParam) ? daysParam : undefined,
+      endUserId: identity.endUserId,
+    });
+    return Response.json({ name: agentName, ...usage });
+  }
+
+  // The accounts this customer has connected to their own instance, and the
+  // ones they still have to. end-user-connections.ts holds the whole
+  // permission model; this route's job is only to gather its four inputs.
+  // Everything below this line addresses the caller's own instance Durable
+  // Object, and addressing one CREATES it - so the daily creation cap is paid
+  // here, once, rather than at each of the four call sites that would
+  // otherwise each be one forgotten line away from being the hole.
+  const claimed = await claimEndUserInstance(team, instance);
+  if (!claimed.ok) return Response.json({ error: claimed.error }, { status: claimed.status });
+
+  if (route === "connections" && request.method === "GET") {
+    const inputs = await endUserConnectionInputs(env, team, instance);
+    const connections = endUserConnections(inputs);
+    return Response.json({
+      agentName,
+      connections,
+      pending: pendingConnectionCount(connections),
+    });
+  }
+
+  if (route === "connections/connect" && request.method === "POST") {
+    const { id } = await request.json<{ id?: string }>();
+    if (!id) return Response.json({ error: "id is required" }, { status: 400 });
+    const inputs = await endUserConnectionInputs(env, team, instance);
+    const gate = endUserMayConnect(id, inputs);
+    if (!gate.ok) return Response.json({ error: gate.error }, { status: 403 });
+    const result = await connectVendorMcpServer(
+      env,
+      identity.teamId,
+      id,
+      env.AGENT_PUBLIC_URL,
+      instance,
+      // Attribution is the opaque per-organization end-user id, never a real
+      // user id or an address - a builder's own analytics must not become a
+      // way to correlate their customers with anything (pivot doc §7).
+      identity.endUserId,
+    );
+    return Response.json(result.body, { status: result.status });
+  }
+
+  if (route === "connections/disconnect" && request.method === "POST") {
+    const { id } = await request.json<{ id?: string }>();
+    if (!id) return Response.json({ error: "id is required" }, { status: 400 });
+    // Gated on the same rule as connect, deliberately. Without it a customer
+    // could "disconnect" a token-auth vendor and tear down a connection the
+    // OPERATOR owns for every other customer of that agent.
+    const inputs = await endUserConnectionInputs(env, team, instance);
+    const gate = endUserMayConnect(id, inputs);
+    if (!gate.ok) return Response.json({ error: gate.error }, { status: 403 });
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as { removeMcpServer(id: string): Promise<void> };
+    await rpc.removeMcpServer(id).catch(() => {});
+    // The stored grant goes too, not just the live connection. It lives in the
+    // team vault on this customer's own shelf, so leaving it behind would mean
+    // "disconnect" removed the connection while Stranded kept their refresh
+    // token - which is not what the word means, and not what the Privacy page
+    // says happens.
+    await team.clearVendorOAuthGrant(id, instanceScopeName(instance));
+    // Never `setVendorEnabled(id, false)`: that is the BUILDER's capability
+    // list, shared by every instance of this definition, so one customer
+    // disconnecting their own mailbox must not switch the vendor off for
+    // everybody. Same guard connectVendor applies from the other direction.
+    return Response.json({ ok: true });
+  }
+
+  if (route === "run" && request.method === "POST") {
+    const { text } = await request.json<{ text?: string }>();
+    if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as { runEndUserTurn(text: string): Promise<string | null> };
+    // Instance creation is capped on the chat path (`recordInstanceCreation`)
+    // because that is where a stranger first arrives. This route is reachable
+    // only through the dashboard or a connected MCP client, both of which
+    // require a token minted for a team this person already has an `end_user`
+    // row in - so the instance they are addressing has, by construction,
+    // already been created and counted.
+    const reply = await rpc.runEndUserTurn(text.trim());
+    return Response.json({ reply });
+  }
+
+  return Response.json({ error: "Not found" }, { status: 404 });
+}
+
+/**
+ * The customer's own inbound MCP endpoint (`/mcp/u`) - their coding agent
+ * talking to their own instances of the agents they use.
+ *
+ * Mirrors the builder's `/mcp` route exactly (peek at a clone for protocol
+ * analytics, then hand the untouched request to the stateless handler) with
+ * one difference: it builds `createEndUserMcpServer`, whose tools are a
+ * different set rather than a subset - see that module's header for why the
+ * two are separate files and not a role branch.
+ *
+ * `MCP_SERVER_NAME` is deliberately NOT reused. PostHog breaks its MCP scenes
+ * down by `$mcp_server_name`, and collapsing "builders wiring up their own
+ * agents" and "customers using them from an editor" into one name would merge
+ * the two funnels this product most needs to tell apart.
+ */
+async function handleEndUserMcpRequest(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  identity: { endUserId: string; teamId: string; agentName: string; teamSlug: string | null },
+): Promise<Response> {
+  // Best-effort throughout, and read from a CLONE: reading `request.json()`
+  // here would consume the stream the handler needs, and an analytics read
+  // must never be able to fail an MCP request.
+  try {
+    const peek = await request.clone().json<unknown>();
+    const analyticsEvent = envelopeEvent(peek);
+    if (analyticsEvent) {
+      ctx.waitUntil(
+        captureAnalytics(env, "stranded-agent", {
+          event: analyticsEvent.event,
+          // The opaque per-organization end-user id, never a user id or an
+          // address - the same value that travels on the token.
+          distinctId: identity.endUserId,
+          teamId: identity.teamId,
+          properties: {
+            ...analyticsEvent.properties,
+            ...(analyticsEvent.event === "$mcp_tools_list"
+              ? { $mcp_listed_tool_names: STRANDED_END_USER_MCP_TOOL_NAMES }
+              : {}),
+            callerRole: "end_user",
+          },
+        }),
+      );
+    }
+  } catch {
+    // Not our problem - a malformed body is the handler's to reject.
+  }
+  return createMcpHandler(() => createEndUserMcpServer(identity, env, ctx))(request, env, ctx);
+}
+
+/**
+ * The four inputs `endUserConnections` needs, gathered from the three places
+ * they live: the definition's capability list (on the agent DO), the vendor
+ * catalog plus this team's own custom rows, and this instance's live MCP state
+ * and broken marks.
+ *
+ * Shared by the read route and by both write gates so that the list a customer
+ * is shown and the rule their click is checked against can never disagree -
+ * otherwise the failure mode is a button that is drawn and then refused.
+ */
+async function endUserConnectionInputs(
+  env: Env,
+  team: DurableObjectStub<TeamDO>,
+  instance: AgentInstanceRef,
+): Promise<{
+  enabledVendorIds: string[];
+  vendors: VendorFacts[];
+  serverStates: Record<string, VendorLiveState | undefined>;
+  brokenIds: string[];
+}> {
+  await ensureDynamicVendorsLoaded(env);
+  const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+  const rpc = agent as unknown as {
+    listEnabledVendorIds(): Promise<string[]>;
+    getMcpServers(): Promise<{ servers: Record<string, VendorLiveState> }>;
+  };
+  const [enabledVendorIds, mcpState, customRows, brokenIds] = await Promise.all([
+    rpc.listEnabledVendorIds(),
+    rpc.getMcpServers(),
+    team.listCustomMcpServers(),
+    // Scoped to THIS customer's shelf. A builder's own dead GitHub grant is
+    // neither this person's to see nor theirs to fix.
+    team.listBrokenVendorConnections(instanceScopeName(instance)),
+  ]);
+  const vendors: VendorFacts[] = [
+    ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
+      id: v.id,
+      label: v.label,
+      logoUrlDark: v.logoUrlDark ?? null,
+      logoUrlLight: v.logoUrlLight ?? null,
+      authKind: vendorAuthKind(v.auth.type),
+    })),
+    ...customRows.map((c) => ({
+      id: c.id,
+      label: c.label,
+      logoUrlDark: null,
+      logoUrlLight: null,
+      authKind: customAuthKind(c.auth_type),
+    })),
+  ];
+  return { enabledVendorIds, vendors, serverStates: mcpState.servers, brokenIds };
+}
+
+/** Catalog `VendorAuth["type"]` collapsed to where the credential comes from.
+ *  "dcr" is an OAuth flow the customer completes themselves, same as
+ *  "oauth-registered" - the difference between them is only whether we
+ *  pre-registered a client, which is our problem and not theirs. */
+function vendorAuthKind(type: string): VendorFacts["authKind"] {
+  if (type === "token") return "token";
+  if (type === "none") return "none";
+  return "oauth";
+}
+
+/** The same, for a team's own pasted custom server row. */
+function customAuthKind(authType: string): VendorFacts["authKind"] {
+  if (authType === "token") return "token";
+  if (authType === "oauth") return "oauth";
+  return "none";
 }
 
 /**
@@ -1607,13 +1977,22 @@ async function connectVendor(
   // took advantage of it, hardcoding `agent_default` regardless of which
   // agent a human was actually trying to connect. Every call site now
   // threads the real target through instead.
-  agentName: string,
+  //
+  // An INSTANCE ref rather than a bare agent name since 15 Sep 2026, because
+  // "which agent" stopped being enough to name what gets connected: an end
+  // user connecting their own account connects it to *their* instance of the
+  // definition, which is a different Durable Object and a different shelf in
+  // the team vault. Builder call sites pass `ownerInstance(...)` and behave
+  // exactly as they always did.
+  instance: AgentInstanceRef,
   // Whose click this is. Threaded through rather than looked up: connecting a
   // vendor is an activation milestone, and an activation event with no person
   // on it can't be joined to that person's later retention.
   connectedBy: string,
 ): Promise<{ status: number; body: unknown }> {
-  const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
+  const agentName = instance.definitionName;
+  const scopeName = instanceScopeName(instance);
+  const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
   const rpc = agent as unknown as VendorRpc;
 
   // Live-caught 2026-08-28 (second instance): the SDK's own addMcpServer
@@ -1827,7 +2206,7 @@ async function connectVendor(
       if (isDeadGrantError(message) && deadGrantClears < MAX_DEAD_GRANT_CLEARS) {
         deadGrantClears += 1;
         const team = await getAgentByName(env.TeamDO, teamId);
-        await team.clearVendorOAuthGrant(server.id, agentName);
+        await team.clearVendorOAuthGrant(server.id, scopeName);
         await rpc.removeMcpServer(server.id).catch(() => {});
         continue;
       }
@@ -1842,7 +2221,7 @@ async function connectVendor(
       // had to be diagnosed from an error string pasted by hand. One line, on
       // the failure path only.
       console.error(
-        `[connect] ${server.id} (${agentName}) failed after ${deadGrantClears} grant clear(s): ${message}`,
+        `[connect] ${server.id} (${scopeName}) failed after ${deadGrantClears} grant clear(s): ${message}`,
       );
       return { status: 502, body: { error: `Failed to connect to "${server.id}": ${message}` } };
     }
@@ -1857,7 +2236,7 @@ async function connectVendor(
   // below) find its way back to this team's DO - see that route's comment.
   const state = result.authUrl ? new URL(result.authUrl).searchParams.get("state") : null;
   if (state) {
-    await getPlatformDO(env).putOAuthCallbackRoute(state, teamId, agentName);
+    await getPlatformDO(env).putOAuthCallbackRoute(state, teamId, agentName, instance.endUserId);
   }
   // A human clicking Connect *is* the enable action (KB §8.7's permission
   // model: "The enabled-vendor list is set by a human in the UI"). Recorded
@@ -1866,7 +2245,20 @@ async function connectVendor(
   // undo; this call itself is never reachable from anything the model reads,
   // since it's inside a route only a real HTTP request from the web app can
   // hit, gated on owner/admin role at the caller (below).
-  await rpc.setVendorEnabled(server.id, true);
+  //
+  // OWNER INSTANCE ONLY (15 Sep 2026). `enabled_vendors` is the BUILDER's
+  // permission model - which vendors this definition is allowed to reach at
+  // all - and an end-user instance does not have one of its own: it reads the
+  // definition's profile through `getAgentProfileRow` (agent_profile is
+  // shared, not copied). Writing it here would put a row in an end-user DO's
+  // own SQLite that nothing ever reads, which is the confusing kind of
+  // no-op - and if that sharing were ever unwound, it would silently become
+  // an end user granting their own agent a new capability. An end user
+  // supplies an ACCOUNT for a vendor the builder already enabled; they never
+  // enable one.
+  if (instance.endUserId === null) {
+    await rpc.setVendorEnabled(server.id, true);
+  }
   // The other activation milestone: an agent that can reach nothing is a
   // chatbot. `vendorId` is a catalog id we ship (or the literal "custom"),
   // never the pasted URL of a customer's private server - that URL is their
@@ -1879,6 +2271,10 @@ async function connectVendor(
       vendorId: findVendorMcpServer(server.id) ? server.id : "custom",
       connectState: result.state,
       needsOauthConsent: Boolean(result.authUrl),
+      // Which side of the marketplace connected it. A builder wiring up their
+      // own agent and a customer connecting their own mailbox are the same
+      // event shape and completely different funnels.
+      connectedAs: instance.endUserId === null ? "builder" : "end_user",
     },
   });
   return { status: 200, body: result };
@@ -1989,18 +2385,18 @@ async function connectVendorMcpServer(
   teamId: string,
   vendorId: string,
   callbackOrigin: string,
-  agentName: string,
+  instance: AgentInstanceRef,
   connectedBy: string,
 ): Promise<{ status: number; body: unknown }> {
   const catalogEntry = findVendorMcpServer(vendorId);
   if (catalogEntry)
-    return connectVendor(env, teamId, catalogEntry, callbackOrigin, agentName, connectedBy);
+    return connectVendor(env, teamId, catalogEntry, callbackOrigin, instance, connectedBy);
   const team = await getAgentByName(env.TeamDO, teamId);
   const custom = await team.getCustomMcpServer(vendorId);
   if (!custom) {
     return { status: 404, body: { error: `Unknown vendor MCP server: ${vendorId}` } };
   }
-  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin, agentName, connectedBy);
+  return connectVendor(env, teamId, customServerToVendor(custom), callbackOrigin, instance, connectedBy);
 }
 
 // Row 21 of the memory build-out ("cross-session session_search"). Think
@@ -4387,10 +4783,16 @@ export class StrandedAgent extends Think<Env> {
         status: "error",
       });
       if (notice.isAuth && notice.vendorId) {
-        // This agent's grant, not the team's: since Sep 2026 two agents can
-        // hold two different accounts for one vendor, so marking unscoped
-        // would put a working connection into "needs reconnecting".
-        await team.markVendorConnectionBroken(notice.vendorId, agentName);
+        // This INSTANCE's grant, not the team's and not the definition's:
+        // since Sep 2026 two agents can hold two different accounts for one
+        // vendor, and since 15 Sep 2026 so can two end users of the same
+        // agent - so marking unscoped, or scoped only to the definition,
+        // would put somebody else's working connection into "needs
+        // reconnecting" on the strength of this caller's 401.
+        await team.markVendorConnectionBroken(
+          notice.vendorId,
+          instanceScopeName(this.instanceRef),
+        );
       }
     } catch {
       // Swallowed on purpose - see the doc comment above.
@@ -4418,21 +4820,32 @@ export class StrandedAgent extends Think<Env> {
     // specifically - `this.instanceRef.definitionName` names it without
     // threading anything extra through the OAuth round trip itself.
     //
-    // THIS REDIRECT IS OWNER-INSTANCE-ONLY (definition/instance split, pivot
-    // doc §8, 14 Sep 2026 - see agent-instance.ts, and formerly the flagged
-    // site here before the `this.name.split(":")` migration below it was
-    // done, 14 Sep 2026). An end-user instance never initiates a
-    // vendor-connect flow at all - that is a builder-only action from the
-    // Connections page - so configuring an OAuth callback that redirects
-    // into `/agents/<name>`, the builder's own edit page, would be
-    // meaningless (and wrong) for one. Skipped entirely rather than pointed
-    // somewhere else: nothing ever drives a real consent flow to land on an
-    // end-user instance's OAuth-callback path in the first place.
+    // TWO DESTINATIONS, ONE PER INSTANCE KIND (end-user connections,
+    // 15 Sep 2026). This used to be owner-instance-only, on the then-true
+    // reasoning that "an end-user instance never initiates a vendor-connect
+    // flow at all - that is a builder-only action from the Connections page."
+    // That stopped being true the moment end users got connections of their
+    // own: an end user connecting *their* Gmail to *their* instance drives a
+    // real consent screen against this DO, and with no callback configured
+    // the SDK had nowhere to send them back to.
+    //
+    // A builder lands back on the agent's own edit page; an end user lands on
+    // their own connections page, which is the page they left. Deliberately
+    // not `/dashboard/<team>/<agent>`: the team SLUG is not knowable from
+    // inside this DO (it addresses everything by opaque teamId, and the slug
+    // is a display hint carried on a token - identity.ts), and inventing a
+    // way to thread it through the OAuth round trip to save one click is not
+    // worth a second source of truth for a team's name.
     const agentName = this.instanceRef.definitionName;
     if (this.instanceRef.endUserId === null) {
       this.mcp.configureOAuthCallback({
         successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,
         errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}`,
+      });
+    } else {
+      this.mcp.configureOAuthCallback({
+        successRedirect: `${this.env.WEB_PUBLIC_URL}/dashboard/connections?connected=1`,
+        errorRedirect: `${this.env.WEB_PUBLIC_URL}/dashboard/connections`,
       });
     }
     const teamId = this.instanceRef.teamId;
@@ -4449,7 +4862,13 @@ export class StrandedAgent extends Think<Env> {
     // KB §9 rule 1/2: proactive refresh runs team-side, not here - see
     // TeamDO.refreshVendorOAuthConnections()'s comment for why the refresh
     // itself, not just the token storage, has to live on the Team DO.
-    await team.refreshVendorOAuthConnections(agentName);
+    //
+    // Scoped to this INSTANCE, not to the definition (15 Sep 2026): an end
+    // user's own grants live on their own shelf in the vault
+    // (agent-instance.ts's instanceScopeName), and refreshing the
+    // definition's shelf from here would leave every end user's token to die
+    // of old age while refreshing a builder's token this DO cannot use.
+    await team.refreshVendorOAuthConnections(instanceScopeName(this.instanceRef));
     return session
       .withContext("soul", { provider: teamSoul(team) })
       // Task 1 of the onboarding redesign: this agent's own editable
@@ -4628,6 +5047,73 @@ export class StrandedAgent extends Think<Env> {
 
   private getEnabledVendorIds(): string[] {
     return enabledVendorIdsFromRow(this.getAgentProfileRow());
+  }
+
+  /**
+   * The same list, as an RPC, for the end-user connections surface
+   * (15 Sep 2026).
+   *
+   * Async and prefetching where the private accessor above is synchronous,
+   * because this is the one caller that arrives from OUTSIDE a turn: an end
+   * user opening their connections page has not sent a message, so neither
+   * `configureSession` nor `beforeTurn` has run on this wake to populate
+   * `_definitionProfile`, and a synchronous read would answer with the
+   * end-user instance's own (unused, empty) `agent_profile` table. On an
+   * owner instance `refreshDefinitionProfile()` is a no-op and this is a
+   * plain local read, exactly as before.
+   *
+   * What it returns is the BUILDER's capability grant, which is precisely why
+   * an end-user route reads it rather than deciding for itself: the customer
+   * is being shown the list of accounts the builder already chose to need,
+   * and `end-user-connections.ts` refuses anything outside it.
+   */
+  async listEnabledVendorIds(): Promise<string[]> {
+    await this.refreshDefinitionProfile();
+    return this.getEnabledVendorIds();
+  }
+
+  /**
+   * One turn for an end user, run over HTTP instead of a WebSocket - the
+   * `ask_agent` MCP tool's engine (end-user MCP, 15 Sep 2026).
+   *
+   * Deliberately a sibling of `runApprovedTurn` rather than a branch inside
+   * it: that method's whole reason for existing is the approval workflow's
+   * "an owner/admin said this member's request may run" semantics, and
+   * attribution differs too - `setCurrentUserId` takes a builder's user id,
+   * and an end-user instance must never record one (there isn't one, and
+   * inventing the builder's would attribute a customer's run to the operator).
+   *
+   * `channel: "mcp"` matches what this actually is - text arriving from a
+   * coding agent, not typed into the chat box - so the transcript shows the
+   * reply without a prompt the person never saw themselves write, the same
+   * treatment webhook/email/Slack prompts already get.
+   *
+   * NOT separately rate limited here, and that is deliberate rather than
+   * forgotten: every turn on this instance passes `beforeTurn`, which already
+   * charges the team's shared hourly trigger budget for an end-user turn AND
+   * this instance's own `recordRunFire()` ceiling. A fourth counter at this
+   * one entry point would meter the same spend twice and give the two paths
+   * different limits for identical work.
+   */
+  async runEndUserTurn(text: string): Promise<string | null> {
+    if (this.instanceRef.endUserId === null) {
+      // A builder token can never reach this - resolveIdentity and
+      // resolveEndUserIdentity are strict inverses (identity.ts) - so this is
+      // a loud failure on that invariant breaking, not a case to handle.
+      throw new Error("runEndUserTurn called on an owner instance");
+    }
+    this.setCurrentRunKind("approved");
+    const submission = await this.submitMessages(
+      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      { channel: "mcp" },
+    );
+    let status: string = submission.status;
+    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      const inspected = await this.inspectSubmission(submission.submissionId);
+      if (inspected) status = inspected.status;
+    }
+    return this.debugLastAssistantText();
   }
 
   // Final verdict Part 2's permission model, the write half: called once by
@@ -4895,9 +5381,9 @@ export class StrandedAgent extends Think<Env> {
   ): Promise<{ id: string; state: string; authUrl?: string }> {
     this.pendingOAuthClients.set(vendorId, { clientId, clientSecret, scopes });
     const teamId = this.instanceRef.teamId;
-    const agentName = this.instanceRef.definitionName;
+    const scopeName = instanceScopeName(this.instanceRef);
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
-    await saveStaticOAuthClient(createTeamMcpOAuthStorage(team, agentName), vendorId, {
+    await saveStaticOAuthClient(createTeamMcpOAuthStorage(team, scopeName), vendorId, {
       clientId,
       clientSecret,
       scopes,
@@ -4927,13 +5413,16 @@ export class StrandedAgent extends Think<Env> {
   // entry this needs.
   createMcpOAuthProvider(callbackUrl: string) {
     const teamId = this.instanceRef.teamId;
-    const agentName = this.instanceRef.definitionName;
     const team = this.env.TeamDO.get(this.env.TeamDO.idFromName(teamId));
     return new VendorMcpOAuthProvider(
-      // Scoped to this agent (Sep 2026). This is the line that lets two agents
-      // on one team hold two different GitHub accounts - and, because the key
-      // is deterministic, that stops each of them at exactly one account.
-      createTeamMcpOAuthStorage(team, agentName),
+      // Scoped to this agent (Sep 2026), and since 15 Sep 2026 to this
+      // INSTANCE of it. This is the line that lets two agents on one team hold
+      // two different GitHub accounts, and two end users of one agent hold
+      // their own - and, because the key is deterministic, that stops each of
+      // them at exactly one account. `instanceScopeName` also decides the
+      // legacy-fallback question for us: an end-user shelf never borrows the
+      // pre-scoping team-wide grant (mcp-oauth-provider.ts).
+      createTeamMcpOAuthStorage(team, instanceScopeName(this.instanceRef)),
       teamId,
       callbackUrl,
       Object.fromEntries(this.pendingOAuthClients),
@@ -5882,7 +6371,23 @@ export default {
         // unhandled path in the whole flow. putOAuthCallbackRoute now stores
         // the real target agent alongside teamId, so this always reaches the
         // DO instance that's actually holding the pending state.
-        const agent = await getAgentByName(env.StrandedAgent, `${route.teamId}:${route.agentName}`);
+        //
+        // And since 15 Sep 2026 the end-user id too, for exactly the same
+        // reason one level down: an end user connecting their own account
+        // registers the pending state in *their* instance's DO, so routing on
+        // (team, agent) alone would land on the builder's instance and fall
+        // through the SDK's OAuth-callback check with nothing to match - the
+        // same "Not implemented" dead end the agent_name column was added to
+        // fix. `endUserId` is null for every builder connect, which is the
+        // owner-instance key this line always built.
+        const agent = await getAgentByName(
+          env.StrandedAgent,
+          instanceKeyFor({
+            teamId: route.teamId,
+            definitionName: route.agentName,
+            endUserId: route.endUserId,
+          }),
+        );
         const response = await agent.fetch(request);
         // Live-caught 2026-08-28: a vendor connection stayed stuck
         // "authenticating" through several real, completed consent screens
@@ -5894,6 +6399,11 @@ export default {
         console.log("[mcp/callback] delivered to agent DO", {
           teamId: route.teamId,
           agentName: route.agentName,
+          // Whether this was a builder wiring up their own agent or a customer
+          // connecting their own account - never the id itself, which is the
+          // opaque per-team end-user identifier and does not belong in a log
+          // line that gets pasted into a chat while something is on fire.
+          instance: route.endUserId === null ? "owner" : "end-user",
           status: response.status,
         });
         return response;
@@ -6550,7 +7060,26 @@ export default {
       // every /api/team/agent/* proxy) - an end-user token must never reach
       // any of those.
       const endUserIdentity = await resolveEndUserIdentity(request, env);
-      if (endUserIdentity) return handleEndUserChatRequest(request, env, endUserIdentity);
+      if (endUserIdentity) {
+        // THREE SURFACES BEHIND ONE TOKEN TYPE (15 Sep 2026), dispatched here
+        // rather than inside one grown handler so it stays readable which of
+        // them a request reached: the per-customer dashboard's API, the
+        // customer's own inbound MCP endpoint, and - the original, and still
+        // the default - the public chat WebSocket. The availability probe
+        // lives under the API prefix but belongs to the chat path, since it is
+        // what the mint route asks before handing a browser a token, so it is
+        // routed with chat rather than with the dashboard.
+        if (
+          url.pathname.startsWith(END_USER_API_PREFIX) &&
+          url.pathname !== END_USER_AVAILABILITY_PATH
+        ) {
+          return handleEndUserApiRequest(request, env, endUserIdentity, url);
+        }
+        if (url.pathname === END_USER_MCP_PATH) {
+          return handleEndUserMcpRequest(request, env, ctx, endUserIdentity);
+        }
+        return handleEndUserChatRequest(request, env, endUserIdentity);
+      }
       return new Response("Unauthorized", { status: 401 });
     }
 
@@ -6655,7 +7184,7 @@ export default {
       const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
       const target = await resolveTargetAgentName(env, identity.teamId, agentName);
       if (!target.ok) return Response.json(target.body, { status: target.status });
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, ownerInstance(identity.teamId, target.agentName), identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -8445,7 +8974,7 @@ export default {
       const { id, agentName } = await request.json<{ id: string; agentName?: string }>();
       const target = await resolveTargetAgentName(env, identity.teamId, agentName);
       if (!target.ok) return Response.json(target.body, { status: target.status });
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, ownerInstance(identity.teamId, target.agentName), identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 
@@ -8543,7 +9072,7 @@ export default {
         // catalog one.
         await team.setOAuthAppCredential(id, clientId!.trim(), clientSecret!.trim(), scopeList);
       }
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, ownerInstance(identity.teamId, target.agentName), identity.userId);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
     }
 
@@ -8615,7 +9144,7 @@ export default {
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       await team.setOAuthAppCredential(id, clientId.trim(), clientSecret.trim());
-      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, target.agentName, identity.userId);
+      const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, ownerInstance(identity.teamId, target.agentName), identity.userId);
       return Response.json(result.body, { status: result.status });
     }
 

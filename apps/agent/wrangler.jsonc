@@ -182,6 +182,24 @@
       "name": "PUBLIC_CHAT_LIMITER",
       "namespace_id": "2004",
       "simple": { "limit": 30, "period": 60 }
+    },
+    // The per-customer dashboard's reads (15 Sep 2026). Keyed on the opaque
+    // end-user id rather than `<teamId>:<agentName>`, which is the whole
+    // reason it is a second limiter and not a share of PUBLIC_CHAT_LIMITER: a
+    // dashboard is several reads in one burst, and a popular agent has many
+    // customers, so sharing that bucket would let one person opening their
+    // dashboard shed somebody else's chat message. Higher for the same reason
+    // - a page load is a handful of requests, a message is one.
+    //
+    // Same standing caveat as every limiter in this file: it sheds noise, it
+    // is not the ceiling. These routes spend no model tokens; the one
+    // end-user path that does (`run`, and `ask_agent` behind it) is metered
+    // inside the Durable Object by beforeTurn's team trigger budget and the
+    // per-instance run ceiling, which are the real bounds.
+    {
+      "name": "END_USER_API_LIMITER",
+      "namespace_id": "2005",
+      "simple": { "limit": 120, "period": 60 }
     }
   ],
   "durable_objects": {
@@ -283,6 +301,12 @@
           "name": "PUBLIC_CHAT_LIMITER",
           "namespace_id": "2004",
           "simple": { "limit": 30, "period": 60 }
+        },
+        // See the top-level block for why this is its own limiter.
+        {
+          "name": "END_USER_API_LIMITER",
+          "namespace_id": "2005",
+          "simple": { "limit": 120, "period": 60 }
         }
       ],
       "vars": {

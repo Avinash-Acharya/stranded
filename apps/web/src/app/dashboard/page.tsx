@@ -1,0 +1,231 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { Bot, CalendarClock, Store, Users } from "lucide-react";
+import { EndUserShell } from "@/components/app/end-user-shell";
+import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { LinkButton } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  MY_AGENTS_QUERY_KEY,
+  fetchMyAgents,
+  relativeTime,
+  type MyAgent,
+  type MyTeam,
+} from "@/lib/my-agents-client";
+import { cn } from "@/lib/utils";
+
+// THE PER-CUSTOMER DASHBOARD'S HOME (pivot doc §1/§3, 15 Sep 2026): every
+// agent this person uses, grouped by the builder who runs it.
+//
+// GROUPED BY BUILDER, NOT FLATTENED, and the grouping is the product. This is
+// the surface the pivot's "your customers sign up, pay, and get their own
+// dashboard on day one" promises, and what a customer is actually managing is
+// a set of relationships with different operators - each with their own
+// terms, their own connected accounts and their own MCP endpoint. A flat list
+// of agents would hide the one fact that explains why two of them behave
+// differently, and would make the sentence this page has to carry - "this
+// agent is run by its own operator, not by Stranded" - impossible to place.
+//
+// Deliberately a mirror of the builder's `/overview`, not a copy of it. Same
+// stat rail, same card grammar, different nouns: a builder's rail counts
+// agents, runs, people and what is running now; a customer has no "people" and
+// no fleet, so theirs counts what they use, what they have run, and who they
+// are buying from.
+
+export default function DashboardPage() {
+  const {
+    data: teams,
+    isPending,
+    error,
+  } = useQuery({ queryKey: MY_AGENTS_QUERY_KEY, queryFn: fetchMyAgents });
+
+  const agentCount = teams?.reduce((sum, t) => sum + t.agents.length, 0) ?? 0;
+  const runCount = teams?.reduce(
+    (sum, t) => sum + t.agents.reduce((n, a) => n + a.runCount, 0),
+    0,
+  );
+
+  return (
+    <EndUserShell>
+      <PageHeader
+        eyebrow="Your account"
+        title="Your agents"
+        description="Everything you use on Stranded, and who runs it. Each agent keeps its own memory, connected accounts and history for you."
+      />
+
+      <PageBody>
+        {error && (
+          <p
+            role="alert"
+            className="mb-4 rounded-lg border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err"
+          >
+            {error instanceof Error ? error.message : "Could not load your agents."}
+          </p>
+        )}
+
+        {isPending && (
+          <>
+            <Skeleton className="mb-8 h-[92px] w-full" />
+            <Skeleton className="h-40 w-full" />
+          </>
+        )}
+
+        {teams && teams.length === 0 && (
+          <EmptyState
+            title="You are not using any agents yet"
+            message="When you start a conversation with an agent hosted on Stranded, it appears here — along with your own connected accounts, your history and a way to reach it from your editor."
+            icon={<Store className="h-8 w-8" />}
+            action={<LinkButton href="/directory">Browse the directory</LinkButton>}
+          />
+        )}
+
+        {teams && teams.length > 0 && (
+          <>
+            <div className="mb-8 grid grid-cols-3 divide-border border-2 border-foreground sm:divide-x dark:border">
+              <StatTile label="Agents" value={agentCount} icon={Bot} />
+              <StatTile label="Your runs" value={runCount ?? 0} icon={CalendarClock} />
+              <StatTile label="Operators" value={teams.length} icon={Users} />
+            </div>
+
+            <div className="space-y-10">
+              {teams.map((team) => (
+                <TeamSection key={team.slug} team={team} />
+              ))}
+            </div>
+          </>
+        )}
+      </PageBody>
+    </EndUserShell>
+  );
+}
+
+function TeamSection({ team }: { team: MyTeam }) {
+  return (
+    <section>
+      <SectionHeader
+        label={
+          <>
+            {team.name}
+            {/* Who runs these, stated on the page and not only in the Terms.
+                Our domain and our certificate are otherwise the only signal a
+                customer has about whose software is answering them. */}
+            <span className="font-sans text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
+              operator · stranded.page/{team.slug}
+            </span>
+          </>
+        }
+        count={team.agents.length}
+      />
+
+      {team.error && (
+        <p
+          role="alert"
+          className="mb-4 rounded-lg border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err"
+        >
+          Could not reach this operator&rsquo;s agents right now. {team.error}
+        </p>
+      )}
+
+      {!team.error && team.agents.length === 0 && (
+        <p className="rounded-lg border border-dashed border-border-strong bg-sunken px-4 py-6 text-center text-[13px] leading-relaxed text-muted-foreground">
+          This operator has no agents available right now.
+        </p>
+      )}
+
+      {/* Agents this person has actually used first. The overview lists a
+          builder's whole public roster, which is deliberate - having used one
+          agent from somebody is how you find out what else they offer, and
+          that roster is public on their pages anyway. But a dashboard called
+          "your agents" should open on the ones that are, with the rest below
+          rather than interleaved by whatever order the registry happens to
+          hold. */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {[...team.agents]
+          .sort(
+            (a, b) =>
+              Number(b.runCount > 0) - Number(a.runCount > 0) ||
+              (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? ""),
+          )
+          .map((agent) => (
+            <AgentCard key={agent.name} team={team} agent={agent} />
+          ))}
+      </div>
+    </section>
+  );
+}
+
+function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
+  return (
+    <Card hover className="flex flex-col p-5">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <h3 className="min-w-0 truncate text-base font-semibold text-foreground">
+          {agent.displayName}
+        </h3>
+        {agent.suspended ? (
+          // Said plainly, with no reason attached - a customer whose agent
+          // stopped answering deserves to know that is why, and the operator's
+          // reason is deliberately never carried to them.
+          <Badge tone="err">Unavailable</Badge>
+        ) : agent.category ? (
+          <Badge tone="neutral">{agent.category}</Badge>
+        ) : null}
+      </div>
+
+      <p className="mb-4 flex-1 text-[13px] leading-relaxed text-muted-foreground">
+        {agent.purpose ?? agent.description ?? "No description yet."}
+      </p>
+
+      <dl className="mb-4 grid grid-cols-2 gap-3 border-t border-border pt-3">
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            Your runs
+          </dt>
+          <dd className="font-mono text-sm font-bold tabular-nums">{agent.runCount}</dd>
+        </div>
+        <div>
+          <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+            Last used
+          </dt>
+          <dd className="font-mono text-sm font-bold">{relativeTime(agent.lastRunAt)}</dd>
+        </div>
+      </dl>
+
+      <div className="flex flex-wrap gap-2">
+        <LinkButton href={`/dashboard/a/${team.slug}/${agent.name}`} variant="outline" size="sm">
+          Manage
+        </LinkButton>
+        {/* The chat itself stays where it has always been - the public,
+            unbranded `/<team>/<agent>` page. The dashboard manages the
+            relationship; it does not reimplement the conversation. */}
+        <LinkButton href={`/${team.slug}/${agent.name}`} size="sm">
+          Open chat
+        </LinkButton>
+      </div>
+    </Card>
+  );
+}
+
+function StatTile({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: number;
+  icon: typeof Bot;
+}) {
+  return (
+    <div className="flex items-center gap-4 bg-card px-5 py-5">
+      <Icon className={cn("h-5 w-5 shrink-0 text-muted-foreground")} aria-hidden />
+      <div className="min-w-0">
+        <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+          {label}
+        </p>
+        <p className="font-sans text-3xl font-bold tabular-nums leading-none">{value}</p>
+      </div>
+    </div>
+  );
+}

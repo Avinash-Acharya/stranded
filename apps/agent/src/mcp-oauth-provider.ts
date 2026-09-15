@@ -1,5 +1,6 @@
 import { DurableObjectOAuthClientProvider } from "agents/mcp/do-oauth-client-provider";
 import type { StoredOAuthTokens } from "@modelcontextprotocol/client";
+import { isEndUserScopeName } from "./agent-instance";
 import { errorText } from "./agent-tool-failure";
 import type { TeamDO } from "./team";
 
@@ -424,8 +425,16 @@ export class VendorMcpOAuthProvider extends DurableObjectOAuthClientProvider {
 // check: the prefix and the SDK's own key are both deterministic, so a second
 // connect for the same agent and vendor overwrites the first. There is nowhere
 // for a second account to go.
-export function agentOAuthScope(agentName: string): string {
-  return `/a/${agentName}`;
+//
+// The per-END-USER half (15 Sep 2026) reuses this same function unchanged, by
+// passing it a longer name: `agent-instance.ts`'s `instanceScopeName` returns
+// `<definitionName>` for the builder's own instance and
+// `<definitionName>/u/<endUserId>` for one end user's, so an end user's Gmail
+// grant lands on its own shelf rather than on the builder's. Adding a third
+// axis by a second mechanism is exactly what this function's own comment
+// argues against, so there isn't one.
+export function agentOAuthScope(scopeName: string): string {
+  return `/a/${scopeName}`;
 }
 
 // The four calls this provider actually makes, and the only thing either
@@ -443,13 +452,16 @@ interface McpOAuthBackend {
 
 class TeamMcpOAuthStorage {
   /**
-   * @param scope `/a/<agentName>`, or null for the legacy team-wide namespace.
+   * @param scope `/a/<scopeName>`, or null for the legacy team-wide namespace.
    *   A null scope reads and writes exactly what this proxy always did, which
    *   is what makes the fallback below a pure read path rather than a fork.
+   * @param legacyFallback whether a scope with no grant of its own may read
+   *   the pre-scoping team-wide key. See `get()`.
    */
   constructor(
     private team: McpOAuthBackend,
     private scope: string | null,
+    private legacyFallback: boolean,
   ) {}
 
   private scoped(key: string): string {
@@ -465,9 +477,18 @@ class TeamMcpOAuthStorage {
   // account the scoped key exists, wins here, and the fallback stops firing
   // for it - the legacy grant decays as agents claim their own rather than
   // needing a migration. Delete this path once no team is on it.
+  //
+  // AN END-USER SCOPE NEVER FALLS BACK, and that is not a tidiness rule.
+  // The migration this fallback exists for is "this team connected a vendor
+  // before agent scoping shipped" - a statement about the *builder's* history.
+  // An end user has no such history: a missing grant means they have not
+  // connected that account, full stop. Letting the read fall through would
+  // hand a visitor the builder's own mailbox and call it theirs - the single
+  // worst thing this product could get wrong - and it would do it silently,
+  // because a borrowed grant works.
   async get(key: string) {
     const own = await this.team.get(this.scoped(key));
-    if (own !== undefined || !this.scope) return own;
+    if (own !== undefined || !this.scope || !this.legacyFallback) return own;
     return this.team.get(key);
   }
 
@@ -489,12 +510,33 @@ class TeamMcpOAuthStorage {
   // never wrote. Legacy first so a scoped entry overwrites it in the Map.
   async list(options: { prefix: string }) {
     if (!this.scope) return this.team.list({ prefix: options.prefix });
-    const legacy = await this.team.list({ prefix: options.prefix });
     const own = await this.team.list({ prefix: this.scoped(options.prefix) });
+    if (!this.legacyFallback) {
+      const only = new Map<string, unknown>();
+      for (const [key, value] of own) only.set(key.slice(this.scope.length), value);
+      return only;
+    }
+    const legacy = await this.team.list({ prefix: options.prefix });
     const merged = new Map<string, unknown>(legacy);
     for (const [key, value] of own) merged.set(key.slice(this.scope.length), value);
     return merged;
   }
+}
+
+/** Reads and writes under one scope only - never the pre-scoping team-wide
+ *  key. See TeamMcpOAuthStorage.get for why an end-user scope must set this.
+ *  Left unset it is DERIVED from the scope name, which is the safe default
+ *  and the one every caller should use; pass it only to force the legacy
+ *  behaviour for a builder scope. */
+export interface McpOAuthScopeOptions {
+  legacyFallback?: boolean;
+}
+
+/** The rule, in one place: an end-user scope never borrows the team-wide
+ *  grant, a builder scope always may. */
+function fallbackFor(scopeName: string | undefined, override: boolean | undefined): boolean {
+  if (override !== undefined) return override;
+  return scopeName ? !isEndUserScopeName(scopeName) : true;
 }
 
 // Cast at the boundary, not the class: DurableObjectStorage has dozens of
@@ -503,7 +545,8 @@ class TeamMcpOAuthStorage {
 // full interface would be dead code.
 export function createTeamMcpOAuthStorage(
   team: DurableObjectStub<TeamDO>,
-  agentName?: string,
+  scopeName?: string,
+  options: McpOAuthScopeOptions = {},
 ): DurableObjectStorage {
   const backend: McpOAuthBackend = {
     get: (key) => team.mcpOAuthGet(key),
@@ -511,8 +554,12 @@ export function createTeamMcpOAuthStorage(
     delete: (keys) => team.mcpOAuthDelete(keys),
     list: ({ prefix }) => team.mcpOAuthList(prefix),
   };
-  const scope = agentName ? agentOAuthScope(agentName) : null;
-  return new TeamMcpOAuthStorage(backend, scope) as unknown as DurableObjectStorage;
+  const scope = scopeName ? agentOAuthScope(scopeName) : null;
+  return new TeamMcpOAuthStorage(
+    backend,
+    scope,
+    fallbackFor(scopeName, options.legacyFallback),
+  ) as unknown as DurableObjectStorage;
 }
 
 // The same scoping, for code already running inside the Team DO (its own
@@ -521,7 +568,8 @@ export function createTeamMcpOAuthStorage(
 // grant forever while agents wrote to scoped keys nothing ever refreshed.
 export function createLocalMcpOAuthStorage(
   storage: DurableObjectStorage,
-  agentName?: string,
+  scopeName?: string,
+  options: McpOAuthScopeOptions = {},
 ): DurableObjectStorage {
   const backend: McpOAuthBackend = {
     get: (key) => storage.get(key),
@@ -529,6 +577,10 @@ export function createLocalMcpOAuthStorage(
     delete: (keys) => storage.delete(keys as string),
     list: ({ prefix }) => storage.list({ prefix }) as Promise<Map<string, unknown>>,
   };
-  const scope = agentName ? agentOAuthScope(agentName) : null;
-  return new TeamMcpOAuthStorage(backend, scope) as unknown as DurableObjectStorage;
+  const scope = scopeName ? agentOAuthScope(scopeName) : null;
+  return new TeamMcpOAuthStorage(
+    backend,
+    scope,
+    fallbackFor(scopeName, options.legacyFallback),
+  ) as unknown as DurableObjectStorage;
 }

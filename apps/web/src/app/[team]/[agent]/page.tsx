@@ -425,13 +425,29 @@ export default function PublicAgentChatPage() {
           </form>
           {/* The Terms say the /<team>/<agent> URL shape is not an
               endorsement. Nothing on the page said so, which left our domain
-              and our certificate as the only signal a visitor had. */}
+              and our certificate as the only signal a visitor had.
+
+              The dashboard link sits here, and only here, on purpose. This
+              page is deliberately unbranded and carries no builder chrome, so
+              a nav bar would be wrong - but a person who has just had a
+              conversation with an agent has nothing anywhere telling them they
+              now have somewhere to manage it: their connected accounts, their
+              history, and the endpoint that puts this agent in their editor.
+              One sentence at the bottom of the page they are already on is the
+              whole of that discovery path. */}
           <p className="mt-3 text-center text-[13px] leading-relaxed text-muted-foreground">
             Hosted on{" "}
             <a href="/" className="underline underline-offset-2 hover:text-foreground">
               Stranded
             </a>
-            . This agent is run by its own operator, not by Stranded.
+            . This agent is run by its own operator, not by Stranded.{" "}
+            <a
+              href="/dashboard"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Your dashboard
+            </a>
+            .
           </p>
         </div>
       </footer>

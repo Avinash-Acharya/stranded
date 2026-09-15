@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
@@ -47,6 +48,20 @@ export default function OrgPage() {
     queryKey: ["team-plan"],
     queryFn: fetchTeamPlan,
     enabled: !!org,
+    staleTime: 60_000,
+  });
+
+  // Is this person a CUSTOMER of anything? Asked only when they have no team
+  // of their own, because that is the only case where the answer changes
+  // anything - see the "One last step" screen below for the dead end it closes.
+  // One D1 read, and never on the loaded-team path this page normally takes.
+  const { data: endUserSummary } = useQuery({
+    queryKey: ["my-summary"],
+    queryFn: async () => {
+      const res = await fetch("/api/me/summary");
+      return (await res.json()) as { teamCount?: number };
+    },
+    enabled: !orgPending && !org && !orgsPending && (orgs?.length ?? 0) === 0,
     staleTime: 60_000,
   });
 
@@ -307,6 +322,28 @@ export default function OrgPage() {
         <LinkButton href="/org/new" className="w-full justify-center">
           Create your team
         </LinkButton>
+        {/* THE WAY OUT, for somebody who is not here to build (15 Sep 2026).
+            Sign-in lands on /agents, AppShell sees a session with no active
+            organization and sends it here, and this screen demands a team. For
+            a builder that is exactly right. For somebody who signed in from an
+            agent's public page and now has a dashboard full of agents they
+            USE, it was a demand to start building a product they came here to
+            use, with no link anywhere out of it. Shown only when they really
+            do have agents, so nothing new appears on the builder's own first
+            screen. */}
+        {(endUserSummary?.teamCount ?? 0) > 0 && (
+          <p className="mt-5 text-[13px] leading-relaxed text-muted-foreground">
+            Not here to build?{" "}
+            <Link
+              href="/dashboard"
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              Go to your dashboard
+            </Link>{" "}
+            — the agents you already use, your connected accounts and your history are there. You
+            do not need a team for any of it.
+          </p>
+        )}
         {session?.user?.email && (
           <p className="mt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
             {session.user.email}

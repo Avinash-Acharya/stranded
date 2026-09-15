@@ -20,7 +20,7 @@ export default function TermsOfServicePage() {
           Terms <span className="italic font-normal">of Service</span>
         </>
       }
-      updated="September 10, 2026"
+      updated="September 15, 2026"
     >
       <p>
         <strong>This is a template, not legal advice.</strong> It has not been reviewed by a
@@ -80,6 +80,17 @@ export default function TermsOfServicePage() {
         <strong>end user</strong>, you sign in with Google to use an agent someone else built and
         published — you do not need a team, and the agent&rsquo;s behaviour, purpose and output
         are that builder&rsquo;s responsibility rather than ours (see sections 4 and 7).
+      </p>
+      <p>
+        As an end user you also get a dashboard of your own, at <code>{siteUrl}/dashboard</code>:
+        the agents you use, a record of what each has run for you, and the accounts you have
+        connected. <strong>Where an agent needs access to a service of your own, we store the
+        resulting credential on your behalf</strong> — encrypted, scoped to you and to that one
+        agent, never visible to the builder who published it and never usable by another
+        customer — so that the agent can act for you between conversations. You may disconnect
+        any of them at any time, which deletes the access we stored; doing so may stop that
+        agent working. What the agent then does with that access is the builder&rsquo;s
+        responsibility, not ours.
       </p>
       <p>
         A published agent is reachable at a URL on this domain of the form{" "}

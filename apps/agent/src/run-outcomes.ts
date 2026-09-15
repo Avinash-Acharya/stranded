@@ -152,6 +152,91 @@ export interface AgentUsageBrief {
   distinctEndUsers: number;
 }
 
+/**
+ * One row per agent this end user has actually run, for the per-customer
+ * dashboard (15 Sep 2026).
+ *
+ * THE MIRROR OF `getUsageByAgent`, AND FOR THE SAME REASON: the dashboard
+ * lists every agent this person uses and wants "how much" and "how recently"
+ * beside each one. Asking per agent would be one round trip per agent, from
+ * the browser, through `web`, into this Durable Object - all reading the same
+ * table. One grouped read is the same rows, once.
+ *
+ * Scoped to ONE end user and never optional. `endUserId` is the whole tenant
+ * boundary here - `run_outcomes` holds every customer's runs for this team in
+ * one table, so a query that forgot it would hand one customer another's
+ * usage. There is deliberately no "all end users" mode on this function; that
+ * read already exists and is the builder's (`getUsageSummary`).
+ *
+ * All-time rather than windowed, unlike the builder's panel. A customer with
+ * four agents wants "you have run this 12 times, most recently on Tuesday",
+ * and a 7-day window answers "0" for an agent they use monthly - which reads
+ * as broken rather than as quiet. Bounded by one person's own usage, not by
+ * the team's.
+ */
+export interface EndUserAgentBrief {
+  agentName: string;
+  runCount: number;
+  errorCount: number;
+  /** SQLite `datetime()` string, as stored - formatting is the UI's job. */
+  lastRunAt: string | null;
+}
+
+export function getEndUserAgentBriefs(
+  sql: SqlTaggedTemplate,
+  input: { endUserId: string },
+): EndUserAgentBrief[] {
+  const rows = sql<{ agent_name: string; status: string; created_at: string }>`
+    SELECT agent_name, status, created_at
+    FROM run_outcomes
+    WHERE end_user_id = ${input.endUserId}
+  `;
+  const byAgent = new Map<string, EndUserAgentBrief>();
+  for (const row of rows) {
+    let entry = byAgent.get(row.agent_name);
+    if (!entry) {
+      entry = { agentName: row.agent_name, runCount: 0, errorCount: 0, lastRunAt: null };
+      byAgent.set(row.agent_name, entry);
+    }
+    entry.runCount += 1;
+    if (row.status === "error") entry.errorCount += 1;
+    // String compare is correct for SQLite's `YYYY-MM-DD HH:MM:SS` - fixed
+    // width, zero padded, already UTC. Parsing every row into a Date to
+    // compare them would be the same answer at more cost.
+    if (entry.lastRunAt === null || row.created_at > entry.lastRunAt) {
+      entry.lastRunAt = row.created_at;
+    }
+  }
+  return [...byAgent.values()].sort((a, b) => (b.lastRunAt ?? "").localeCompare(a.lastRunAt ?? ""));
+}
+
+/**
+ * This end user's own recent runs, newest first - the "what has it been doing
+ * for me" feed on their dashboard.
+ *
+ * Deliberately NOT the activity log. `activity_log` carries the actual text of
+ * a turn (`userText`/`assistantText`) and is the builder's operational feed;
+ * showing a customer a filtered view of it would mean filtering a table whose
+ * rows were never scoped per end user in the first place, and one missed
+ * predicate there leaks another customer's conversation. `run_outcomes` has
+ * an `end_user_id` column, no content at all, and is the table a customer's
+ * own record was always supposed to come from.
+ */
+export function listEndUserRuns(
+  sql: SqlTaggedTemplate,
+  input: { endUserId: string; agentName?: string | null; limit?: number | null },
+): RunOutcomeRow[] {
+  const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 20)));
+  const agentName = input.agentName ?? null;
+  return sql<RunOutcomeRow>`
+    SELECT * FROM run_outcomes
+    WHERE end_user_id = ${input.endUserId}
+      AND (${agentName} IS NULL OR agent_name = ${agentName})
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+}
+
 export function getUsageByAgent(
   sql: SqlTaggedTemplate,
   input: { sinceDays?: number | null } = {},

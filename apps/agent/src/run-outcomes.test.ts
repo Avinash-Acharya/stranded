@@ -2,8 +2,10 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { SqlTaggedTemplate } from "./team-agents";
 import {
+  getEndUserAgentBriefs,
   getUsageByAgent,
   getUsageSummary,
+  listEndUserRuns,
   recordRunOutcome,
   type RunOutcomeEntry,
 } from "./run-outcomes";
@@ -171,5 +173,97 @@ describe("getUsageByAgent", () => {
     const all = getUsageByAgent(sql).support;
     expect(all.runCount).toBe(one.runCount);
     expect(all.distinctEndUsers).toBe(one.distinctEndUsers);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The customer's side of the same table (end-user dashboard, 15 Sep 2026)
+//
+// `run_outcomes` holds every customer's runs for a team in ONE table, so
+// `end_user_id` is the entire tenant boundary on these two reads. There is
+// deliberately no unscoped variant of either, and these are the tests that say
+// so.
+
+describe("getEndUserAgentBriefs", () => {
+  it("groups one customer's runs by agent", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu1", status: "error" }));
+    recordRunOutcome(sql, entry({ agentName: "digest", endUserId: "eu1" }));
+
+    const briefs = getEndUserAgentBriefs(sql, { endUserId: "eu1" });
+    const triage = briefs.find((b) => b.agentName === "triage");
+    expect(triage).toMatchObject({ runCount: 2, errorCount: 1 });
+    expect(briefs.find((b) => b.agentName === "digest")).toMatchObject({
+      runCount: 1,
+      errorCount: 0,
+    });
+  });
+
+  it("never counts another customer's runs", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu2" }));
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu2" }));
+    expect(getEndUserAgentBriefs(sql, { endUserId: "eu1" })[0].runCount).toBe(1);
+  });
+
+  it("never counts the builder's own runs, which carry no end-user id", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: null }));
+    expect(getEndUserAgentBriefs(sql, { endUserId: "eu1" })).toEqual([]);
+  });
+
+  it("reports the most recent run per agent, newest agent first", () => {
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ agentName: "old", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "new", endUserId: "eu1" }));
+    // recordRunOutcome takes created_at from the column default, so both rows
+    // land in the same second - set them apart explicitly rather than sleeping.
+    db.exec("UPDATE run_outcomes SET created_at = '2026-09-01 10:00:00' WHERE agent_name = 'old'");
+    db.exec("UPDATE run_outcomes SET created_at = '2026-09-14 10:00:00' WHERE agent_name = 'new'");
+
+    const briefs = getEndUserAgentBriefs(sql, { endUserId: "eu1" });
+    expect(briefs.map((b) => b.agentName)).toEqual(["new", "old"]);
+    expect(briefs[0].lastRunAt).toBe("2026-09-14 10:00:00");
+  });
+
+  it("is all-time, not a 7-day window", () => {
+    // A customer who uses an agent monthly must not be told they have run it
+    // zero times - that reads as broken rather than as quiet.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ agentName: "monthly", endUserId: "eu1" }));
+    db.exec("UPDATE run_outcomes SET created_at = '2025-01-01 00:00:00'");
+    expect(getEndUserAgentBriefs(sql, { endUserId: "eu1" })[0].runCount).toBe(1);
+  });
+});
+
+describe("listEndUserRuns", () => {
+  it("returns only this customer's rows", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ endUserId: "eu2" }));
+    recordRunOutcome(sql, entry({ endUserId: null }));
+    const runs = listEndUserRuns(sql, { endUserId: "eu1" });
+    expect(runs).toHaveLength(1);
+    expect(runs[0].end_user_id).toBe("eu1");
+  });
+
+  it("narrows to one agent when asked, and spans every agent when not", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "triage", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "digest", endUserId: "eu1" }));
+    expect(listEndUserRuns(sql, { endUserId: "eu1" })).toHaveLength(2);
+    expect(listEndUserRuns(sql, { endUserId: "eu1", agentName: "triage" })).toHaveLength(1);
+  });
+
+  it("caps the limit however large a caller asks for", () => {
+    const sql = fakeSql(makeDb());
+    for (let i = 0; i < 12; i++) recordRunOutcome(sql, entry({ endUserId: "eu1" }));
+    expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 5 })).toHaveLength(5);
+    expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 10_000 })).toHaveLength(12);
+    expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 0 })).toHaveLength(1);
   });
 });

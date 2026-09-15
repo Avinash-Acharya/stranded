@@ -235,10 +235,12 @@ end-user auth, per the plan of doing the two together rather than speculatively 
 territory. All three inbound channels are already built, live in production and cost nothing
 to keep — that line means *do not pitch them*, not delete them.
 
-**Still not in the repo**, in the pivot's own priority order: knowledge ingestion and
-retrieval (there is no Vectorize binding — checked), and the listing page beyond "coming
+**Still not in the repo**, in the pivot's own priority order: the listing page beyond "coming
 soon". End-user auth, path routing, run-outcome logging, the usage read API, the per-agent
-analytics panel and agent metadata all shipped 14 Sep 2026 — see "Build order" below. Loop
+analytics panel and agent metadata all shipped 14 Sep 2026; knowledge ingestion and retrieval
+(Vectorize) and **the per-customer dashboard** — the commercial rail §3 leads with, and the
+per-end-user credential scoping that had to land under it — shipped 15 Sep 2026. See "Build
+order" below. Loop
 protection was completed on 15 Sep 2026: `loopPolicyStopWhen()` bounds a single run,
 `TeamDO.recordTriggerFire()` bounds runs per hour per team, and `recordRunFire()` (counted in
 `beforeTurn`) now bounds runs per hour per *instance* — the key that was missing, and the only
@@ -559,6 +561,13 @@ exactly one place. `StrandedAgent`/`TeamDO`/`PlatformDO` must end up as a bare
 `DurableObjectNamespace` there (no generic argument) — wrangler tries to self-type them from
 the `main` entry point, which is the same duplicate-declaration problem. Nothing automates
 this, so check it first whenever `tsc` breaks right after a `wrangler types` run.
+
+**A second manual step, found 15 Sep 2026 doing exactly that.** After deleting the duplicated
+properties, `KNOWLEDGE` is still wrong: wrangler emits it as `VectorizeIndex` (the v1 type) while
+`knowledge-index.ts` takes `Vectorize` (v2, the one with `queryById`), which surfaces as four
+`Property 'queryById' is missing` errors in `team.ts` and nothing anywhere near the binding that
+was actually added. Change it to `Vectorize` in **both** `Env` interfaces. So the follow-up is
+two edits, not one, and the second only becomes visible once the first is done.
 
 ## Reasoning effort comes from the provider, not from us (8 Sep 2026)
 
@@ -1805,6 +1814,121 @@ the other order they get written twice.
    **Vectorize is the one store a DO teardown does not clean up** — deleting a Durable Object
    takes its SQLite with it, but the index is account-level — so `removeAgent` purges an agent's
    vectors before its registry row goes.
+
+7. **The per-customer dashboard (pivot doc §1/§3) — done (15 Sep 2026).** The other half of
+   end-user auth, and the commercial rail the pitch actually leads with. What shipped on
+   14 Sep gave a customer exactly one thing: a chat box at `/<team>/<agent>`. §3 sells "end-user
+   auth, customisable paywall, **per-customer dashboards**, secure session and token handling"
+   as the two months a builder skips, and three of those four did not exist.
+
+   **`/dashboard`, five pages, `EndUserShell`.** Your agents (grouped by operator, because what
+   a customer manages is a set of relationships with different builders, not a flat list),
+   one agent's own page, Connections, Activity, Developer, Account. The chrome is shared with
+   the builder app through a new `NavShell` — `AppShell` was refactored onto it in the same
+   commit, so there is one shell and two navigations rather than two shells drifting apart one
+   fix at a time. Not a prop on `AppShell`: **every gate in that component is builder-only**
+   (active organization → `/org`, setup → `/onboarding`, the username gate, the approvals poll),
+   and a customer has no team, no model key, no `member` row and no approval relationship, so
+   branching would have meant `if (!isEndUser)` on all four.
+
+   **Per-end-user credential scoping is the load-bearing change, and it closed a latent bug.**
+   `instanceScopeName()` (`agent-instance.ts`) returns `<agentName>` for the builder's instance
+   and `<agentName>/u/<endUserId>` for a customer's, and `agentOAuthScope` wraps it as before —
+   so an end user's Gmail grant lands on its own shelf in the team vault. Before this, an
+   end-user instance resolved its grants under `/a/<definitionName>`, **the builder's shelf**:
+   the first customer to connect anything would have overwritten the builder's grant, and every
+   customer who connected nothing would silently have been acting *as* the builder. Latent only
+   because no route let an end user connect anything; the dashboard is what made it reachable,
+   so the fix shipped in the same commit.
+   **An end-user scope never takes the legacy team-wide fallback** — that fallback exists for
+   "this team connected a vendor before agent scoping shipped", which is a fact about the
+   *builder's* history; for a customer a missing grant means they have not connected it. The
+   rule is derived from the scope name inside the two storage factories
+   (`isEndUserScopeName`), not passed as a flag, because there are six call sites and the wrong
+   default on any one of them is a visitor silently using the operator's mailbox.
+   `oauth_callback_routes` grew an `end_user_id` column by the same `ALTER`-and-swallow idiom
+   `agent_name` already uses, for the identical reason one level down: consent state lives in
+   the instance DO that started the flow, so routing on (team, agent) alone lands on the
+   builder's and falls through the SDK's callback check.
+
+   **The permission model is the shape of the product.** The BUILDER decides which vendors an
+   agent may reach at all (`enabled_vendors`, human-written only, KB §16 load-bearing); the
+   CUSTOMER supplies an *account* for one of those, and only one of those.
+   `end-user-connections.ts` is the pure module that says so, with three row kinds:
+   `yours` (OAuth — the only actionable one), `builder` (token-auth, whose credential is the
+   team's single pasted key: there is nowhere for a second account to go, and a Connect button
+   here would have one customer overwrite the operator's key for every other customer), and
+   `open`. Disconnect is gated on the identical rule, or a customer could tear down a
+   connection the operator owns for everybody. `connectVendor` now takes an `AgentInstanceRef`
+   rather than an agent name, and **skips `setVendorEnabled` for an end-user instance** — that
+   is the builder's capability list, shared by every instance, and writing it from a customer's
+   click would put a row in an end-user DO that nothing reads.
+
+   **`claimEndUserInstance` (`end-user-instance.ts`) is extracted, not new.** `getAgentByName`
+   *creates* a Durable Object as a side effect of addressing it, and that sequence — check
+   `hasInstance`, pay `recordInstanceCreation`, `registerEndUserInstance` before addressing —
+   used to live inline in the chat handler, back when chat was the only way an end-user instance
+   could come into being. It now has three more callers. Without it, a customer clicking
+   "Manage" on an agent in a team they used, but on an agent they had not, created an instance
+   no cap counted and no `agent_instances` row recorded — and an unregistered instance is the
+   worse half, because `agent-destroy.ts` enumerates that registry, so one missing from it
+   survives its own agent's deletion as a Durable Object holding somebody's conversation that
+   nothing left in the product can reach.
+
+   **The customer's own MCP endpoint** is `/api/mcp/u/<team>` → `/mcp/u` → `mcp-end-user.ts`:
+   `list_agents`, `ask_agent`, `get_usage`, against **their own instances**. A separate server
+   and a separate path, never a role branch on the builder's: the tools are a different set, not
+   a subset (`recall` is the team's shared memory, `get_activity` carries other people's turn
+   text, `run_agent` writes approval rows), and one file taking `Identity | EndUserIdentity`
+   would put a `typeof` check between a customer and a team's memory. One endpoint per operator,
+   for the same reason `/api/mcp/t/<team>` is per-team — an MCP client holds a long-lived token
+   and never learns anything changed. `MCP_SERVER_NAME` is deliberately *not* reused, so
+   PostHog's `$mcp_server_name` breakdown does not merge the two funnels. Discovery needed
+   nothing new: the two `.well-known` documents are deployment-wide.
+
+   **`mintEndUserTeamToken` refuses rather than provisions**, which is the whole gate. The chat
+   page's mint is self-provisioning on purpose — a stranger opening `/acme/triage` gets an
+   `end_user` row written on the spot, because that first visit *is* the signup. Every dashboard
+   and MCP call asks about a relationship that must already exist, so this one returns 404 for a
+   team the caller has never used. It also carries **no `agentName`** (`""`, present because
+   `resolveEndUserIdentity` requires a string, never a default a route can fall back to): a
+   dashboard spans a whole team and an MCP client names its target per call, both validated
+   against `agentNamesForFanout` on arrival — the same enforcement point the chat path uses,
+   since the `agentName` claim was never the authorization boundary there either.
+
+   **Reads are a proxy; chat is still direct.** `/api/me/*` mints server-side and forwards over
+   the service binding, so a team-scoped token never reaches a browser. The public chat page
+   still hands the browser its own token, because a WebSocket cannot be proxied through a
+   Next.js route and that token is scoped to one agent for five minutes.
+   `END_USER_API_LIMITER` (120/min) is keyed on the **person**, not `<team>:<agent>` — a
+   dashboard is several reads in a burst and a popular agent has many customers, so sharing
+   `PUBLIC_CHAT_LIMITER` would let one person opening their dashboard shed somebody else's
+   message. It is a second limiter rather than a share, and it is **not** a new entry in
+   `recordTriggerFire`'s budget: these routes spend no model tokens, and the one end-user path
+   that does (`run`, and `ask_agent` behind it) is metered inside the DO by `beforeTurn`'s team
+   trigger budget plus the per-instance run ceiling — the real ceilings, as always.
+
+   **`removeAgent` now purges OAuth grants**, which was a pre-existing leak this made bigger.
+   A vendor grant lives in the TeamDO's KV namespace under `/a/<scopeName>/…`, not in the agent
+   DO, precisely so it survives hibernation — so deleting an agent left live refresh tokens for
+   an agent that no longer existed, with no surface that could ever show or revoke them. One
+   prefixed delete sweeps the builder's shelf and every customer's, because the end-user scope
+   nests under it — the second reason `instanceScopeName` nests rather than using a separate key
+   space.
+
+   **Both legal pages were brought in line the same day**, because this is what makes pivot §6's
+   "state it explicitly in the ToS: Stranded stores end-user credentials and tokens to operate
+   agents on their behalf" true for the first time. Privacy §1 gains a seventh collection path
+   (the access token itself, what it is scoped to, and that disconnecting removes *our* copy
+   only — revoking at the service is still the customer's to do), §6 states that deleting an
+   agent destroys every customer token attached to it, and Terms §1 names the dashboard and the
+   credential-storage obligation.
+
+   **Known, deliberate gaps.** A customer cannot supply their own key for a *token-auth* vendor —
+   `getCredential` is one slot per team, and a per-instance credential store is a real feature,
+   not a line. Entitlements are still recorded and enforced nowhere, and the Account page says so
+   in those words rather than drawing a badge that implies a subscription exists. There is no
+   self-serve account deletion; the page says to ask rather than pretending otherwise.
 
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
 knowledge base (Vectorize — **done, item 6 above**), secrets management (Cloudflare Secrets Store

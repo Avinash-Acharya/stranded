@@ -419,6 +419,97 @@ describe("per-agent vendor OAuth scoping", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Per-END-USER scoping (15 Sep 2026)
+//
+// The rule these pin down is the one that decides whether a customer talking
+// to a hosted agent reads their own connected account or the builder's. There
+// is no UI, no log line and no error when it goes wrong - a borrowed grant
+// simply works - so it is worth more tests than it looks like it needs.
+
+describe("per-end-user vendor OAuth scoping", () => {
+  const forUser = (id: string) => `support-bot/u/${id}`;
+
+  it("keeps two end users' accounts for the same vendor apart", async () => {
+    const { storage } = sharedStore();
+    const one = createLocalMcpOAuthStorage(storage, forUser("eu_1"));
+    const two = createLocalMcpOAuthStorage(storage, forUser("eu_2"));
+
+    await one.put("/team_dev/github/cid/token", { access_token: "one" });
+    await two.put("/team_dev/github/cid/token", { access_token: "two" });
+
+    expect(await one.get("/team_dev/github/cid/token")).toEqual({ access_token: "one" });
+    expect(await two.get("/team_dev/github/cid/token")).toEqual({ access_token: "two" });
+  });
+
+  it("an end user with no grant reads NOTHING, never the legacy team-wide one", async () => {
+    // The whole point. Before end-user scoping existed this read would have
+    // returned the builder's token, and the customer's agent would have been
+    // quietly operating the builder's account.
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/github/cid/token", { access_token: "the builder's" });
+    const visitor = createLocalMcpOAuthStorage(storage, forUser("eu_1"));
+    expect(await visitor.get("/team_dev/github/cid/token")).toBeUndefined();
+  });
+
+  it("an end user with no grant does not read the BUILDER's scoped grant either", async () => {
+    const { storage } = sharedStore();
+    await createLocalMcpOAuthStorage(storage, "support-bot").put("/team_dev/github/cid/token", {
+      access_token: "the builder's",
+    });
+    const visitor = createLocalMcpOAuthStorage(storage, forUser("eu_1"));
+    expect(await visitor.get("/team_dev/github/cid/token")).toBeUndefined();
+  });
+
+  it("listing for an end user shows only their own entries", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/sentry/cid/broken", true);
+    await createLocalMcpOAuthStorage(storage, "support-bot").put("/team_dev/slack/cid/broken", true);
+    const visitor = createLocalMcpOAuthStorage(storage, forUser("eu_1"));
+    await visitor.put("/team_dev/github/cid/broken", true);
+
+    const listed = await visitor.list({ prefix: "/team_dev/" });
+    // A "needs reconnecting" badge is drawn from this list. Showing the
+    // builder's broken Sentry to a customer would send them to redo a consent
+    // flow for an account they do not have.
+    expect([...listed.keys()]).toEqual(["/team_dev/github/cid/broken"]);
+  });
+
+  it("an end user disconnecting leaves the builder's grant untouched", async () => {
+    const { storage } = sharedStore();
+    const builder = createLocalMcpOAuthStorage(storage, "support-bot");
+    await builder.put("/team_dev/github/cid/token", { access_token: "the builder's" });
+    const visitor = createLocalMcpOAuthStorage(storage, forUser("eu_1"));
+    await visitor.put("/team_dev/github/cid/token", { access_token: "mine" });
+
+    await visitor.delete("/team_dev/github/cid/token");
+
+    expect(await visitor.get("/team_dev/github/cid/token")).toBeUndefined();
+    expect(await builder.get("/team_dev/github/cid/token")).toEqual({
+      access_token: "the builder's",
+    });
+  });
+
+  it("every end-user key nests under the agent's own prefix, so deleting the agent sweeps them", async () => {
+    // TeamDO.purgeAgentOAuthGrants deletes `/a/<name>/` and relies on this.
+    const { data, storage } = sharedStore();
+    await createLocalMcpOAuthStorage(storage, "support-bot").put("/team_dev/github/cid/token", 1);
+    await createLocalMcpOAuthStorage(storage, forUser("eu_1")).put("/team_dev/github/cid/token", 2);
+    await createLocalMcpOAuthStorage(storage, forUser("eu_2")).put("/team_dev/github/cid/token", 3);
+
+    expect([...data.keys()].every((k) => k.startsWith("/a/support-bot/"))).toBe(true);
+    expect([...data.keys()]).toHaveLength(3);
+  });
+
+  it("the builder's own scope still falls back, so nothing existing changed", async () => {
+    const { storage } = sharedStore();
+    await storage.put("/team_dev/github/cid/token", { access_token: "legacy" });
+    expect(
+      await createLocalMcpOAuthStorage(storage, "support-bot").get("/team_dev/github/cid/token"),
+    ).toEqual({ access_token: "legacy" });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // A dead grant has to be recoverable (Sep 2026)
 //
 // Reported live: Connect on GitHub answering `Failed to connect to "github":

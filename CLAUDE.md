@@ -19,7 +19,10 @@ contexts/    strategy doc, KB, full engineering reference, doc index
 
 **Pivoted 14 Sep 2026**: from "operational memory for a team's AI agents" to a **harness for
 vertical AI agents** with a marketplace endgame ("OpenRouter for AI agents"). Agents live at
-`stranded.page/<team-slug>/<agent>`. Of the four differentiators, **three are built** —
+`stranded.page/<team-slug>/<agent>`, and their **customers** live at `stranded.page/dashboard`
+(the per-customer dashboard, §3's lead commercial rail — shipped 15 Sep 2026: their agents,
+their own connected accounts, their run history, and an MCP endpoint per operator so they can
+use an agent from their editor). Of the four differentiators, **three are built** —
 scheduled runs, multi-day work, BYOK. **"Mid-run human approval" is not**: what exists
 (`RunAgentApprovalWorkflow`) gates a team *member's* `run_agent` call behind an owner/admin
 decision, which is a collaboration permission, decides who may *start* a run rather than what a
@@ -106,7 +109,21 @@ rules below — both closed, not up for reinterpretation.
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
   `keepAlive()` pattern instead (~100x cost difference).
 - All per-team bulk data lives in Durable Object SQLite, never shared D1. Credentials live in
-  the per-team vault, keyed per-agent (`/a/<agentName>` prefix) — never copied into a DO.
+  the per-team vault, keyed **per-instance** (`/a/<agentName>` for the builder,
+  `/a/<agentName>/u/<endUserId>` for one customer — `instanceScopeName()`) — never copied into
+  a DO. **An end-user scope must never fall back to the team-wide legacy grant**; that fallback
+  is a migration for the builder's own history, and taking it would hand a visitor the
+  builder's connected mailbox, silently, because a borrowed grant works. The rule is derived
+  from the scope name inside the storage factories, not passed as a flag — keep it that way.
+- **A customer supplies an *account*; only the builder decides which *vendors* an agent may
+  reach.** `enabled_vendors` is a capability grant written only by a human on the builder's own
+  Connections page. An end-user route must never write it, and must refuse a token-auth vendor
+  outright — its credential is the team's single pasted key, so a "Connect" there is one
+  customer overwriting the operator's key for every other customer (`end-user-connections.ts`).
+- **Addressing an instance DO creates it**, so every end-user path that does goes through
+  `claimEndUserInstance()` first — the daily creation cap *and* the `agent_instances` row, which
+  is what `agent-destroy.ts` enumerates. An unregistered instance survives its own agent's
+  deletion with nobody able to reach it.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)

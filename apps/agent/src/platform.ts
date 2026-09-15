@@ -376,6 +376,18 @@ export class PlatformDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // End-user connections (15 Sep 2026), and the identical situation one
+    // column later: this table routes a consent redirect back to the Durable
+    // Object holding the pending OAuth state, and since an end user can now
+    // start that flow against *their own* instance, "which agent" no longer
+    // names the DO on its own. NULL means the builder's own instance, exactly
+    // as it does on `agent_instances.end_user_id`, so every row written
+    // before this column existed keeps meaning what it meant.
+    try {
+      this.sql`ALTER TABLE oauth_callback_routes ADD COLUMN end_user_id TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
   }
 
   // Replaces the old OAUTH_CALLBACK_TEAMS KV binding (Aug 2026): live-caught
@@ -390,12 +402,17 @@ export class PlatformDO extends Agent<Env> {
   // (getPlatformDO), so routing the same state->teamId mapping through it
   // instead gives read-after-write consistency for free - the write and the
   // read of a given key always hit the same object, no propagation window.
-  async putOAuthCallbackRoute(state: string, teamId: string, agentName: string): Promise<void> {
+  async putOAuthCallbackRoute(
+    state: string,
+    teamId: string,
+    agentName: string,
+    endUserId: string | null = null,
+  ): Promise<void> {
     this.ensureCallbackRouteTable();
     this.sql`
-      INSERT INTO oauth_callback_routes (state, team_id, agent_name, expires_at)
-      VALUES (${state}, ${teamId}, ${agentName}, ${Date.now() + 30 * 60 * 1000})
-      ON CONFLICT(state) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name, expires_at = excluded.expires_at
+      INSERT INTO oauth_callback_routes (state, team_id, agent_name, end_user_id, expires_at)
+      VALUES (${state}, ${teamId}, ${agentName}, ${endUserId}, ${Date.now() + 30 * 60 * 1000})
+      ON CONFLICT(state) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name, end_user_id = excluded.end_user_id, expires_at = excluded.expires_at
     `;
   }
 
@@ -406,16 +423,18 @@ export class PlatformDO extends Agent<Env> {
   // expired rows on every call rather than on a schedule - traffic here is a
   // handful of connects per team, ever, so there's no volume to justify
   // anything more than piggybacking the cleanup on the next real read.
-  async takeOAuthCallbackRoute(state: string): Promise<{ teamId: string; agentName: string } | null> {
+  async takeOAuthCallbackRoute(
+    state: string,
+  ): Promise<{ teamId: string; agentName: string; endUserId: string | null } | null> {
     this.ensureCallbackRouteTable();
     this.sql`DELETE FROM oauth_callback_routes WHERE expires_at < ${Date.now()}`;
-    const rows = this.sql<{ team_id: string; agent_name: string }>`
-      SELECT team_id, agent_name FROM oauth_callback_routes WHERE state = ${state}
+    const rows = this.sql<{ team_id: string; agent_name: string; end_user_id: string | null }>`
+      SELECT team_id, agent_name, end_user_id FROM oauth_callback_routes WHERE state = ${state}
     `;
     const row = rows[0];
     if (!row) return null;
     this.sql`DELETE FROM oauth_callback_routes WHERE state = ${state}`;
-    return { teamId: row.team_id, agentName: row.agent_name };
+    return { teamId: row.team_id, agentName: row.agent_name, endUserId: row.end_user_id ?? null };
   }
 }
 

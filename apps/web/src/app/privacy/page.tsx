@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 10, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 15, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel
@@ -28,7 +28,7 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>1. Information We Collect</h2>
-      <p>We collect information in six ways:</p>
+      <p>We collect information in seven ways:</p>
       <ul>
         <li>
           <strong>Account information.</strong> Sign-in is Google-only. When you sign in we
@@ -64,6 +64,18 @@ export default function PrivacyPolicyPage() {
           person. Treat an agent the way you would treat any website run by a stranger, and do
           not send it passwords, card numbers, or anything you would not want its author to
           read.
+        </li>
+        <li>
+          <strong>Accounts you connect so an agent can work on your behalf.</strong> An agent
+          you use may ask you to sign in to a service of your own — a mailbox, a calendar, a
+          code host. If you do, <strong>we store the access token that sign-in produces</strong>,
+          encrypted at rest, so the agent can keep acting for you between conversations. It is
+          scoped to you and to that one agent: the builder who published it never sees it, no
+          other customer of the same agent can use it, and no other agent can either. We use it
+          only to make the calls that agent makes while working for you. You can disconnect any
+          of them from your dashboard, which deletes the access we stored — and because that
+          only removes <em>our</em> copy, revoking {productName} from inside the service itself
+          is always worth doing too.
         </li>
         <li>
           <strong>Documents you load into an agent&rsquo;s knowledge base.</strong> You can give
@@ -326,7 +338,8 @@ export default function PrivacyPolicyPage() {
         One more specific worth stating plainly.{" "}
         <strong>Deleting an agent also writes a small operational snapshot to our archive
         storage</strong>, which we keep as a safeguard against a faulty teardown; it holds
-        agent metadata and the approval record, never your connected credentials. Ask us at{" "}
+        agent metadata and the approval record, never your connected credentials — an agent&rsquo;s
+        deletion also destroys every access token its customers connected to it. Ask us at{" "}
         <a href={`mailto:${legalEmail}`}>{legalEmail}</a> if you want that snapshot removed too.
       </p>
 
