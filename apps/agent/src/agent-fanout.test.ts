@@ -1,6 +1,57 @@
 import { describe, expect, it } from "vitest";
-import { agentNamesForFanout, describeAgentRoster } from "./agent-fanout";
+import { agentNamesForFanout, describeAgentRoster, primaryAgentName } from "./agent-fanout";
 import { PRIMARY_AGENT_NAME } from "./agent-destroy";
+
+describe("primaryAgentName", () => {
+  it("returns the agent the registry flags, whatever it is called", () => {
+    // The whole point: a builder names their own primary agent now, so the
+    // answer is a row lookup and not the string `agent_default`.
+    expect(
+      primaryAgentName([
+        { name: "triage", status: "active", is_primary: 1 },
+        { name: "billing", status: "active", is_primary: 0 },
+      ]),
+    ).toBe("triage");
+  });
+
+  it("still resolves a legacy team whose primary really is agent_default", () => {
+    expect(
+      primaryAgentName([{ name: PRIMARY_AGENT_NAME, status: "active", is_primary: 1 }]),
+    ).toBe(PRIMARY_AGENT_NAME);
+  });
+
+  it("is null for a team with no agents at all", () => {
+    // Never a made-up name: every caller hands this to getAgentByName, which
+    // CREATES the Durable Object it is given.
+    expect(primaryAgentName([])).toBeNull();
+  });
+
+  it("never names an agent that is mid-teardown", () => {
+    expect(
+      primaryAgentName([{ name: "triage", status: "destroying", is_primary: 1 }]),
+    ).toBeNull();
+  });
+
+  it("falls back to a live agent when the flagged primary is being destroyed", () => {
+    // A team mid-teardown of its primary still has agents, and every
+    // name-optional route would otherwise 404 until that finished.
+    expect(
+      primaryAgentName([
+        { name: "triage", status: "destroying", is_primary: 1 },
+        { name: "billing", status: "active", is_primary: 0 },
+      ]),
+    ).toBe("billing");
+  });
+
+  it("falls back to the first live agent when nothing carries the flag", () => {
+    expect(
+      primaryAgentName([
+        { name: "billing", status: "active", is_primary: 0 },
+        { name: "triage", status: "active", is_primary: 0 },
+      ]),
+    ).toBe("billing");
+  });
+});
 
 describe("agentNamesForFanout", () => {
   it("returns nothing for a team with no registered agents - no agent is force-included", () => {

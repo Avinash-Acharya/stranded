@@ -14,6 +14,27 @@ export interface ActivityCursor {
   id: string;
 }
 
+/**
+ * One row of the activity log as it leaves this module.
+ *
+ * NOTE WHAT IS NOT HERE: `user_text` and `assistant_text`. Those columns
+ * still exist on the table and are still written by the system/config call
+ * sites, but a CONVERSATION TURN's text no longer leaves the Durable Object
+ * at all (15 Sep 2026).
+ *
+ * WHY. `activity_log` is team-scoped and the builder's Activity page renders
+ * it, so once agents had customers, the page was showing a builder the full
+ * text of every message their customers had sent and every reply the agent
+ * had given. The attribution was already anonymised - an end-user turn is
+ * logged against the constant `end_user`, never an id - but anonymising WHO
+ * said it while printing WHAT they said is not privacy, and the privacy
+ * policy's promise about end-user data was not true while this was.
+ *
+ * `detail` replaces the pair with the operator-authored half only: the
+ * one-line log lines the system/config writers produce ("model changed",
+ * "Deleted 12 messages older than 7 days"). A conversation turn's detail is
+ * always the empty string, by kind, not by trusting a caller to pass "".
+ */
 export interface ActivityRow {
   id: string;
   kind: string;
@@ -21,10 +42,47 @@ export interface ActivityRow {
   agent_name: string;
   run_id: string;
   triggered_by: string;
-  user_text: string;
-  assistant_text: string;
+  /** Operator-authored log line. Always "" for a conversation turn. */
+  detail: string;
   status: string;
   created_at: string;
+}
+
+/** The raw table shape, internal to this module. */
+interface ActivityDbRow extends Omit<ActivityRow, "detail"> {
+  user_text: string;
+  assistant_text: string;
+}
+
+/**
+ * The kinds whose rows describe a model turn, and therefore carry somebody's
+ * words rather than ours.
+ *
+ * A DENYLIST WOULD BE THE WRONG SHAPE HERE. `activityDetail` below allows
+ * text only for the kinds on this list's complement, so a new kind added
+ * later is silent by default and someone has to opt it in deliberately. The
+ * reverse - listing the turn kinds to suppress - means the next trigger type
+ * someone adds leaks its transcript until a reviewer notices.
+ */
+const LOG_LINE_KINDS = new Set(["system", "config"]);
+
+/**
+ * What a row is allowed to say, given its kind.
+ *
+ * Pure and exported so the rule is testable directly: the property that
+ * matters ("a chat row can never carry text, whatever is in the columns") is
+ * not something a rendering test would catch.
+ */
+export function activityDetail(
+  kind: string,
+  userText: string | null,
+  assistantText: string | null,
+): string {
+  if (!LOG_LINE_KINDS.has(kind)) return "";
+  return [userText, assistantText]
+    .map((part) => part?.trim() ?? "")
+    .filter(Boolean)
+    .join(" - ");
 }
 
 export interface ActivityQueryInput {
@@ -34,6 +92,16 @@ export interface ActivityQueryInput {
   status?: "completed" | "error" | null;
   agentName?: string | null;
   triggeredBy?: string | null;
+  /**
+   * Free-text filter over the row's own labels - task name and agent name.
+   *
+   * IT NO LONGER SEARCHES MESSAGE TEXT, AND THAT IS A SECURITY FIX, NOT A
+   * FEATURE REMOVAL (15 Sep 2026). Hiding a customer's messages from the
+   * response while still matching a LIKE against them leaves a working
+   * oracle: a builder who can ask "does any row contain 'password'" and see
+   * the result count can recover the text a character at a time. Redaction
+   * and search have to be removed together or neither is real.
+   */
   q?: string | null;
   // "YYYY-MM-DD", inclusive on both ends - matches an <input type="date">.
   sinceDay?: string | null;
@@ -97,7 +165,7 @@ export function listActivity(sql: SqlTaggedTemplate, input: ActivityQueryInput):
   const cursorCreatedAt = input.cursor?.createdAt ?? null;
   const cursorId = input.cursor?.id ?? null;
 
-  const rows = sql<ActivityRow>`
+  const rows = sql<ActivityDbRow>`
     SELECT id, kind, task_name, agent_name, run_id, triggered_by, user_text, assistant_text, status, created_at
     FROM activity_log
     WHERE (${kind} IS NULL OR kind = ${kind})
@@ -109,8 +177,6 @@ export function listActivity(sql: SqlTaggedTemplate, input: ActivityQueryInput):
       AND (
         ${likePattern} IS NULL
         OR task_name LIKE ${likePattern} ESCAPE '\\'
-        OR user_text LIKE ${likePattern} ESCAPE '\\'
-        OR assistant_text LIKE ${likePattern} ESCAPE '\\'
         OR agent_name LIKE ${likePattern} ESCAPE '\\'
       )
       AND (
@@ -123,8 +189,15 @@ export function listActivity(sql: SqlTaggedTemplate, input: ActivityQueryInput):
   `;
 
   const hasMore = rows.length > limit;
-  const entries = hasMore ? rows.slice(0, limit) : rows;
-  const last = entries[entries.length - 1];
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const last = page[page.length - 1];
+  // Projected HERE rather than at the route or in the browser, so there is
+  // exactly one place a conversation turn's text can be dropped and no way
+  // for a second caller of this function to forget.
+  const entries: ActivityRow[] = page.map(({ user_text, assistant_text, ...row }) => ({
+    ...row,
+    detail: activityDetail(row.kind, user_text, assistant_text),
+  }));
   return {
     entries,
     nextCursor: hasMore && last ? { createdAt: last.created_at, id: last.id } : null,

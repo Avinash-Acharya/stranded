@@ -114,6 +114,48 @@ export interface AgentProfileRow {
   // decide what an agent can reach, the model is choosing its own
   // permissions (KB §16).
   recommended_connections: string;
+  // SQLite boolean (0/1): may a CUSTOMER of this agent create, edit and
+  // delete schedules on their OWN instance?
+  //
+  // Off unless a builder switches it on, and that asymmetry is the same one
+  // `enabled_vendors` encodes one level up: the builder decides what the
+  // product can do, the customer supplies the specifics. A schedule is
+  // recurring spend on the builder's model key and a standing instruction to
+  // an agent holding the customer's connected accounts, so it is a capability
+  // grant, not a preference.
+  //
+  // Same security posture as `enabled_vendors`/`model_override`: never
+  // patchable through applyConfigPatch/propose_config, only through the
+  // dedicated setEndUserSchedules RPC a human's toggle calls. An agent that
+  // could propose this could widen its own customers' powers, which is the
+  // KB §16 line exactly.
+  end_user_schedules: number;
+}
+
+/**
+ * The columns a profile WRITE sets - everything except the capability grants
+ * that only their own narrow setters may touch.
+ *
+ * WHY THE TWO SHAPES DIFFER. `writeAgentProfile` rewrites the whole row from
+ * whatever object it is handed, which is fine for the fields a config save
+ * owns and dangerous for the ones it does not: `end_user_schedules` is a
+ * permission a human granted on the builder's Schedule tab, and a save that
+ * carried a stale copy of it would silently revoke (or re-grant) a customer's
+ * ability to schedule work. Leaving the column out of the INSERT entirely -
+ * the same thing `chat_retention_days` already does - means SQLite preserves
+ * it across every ordinary write by construction, and no future writer can
+ * forget to carry it through, because there is nothing to carry.
+ *
+ * So: read `AgentProfileRow` (what the row IS, including the grant, which is
+ * what crosses the RPC to an end-user instance), write `AgentProfileWrite`.
+ */
+export type AgentProfileWrite = Omit<AgentProfileRow, "end_user_schedules">;
+
+/** Whether this agent's customers may manage their own schedules. Defaults
+ *  closed for a row that predates the column, which is the same answer the
+ *  column's own DEFAULT gives. */
+export function endUserSchedulesFromRow(row: Pick<AgentProfileRow, "end_user_schedules"> | null) {
+  return row?.end_user_schedules === 1;
 }
 
 /** One connection the onboarding chat decided the agent needs. Advisory
@@ -229,7 +271,7 @@ export function resolveTools(ids: string[]): BucketATool<any>[] {
   return ids.map((id) => TOOL_CATALOG[id]).filter((t): t is BucketATool<any> => Boolean(t));
 }
 
-export function profileToolIdsFromRow(row: AgentProfileRow | null): string[] {
+export function profileToolIdsFromRow(row: Pick<AgentProfileRow, "tools"> | null): string[] {
   if (!row) return DEFAULT_PROFILE_TOOL_IDS;
   return parseToolIds(row.tools, DEFAULT_PROFILE_TOOL_IDS);
 }
@@ -241,7 +283,9 @@ export function profileToolIdsFromRow(row: AgentProfileRow | null): string[] {
 // (connectVendor in server.ts writes this same field), never any other way.
 export const DEFAULT_ENABLED_VENDOR_IDS: string[] = [];
 
-export function enabledVendorIdsFromRow(row: AgentProfileRow | null): string[] {
+export function enabledVendorIdsFromRow(
+  row: Pick<AgentProfileRow, "enabled_vendors"> | null,
+): string[] {
   if (!row) return DEFAULT_ENABLED_VENDOR_IDS;
   return parseToolIds(row.enabled_vendors, DEFAULT_ENABLED_VENDOR_IDS);
 }
@@ -251,7 +295,9 @@ export function enabledVendorIdsFromRow(row: AgentProfileRow | null): string[] {
 // disabled_mcp_tools' own doc comment on AgentProfileRow has the full
 // reasoning for why "missing/empty = every tool active" is the right
 // default here.
-export function disabledMcpToolsFromRow(row: AgentProfileRow | null): Record<string, string[]> {
+export function disabledMcpToolsFromRow(
+  row: Pick<AgentProfileRow, "disabled_mcp_tools"> | null,
+): Record<string, string[]> {
   if (!row?.disabled_mcp_tools) return {};
   try {
     const parsed: unknown = JSON.parse(row.disabled_mcp_tools);
@@ -276,7 +322,9 @@ export function disabledMcpToolsFromRow(row: AgentProfileRow | null): Record<str
 // Every other named config a team adds lives under `llm:<slug>`.
 export const DEFAULT_LLM_CREDENTIAL_ID = "llm";
 
-export function llmCredentialIdFromRow(row: AgentProfileRow | null): string {
+export function llmCredentialIdFromRow(
+  row: Pick<AgentProfileRow, "model_override"> | null,
+): string {
   return row?.model_override || DEFAULT_LLM_CREDENTIAL_ID;
 }
 

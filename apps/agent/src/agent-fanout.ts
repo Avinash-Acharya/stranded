@@ -30,6 +30,38 @@ export function agentNamesForFanout(
   return agents.filter((a) => a.status !== "destroying").map((a) => a.name);
 }
 
+/**
+ * Which of a team's agents is THE one, for every route that takes an optional
+ * agent name and has to mean something when it is absent.
+ *
+ * RESOLVED FROM THE REGISTRY FLAG, NOT FROM A CONSTANT (15 Sep 2026). Those
+ * routes used to fall back to the literal string `agent_default`, which was
+ * correct only for as long as that was every team's primary agent's actual
+ * name. A builder now chooses that name during onboarding - it is what their
+ * customers see in the public URL - so on a team whose primary is `triage` the
+ * old fallback named an agent that does not exist. The callers all validate
+ * against `agentNamesForFanout` immediately afterwards, so the symptom was not
+ * a stray Durable Object but a flat 404 on approvals, vendor connects and
+ * anything else that omitted the name.
+ *
+ * `null` when the team has no usable primary: no rows, or the only primary is
+ * mid-teardown. Every caller already has to handle "no such agent", and
+ * inventing a name here would hand `getAgentByName` a string that lazily
+ * CREATES the Durable Object it names - the one thing agentNamesForFanout
+ * exists to prevent.
+ *
+ * Falls back to the first live agent rather than giving up when no row carries
+ * the flag: a team whose primary is mid-destroy still has agents, and a
+ * best-effort answer beats a 404 on every name-optional route until the
+ * teardown finishes.
+ */
+export function primaryAgentName(
+  agents: readonly Pick<TeamAgentRow, "name" | "status" | "is_primary">[],
+): string | null {
+  const live = agents.filter((a) => a.status !== "destroying");
+  return live.find((a) => a.is_primary === 1)?.name ?? live[0]?.name ?? null;
+}
+
 // The same roster, spelled out for a model rather than for a lookup.
 //
 // `run_agent`/`get_task` take an optional `agentName` and fall back to the

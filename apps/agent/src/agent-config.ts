@@ -1,5 +1,6 @@
 import {
   type AgentProfileRow,
+  type AgentProfileWrite,
   type RecommendedConnection,
   type AgentTaskRow,
   DEFAULT_ENABLED_VENDOR_IDS,
@@ -191,7 +192,7 @@ export function getAgentProfileRow(sql: SqlTaggedTemplate): AgentProfileRow | nu
   return rows[0] ?? null;
 }
 
-export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow): void {
+export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileWrite): void {
   sql`
     INSERT INTO agent_profile (id, name, instructions, tools, enabled_vendors, model_override, updated_at, disabled_mcp_tools, recommended_connections, configured_at)
     VALUES (1, ${row.name}, ${row.instructions}, ${row.tools}, ${row.enabled_vendors}, ${row.model_override}, ${row.updated_at}, ${row.disabled_mcp_tools}, ${row.recommended_connections}, ${row.configured_at})
@@ -216,11 +217,11 @@ export function writeAgentProfile(sql: SqlTaggedTemplate, row: AgentProfileRow):
 // comment on `AgentProfileRow` for why (KB §16's security line: nothing the
 // model reads may widen what an agent may do).
 export function mergeProfilePatch(
-  current: AgentProfileRow | null,
+  current: AgentProfileWrite | null,
   patch: AgentProfilePatch,
   agentName: string,
   now: string,
-): AgentProfileRow {
+): AgentProfileWrite {
   return {
     id: 1,
     name: current?.name ?? agentName,
@@ -255,7 +256,7 @@ export function mergeProfilePatch(
 // before, not the raw patch body - re-submitting an unchanged value (a
 // no-op save from the edit form) correctly produces no entry rather than a
 // misleading "instructions updated".
-export function diffProfile(before: AgentProfileRow | null, after: AgentProfileRow): string[] {
+export function diffProfile(before: AgentProfileWrite | null, after: AgentProfileWrite): string[] {
   const parts: string[] = [];
   if ((before?.instructions ?? "") !== after.instructions) {
     parts.push("instructions updated");

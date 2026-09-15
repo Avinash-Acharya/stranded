@@ -1814,6 +1814,29 @@ export class TeamDO extends Agent<Env> {
     return teamAgents.getAgentSuspension(this.sql.bind(this), name);
   }
 
+  /**
+   * Whether this definition is the team's primary agent.
+   *
+   * Exists because a builder now names their primary agent themselves (15 Sep
+   * 2026), so the analytics property that answers "is this team using more
+   * than the one agent onboarding gave them" can no longer be
+   * `name === "agent_default"` - on every team created after that change, that
+   * comparison is false for the primary agent too, which would report the
+   * whole cohort as multi-agent from their first turn.
+   *
+   * Its own narrow RPC for the same reason `getAgentSuspension` is: the caller
+   * is on the turn path, and `listAgents()` runs an instance-registry backfill
+   * over every row as a side effect. The agent DO memoises the answer for the
+   * life of a wake, so this is one read per wake, not one per turn.
+   */
+  async isPrimaryAgent(name: string): Promise<boolean> {
+    this.ensureReady();
+    const rows = this.sql<{ is_primary: number }>`
+      SELECT is_primary FROM team_agents WHERE name = ${name}
+    `;
+    return rows[0]?.is_primary === 1;
+  }
+
   // Lazily creates and returns this team's DEK. DOs are single-threaded only
   // *between* awaits, and this function awaits (the crypto calls) - so two
   // credential writes landing close together can both see no row and both

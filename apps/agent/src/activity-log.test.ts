@@ -1,7 +1,40 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { getActivityFacets, listActivity } from "./activity-log";
+import { activityDetail, getActivityFacets, listActivity } from "./activity-log";
 import type { SqlTaggedTemplate } from "./team-agents";
+
+describe("activityDetail", () => {
+  it("lets an operator-written log line through", () => {
+    expect(activityDetail("config", "", "model changed")).toBe("model changed");
+    expect(activityDetail("system", "", "GitHub token expired")).toBe("GitHub token expired");
+  });
+
+  it("joins both halves when a log line uses them", () => {
+    expect(activityDetail("config", 'Added knowledge document "Refunds"', "8 passages indexed")).toBe(
+      'Added knowledge document "Refunds" - 8 passages indexed',
+    );
+  });
+
+  it("blanks every conversation turn, whatever the columns hold", () => {
+    // The columns are non-empty here on purpose: this is the guarantee that a
+    // row written before the write-side suppression shipped still cannot be
+    // read back out.
+    for (const kind of ["chat", "scheduled", "webhook", "email", "slack"]) {
+      expect(activityDetail(kind, "what is my balance", "it is $12")).toBe("");
+    }
+  });
+
+  it("blanks a kind nobody has thought of yet", () => {
+    // An allowlist, so the next trigger type added is silent by default
+    // rather than leaking its transcript until someone reviews it.
+    expect(activityDetail("sms", "hello", "hi")).toBe("");
+  });
+
+  it("tolerates null columns and trims to empty", () => {
+    expect(activityDetail("config", null, null)).toBe("");
+    expect(activityDetail("config", "   ", "  ")).toBe("");
+  });
+});
 
 // Same fakeSql shim as team-agents.test.ts - a real embedded SQLite
 // (node:sqlite) behind the exact tagged-template shape `this.sql` has, so
@@ -117,22 +150,68 @@ describe("listActivity", () => {
     expect(page.entries.map((e) => e.id).sort()).toEqual(["2", "3"]);
   });
 
-  it("free-text search matches user_text, assistant_text, task_name, and agent_name", () => {
+  it("free-text search matches task_name and agent_name", () => {
     const db = makeDb();
-    insert(db, { id: "1", user_text: "deploy the worker", created_at: "2026-08-20 10:00:00" });
-    insert(db, { id: "2", assistant_text: "deployed successfully", created_at: "2026-08-21 10:00:00" });
     insert(db, { id: "3", task_name: "nightly-deploy", created_at: "2026-08-22 10:00:00" });
-    insert(db, { id: "4", user_text: "unrelated", created_at: "2026-08-23 10:00:00" });
+    insert(db, { id: "4", agent_name: "deploy-bot", created_at: "2026-08-23 10:00:00" });
+    insert(db, { id: "5", task_name: "unrelated", created_at: "2026-08-24 10:00:00" });
     const page = listActivity(fakeSql(db), { q: "deploy" });
-    expect(page.entries.map((e) => e.id).sort()).toEqual(["1", "2", "3"]);
+    expect(page.entries.map((e) => e.id).sort()).toEqual(["3", "4"]);
+  });
+
+  it("NEVER matches message text, so redaction cannot be defeated by searching", () => {
+    // THE SECURITY PROPERTY, not a behaviour change with a test bolted on.
+    // `listActivity` blanks a conversation turn's text on the way out; if the
+    // LIKE clauses still matched those columns, a builder could ask "how many
+    // rows contain 'invoice'" and recover a customer's message a character at
+    // a time from the result count. Redaction and search had to go together.
+    const db = makeDb();
+    insert(db, {
+      id: "1",
+      kind: "chat",
+      user_text: "my password is hunter2",
+      assistant_text: "understood",
+      created_at: "2026-08-20 10:00:00",
+    });
+    expect(listActivity(fakeSql(db), { q: "hunter2" }).entries).toEqual([]);
+    expect(listActivity(fakeSql(db), { q: "understood" }).entries).toEqual([]);
+    // And the row itself is still listed - it just says nothing.
+    const all = listActivity(fakeSql(db), {});
+    expect(all.entries.map((e) => e.id)).toEqual(["1"]);
+    expect(all.entries[0]?.detail).toBe("");
   });
 
   it("escapes LIKE wildcards in search input instead of treating them as wildcards", () => {
     const db = makeDb();
-    insert(db, { id: "1", user_text: "50% done", created_at: "2026-08-20 10:00:00" });
-    insert(db, { id: "2", user_text: "completely different", created_at: "2026-08-21 10:00:00" });
+    insert(db, { id: "1", task_name: "50% done", created_at: "2026-08-20 10:00:00" });
+    insert(db, { id: "2", task_name: "completely different", created_at: "2026-08-21 10:00:00" });
     const page = listActivity(fakeSql(db), { q: "50%" });
     expect(page.entries.map((e) => e.id)).toEqual(["1"]);
+  });
+
+  it("carries the operator's own log line through for a system or config row", () => {
+    // The half that must survive: "this helps in debugging" is about these
+    // rows, which are written by us, not by anybody's keyboard.
+    const db = makeDb();
+    insert(db, {
+      id: "1",
+      kind: "config",
+      user_text: "",
+      assistant_text: "model changed",
+      created_at: "2026-08-20 10:00:00",
+    });
+    insert(db, {
+      id: "2",
+      kind: "system",
+      user_text: "Retention sweep (7-day window)",
+      assistant_text: "Deleted 12 messages older than 7 days.",
+      created_at: "2026-08-21 10:00:00",
+    });
+    const byId = new Map(listActivity(fakeSql(db), {}).entries.map((e) => [e.id, e.detail]));
+    expect(byId.get("1")).toBe("model changed");
+    expect(byId.get("2")).toBe(
+      "Retention sweep (7-day window) - Deleted 12 messages older than 7 days.",
+    );
   });
 
   it("paginates via keyset cursor without skipping or repeating rows across same-second timestamps", () => {

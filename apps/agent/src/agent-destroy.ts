@@ -359,18 +359,29 @@ export function planRetryDestroy(
 /**
  * True when this team has no registry row for its primary agent.
  *
- * Every team has an `agent_default` Durable Object - server.ts has addressed
- * it by that fixed name since Day 1 - but nothing registers it in
- * `team_agents` yet (Task 8's calibration flow is what will). Offboarding now
- * iterates the registry instead of the old hardcoded
- * `TEAM_AGENT_NAMES = ["agent_default"]`, so for every team created before
- * Task 8 ships, a purely registry-driven loop would walk straight past the
- * one agent DO that definitely exists and orphan it - the precise bug this
- * task exists to prevent, just re-aimed at the primary agent. The offboarding
- * routes therefore backfill the row first (server.ts's
- * ensurePrimaryAgentRegistered) so the registry describes reality before
- * anything is destroyed.
+ * Every team created before Task 8 has an `agent_default` Durable Object -
+ * server.ts addressed it by that fixed name since Day 1 - but nothing
+ * registers it in `team_agents`. Offboarding iterates the registry instead of
+ * the old hardcoded `TEAM_AGENT_NAMES = ["agent_default"]`, so for those teams
+ * a purely registry-driven loop would walk straight past the one agent DO that
+ * definitely exists and orphan it. The offboarding routes therefore backfill
+ * the row first (server.ts's ensurePrimaryAgentRegistered) so the registry
+ * describes reality before anything is destroyed.
+ *
+ * ASKS ABOUT THE FLAG, NOT THE NAME (15 Sep 2026). This used to be
+ * `!agents.some((a) => a.name === PRIMARY_AGENT_NAME)`, which was the same
+ * question only while every team's primary was literally called
+ * `agent_default`. A builder now names their primary agent during onboarding
+ * (it is what the public URL says), so on a team whose primary is `triage`
+ * the old form answered "no primary registered" about a team that plainly had
+ * one - and its two callers would have gone on to REGISTER A SECOND,
+ * `agent_default`-named agent alongside it, taking a plan slot, appearing in
+ * the switcher and owning a Durable Object nobody asked for.
+ *
+ * `is_primary` has been a real column on `team_agents` since the registry
+ * existed, so this is the question that was always meant. For a legacy team
+ * the answer is unchanged: no rows at all means no primary row either.
  */
 export function needsPrimaryBackfill(agents: readonly TeamAgentRow[]): boolean {
-  return !agents.some((a) => a.name === PRIMARY_AGENT_NAME);
+  return !agents.some((a) => a.is_primary === 1);
 }

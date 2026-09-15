@@ -44,6 +44,7 @@ import {
   DEFAULT_PROFILE_TOOL_IDS,
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
+  endUserSchedulesFromRow,
   estimateTokens,
   extractSearchKeywords,
   llmCredentialIdFromRow,
@@ -57,10 +58,17 @@ import {
 import {
   applyConfigPatch as applyAgentConfigPatch,
   type ApplyConfigPatchResult,
+  buildReplacementTaskRows,
   type ConfigPatchBody,
+  replaceAgentTasks,
   writeAgentProfile,
 } from "./agent-config";
-import { agentNamesForFanout } from "./agent-fanout";
+import {
+  checkEndUserSchedules,
+  type EndUserTaskInput,
+  MAX_END_USER_TASKS,
+} from "./end-user-schedules";
+import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
   buildWebhookMessage,
   evaluateRateWindow,
@@ -157,6 +165,7 @@ import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-end-user";
 import { claimEndUserInstance } from "./end-user-instance";
+import { shouldRebuildPrompt } from "./session-instructions";
 import {
   endUserConnections,
   endUserMayConnect,
@@ -1733,6 +1742,70 @@ async function handleEndUserApiRequest(
     return Response.json({ ok: true });
   }
 
+  // This customer's own schedules on their own instance. Gated on the
+  // builder's `end_user_schedules` grant, which is re-read inside the RPC
+  // rather than checked here - the decision belongs next to the write it
+  // guards, and the DO is the only place that can see the definition's
+  // current answer without a second round trip.
+  if (route === "schedules" && request.method === "GET") {
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      listEndUserTasks(): Promise<{ allowed: boolean; tasks: AgentTaskRow[] }>;
+    };
+    const { allowed, tasks } = await rpc.listEndUserTasks();
+    return Response.json({
+      agentName,
+      allowed,
+      maxTasks: MAX_END_USER_TASKS,
+      // Only the fields a customer authored plus whether it last worked.
+      // `tools` is absent on purpose: a customer's task always runs the
+      // definition's tool set, and showing a field nobody can change invites
+      // the question of why not.
+      tasks: tasks.map((t) => ({
+        id: t.id,
+        name: t.name,
+        schedule: t.schedule,
+        timezone: t.timezone,
+        prompt: t.prompt,
+        enabled: t.enabled === 1,
+        lastRunAt: t.last_run_at,
+        lastRunStatus: t.last_run_status,
+      })),
+    });
+  }
+
+  if (route === "schedules" && request.method === "PUT") {
+    const body = await request
+      .json<{ tasks?: EndUserTaskInput[] }>()
+      .catch(() => ({}) as { tasks?: EndUserTaskInput[] });
+    if (!Array.isArray(body.tasks)) {
+      return Response.json({ error: "tasks[] is required" }, { status: 400 });
+    }
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      replaceEndUserTasks(
+        inputs: readonly EndUserTaskInput[],
+      ): Promise<
+        { ok: true; tasks: AgentTaskRow[] } | { ok: false; status: number; error: string }
+      >;
+    };
+    const result = await rpc.replaceEndUserTasks(body.tasks);
+    if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+    return Response.json({
+      ok: true,
+      tasks: result.tasks.map((t) => ({
+        id: t.id,
+        name: t.name,
+        schedule: t.schedule,
+        timezone: t.timezone,
+        prompt: t.prompt,
+        enabled: t.enabled === 1,
+        lastRunAt: t.last_run_at,
+        lastRunStatus: t.last_run_status,
+      })),
+    });
+  }
+
   if (route === "run" && request.method === "POST") {
     const { text } = await request.json<{ text?: string }>();
     if (!text?.trim()) return Response.json({ error: "text is required" }, { status: 400 });
@@ -2362,15 +2435,28 @@ async function resolveTargetAgentName(
   teamId: string,
   requested: string | undefined,
 ): Promise<{ ok: true; agentName: string } | { ok: false; status: number; body: unknown }> {
-  const targetAgentName =
-    typeof requested === "string" && requested.trim() ? requested.trim() : PRIMARY_AGENT_NAME;
   const team = await getAgentByName(env.TeamDO, teamId);
-  const validNames = agentNamesForFanout(await team.listAgents());
+  const agents = await team.listAgents();
+  // The registry decides what "no name given" means - see primaryAgentName.
+  // One listAgents() serves both the fallback and the validation below, which
+  // is also what keeps them from disagreeing.
+  const targetAgentName =
+    typeof requested === "string" && requested.trim()
+      ? requested.trim()
+      : (primaryAgentName(agents) ?? "");
+  const validNames = agentNamesForFanout(agents);
   if (!validNames.includes(targetAgentName)) {
     return {
       ok: false,
       status: 404,
-      body: { error: `No agent named '${targetAgentName}' in this team.` },
+      body: {
+        // "No agent named ''" is what a team with nothing in its registry used
+        // to get here, which reads as a bug in the caller rather than as the
+        // real answer.
+        error: targetAgentName
+          ? `No agent named '${targetAgentName}' in this team.`
+          : "This team has no agents yet.",
+      },
     };
   }
   return { ok: true, agentName: targetAgentName };
@@ -2725,6 +2811,15 @@ export class StrandedAgent extends Think<Env> {
         recommended_connections TEXT NOT NULL DEFAULT '[]',
         chat_retention_days INTEGER NOT NULL DEFAULT 0,
         configured_at      TEXT,
+        -- Whether a CUSTOMER of this agent may create schedules on their own
+        -- instance (15 Sep 2026). Off by default, and that default is the
+        -- decision: a schedule is recurring spend on the BUILDER's model key,
+        -- so the capability has to be granted deliberately rather than
+        -- arrived at. Same security posture as enabled_vendors - written only
+        -- by a human on the builder's Schedule tab, never patchable through
+        -- applyConfigPatch/propose_config, or an agent could widen its own
+        -- customers' powers by proposing it.
+        end_user_schedules INTEGER NOT NULL DEFAULT 0,
         -- Vestigial (14 Sep 2026). Held the clone/resync propagation counter
         -- for the day and a half that scheme existed; nothing reads or
         -- writes it now that end-user instances share the definition's
@@ -2758,6 +2853,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN chat_retention_days INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_schedules INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -2855,10 +2955,73 @@ export class StrandedAgent extends Think<Env> {
   // remove. Nothing in here may throw: it runs on the turn path, and a
   // config fetch that killed a turn would be worse than the degradation.
   // The exact text the `instructions` context block was built from, for the
-  // session currently loaded on this wake. `undefined` means the session has
+  // session currently loaded on this wake.
+  //
+  // DURABLE, NOT JUST IN-MEMORY, AND THAT IS THE 15 Sep 2026 FIX. This started
+  // as a plain field with a comment saying `undefined` meant "the session has
   // not loaded its blocks yet, in which case there is nothing to resync -
-  // whatever load() reads will be current by definition.
+  // whatever load() reads will be current by definition". That premise is
+  // false, and it silently disabled the entire staleness check after a DO's
+  // first wake:
+  //
+  //   `withCachedPrompt()` (configureSession, below) hands the session an
+  //   `AgentContextProvider` backed by `cf_agents_context_blocks` - DO SQLite,
+  //   so the rendered system prompt SURVIVES EVICTION. On every later wake
+  //   `ContextBlocks.freezeSystemPrompt()` finds that stored prompt and
+  //   returns it *without* calling `load()` (read it in
+  //   node_modules/agents/dist/experimental/memory/session/index.js), so the
+  //   `instructions` provider's `get()` - the one and only writer of this
+  //   field - never runs. The field stays `undefined`, the guard in
+  //   syncSessionInstructions() returns early, and nothing ever compares
+  //   anything.
+  //
+  // The reported symptom is exactly what that predicts and is why this is not
+  // a one-turn lag: the cached prompt freezes at whatever edit happened to be
+  // live during the wake that first rendered it, and every edit after that is
+  // invisible FOREVER - in the builder's own chat as well as an end user's,
+  // because both instance kinds cache their prompt the same way. A builder
+  // who edited twice saw "the two instructions back one", and evicting the DO
+  // no longer helped, because the staleness is durable too.
+  //
+  // So the fingerprint has to live where the cached prompt lives. A row here
+  // and no cached prompt cannot happen; a cached prompt and no row is a DO
+  // from before this shipped, and `readSessionInstructions()` reports that as
+  // `null` = "unknown", which forces exactly one refresh.
   private _sessionInstructions: string | undefined;
+
+  /** Records what the prompt currently in the cache was built from. Written
+   *  at the one moment the content is frozen into the block - inside the
+   *  provider's `get()` - so the row cannot drift from the cached prompt. */
+  private writeSessionInstructions(text: string): void {
+    this._sessionInstructions = text;
+    try {
+      this.ensureAgentMetaReady();
+      this.sql`
+        INSERT INTO agent_meta (key, value) VALUES ('sessionInstructions', ${text})
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `;
+    } catch (error) {
+      // Never throw out of a context provider: a failed bookkeeping write
+      // should cost a redundant prompt rebuild, not the session's ability to
+      // build a prompt at all.
+      console.log("[instructions] fingerprint write failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** What the cached prompt was built from, or `null` when that is unknown
+   *  (a DO whose prompt was cached before this bookkeeping existed). */
+  private readSessionInstructions(): string | null {
+    if (this._sessionInstructions !== undefined) return this._sessionInstructions;
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`
+      SELECT value FROM agent_meta WHERE key = 'sessionInstructions'
+    `;
+    if (!rows[0]) return null;
+    this._sessionInstructions = rows[0].value;
+    return rows[0].value;
+  }
 
   // The one expression for "what should this agent's instructions block say
   // right now", shared by the context provider and the staleness check so
@@ -2890,8 +3053,20 @@ export class StrandedAgent extends Think<Env> {
    * is the behaviour that existed before this function did.
    */
   private async syncSessionInstructions(currentSystem?: string): Promise<string | undefined> {
-    if (this._sessionInstructions === undefined) return undefined;
-    if (this.resolveInstructionsText() === this._sessionInstructions) return undefined;
+    // The three rules and the reasoning behind each live in
+    // session-instructions.ts, which is testable; this call site keeps only
+    // the I/O. `definitionResolved` is false exactly when this is an end-user
+    // instance whose `refreshDefinitionProfile()` never reached the owner DO
+    // on this wake - `undefined` means "not fetched", `null` means "fetched,
+    // no row", and conflating them would rebuild the durable prompt cache
+    // from an RPC failure.
+    const rebuild = shouldRebuildPrompt({
+      builtFrom: this.readSessionInstructions(),
+      current: this.resolveInstructionsText(),
+      definitionResolved:
+        this.instanceRef.endUserId === null || this._definitionProfile !== undefined,
+    });
+    if (!rebuild) return undefined;
     try {
       const refreshed = await this.session.refreshSystemPrompt();
       if (currentSystem === undefined) return undefined;
@@ -2919,6 +3094,39 @@ export class StrandedAgent extends Think<Env> {
       });
       return undefined;
     }
+  }
+
+  // Whether this DO's definition is the team's primary agent, memoised for
+  // this wake. In-memory rather than `this.sql`-backed for the same reason
+  // `_definitionProfile` is: the flag can move (an agent is promoted, the
+  // primary is deleted), and a durable copy is a copy that can be wrong with
+  // nothing to notice. One RPC per wake; an eviction costs another.
+  private _isPrimaryAgent: boolean | undefined;
+
+  /**
+   * Feeds the one analytics property that used to be
+   * `agentName === PRIMARY_AGENT_NAME`. That comparison stopped being the
+   * right question when builders began naming their own primary agent, and
+   * silently so - it does not fail, it just answers `false` for every team
+   * created after the change.
+   *
+   * Falls back to `false` rather than throwing or retrying: this is a
+   * breakdown dimension on a fire-and-forget capture, and a turn must never
+   * fail because a metric could not be labelled.
+   */
+  private async resolveIsPrimaryAgent(team: DurableObjectStub<TeamDO>): Promise<boolean> {
+    // An end-user instance is never the primary agent in the sense this
+    // property means (is the BUILDER using more than one agent), and asking
+    // would answer `true` for every customer of a team's primary - which is
+    // the same corruption in the other direction.
+    if (this.instanceRef.endUserId !== null) return false;
+    if (this._isPrimaryAgent !== undefined) return this._isPrimaryAgent;
+    try {
+      this._isPrimaryAgent = await team.isPrimaryAgent(this.instanceRef.definitionName);
+    } catch {
+      this._isPrimaryAgent = false;
+    }
+    return this._isPrimaryAgent;
   }
 
   private async refreshDefinitionProfile(): Promise<void> {
@@ -4898,8 +5106,9 @@ export class StrandedAgent extends Think<Env> {
             // What this session's prompt is actually built from - the one
             // value syncSessionInstructions() compares against. Recorded
             // here rather than guessed at the call site because this is the
-            // exact moment the content is frozen into the block.
-            this._sessionInstructions = text;
+            // exact moment the content is frozen into the block, and written
+            // durably because the prompt it describes is cached durably.
+            this.writeSessionInstructions(text);
             return text;
           },
         },
@@ -5224,6 +5433,146 @@ export class StrandedAgent extends Think<Env> {
     });
   }
 
+  /**
+   * Grant or revoke this agent's customers the right to manage their own
+   * schedules.
+   *
+   * A NARROW UPDATE, not a `writeAgentProfile` round-trip like the setters
+   * above, and that is deliberate: `end_user_schedules` is deliberately absent
+   * from `AgentProfileWrite`, so no ordinary config save can carry a stale
+   * copy of this grant and silently flip it. See that type's comment.
+   *
+   * Human-only, same posture as setVendorEnabled/setLlmCredentialId - never
+   * reachable from a tool or a propose_config patch, or an agent could widen
+   * what its own customers may make it do (KB §16).
+   *
+   * Revoking leaves existing customer schedules in place rather than deleting
+   * them; they stop being editable and `runEndUserTask` refuses to fire them.
+   * Deleting somebody's configuration as a side effect of a toggle is not
+   * something a builder can undo by toggling back.
+   */
+  async setEndUserSchedules(enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    // The row may not exist yet on an agent nobody has configured. INSERT the
+    // minimum rather than no-oping: a builder who grants this before writing
+    // any instructions has still granted it.
+    const current = this.getAgentProfileRow();
+    if (!current) {
+      writeAgentProfile(this.sql.bind(this), {
+        id: 1,
+        name: this.instanceRef.definitionName,
+        instructions: "",
+        tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+        enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+        model_override: null,
+        updated_at: new Date().toISOString(),
+        disabled_mcp_tools: "{}",
+        recommended_connections: "[]",
+        // Not configuring the agent - see configured_at's own comment.
+        configured_at: null,
+      });
+    }
+    this.sql`
+      UPDATE agent_profile SET end_user_schedules = ${enabled ? 1 : 0} WHERE id = 1
+    `;
+  }
+
+  /** Whether this instance's customers may manage their own schedules. On an
+   *  end-user instance this resolves against the DEFINITION's profile (the
+   *  builder's grant), which is exactly what `getAgentProfileRow` already
+   *  does - the flag is never a property of the customer's own DO. */
+  private endUserSchedulesAllowed(): boolean {
+    return endUserSchedulesFromRow(this.getAgentProfileRow());
+  }
+
+  // ------------------------------------------------------------------
+  // A customer's own schedules (15 Sep 2026)
+  // ------------------------------------------------------------------
+  //
+  // These write THIS DO's `agent_tasks`, and on an end-user instance this DO
+  // is the customer's own - so a customer's schedule runs on their instance,
+  // against their connected accounts, and is invisible to every other
+  // customer of the same agent. No new storage and no new scheduler: Think's
+  // `getScheduledTasks()` already reads this table on whatever DO it runs on,
+  // which is the whole reason per-customer schedules are a permission
+  // question rather than an architecture one.
+  //
+  // WHAT THEY SHARE WITH THE DEFINITION and what they do not: the tool set,
+  // the model and the instructions all come from the builder's profile
+  // (`getAgentProfileRow` resolves to the definition on an end-user
+  // instance), so a customer can decide WHEN and WHAT TO ASK, never what the
+  // agent is allowed to reach.
+
+  /** A customer's own schedules, plus whether they are allowed to have any -
+   *  one round trip, because the dashboard needs both to render at all. */
+  async listEndUserTasks(): Promise<{ allowed: boolean; tasks: AgentTaskRow[] }> {
+    this.assertEndUserInstance("listEndUserTasks");
+    this.ensureAgentProfileReady();
+    await this.refreshDefinitionProfile();
+    return {
+      allowed: this.endUserSchedulesAllowed(),
+      tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
+    };
+  }
+
+  /**
+   * Replace this customer's schedules wholesale.
+   *
+   * Wholesale rather than per-row for the same reason the builder's config
+   * PATCH is: the form shows every row at once, so a save carries the form's
+   * whole state, and "deleted" needs no separate verb.
+   *
+   * THE GRANT IS RE-READ HERE, not trusted from whenever the page loaded.
+   * `refreshDefinitionProfile()` pulls the builder's current answer before
+   * the check, so a builder who revokes the capability stops accepting writes
+   * immediately rather than at the next eviction of this DO.
+   */
+  async replaceEndUserTasks(
+    inputs: readonly EndUserTaskInput[],
+  ): Promise<{ ok: true; tasks: AgentTaskRow[] } | { ok: false; status: number; error: string }> {
+    this.assertEndUserInstance("replaceEndUserTasks");
+    this.ensureAgentProfileReady();
+    await this.refreshDefinitionProfile();
+    const check = checkEndUserSchedules(this.endUserSchedulesAllowed(), inputs);
+    if (!check.ok) return check;
+
+    const existing = this.sql<AgentTaskRow>`SELECT * FROM agent_tasks`;
+    const rows = buildReplacementTaskRows(
+      existing,
+      inputs.map((input) => ({
+        id: input.id,
+        name: input.name.trim(),
+        schedule: input.schedule.trim(),
+        timezone: input.timezone.trim(),
+        prompt: input.prompt.trim(),
+        enabled: input.enabled,
+        // `tools: null` means "use the profile's tool set" - the definition's,
+        // on this instance. A customer never picks tools; that is the
+        // builder's capability list and the reason this is safe at all.
+        tools: null,
+      })),
+      new Date().toISOString(),
+      () => crypto.randomUUID(),
+    );
+    replaceAgentTasks(this.sql.bind(this), rows);
+    // Global Constraint 6, and the load-bearing call here exactly as it is in
+    // applyConfigPatch: a write to `agent_tasks` on a DO that is already
+    // awake has NO effect on its armed alarm until this runs. Without it a
+    // customer's new schedule would look saved and silently never fire until
+    // something evicted their instance.
+    await this.internal_reconcileScheduledTasks();
+    return { ok: true, tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC` };
+  }
+
+  /** The invariant these three RPCs share, stated once. A builder token can
+   *  never reach them (identity.ts's two strict inverses), so this is a loud
+   *  failure on that breaking rather than a case to handle. */
+  private assertEndUserInstance(method: string): void {
+    if (this.instanceRef.endUserId === null) {
+      throw new Error(`${method} called on an owner instance`);
+    }
+  }
+
   // ------------------------------------------------------------------
   // Chat history retention
   // ------------------------------------------------------------------
@@ -5328,7 +5677,12 @@ export class StrandedAgent extends Think<Env> {
     // pressed anything (SCHEDULER_ATTRIBUTION, same call onChatResponse
     // makes for a scheduled turn).
     await team.logActivity({
-      kind: "chat",
+      // "system", not "chat" (15 Sep 2026). Nothing about this row is a
+      // conversation turn - it is the janitor reporting what it deleted - and
+      // filing it under "chat" both polluted that filter and, now that
+      // `activityDetail` decides what a row may say from its kind, would have
+      // blanked the one useful thing this row carries.
+      kind: "system",
       taskName: "chat_retention_sweep",
       agentName,
       runId: crypto.randomUUID(),
@@ -5556,6 +5910,28 @@ export class StrandedAgent extends Think<Env> {
     const profileToolIds = this.getProfileToolIds();
     return buildScheduledTasks(rows, profileToolIds, {
       checkCredentials: async (providers) => {
+        // THE REVOCATION CHECK, and it has to be here rather than only on the
+        // write path. A customer's schedules live in this DO's `agent_tasks`
+        // and their alarm is already armed; a builder switching
+        // `end_user_schedules` off does not reach into every customer's
+        // instance to disarm anything. Without this, revoking the capability
+        // would stop new schedules being created while every existing one
+        // kept firing on the builder's key indefinitely.
+        //
+        // Deliberately does NOT delete the rows: the grant may come back, and
+        // destroying somebody's configuration as a side effect of a toggle is
+        // not something the builder can undo by toggling back. They stop
+        // firing and the customer's dashboard says so.
+        //
+        // This callback is the right hook because it is already per-row,
+        // already async, and already means "should this fire" - and it runs
+        // late enough that `refreshDefinitionProfile()` can re-read the
+        // builder's current answer rather than trusting whatever this wake
+        // started with.
+        if (this.instanceRef.endUserId !== null) {
+          await this.refreshDefinitionProfile();
+          if (!this.endUserSchedulesAllowed()) return false;
+        }
         const teamId = this.instanceRef.teamId;
         const team = await getAgentByName(this.env.TeamDO, teamId);
         const creds = await Promise.all(providers.map((p) => team.getCredential(p)));
@@ -5615,9 +5991,14 @@ export class StrandedAgent extends Think<Env> {
     /** Days a chat message survives before the retention sweep deletes it;
      *  0 means "keep forever" (the default). */
     chatRetentionDays: number;
+    /** Whether this agent's CUSTOMERS may manage schedules on their own
+     *  instances. A capability the builder grants, off by default - see
+     *  `end_user_schedules` on AgentProfileRow. */
+    endUserSchedules: boolean;
   }> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
+      endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -6034,7 +6415,7 @@ export class StrandedAgent extends Think<Env> {
         properties: {
           kind,
           status: result.status,
-          isPrimaryAgent: agentName === PRIMARY_AGENT_NAME,
+          isPrimaryAgent: await this.resolveIsPrimaryAgent(team),
           durationMs: liveTurn ? Date.now() - liveTurn.startedAt : undefined,
           toolCallCount:
             result.status === "error"
@@ -6064,8 +6445,27 @@ export class StrandedAgent extends Think<Env> {
             this.instanceRef.endUserId !== null
             ? END_USER_ATTRIBUTION
             : (currentUserId ?? "u_dev"),
-      userText,
-      assistantText,
+      // A CUSTOMER'S CONVERSATION IS NEVER WRITTEN DOWN HERE (15 Sep 2026).
+      // `activity_log` is team-scoped and the builder's Activity page reads
+      // it, so every message an end user had ever sent - and every reply -
+      // was sitting in the operator's log, in full, for the 30-day retention
+      // window. Anonymising the actor (END_USER_ATTRIBUTION, just above)
+      // never fixed that: withholding who said it while storing what they
+      // said is not privacy, and it made the privacy policy's promise about
+      // end-user data false.
+      //
+      // Suppressed at the WRITE, not at the read. `listActivity` also blanks
+      // a turn's text on the way out (activity-log.ts's `activityDetail`),
+      // and that redaction covers the builder's own turns too - but a read
+      // filter only protects the surfaces that go through it, and this is a
+      // Durable Object whose contents also reach R2 through `archiveToR2`.
+      // The text a product never stores is the only text it cannot leak.
+      //
+      // The owner instance is unchanged: those are the builder's own words in
+      // their own team's log, and `extractAndWriteMemory` below still needs
+      // the local variables either way.
+      userText: this.instanceRef.endUserId === null ? userText : "",
+      assistantText: this.instanceRef.endUserId === null ? assistantText : "",
       status: result.status === "error" ? "error" : "completed",
     });
 
@@ -7617,6 +8017,14 @@ export default {
           // card straight back into the state this fixes.
           proposalToolCallId?: string;
           proposalChatAgent?: string;
+          // The builder's grant: may this agent's CUSTOMERS manage schedules
+          // on their own instances? Its own field rather than part of
+          // `profile`, and that separation is load-bearing - `profile` is the
+          // shape `propose_config` patches, so putting a capability grant in
+          // it would let the model propose widening what its own customers
+          // may make it do (KB §16). Written through the dedicated
+          // setEndUserSchedules RPC below, exactly like llmCredentialId.
+          endUserSchedules?: boolean;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -7675,6 +8083,15 @@ export default {
         }
         await agent.setLlmCredentialId(body.llmCredentialId);
         changeParts.push("model changed");
+      }
+      if (typeof body.endUserSchedules === "boolean") {
+        await agent.setEndUserSchedules(body.endUserSchedules);
+        // Logged like every other capability change: a builder should be able
+        // to find out from Activity when their customers gained or lost the
+        // ability to schedule work on their key, and who did it.
+        changeParts.push(
+          body.endUserSchedules ? "customer schedules enabled" : "customer schedules disabled",
+        );
       }
       // Brief item 4's "your call, keep it simple": folded into this same
       // PATCH rather than a separate route. Applied only after the
@@ -8019,24 +8436,59 @@ export default {
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       const existingAgents = await team.listAgents();
+      // THE BUILDER NAMES THEIR OWN PRIMARY AGENT (15 Sep 2026). This route
+      // used to hardcode `agent_default`, and onboarding's "name your agent"
+      // step wrote a DISPLAY name onto it afterwards - so every team on the
+      // platform published its flagship agent at `/<team>/agent_default`, an
+      // internal placeholder, in the one URL the pivot expects a builder to
+      // hand to customers. The name is the Durable Object id and can never
+      // change afterwards (agent-naming.ts's header), which is exactly why it
+      // has to be chosen HERE, before the DO is addressed, rather than fixed
+      // up later.
+      //
+      // Onboarding therefore asks for the name before the setup chat instead
+      // of after it - see apps/web's onboarding page.
+      const { displayName: requestedName } = await request
+        .json<{ displayName?: string }>()
+        .catch(() => ({}) as { displayName?: string });
       if (!needsPrimaryBackfill(existingAgents)) {
-        return Response.json({ name: PRIMARY_AGENT_NAME, displayName: "Default Agent", created: false });
+        // Whatever this team's primary is actually called - never the
+        // constant, which on a team named through this route is not its name.
+        const existing = existingAgents.find((a) => a.is_primary === 1);
+        return Response.json({
+          name: existing?.name ?? PRIMARY_AGENT_NAME,
+          displayName: existing?.display_name ?? "Default Agent",
+          created: false,
+        });
       }
+      // Skipping the name is allowed, and "Agent" is what it means. Not
+      // `agent_default`: that string exists only so the DOs created before
+      // this route did keep resolving, and re-minting it for a new team would
+      // reintroduce the placeholder URL this change removes.
+      const displayName = requestedName?.trim() || "Agent";
+      // uniqueAgentName, not slugify, because the registry's `name` column is
+      // a PRIMARY KEY: a team whose first agent is called "Agent" and which
+      // later re-enters this flow would otherwise fail on a duplicate key
+      // rather than resolve to `agent-2`.
+      const { name: primaryName } = uniqueAgentName(
+        displayName,
+        existingAgents.map((a) => a.name),
+      );
       await registerAndTouchAgent(
         env,
         team,
         identity.teamId,
-        PRIMARY_AGENT_NAME,
-        "Default Agent",
+        primaryName,
+        displayName,
         /* isPrimary */ true,
         identity.userId,
       );
       // Only on real creation, never on the idempotent early return above:
       // re-running calibration against an existing agent must not re-arm a
       // marker that would wipe a transcript someone is already using.
-      const primary = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${PRIMARY_AGENT_NAME}`);
+      const primary = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${primaryName}`);
       await primary.markTranscriptAsOnboarding();
-      return Response.json({ name: PRIMARY_AGENT_NAME, displayName: "Default Agent", created: true });
+      return Response.json({ name: primaryName, displayName, created: true });
     }
 
     // Task 8: manual "Run now" trigger for one of an agent's own
@@ -8490,8 +8942,6 @@ export default {
       if (decision !== "approved" && decision !== "rejected") {
         return Response.json({ error: "decision must be 'approved' or 'rejected'" }, { status: 400 });
       }
-      const targetAgentName =
-        typeof agentName === "string" && agentName.trim() ? agentName : PRIMARY_AGENT_NAME;
       // Task 5 fix: validate targetAgentName against the same fan-out set the
       // GET route above uses before ever addressing the DO. getAgentByName
       // lazily creates the DO if it doesn't exist yet, and addressing a row
@@ -8500,7 +8950,15 @@ export default {
       // be able to spin up a live, scheduled, billing DO as a side effect of
       // a decision call.
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const validNames = agentNamesForFanout(await team.listAgents());
+      const approvalAgents = await team.listAgents();
+      // Omitting the name means "this team's primary agent", which is a
+      // registry lookup now that a builder names their own - see
+      // primaryAgentName.
+      const targetAgentName =
+        typeof agentName === "string" && agentName.trim()
+          ? agentName
+          : (primaryAgentName(approvalAgents) ?? "");
+      const validNames = agentNamesForFanout(approvalAgents);
       if (!validNames.includes(targetAgentName)) {
         return Response.json(
           { error: `unknown or unavailable agent '${targetAgentName}'` },
