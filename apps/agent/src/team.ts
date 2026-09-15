@@ -44,8 +44,10 @@ import {
   type ActivityQueryInput,
 } from "./activity-log";
 import {
+  getUsageByAgent as getUsageByAgentRows,
   getUsageSummary as getUsageSummaryRow,
   recordRunOutcome as recordRunOutcomeRow,
+  type AgentUsageBrief,
   type RunOutcomeEntry,
   type UsageSummary,
 } from "./run-outcomes";
@@ -1636,6 +1638,18 @@ export class TeamDO extends Agent<Env> {
   ): Promise<UsageSummary> {
     this.ensureReady();
     return getUsageSummaryRow(this.sql.bind(this), { ...input, agentName });
+  }
+
+  /**
+   * Runs and distinct end users for every agent, one read.
+   *
+   * What the agents list puts under each agent so the page can answer "is
+   * anyone actually using this" - the question the old fleet-shaped list had
+   * no room for, because it only ever described what the team had built.
+   */
+  async getUsageByAgent(sinceDays?: number): Promise<Record<string, AgentUsageBrief>> {
+    this.ensureReady();
+    return getUsageByAgentRows(this.sql.bind(this), { sinceDays });
   }
 
   async updateAgentSummary(

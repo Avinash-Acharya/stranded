@@ -167,7 +167,7 @@ export default function NewAgentPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Fleet"
+        eyebrow="Agent"
         title="New agent"
         description="Four steps. You can change every one of them afterwards."
         action={

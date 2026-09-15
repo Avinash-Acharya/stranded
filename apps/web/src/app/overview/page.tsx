@@ -11,7 +11,7 @@ import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
-import { Bot, CalendarClock, Zap, type LucideIcon } from "lucide-react";
+import { Bot, CalendarClock, Users, Zap, type LucideIcon } from "lucide-react";
 
 // Split out of /agents (Aug 2026): the graph used to live behind a toggle on
 // the agents list page - this is that same fleet graph promoted to its own
@@ -68,13 +68,19 @@ export default function OverviewPage() {
   const activeCount = sorted?.filter((a) => a.status === "active").length ?? 0;
   const taskCount = sorted?.reduce((sum, a) => sum + a.taskCount, 0) ?? 0;
   const runningCount = sorted?.filter((a) => a.currentStage).length ?? 0;
+  // The two numbers this page had no way to show before the agents list
+  // started carrying usage: what actually ran, and how many people were on the
+  // other side of it. Summed across agents rather than fetched again - the
+  // same request that drew the graph already has them.
+  const runCount = sorted?.reduce((sum, a) => sum + a.runCount, 0) ?? 0;
+  const userCount = sorted?.reduce((sum, a) => sum + a.endUserCount, 0) ?? 0;
 
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Fleet"
+        eyebrow="Last 7 days"
         title="Overview"
-        description="What your fleet is doing right now — who is running, what is scheduled, and how it all connects."
+        description="What your agents have been doing, who has been using them, and how it all connects."
         action={
           <Button variant="outline" size="sm" onClick={() => refetch()}>
             Refresh
@@ -106,8 +112,8 @@ export default function OverviewPage() {
         )}
         {sorted?.length === 0 && (
           <EmptyState
-            title="Your fleet is empty"
-            message="Once you have an agent, this page shows what each one is doing, what woke it, and how they connect. The checklist above is the shortest way there."
+            title="Nothing here yet"
+            message="Once you have an agent, this page shows what it ran, who used it, what woke it, and how it all connects. The checklist above is the shortest way there."
             action={
               hasKeys ? (
                 <LinkButton href="/agents/new">+ New agent</LinkButton>
@@ -127,9 +133,16 @@ export default function OverviewPage() {
             {/* Still one bordered strip cut into thirds. What each cell
                 gains is a glyph, so the three numbers are told apart by
                 shape rather than only by reading their labels. */}
-            <div className="mb-8 grid grid-cols-1 divide-y divide-border border-2 border-foreground sm:grid-cols-3 sm:divide-x sm:divide-y-0 dark:border">
+            {/* Four tiles, not three, and the two new ones are the point: a
+                run count and a user count. The rail used to be agents,
+                scheduled tasks and running-now - three readings of the machine
+                and none of the product. An agent nobody has used is the most
+                important thing this page can tell a builder, and it could not
+                say it. */}
+            <div className="mb-8 grid grid-cols-2 divide-border border-2 border-foreground sm:grid-cols-4 sm:divide-x sm:divide-y-0 dark:border">
               <StatTile label="Agents" value={activeCount} icon={Bot} />
-              <StatTile label="Scheduled tasks" value={taskCount} icon={CalendarClock} />
+              <StatTile label="Runs" value={runCount} icon={CalendarClock} />
+              <StatTile label="People" value={userCount} icon={Users} />
               <StatTile label="Running now" value={runningCount} icon={Zap} live={runningCount > 0} />
             </div>
 

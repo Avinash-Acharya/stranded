@@ -417,7 +417,7 @@ export default function OnboardingPage() {
                 <LinkButton href="/chat" variant="outline">
                   Open chat
                 </LinkButton>
-                <LinkButton href="/org">Go to your team</LinkButton>
+                <LinkButton href="/agents">Go to your agents</LinkButton>
               </div>
             </div>
           </Card>

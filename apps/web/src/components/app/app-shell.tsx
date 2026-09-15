@@ -35,17 +35,51 @@ import { cn } from "@/lib/utils";
 // the work, and the active row still inverts to the solid slab, which is
 // this system's own way of saying "here".
 type NavItem = { href: string; label: string; icon: LucideIcon };
+type NavGroup = { label: string | null; items: NavItem[] };
 
-const NAV_ITEMS: NavItem[] = [
-  { href: "/overview", label: "Overview", icon: LayoutDashboard },
-  { href: "/org", label: "Team", icon: Users },
-  { href: "/agents", label: "Agents", icon: Bot },
-  { href: "/connections", label: "Connections", icon: Plug },
-  { href: "/chat", label: "Chat", icon: MessageSquare },
-  { href: "/memory", label: "Memory", icon: Brain },
-  { href: "/activity", label: "Activity", icon: Activity },
-  { href: "/approvals", label: "Approvals", icon: ShieldCheck },
+// GROUPED SINCE 15 Sep 2026, AND THE GROUPING IS THE POINT. It was eight flat
+// peers in this order: Overview, Team, Agents, Connections, Chat, Memory,
+// Activity, Approvals - which is the shape of the product this used to be, a
+// team of people sharing a fleet of background workers. Agents came third,
+// behind the page for inviting colleagues; team memory sat at the same level
+// as the agents themselves; and nothing in the list was about the people on
+// the other side of a published agent, because there weren't any.
+//
+// The product is now a harness for vertical agents with end users. So the
+// first group is the thing a builder ships, the second is what it did and what
+// is waiting on them, and the third is the workspace it all runs inside -
+// settings, in other words, which is what "Team" always actually was.
+//
+// Nothing moved on disk. Every route is where it was, because the tenancy,
+// the Durable Object keys and the public /<team>/<agent> URL are all built on
+// the organization this renames in the UI only.
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: null,
+    items: [
+      { href: "/agents", label: "Agents", icon: Bot },
+      { href: "/overview", label: "Overview", icon: LayoutDashboard },
+      { href: "/chat", label: "Chat", icon: MessageSquare },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { href: "/activity", label: "Activity", icon: Activity },
+      { href: "/approvals", label: "Approvals", icon: ShieldCheck },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { href: "/connections", label: "Connections", icon: Plug },
+      { href: "/memory", label: "Memory", icon: Brain },
+      { href: "/org", label: "Settings", icon: Users },
+    ],
+  },
 ];
+
+const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 // KB §14c item 12: nothing previously signalled an owner/admin that a new
 // approval was waiting - they had to remember to open /approvals. This is
@@ -108,7 +142,14 @@ function NavLinks({
 }) {
   return (
     <>
-      {NAV_ITEMS.map((item) => {
+      {NAV_GROUPS.map((group) => (
+        <div key={group.label ?? "primary"} className={group.label ? "mt-6" : undefined}>
+          {group.label && (
+            <p className="mb-1 px-4 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
+              {group.label}
+            </p>
+          )}
+          {group.items.map((item) => {
         const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
         const badge = item.href === "/approvals" && pendingApprovals > 0 ? pendingApprovals : null;
         const Icon = item.icon;
@@ -145,7 +186,9 @@ function NavLinks({
             )}
           </Link>
         );
-      })}
+          })}
+        </div>
+      ))}
 
       {/* The feedback board, on every page of the app - the point of a
           shortcut is that you can report the thing wherever you hit it,

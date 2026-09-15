@@ -17,6 +17,7 @@ import { BrandMark } from "@/components/ui/brand-mark";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { AgentAnalytics } from "@/components/app/agent-analytics";
 import { AgentKnowledge } from "@/components/app/agent-knowledge";
+import { AgentPublicLink } from "@/components/app/agent-public-link";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -95,6 +96,7 @@ type EditableTask = {
 // connections, prompt footprint), long enough that "scroll and hope" stopped
 // being a reasonable way to get back to one of them.
 const AGENT_TOC_ITEMS = [
+  { id: "live", label: "Live at" },
   { id: "settings", label: "Settings" },
   { id: "analytics", label: "Analytics" },
   { id: "knowledge", label: "Knowledge" },
@@ -311,7 +313,7 @@ export default function AgentEditPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Fleet"
+        eyebrow="Agent"
         title={displayName || name}
         action={
           <div className="flex items-center gap-3">
@@ -373,6 +375,13 @@ export default function AgentEditPage() {
         <PageBody width="narrow">
         <PageToc items={AGENT_TOC_ITEMS} />
         <div className="space-y-6">
+        {/* First card on the page, above the configuration form. The address
+            an agent is reachable at is the most important thing about it once
+            publishing is the product, and it was the one thing this page never
+            said. */}
+        <section id="live" className="scroll-mt-24">
+          <AgentPublicLink agentName={name} />
+        </section>
         {!canManage && (
           <p className="rounded-lg border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
             You can see how this agent is set up. Changing its configuration, model, or

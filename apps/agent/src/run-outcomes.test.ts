@@ -1,7 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { SqlTaggedTemplate } from "./team-agents";
-import { getUsageSummary, recordRunOutcome, type RunOutcomeEntry } from "./run-outcomes";
+import {
+  getUsageByAgent,
+  getUsageSummary,
+  recordRunOutcome,
+  type RunOutcomeEntry,
+} from "./run-outcomes";
 
 // Same fake-`this.sql` idiom as agent-instances.test.ts, backed by real
 // embedded SQLite (node:sqlite) rather than a hand-rolled Map.
@@ -136,5 +141,35 @@ describe("run_outcomes", () => {
     const summary = getUsageSummary(sql, { agentName: "agent_default" });
     expect(summary.totalTokens).toBe(0);
     expect(summary.avgDurationMs).toBeNull();
+  });
+});
+
+describe("getUsageByAgent", () => {
+  it("groups runs and distinct end users per agent in one read", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "support", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "support", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "support", endUserId: "eu2" }));
+    recordRunOutcome(sql, entry({ agentName: "research", endUserId: null }));
+
+    expect(getUsageByAgent(sql)).toEqual({
+      support: { runCount: 3, distinctEndUsers: 2 },
+      research: { runCount: 1, distinctEndUsers: 0 },
+    });
+  });
+
+  it("omits an agent with no runs in the window rather than reporting zero", () => {
+    const sql = fakeSql(makeDb());
+    expect(getUsageByAgent(sql)).toEqual({});
+  });
+
+  it("agrees with the per-agent summary it is a shorthand for", () => {
+    const sql = fakeSql(makeDb());
+    recordRunOutcome(sql, entry({ agentName: "support", endUserId: "eu1" }));
+    recordRunOutcome(sql, entry({ agentName: "support", endUserId: "eu2" }));
+    const one = getUsageSummary(sql, { agentName: "support" });
+    const all = getUsageByAgent(sql).support;
+    expect(all.runCount).toBe(one.runCount);
+    expect(all.distinctEndUsers).toBe(one.distinctEndUsers);
   });
 });

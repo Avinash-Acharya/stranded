@@ -132,3 +132,48 @@ export function getUsageSummary(sql: SqlTaggedTemplate, input: UsageQueryInput):
     avgDurationMs,
   };
 }
+
+/**
+ * The same window as `getUsageSummary`, for every agent at once.
+ *
+ * WHY THIS EXISTS RATHER THAN N CALLS. The agents list wants "who is actually
+ * using this" beside each agent, and asking per-agent means one round trip per
+ * agent from the browser, through web, into this Durable Object - five
+ * sequential hops to render one page, all reading the same table. One grouped
+ * read is the same rows, once.
+ *
+ * Returns only the two numbers a list row can show. The full summary stays the
+ * per-agent call's job: a list that returns everything invites a list that
+ * renders everything, which is how a summary panel ends up duplicated into a
+ * table cell.
+ */
+export interface AgentUsageBrief {
+  runCount: number;
+  distinctEndUsers: number;
+}
+
+export function getUsageByAgent(
+  sql: SqlTaggedTemplate,
+  input: { sinceDays?: number | null } = {},
+): Record<string, AgentUsageBrief> {
+  const sinceDays = Math.max(1, Math.trunc(input.sinceDays ?? 7));
+  const rows = sql<{ agent_name: string; end_user_id: string | null }>`
+    SELECT agent_name, end_user_id
+    FROM run_outcomes
+    WHERE created_at >= datetime('now', ${"-" + sinceDays + " days"})
+  `;
+
+  const byAgent: Record<string, { runCount: number; users: Set<string> }> = {};
+  for (const row of rows) {
+    const entry = (byAgent[row.agent_name] ??= { runCount: 0, users: new Set() });
+    entry.runCount += 1;
+    if (row.end_user_id !== null) entry.users.add(row.end_user_id);
+  }
+
+  return Object.fromEntries(
+    Object.entries(byAgent).map(([name, entry]) => [
+      name,
+      { runCount: entry.runCount, distinctEndUsers: entry.users.size },
+    ]),
+  );
+}

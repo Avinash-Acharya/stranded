@@ -337,12 +337,19 @@ export default function OrgPage() {
 
   return (
     <AppShell>
-      <PageHeader eyebrow="Team" title={org.name} />
+      {/* "Team" until 15 Sep 2026, and it was the first screen after login.
+          A page about inviting colleagues is the home of a product for teams;
+          this one is a harness for agents that get published, so the agents are
+          home now and this is where the workspace around them is configured -
+          starting with the public address, which is the single most
+          product-shaped fact about an organization here and appeared nowhere. */}
+      <PageHeader eyebrow="Workspace" title={org.name} />
 
       <PageBody width="narrow">
       <PageToc
         items={[
-          { id: "members", label: "Members" },
+          { id: "address", label: "Address" },
+          { id: "members", label: "People" },
           ...(pendingInvitations.length > 0 ? [{ id: "pending-invitations", label: "Invitations" }] : []),
           { id: "invite", label: "Invite" },
           { id: "connect", label: "Connect" },
@@ -351,8 +358,36 @@ export default function OrgPage() {
         ]}
       />
       <div className="space-y-10">
+      {/* The slug is not cosmetic: it is the routing key for every public
+          agent page, and it is globally unique, which is why the reserved-word
+          list exists. A builder about to publish something should be able to
+          see the address they are publishing under without reading the URL bar
+          of a page they have not opened yet. */}
+      <section id="address" className="scroll-mt-24">
+        <SectionHeader label="Public address" />
+        <Card className="p-6">
+          <p className="mb-4 text-[13px] leading-relaxed text-foreground/70">
+            Every agent you publish lives under this address. Anyone with the link can use
+            that agent — they sign in through Stranded, not through you.
+          </p>
+          <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            Your agents
+          </p>
+          <p className="mb-5 break-all font-mono text-sm">
+            {connectOrigin}/{org.slug}/<span className="text-muted-foreground">&lt;agent&gt;</span>
+          </p>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            The address cannot be changed after a team is created — it is what every published
+            link, and every connected coding agent, already points at.
+          </p>
+        </Card>
+      </section>
+      {/* Demoted from the top of the page, and renamed. Most builders here are
+          one person; a roster was never the first thing they needed to see,
+          and calling it "Members" made this read as a collaboration product
+          rather than as the access control it actually is. */}
       <section id="members" className="scroll-mt-24">
-        <SectionHeader label="Members" count={org.members?.length ?? 0} />
+        <SectionHeader label="People with access" count={org.members?.length ?? 0} />
         <Card>
           <ul className="divide-y divide-border">
             {org.members?.map((m) => (

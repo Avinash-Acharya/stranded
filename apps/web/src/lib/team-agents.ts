@@ -13,7 +13,18 @@ export type AgentRow = {
   taskCount: number;
   scheduleSummary: string | null;
   currentStage: string | null;
+  /** What the builder said this agent is for. Null until a config is saved. */
+  purpose: string | null;
+  /** Runs in the last `USAGE_WINDOW_DAYS`, and the end users behind them.
+   *  Zero for an agent nobody has used yet, which is not the same as absent -
+   *  see the agent Worker's own note on the list route. */
+  runCount: number;
+  endUserCount: number;
 };
+
+/** The window the counts on `AgentRow` cover. Set by the agent Worker; kept
+ *  here as the label the UI prints beside them. */
+export const USAGE_WINDOW_DAYS = 7;
 
 export const TEAM_AGENTS_QUERY_KEY = ["team-agents"] as const;
 

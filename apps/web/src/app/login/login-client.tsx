@@ -25,7 +25,7 @@ export default function LoginClient() {
       // lands back on /org, which auth.ts's session-create hook
       // auto-activates to *that* team, silently dropping the invite they
       // came here to accept.
-      callbackURL: next ?? "/org",
+      callbackURL: next ?? "/agents",
     });
     if (error) {
       setError(error.message ?? "Log in failed");

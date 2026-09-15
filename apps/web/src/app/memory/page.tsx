@@ -108,9 +108,9 @@ export default function MemoryPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Team memory"
+        eyebrow="Workspace"
         title="Memory"
-        description="What your agents have learned and agreed on, shared by all of them. Facts, not transcripts — each one carrying who decided it and when."
+        description="What your agents picked up while working — facts, not transcripts, each carrying who decided it and when. Written automatically; this page is for checking and correcting it."
         action={
           canManageMemory && entries && entries.length > 0 ? (
             <Button
@@ -125,7 +125,18 @@ export default function MemoryPage() {
         }
       />
       <PageBody>
-      <p className="mb-6 text-[13px] text-muted-foreground">
+      {/* Two things here are easy to confuse now that both exist, and the
+          confusion is expensive in both directions: a builder who thinks this
+          is where documents go will paste a handbook into a chat, and one who
+          thinks the knowledge base learns will wonder why it never changes.
+          Said once, here, where someone is already looking at the wrong one. */}
+      <p className="mb-2 text-[13px] leading-relaxed text-muted-foreground">
+        This is not the same as an agent&rsquo;s knowledge base. Memory is written by your
+        agents as they work and is shared across all of them; a knowledge base is
+        reference material you load yourself, per agent, and is what a published agent
+        answers its own users from.
+      </p>
+      <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
         Facts are matched by exact key only — there is no similarity-based dedupe or
         usage-based decay yet.
       </p>
@@ -141,10 +152,10 @@ export default function MemoryPage() {
           title="Nothing remembered yet"
           message={
             hasKeys && hasAgents
-              ? "This is the memory every agent on your team reads and writes — decisions, preferences, facts worth keeping. It fills itself in as agents run; you never have to write it by hand."
+              ? "Every agent you build reads and writes this — decisions, preferences, facts worth keeping. It fills itself in as agents run; you never have to write it by hand."
               : hasKeys
-                ? "This is the shared memory your agents read and write. It stays empty until an agent exists to fill it."
-                : "This is the shared memory your agents read and write. Add a model key and it starts filling itself in."
+                ? "Your agents read and write this as they work. It stays empty until an agent exists to fill it."
+                : "Your agents read and write this as they work. Add a model key and it starts filling itself in."
           }
           action={
             !hasKeys ? (

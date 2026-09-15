@@ -10,7 +10,12 @@ import { Card } from "@/components/ui/card";
 import { Button, LinkButton } from "@/components/ui/button";
 import { SkeletonCardGrid } from "@/components/ui/skeleton";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
-import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import {
+  AGENT_STAGE_POLL_MS,
+  TEAM_AGENTS_QUERY_KEY,
+  USAGE_WINDOW_DAYS,
+  fetchTeamAgents,
+} from "@/lib/team-agents";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 import { cn } from "@/lib/utils";
 
@@ -109,9 +114,9 @@ export default function AgentsPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Fleet"
+        eyebrow="What you ship"
         title="Agents"
-        description="Each one keeps working after you close the terminal. They share your team’s memory and can be woken seven different ways."
+        description="Each one runs on its own schedule, can work for days, and pauses for your approval. Publish one and it has its own page that anyone can use."
         action={
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -213,9 +218,31 @@ export default function AgentsPage() {
                 <p className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                   {a.name}
                 </p>
+                {/* What it is FOR, in the builder’s own words, above what it
+                    is made of. The card used to open with a task count, which
+                    describes the machinery rather than the product - fine for
+                    a fleet of internal workers, useless for deciding which of
+                    five vertical agents this one is. Sans, not mono: it is a
+                    sentence. */}
+                {a.purpose && (
+                  <p className="mb-3 line-clamp-2 text-[13px] leading-relaxed text-foreground/70">
+                    {a.purpose}
+                  </p>
+                )}
                 <p className="font-mono text-xs text-foreground/70">
                   {a.taskCount} {a.taskCount === 1 ? "task" : "tasks"}
                   {a.scheduleSummary ? ` · ${a.scheduleSummary}` : ""}
+                </p>
+                {/* The half of this product that had no surface anywhere: the
+                    people on the other side. An agent with no runs says so
+                    plainly rather than hiding the row - "nobody has used this"
+                    is the most actionable state on the page. */}
+                <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  {a.runCount === 0
+                    ? `No runs in ${USAGE_WINDOW_DAYS} days`
+                    : `${a.runCount} ${a.runCount === 1 ? "run" : "runs"} · ${a.endUserCount} ${
+                        a.endUserCount === 1 ? "user" : "users"
+                      } · ${USAGE_WINDOW_DAYS}d`}
                 </p>
                 {a.currentStage && (
                   <Badge tone="wait" className="mt-3">

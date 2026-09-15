@@ -1616,6 +1616,42 @@ commits only to "nothing of yours appears without you being told first". The Ter
 the signup line are stage-2 work and a product decision, not something to slip in underneath the
 owner.
 
+**The signed-in app was re-shaped for the pivot on 15 Sep 2026 — and the old shape was the
+report.** Reported as: *"the whole setup and design looks like it meant for the old idea of one
+owner and its admin and member, still has invite, memory, etc."* Correct, and worth writing down
+precisely, because the code had all shipped and only the **layout** still argued the old product.
+
+The nav was eight flat peers: Overview, **Team**, Agents, Connections, Chat, **Memory**,
+Activity, Approvals. Agents came third, behind the page for inviting colleagues. Team memory sat
+at the same level as the agents themselves, months after "memory is not the product". Login
+landed on `/org` — a roster — and both `/overview` and `/agents` wore a **"Fleet"** eyebrow and
+described what the team had built, never who was using it.
+
+**What changed, all of it presentational.** Every route is where it was: the tenancy, the DO
+keys and the public `/<team>/<agent>` URL are all built on the `organization` this renames in the
+UI only. Nav is three groups — what you ship (Agents, Overview, Chat), what it did (Activity,
+Approvals), and the workspace it runs in (Connections, Memory, Settings). `/org` is **Workspace**,
+not Team, and opens on the public address rather than on a member list. Login lands on `/agents`.
+
+**Three things that did not exist anywhere and should have.** An agent's own page never showed
+**the URL it is published at** — the single clearest tell of an app laid out for a product with
+no outside; `AgentPublicLink` is now the first card on it, with the "there is no publish switch,
+this is live already" warning that a builder would otherwise learn from a stranger. The agents
+list said what each agent was *made of* (a task count) and never what it was *for* or whether
+**anyone had used it**; it now carries the purpose and a 7-day runs/users line, fed by
+`getUsageByAgent` — one grouped read on the list route rather than one round trip per agent.
+And `/overview`'s stat rail counted agents, tasks and running-now: three readings of the machine
+and none of the product. It counts runs and people now.
+
+The memory page keeps its route but gains the distinction that got expensive the moment
+knowledge ingestion shipped: memory is written by agents as they work and shared across them; a
+knowledge base is loaded by hand, per agent, and is what a published agent answers its users
+from. Confusing them costs a builder in both directions.
+
+**Still old, deliberately:** `layout.tsx`'s site metadata ("a fleet of background AI agents for
+your team... sharing one memory") is the public OG description and moves with the landing-page
+rewrite, which is the owner's positioning call.
+
 ## Build order (pivot doc §8, §9, §10, §11)
 
 **The KB's 48-hour sprint (§14b) is done** — both days shipped long ago, and the section that

@@ -6820,7 +6820,12 @@ export default {
       // "Meet your agent" step, or created an agent explicitly, has no
       // agent at all, and this list must say so rather than showing a
       // stand-in row for a Durable Object that doesn't yet exist.
-      const agents = (await team.listAgents()).map((row) => ({
+      // The usage window comes back with the list, not per row: the agents
+      // page now answers "is anyone using this" beside every agent, and asking
+      // per agent would be one browser -> web -> DO round trip each, five
+      // sequential hops to render one page off one table.
+      const [rows, usage] = await Promise.all([team.listAgents(), team.getUsageByAgent(7)]);
+      const agents = rows.map((row) => ({
         name: row.name,
         displayName: row.display_name,
         isPrimary: row.is_primary === 1,
@@ -6828,8 +6833,14 @@ export default {
         taskCount: row.task_count,
         scheduleSummary: row.schedule_summary,
         currentStage: row.current_stage,
+        purpose: row.purpose,
+        // Absent from the map means no runs in the window, which is a real
+        // and common state (a brand-new agent) - reported as zeroes here so
+        // the caller renders "0 runs" rather than a blank cell.
+        runCount: usage[row.name]?.runCount ?? 0,
+        endUserCount: usage[row.name]?.distinctEndUsers ?? 0,
       }));
-      return Response.json({ agents });
+      return Response.json({ agents, usageWindowDays: 7 });
     }
 
     // The webhook trigger's settings, behind the same capability token as
