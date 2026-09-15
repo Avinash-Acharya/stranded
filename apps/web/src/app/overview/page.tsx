@@ -86,7 +86,7 @@ export default function OverviewPage() {
           wide diagram, and the cap was narrower than the diagram. */}
       <PageBody width="full">
         {error && (
-          <p role="alert" className="mb-4 rounded-lg border border-err-line bg-err-soft px-3 py-2 font-mono text-xs text-err">
+          <p role="alert" className="mb-4 rounded-lg border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
             {error}
           </p>
         )}

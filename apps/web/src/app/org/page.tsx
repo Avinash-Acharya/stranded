@@ -364,7 +364,7 @@ export default function OrgPage() {
             ))}
           </ul>
           {(removeError || roleError) && (
-            <p role="alert" className="border-t border-border px-6 py-3 font-mono text-xs text-err">
+            <p role="alert" className="border-t border-border px-6 py-3 text-[13px] leading-relaxed text-err">
               {removeError || roleError}
             </p>
           )}
@@ -379,7 +379,7 @@ export default function OrgPage() {
             member who can see it can ask for a seat before an admin
             discovers the cap by hitting it. */}
         {seatsCapped && (
-          <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
             {seatsUsed} of {maxMembers} seats used
             {liveInvitations.length > 0 && ` (${liveInvitations.length} invited, not yet joined)`}.
           </p>
@@ -418,7 +418,7 @@ export default function OrgPage() {
             {copyError && (
               <p
                 role="alert"
-                className="border-t border-border px-6 py-3 font-mono text-xs text-err"
+                className="border-t border-border px-6 py-3 text-[13px] leading-relaxed text-err"
               >
                 {copyError}
               </p>
@@ -479,7 +479,7 @@ export default function OrgPage() {
             )}
             <Button type="submit">Invite</Button>
             {seatsCapped && (
-              <p className="font-mono text-[11px] text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 {maxMembers - seatsUsed} of {maxMembers} seats left.
               </p>
             )}

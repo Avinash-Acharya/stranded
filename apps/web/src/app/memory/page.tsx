@@ -162,15 +162,17 @@ export default function MemoryPage() {
             {entries.map((e) => (
               <li key={e.key} className="flex items-start justify-between gap-4 px-6 py-4">
                 <div className="min-w-0">
-                  <p className="font-mono text-sm">
-                    <span className="font-bold">{e.key}</span>: {e.content}
+                  {/* The key is a slug and stays mono; the fact itself is a
+                      sentence a person has to read, and was mono too. */}
+                  <p className="text-[13px] leading-relaxed">
+                    <span className="font-mono text-[12px] font-bold">{e.key}</span>: {e.content}
                   </p>
                   <p className="mt-1 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                     written by <ActorLabel actorId={e.written_by} members={members} /> ·{" "}
                     {e.agent_name} · run {e.run_id} · {e.created_at}
                   </p>
                   {e.superseded_value && (
-                    <p className="mt-1 font-mono text-xs text-muted-foreground/70 line-through">
+                    <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground/70 line-through">
                       {e.superseded_value}
                     </p>
                   )}

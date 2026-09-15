@@ -244,7 +244,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
       <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
         {unauthenticated ? (
           <Card className="p-6 text-center">
-            <p className="mb-4 font-mono text-sm text-muted-foreground">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
               The board is for Stranded users — sign in to read it, post, and vote.
             </p>
             <a

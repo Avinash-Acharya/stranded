@@ -18,7 +18,7 @@ export default function AcceptInviteClient() {
   if (!invitationId) {
     return (
       <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-        <p className="font-mono text-sm text-muted-foreground">Missing invitation id.</p>
+        <p className="text-[13px] leading-relaxed text-muted-foreground">Missing invitation id.</p>
       </AuthShell>
     );
   }
@@ -32,7 +32,7 @@ export default function AcceptInviteClient() {
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
           Sign up or log in
         </h1>
-        <p className="mb-6 font-mono text-sm text-muted-foreground">
+        <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
           Then come back to this link to join the team.
         </p>
         <div className="flex gap-3">

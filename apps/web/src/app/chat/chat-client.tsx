@@ -810,7 +810,7 @@ export default function ChatClient() {
         {!agentsLoaded && <SkeletonCardGrid count={3} columns="sm:grid-cols-2 lg:grid-cols-3" />}
         {agentsLoaded && selectableAgents.length === 0 && (
           <Card className="p-10 text-center">
-            <p className="mb-4 font-mono text-sm text-muted-foreground">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
               No agents yet — set one up before starting a chat.
             </p>
             <Button onClick={() => router.push("/onboarding")}>Get started</Button>
@@ -891,7 +891,7 @@ export default function ChatClient() {
             one it is, and always offers the one thing that helps. */}
         {status !== "open" && status !== "connecting" && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-strong/15 bg-foreground/[0.03] px-5 py-3">
-            <p className="font-mono text-xs text-foreground/80">
+            <p className="text-[13px] leading-relaxed text-foreground/80">
               {status === "reconnecting"
                 ? "Connection dropped — reconnecting…"
                 : gaveUpReconnecting
@@ -1033,7 +1033,7 @@ export default function ChatClient() {
                     round-trip), and the honest thing is to say so rather
                     than let the person conclude it has hung. */}
                 {turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
-                  <p className="mt-1 font-mono text-xs text-muted-foreground/60">
+                  <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground/60">
                     Still working — long tool calls and cold starts can take a minute.
                   </p>
                 )}

@@ -301,7 +301,7 @@ export default function ConnectionsPage() {
             {llmConfigs.length === 0 && editingLlmKey !== "new-default" && (
               <Card className="p-6">
                 <div className="flex items-center justify-between">
-                  <p className="font-mono text-sm text-muted-foreground">No LLM key connected yet.</p>
+                  <p className="text-[13px] leading-relaxed text-muted-foreground">No LLM key connected yet.</p>
                   {canManage && (
                     <Button variant="outline" size="sm" onClick={() => setEditingLlmKey("new-default")}>
                       Add key
@@ -485,7 +485,7 @@ export default function ConnectionsPage() {
           <section id="connected" className="scroll-mt-24">
             <SectionHeader label="Connected" count={connectedA.length} />
             {connectedA.length === 0 && (
-              <p className="font-mono text-xs text-muted-foreground">Nothing connected yet.</p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">Nothing connected yet.</p>
             )}
             <div className="space-y-3">
               {connectedA.map((p) => (

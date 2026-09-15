@@ -5,8 +5,10 @@ import { useParams } from "next/navigation";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { authClient } from "@/lib/auth-client";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
+import { ThemeToggle } from "@/components/app/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { GoogleIcon } from "@/components/ui/google-icon";
 
 // End-user auth + path routing (pivot doc §8, build-order items 2/3,
@@ -57,6 +59,15 @@ export default function PublicAgentChatPage() {
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
   const [input, setInput] = useState("");
   const [awaitingReply, setAwaitingReply] = useState(false);
+  // What the agent is CALLED and what it is FOR, both from the mint route's
+  // availability probe. The page used to render the internal agent name
+  // ("agent_default") at a visitor who has no reason to know what that is,
+  // and said nothing at all about what the agent does.
+  const [agentInfo, setAgentInfo] = useState<{ displayName: string; purpose: string | null } | null>(
+    null,
+  );
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const connectingRef = useRef<Promise<WebSocket> | null>(null);
@@ -170,7 +181,13 @@ export default function PublicAgentChatPage() {
         reconnectAttemptsRef.current = MAX_RECONNECT_ATTEMPTS;
         throw new Error("mint failed");
       }
-      const { token, agentUrl } = (await res.json()) as { token: string; agentUrl: string };
+      const { token, agentUrl, displayName, purpose } = (await res.json()) as {
+        token: string;
+        agentUrl: string;
+        displayName?: string;
+        purpose?: string | null;
+      };
+      setAgentInfo({ displayName: displayName ?? agentName, purpose: purpose ?? null });
       const ws = new WebSocket(`${agentUrl.replace(/^http/, "ws")}/?token=${encodeURIComponent(token)}`);
       wireSocket(ws);
       wsRef.current = ws;
@@ -204,6 +221,13 @@ export default function PublicAgentChatPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionPending, !!session, teamSlug, agentName]);
+
+  // Follow the conversation. Without this the newest message renders below
+  // the fold and the visitor has to scroll to find the answer they just
+  // asked for - the single most noticeable thing missing from this page.
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, streamingMessage, pending, awaitingReply]);
 
   async function send() {
     const text = input.trim();
@@ -249,12 +273,18 @@ export default function PublicAgentChatPage() {
 
   if (!session) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background p-4">
+      <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+        {/* Light by default, dark supported, a toggle on every page - this
+            one had none, and it is the page most likely to be opened by
+            someone who has never seen the product. */}
+        <div className="absolute right-4 top-4">
+          <ThemeToggle />
+        </div>
         <Card className="w-full max-w-sm p-6 text-center">
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
             Sign in to chat
           </p>
-          <p className="mb-6 text-sm text-muted-foreground">
+          <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
             This agent is hosted on Stranded. Sign in with Google to start a conversation.
           </p>
           <Button
@@ -274,59 +304,136 @@ export default function PublicAgentChatPage() {
     );
   }
 
-  const allMessages = [...messages, ...(pending ? [pending] : []), ...(streamingMessage ? [streamingMessage] : [])];
+  const allMessages = [
+    ...messages,
+    ...(pending ? [pending] : []),
+    ...(streamingMessage ? [streamingMessage] : []),
+  ];
+  const title = agentInfo?.displayName ?? agentName;
+
+  // The connection state, in words, and only when it is a problem.
+  //
+  // This header used to read `agent_default · connecting`: an internal name a
+  // visitor has no reason to know, next to a raw state word that says
+  // "connecting" for the whole happy path. A working connection needs no
+  // commentary; the two states worth interrupting someone for are the retry
+  // and the give-up, and both now say what to do about it.
+  const connectionNotice =
+    status === "reconnecting"
+      ? "Connection lost — reconnecting…"
+      : status === "closed"
+        ? "Disconnected. Reload the page to try again."
+        : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      <header className="border-b border-border px-4 py-3">
-        <p className="font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-          {agentName} · {status}
-        </p>
-      </header>
-      <main className="flex-1 space-y-4 overflow-y-auto p-4">
-        {mintError && (
-          <p className="text-sm text-err" role="alert">
-            {mintError}
-          </p>
-        )}
-        {allMessages.map((m) => (
-          <div key={m.id} className={m.role === "user" ? "text-right" : "text-left"}>
-            <div
-              className={
-                m.role === "user"
-                  ? "inline-block max-w-[80%] rounded-lg bg-foreground px-3 py-2 text-sm text-background"
-                  : "inline-block max-w-[80%] rounded-lg border border-border bg-card px-3 py-2 text-sm"
-              }
-            >
-              {m.parts
-                .filter((p) => p.type === "text")
-                .map((p, i) => <ChatMarkdown key={i} text={p.text ?? ""} />)}
-            </div>
+      <header className="border-b border-border">
+        <div className="mx-auto flex w-full max-w-3xl items-start gap-3 px-4 py-4">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-semibold text-foreground">{title}</h1>
+            {agentInfo?.purpose && (
+              <p className="mt-0.5 text-[13px] leading-relaxed text-muted-foreground">
+                {agentInfo.purpose}
+              </p>
+            )}
           </div>
-        ))}
-        {awaitingReply && !streamingMessage && (
-          <p className="text-sm text-muted-foreground">Thinking…</p>
-        )}
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-6">
+          {mintError && (
+            <p
+              role="alert"
+              className="rounded-md border border-err-line bg-err-soft px-4 py-3 text-[13px] leading-relaxed text-err"
+            >
+              {mintError}
+            </p>
+          )}
+          {connectionNotice && (
+            <p
+              role="status"
+              className="rounded-md border border-warn-line bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn"
+            >
+              {connectionNotice}
+            </p>
+          )}
+
+          {/* A visitor arriving at a blank page has nothing to go on. The
+              agent's own purpose is the honest prompt - it is what its
+              builder wrote to describe it. */}
+          {allMessages.length === 0 && !mintError && (
+            <div className="py-12 text-center">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {agentInfo?.purpose
+                  ? `Ask ${title} anything about what it does.`
+                  : `Send a message to start talking to ${title}.`}
+              </p>
+            </div>
+          )}
+
+          {allMessages.map((m) => (
+            <div key={m.id} className={m.role === "user" ? "text-right" : "text-left"}>
+              <div
+                className={
+                  m.role === "user"
+                    ? "inline-block max-w-[85%] rounded-md bg-foreground px-3.5 py-2.5 text-left text-[13px] leading-relaxed text-background"
+                    : "inline-block max-w-[85%] rounded-md border border-border bg-card px-3.5 py-2.5 text-[13px] leading-relaxed"
+                }
+              >
+                {m.parts
+                  .filter((p) => p.type === "text")
+                  .map((p, i) => (
+                    <ChatMarkdown key={i} text={p.text ?? ""} />
+                  ))}
+              </div>
+            </div>
+          ))}
+          {awaitingReply && !streamingMessage && (
+            <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+              <span aria-hidden className="inline-block h-2 w-2 animate-pulse rounded-full bg-muted-foreground" />
+              Thinking…
+            </p>
+          )}
+          <div ref={bottomRef} />
+        </div>
       </main>
-      <footer className="border-t border-border p-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
-          }}
-          className="flex gap-2"
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Message this agent…"
-            className="flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm"
-            disabled={status !== "open"}
-          />
-          <Button type="submit" disabled={status !== "open" || !input.trim()}>
-            Send
-          </Button>
-        </form>
+
+      <footer className="border-t border-border">
+        <div className="mx-auto w-full max-w-3xl px-4 py-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              send();
+            }}
+            className="flex gap-2"
+          >
+            {/* The shared field, not a hand-rolled one - this input had its
+                own single-pixel border and no focus state, so it was the one
+                control in the product that did not look like the others. */}
+            <Input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={status === "open" ? "Message this agent…" : "Connecting…"}
+              disabled={status !== "open"}
+              aria-label={`Message ${title}`}
+            />
+            <Button type="submit" size="sm" disabled={status !== "open" || !input.trim()}>
+              Send
+            </Button>
+          </form>
+          {/* The Terms say the /<team>/<agent> URL shape is not an
+              endorsement. Nothing on the page said so, which left our domain
+              and our certificate as the only signal a visitor had. */}
+          <p className="mt-3 text-center text-[13px] leading-relaxed text-muted-foreground">
+            Hosted on{" "}
+            <a href="/" className="underline underline-offset-2 hover:text-foreground">
+              Stranded
+            </a>
+            . This agent is run by its own operator, not by Stranded.
+          </p>
+        </div>
       </footer>
     </div>
   );

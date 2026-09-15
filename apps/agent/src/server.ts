@@ -1374,8 +1374,23 @@ async function handleEndUserChatRequest(
   }
 
   const team = await getAgentByName(env.TeamDO, identity.teamId);
-  const validAgentNames = agentNamesForFanout(await team.listAgents());
+  const agentRows = await team.listAgents();
+  const validAgentNames = agentNamesForFanout(agentRows);
   const available = validAgentNames.includes(identity.agentName);
+  // The registry row, kept rather than discarded, so the availability probe
+  // can hand the public page a NAME and a PURPOSE.
+  //
+  // This costs nothing - listAgents() was already read for the line above,
+  // and both columns are already denormalized onto the registry precisely so
+  // that asking about an agent does not mean waking it. It is worth having
+  // because the public page had neither: it rendered the internal agent name
+  // ("agent_default") and a raw connection-status word at a visitor who has
+  // no idea what either means, and showed nothing at all about what the agent
+  // is for.
+  //
+  // Both are already builder-authored, already public by construction - this
+  // is the page their end users are sent to - so nothing new is disclosed.
+  const publicRow = available ? agentRows.find((row) => row.name === identity.agentName) : undefined;
 
   // Availability probe (14 Sep 2026, live-caught). A browser cannot read the
   // status code of a failed WebSocket upgrade - `close` fires with nothing
@@ -1410,7 +1425,11 @@ async function handleEndUserChatRequest(
       );
     }
     return available
-      ? Response.json({ available: true })
+      ? Response.json({
+          available: true,
+          displayName: publicRow?.display_name ?? identity.agentName,
+          purpose: publicRow?.purpose ?? null,
+        })
       : Response.json(
           { available: false, error: "This agent is no longer available." },
           { status: 404 },

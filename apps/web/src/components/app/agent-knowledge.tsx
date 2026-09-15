@@ -196,7 +196,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
                     {doc.source_ref}
                   </p>
                 )}
-                <p className="mt-1.5 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
+                <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
                   {doc.preview}
                 </p>
               </div>

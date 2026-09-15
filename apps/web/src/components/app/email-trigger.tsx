@@ -132,7 +132,7 @@ export function EmailTrigger({
   }
 
   if (loading) {
-    return <p className="font-mono text-[11px] text-muted-foreground">Loading…</p>;
+    return <p className="text-[13px] text-muted-foreground">Loading…</p>;
   }
 
   // No inbound domain on this deployment. Say so plainly rather than showing a

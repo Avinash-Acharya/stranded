@@ -376,12 +376,18 @@ export default function ActivityPage() {
                 <ActorLabel actorId={e.triggered_by} members={members} /> at {e.created_at}
               </span>
             </div>
-            <p className="font-mono text-xs text-foreground/80">
-              <span className="font-bold uppercase tracking-widest text-muted-foreground">user </span>
+            {/* The speaker label is a token and stays mono; what was said is
+                prose and is not. These were both mono at 12px, which is the
+                single hardest thing on this page to read and the only thing
+                anyone opens it for. */}
+            <p className="text-[13px] leading-relaxed text-foreground/80">
+              <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                user{" "}
+              </span>
               {e.user_text}
             </p>
-            <p className="mt-1 font-mono text-xs text-foreground/80">
-              <span className="font-bold uppercase tracking-widest text-muted-foreground">
+            <p className="mt-1 text-[13px] leading-relaxed text-foreground/80">
+              <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                 assistant{" "}
               </span>
               {e.assistant_text}

@@ -378,12 +378,12 @@ export function FleetGraph({
               that exist on at least one agent - see the header comment. */}
           <div className="flex w-56 shrink-0 flex-col justify-center gap-6 2xl:w-64">
             {overviewError && (
-              <p className="font-mono text-xs text-err">
+              <p className="text-[13px] leading-relaxed text-err">
                 Couldn&apos;t load triggers — refresh to retry.
               </p>
             )}
             {!overviewError && overview && usedTriggerKinds.length === 0 && (
-              <p className="font-mono text-xs text-muted-foreground/70">
+              <p className="text-[13px] leading-relaxed text-muted-foreground/70">
                 No webhook, email or Slack trigger set up yet. Agents still run on a schedule,
                 in chat, and when a coding agent calls them.
               </p>
@@ -470,7 +470,7 @@ export function FleetGraph({
                     </div>
 
                     {cfg === "loading" && (
-                      <p className="font-mono text-[11px] text-muted-foreground/70">Loading schedule…</p>
+                      <p className="text-[13px] text-muted-foreground/70">Loading schedule…</p>
                     )}
                     {cfg && cfg !== "loading" && cfg !== "error" && (
                       <div className="space-y-1">

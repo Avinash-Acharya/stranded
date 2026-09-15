@@ -301,7 +301,7 @@ export function AgentSetupChat({
             </p>
           )}
           {status === "error" && displayMessages.length === 0 && (
-            <p className="p-6 font-mono text-sm text-err">
+            <p className="p-6 text-[13px] leading-relaxed text-err">
               Couldn't connect — sending a message will retry.
             </p>
           )}

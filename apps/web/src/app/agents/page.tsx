@@ -140,7 +140,7 @@ export default function AgentsPage() {
 
       <PageBody>
       {agentsCapped && (
-        <p className="mb-6 font-mono text-[11px] text-muted-foreground">
+        <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
           {activeAgents} of {maxAgents} agents used
           {atAgentLimit && " — delete one to add another"}.
         </p>

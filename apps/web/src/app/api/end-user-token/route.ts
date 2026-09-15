@@ -55,5 +55,19 @@ export async function GET(request: Request) {
     );
   }
 
-  return Response.json({ token: minted.token, agentUrl: env.AGENT_PUBLIC_URL });
+  // The probe also carries what the agent is CALLED and what it is FOR, both
+  // already on the registry row it had to read anyway. Passed through so the
+  // public page can put a name and a sentence in front of a visitor instead of
+  // an internal agent id - see that page for why it had neither.
+  const info = (await probe.json().catch(() => ({}))) as {
+    displayName?: string;
+    purpose?: string | null;
+  };
+
+  return Response.json({
+    token: minted.token,
+    agentUrl: env.AGENT_PUBLIC_URL,
+    displayName: info.displayName ?? agent,
+    purpose: info.purpose ?? null,
+  });
 }

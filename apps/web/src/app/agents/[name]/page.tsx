@@ -405,8 +405,8 @@ export default function AgentEditPage() {
                 }
               />
               {llmConfigs.length === 0 ? (
-                <p className="font-mono text-xs text-muted-foreground">
-                  No LLM key connected yet - add one from Connections.
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  No LLM key connected yet — add one from Connections.
                 </p>
               ) : (
                 <Select value={selectedLlmId} onChange={(e) => setSelectedLlmId(e.target.value)}>
@@ -500,7 +500,9 @@ export default function AgentEditPage() {
               &ldquo;every day at HH:mm&rdquo;, &ldquo;every weekday at HH:mm&rdquo;, or &ldquo;every week
               on &lt;day[,day...]&gt; at HH:mm&rdquo;.
             </p>
-            {tasks.length === 0 && <p className="font-mono text-xs text-muted-foreground">No tasks configured.</p>}
+            {tasks.length === 0 && (
+              <p className="text-[13px] leading-relaxed text-muted-foreground">No tasks configured.</p>
+            )}
             <div className="space-y-4">
               {tasks.map((t) => (
                 <div key={t._key} className="rounded-lg border border-border p-4">
@@ -563,7 +565,7 @@ export default function AgentEditPage() {
               {saveError}
             </p>
           )}
-          {saved && <p className="font-mono text-xs text-ok">Saved.</p>}
+          {saved && <p className="text-[13px] text-ok">Saved.</p>}
           <div className="flex flex-wrap items-center gap-3">
             {/* PATCH /api/team/agent/:name/config and DELETE
                 /api/team/agent/:name are both owner/admin gated server-side

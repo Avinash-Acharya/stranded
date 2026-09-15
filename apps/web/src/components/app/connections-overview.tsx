@@ -154,7 +154,7 @@ export function ConnectionsOverview() {
 
   if (!data || data.length === 0) {
     return (
-      <p className="font-mono text-xs text-muted-foreground">
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
         No agents yet — connections live on an agent.
       </p>
     );
