@@ -53,6 +53,39 @@ export const HOOK_FIRES_PER_HOUR = 60;
 export const TEAM_WEBHOOK_FIRES_PER_HOUR = 200;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 
+/**
+ * The per-*instance* run cap (build-order item 5). Lives here rather than in
+ * its own module because this file is already the de facto home of the rate
+ * vocabulary - `evaluateRateWindow` and `TEAM_WEBHOOK_FIRES_PER_HOUR` are both
+ * imported from here by paths that have nothing to do with webhooks.
+ *
+ * WHAT THIS CATCHES THAT NOTHING ELSE DOES. Every cap above this one is either
+ * per-channel (a hook, an inbox, a Slack workspace) or per-team
+ * (`TeamDO.recordTriggerFire`). Neither bounds one Durable Object taking turns
+ * in a loop, and the gap is not theoretical: `beforeTurn`'s team check only
+ * fires for an end-user instance, so a builder's own agent - chat, every
+ * scheduled task, every approved run - is metered by nothing at all. An agent
+ * holding `create_followup_task` and `reschedule_task` can schedule its own
+ * next wake-up, so the runaway shape is an alarm-driven loop across many runs,
+ * every one of which is an individually legal request that no Workers
+ * subrequest limit sees. It burns the *builder's* LLM key, and they will blame
+ * us for it.
+ *
+ * WHY 200, AND WHY IT CANNOT GO BELOW 120. This is a circuit breaker, not a
+ * budget - same stance as the caps above, which are deliberately far above
+ * real traffic. The floor is set by the most permissive legitimate per-agent
+ * rate already shipped: `SLACK_FIRES_PER_HOUR` is 120 precisely because a cap
+ * that bites mid-conversation is a bug, and an instance cap under it would
+ * make that number a dead letter. The ceiling is the team's own trigger budget
+ * - one instance has no business out-running what the whole team is allowed -
+ * so the two match at 200. Against the 10-minute schedule floor (6 runs/hour)
+ * that is 33x headroom.
+ *
+ * Like `INSTANCE_CREATIONS_PER_DAY`, this number is reasoned, not measured:
+ * there is no production traffic to size it against yet.
+ */
+export const INSTANCE_RUNS_PER_HOUR = 200;
+
 /** Deliveries kept for the settings page's "recent deliveries" list, rejections included. */
 export const WEBHOOK_DELIVERY_LOG_SIZE = 50;
 

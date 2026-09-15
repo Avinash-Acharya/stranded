@@ -6,6 +6,7 @@ import {
   forwardableHeaders,
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
+  INSTANCE_RUNS_PER_HOUR,
   RATE_WINDOW_MS,
   readPresentedSecret,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
@@ -15,6 +16,8 @@ import {
   webhookUrl,
   WEBHOOK_SECRET_BYTES,
 } from "./agent-webhook";
+import { INBOX_FIRES_PER_HOUR } from "./agent-email";
+import { SLACK_FIRES_PER_HOUR } from "./agent-slack";
 
 const h = (init: Record<string, string>) => new Headers(init);
 
@@ -280,6 +283,18 @@ describe("evaluateRateWindow (the fire cap)", () => {
     // a safety net into a product limit.
     expect(HOOK_FIRES_PER_HOUR).toBeGreaterThanOrEqual(60);
     expect(TEAM_WEBHOOK_FIRES_PER_HOUR).toBeGreaterThanOrEqual(HOOK_FIRES_PER_HOUR);
+  });
+
+  it("keeps the per-instance run cap above every per-agent channel cap", () => {
+    // SLACK_FIRES_PER_HOUR is the most permissive per-agent cap shipped, and
+    // it is 120 on purpose ("a person is waiting"). An instance cap below it
+    // would bite first and silently make that number mean nothing, so this
+    // asserts the ordering rather than the value - see INSTANCE_RUNS_PER_HOUR.
+    expect(INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(SLACK_FIRES_PER_HOUR);
+    expect(INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(INBOX_FIRES_PER_HOUR);
+    expect(INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(HOOK_FIRES_PER_HOUR);
+    // One instance must never out-run what the whole team is allowed.
+    expect(INSTANCE_RUNS_PER_HOUR).toBeLessThanOrEqual(TEAM_WEBHOOK_FIRES_PER_HOUR);
   });
 });
 

@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { userAlreadyOwnsATeam } from "./team-creation";
+import { isReservedSlug } from "./team-slug";
 import { DEFAULT_PLAN, seatsInUse, teamPlanSnapshot } from "./plan";
 import { capture as captureAnalytics, captureGroup } from "./analytics";
 
@@ -252,7 +253,7 @@ export function createAuth(env: CloudflareEnv) {
               properties: { role: member.role },
             });
           },
-          beforeCreateOrganization: async ({ user }) => {
+          beforeCreateOrganization: async ({ user, organization }) => {
             // The rule itself lives in team-creation.ts, shared with the UI
             // that decides whether to offer "New team" at all, so the button
             // and this check can't disagree. It deliberately checks an owner
@@ -262,6 +263,26 @@ export function createAuth(env: CloudflareEnv) {
               throw new APIError("FORBIDDEN", {
                 message:
                   "You've already created a team. Ask an existing owner to invite you into another one instead.",
+              });
+            }
+            // Reserved slugs, and this is the half that actually enforces it:
+            // slugCandidates() runs in the browser (org/new is a client
+            // component), so it only ever stops the *honest* case - a team
+            // genuinely called "Chat" landing on an unreachable agent URL. It
+            // does nothing about a crafted organization.create carrying
+            // `slug: "admin"`, which is the case that matters, so the list is
+            // checked again here where it cannot be skipped. See
+            // team-slug.ts's RESERVED_TEAM_SLUGS for what is on it and why.
+            // `slug` is typed optional because the hook's argument type is
+            // shared with the update path, but the create endpoint's own zod
+            // schema is `z.string().min(1)` (checked in
+            // node_modules/better-auth/.../routes/crud-org.mjs, not assumed),
+            // so at this call site it is always present. Guarded rather than
+            // asserted: if that ever stops being true, an unslugged team is
+            // better than a crash in an auth hook.
+            if (organization.slug && isReservedSlug(organization.slug)) {
+              throw new APIError("BAD_REQUEST", {
+                message: "That team URL is reserved. Try a different team name.",
               });
             }
             return { data: { createdBy: user.id } };

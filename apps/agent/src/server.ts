@@ -68,6 +68,7 @@ import {
   forwardableHeaders,
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
+  INSTANCE_RUNS_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
   readPresentedSecret,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
@@ -800,6 +801,48 @@ function noLlmKeyModel(): MockLanguageModelV4 {
 // otherwise support.
 const CHAT_RATE_LIMITED_MESSAGE =
   "This agent has reached its message limit for the moment - please try again shortly.";
+
+// Per-instance loop protection (build-order item 5). Same canned-response
+// idiom as the two models above, and deliberately a *different* message from
+// CHAT_RATE_LIMITED_MESSAGE: that one means the team's shared budget is spent
+// and the reader is usually an end user with nothing to fix, while this one
+// means this single agent is taking turns in a loop and the reader is
+// frequently the builder who can go and look at why.
+const INSTANCE_RUN_LIMITED_MESSAGE =
+  "This agent has run an unusual number of times in the past hour and has been paused " +
+  "briefly to stop a runaway loop. It resumes automatically - check its scheduled tasks " +
+  "if this keeps happening.";
+
+function instanceRunLimitedModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: INSTANCE_RUN_LIMITED_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "instance-run-limited" },
+          { type: "text-delta", id: "instance-run-limited", delta: INSTANCE_RUN_LIMITED_MESSAGE },
+          { type: "text-end", id: "instance-run-limited" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
 
 function chatRateLimitedModel(): MockLanguageModelV4 {
   return new MockLanguageModelV4({
@@ -2106,6 +2149,59 @@ export class StrandedAgent extends Think<Env> {
       )
     `;
     this.agentMetaReady = true;
+  }
+
+  /**
+   * Per-instance loop protection (build-order item 5). One fixed hourly
+   * window in *this* Durable Object's own SQLite, counting every turn this
+   * instance takes regardless of what started it - see
+   * `INSTANCE_RUNS_PER_HOUR` for what this catches that the per-channel and
+   * per-team caps structurally cannot.
+   *
+   * Counted in `beforeTurn`, which is the only place that sees every way a
+   * turn begins (chat, a scheduled task's submitMessages, an approved run).
+   *
+   * NO BREAKER, deliberately - unlike the webhook cap, which disables the
+   * hook. Here the over-budget thing is the agent itself, and switching a
+   * builder's agent off on an hourly counter turns a safety net into an
+   * outage they have to come and clear by hand. Refusing for the rest of the
+   * window is reversible and self-clearing: the window rolls lazily on the
+   * next turn, so a quiet agent costs nothing to keep counted.
+   *
+   * A refused turn still runs - it just runs against a canned model, so it
+   * costs DO time and zero tokens. That is the point: the expensive half is
+   * the model call on the builder's own key, and this is what stops it.
+   *
+   * Returns whether this run is allowed, and counts it either way: a refused
+   * run is still evidence the instance is over.
+   */
+  private instanceRunRateReady = false;
+  private recordRunFire(): boolean {
+    if (!this.instanceRunRateReady) {
+      this.sql`
+        CREATE TABLE IF NOT EXISTS agent_run_rate (
+          id                INTEGER PRIMARY KEY CHECK (id = 1),
+          window_started_at INTEGER NOT NULL,
+          count             INTEGER NOT NULL
+        )
+      `;
+      this.instanceRunRateReady = true;
+    }
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM agent_run_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      INSTANCE_RUNS_PER_HOUR,
+    );
+    this.sql`
+      INSERT INTO agent_run_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
   }
 
   // Task 1 of the onboarding redesign: this agent's own stored, editable
@@ -3944,6 +4040,15 @@ export class StrandedAgent extends Think<Env> {
     // run - passes through beforeTurn, and a scheduled turn is precisely the
     // one a human didn't start and so has no other way to learn about.
     this.setLiveTurn({ startedAt: Date.now(), stage: null });
+
+    // Per-instance loop protection, checked first: it is the cheapest of the
+    // three (local SQLite, no RPC), it is the only one that bounds an owner
+    // instance at all, and for an end-user instance it is what stops one
+    // visitor eating the whole team's shared budget on their own.
+    if (!this.recordRunFire()) {
+      return { model: instanceRunLimitedModel(), stopWhen: loopPolicyStopWhen() };
+    }
+
     const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
 
