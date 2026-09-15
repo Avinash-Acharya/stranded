@@ -28,6 +28,9 @@ export function Footer() {
           <Link href="/#connect" className="transition-colors duration-200 hover:text-ink">
             Connect
           </Link>
+          <Link href="/directory" className="transition-colors duration-200 hover:text-ink">
+            Directory
+          </Link>
           <Link href="/contact" className="transition-colors duration-200 hover:text-ink">
             Contact
           </Link>

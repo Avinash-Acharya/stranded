@@ -16,6 +16,11 @@ const SECTION_LINKS = [
   { href: "/#build", label: "Build" },
   { href: "/#triggers", label: "Triggers" },
   { href: "/#connect", label: "Connect" },
+  // A page, not an anchor - the only entry here that is. It stays in the same
+  // list because a visitor reads this as one row of destinations and does not
+  // care which of them scroll, and because the directory is undiscoverable
+  // otherwise: nothing else on the public site links to it.
+  { href: "/directory", label: "Directory" },
 ] as const;
 
 // Where a signed-in visitor goes from here. The same destination login sends

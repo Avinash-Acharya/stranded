@@ -1588,6 +1588,34 @@ away. Marks live in `components/ui/brand-mark.tsx`, served from `public/`.
   Where two elements make the same point, the stronger one stays and the other goes — do not
   keep both and shorten them.
 
+**The listing page — `/directory`, built 15 Sep 2026 (§11 stage 1).** Not `/agents`: that is the
+signed-in builder's own route. `directory`, `listing`, `listings` and `marketplace` are all
+reserved now, because the live version of this surface may well want one of the others and
+reclaiming a slug from a team is not free.
+
+**It is the builder-recruitment page, not a waiting room.** Stage 1's instruction is "recruit
+builders who already have an audience", and the directory is the only place the marketplace
+argument can be made without the landing page having to carry it — which matters while the
+landing page still sells the pre-pivot product. So it is written for a builder deciding where to
+put an agent; the shopper is told there is nothing to browse in the first sentence, above the
+fold, rather than after a scroll that reads like a storefront.
+
+Four things the doc forbids, all of which a page like this wants to do: **no implied date** (it
+gives the *condition* — it opens when there is enough in it to be worth opening — not a quarter),
+**no promised demand** (§6's 50-50 split gets its own panel saying "we are not promising you
+customers", which is the single most tempting thing to leave off), **no leading with flat
+pricing** (money appears once, near the bottom, as what you keep), and **no named competitor**.
+Hosting is described as free "while we are working out whether this is worth paying for" with
+notice before that changes — §7 asks for a specific end date and there isn't one, so the page
+states the commitment it can keep instead of inventing the date.
+
+**It carries §11's stage-2 disclosure early.** "Listing is automatic for all hosted agents...
+surfaced visibly at signup, not buried in terms" — and nothing anywhere said it: the Terms do
+not mention listing at all. The page says how listing will work *before* it works that way, and
+commits only to "nothing of yours appears without you being told first". The Terms clause and
+the signup line are stage-2 work and a product decision, not something to slip in underneath the
+owner.
+
 ## Build order (pivot doc §8, §9, §10, §11)
 
 **The KB's 48-hour sprint (§14b) is done** — both days shipped long ago, and the section that
