@@ -229,14 +229,20 @@ to keep — that line means *do not pitch them*, not delete them.
 retrieval (there is no Vectorize binding — checked), and the listing page beyond "coming
 soon". End-user auth, path routing, run-outcome logging, the usage read API, the per-agent
 analytics panel and agent metadata all shipped 14 Sep 2026 — see "Build order" below. Loop
-protection is **partly** there: `loopPolicyStopWhen()` bounds a single run and
-`TeamDO.recordTriggerFire()` bounds runs per hour per team — what is missing is a
-per-*instance* cap, which is a different key (build order item 5).
+protection was completed on 15 Sep 2026: `loopPolicyStopWhen()` bounds a single run,
+`TeamDO.recordTriggerFire()` bounds runs per hour per team, and `recordRunFire()` (counted in
+`beforeTurn`) now bounds runs per hour per *instance* — the key that was missing, and the only
+one that binds a builder's own agent at all.
 
-**Every customer-facing surface still describes the old product.** The landing page, `/terms`
-§3, `/privacy`, `PLATFORM_CAPABILITIES` in `apps/agent/src/server.ts`, and the MCP tool
-descriptions all say operational memory for a team's fleet. None have been rewritten. The
-copy rules further down still govern *how* they get written; what they say is now wrong.
+**The landing page still describes the old product; the legal pages no longer do.** Checked
+15 Sep 2026 rather than assumed, and the original blanket claim here was too broad —
+`PLATFORM_CAPABILITIES` in `apps/agent/src/server.ts` turned out to be **already correct**
+(it enumerates the seven triggers and carries no operational-memory language). `/terms` and
+`/privacy` were fixed on 15 Sep. What remains is the marketing surface: the hero, the
+capability grid and `ThreeLinesSection` all still sell operational memory for a team's fleet,
+and `ThreeLinesSection` leads with flat pricing, which the pivot explicitly says not to do.
+The copy rules further down still govern *how* it gets rewritten; what it says is now wrong.
+Re-check the MCP tool descriptions before trusting either half of this paragraph.
 
 **None of this is validated demand.** Pivot doc §12 is blunt: a competitor gap is not demand,
 and Pickaxe's users apparently live fine without scheduled runs. The question for five
@@ -1635,10 +1641,18 @@ the other order they get written twice.
    proxy every other `/api/team/*` route uses. **Known, deferred gap:** a builder's own
    external backend cannot call this endpoint yet — that needs a server-to-server API-key auth
    scheme, a separate decision this pass doesn't invent.
-5. **Per-instance loop protection.** Max steps per run exists (`loopPolicyStopWhen`); max runs
-   per instance per hour does not. Workers subrequest limits do **not** cover this — an
-   alarm-driven loop across fifty runs is fifty individually legal requests. A looping agent
-   burns the *builder's* LLM bill and they will blame Stranded.
+5. **Per-instance loop protection — done (15 Sep 2026).** `INSTANCE_RUNS_PER_HOUR`
+   (`agent-webhook.ts`, beside the other fire caps) + `recordRunFire()` on the agent DO,
+   counted in **`beforeTurn`** because that is the one place every way a turn begins passes
+   through. It catches what nothing else could: every other cap is per-channel or per-team, and
+   `beforeTurn`'s team check only fires for an *end-user* instance — so a builder's own agent
+   (chat, scheduled tasks, approved runs) was metered by nothing at all. 200/hour, and the
+   floor is not arbitrary: `SLACK_FIRES_PER_HOUR` is 120 because a cap that bites mid-
+   conversation is a bug, so an instance cap under it would make that number a dead letter;
+   the ceiling is the team's own budget, since one instance must not out-run the whole team.
+   **No breaker**, unlike the webhook cap — switching a builder's agent off on an hourly
+   counter is an outage they have to clear by hand. A refused turn still runs, against a canned
+   model, so it costs DO time and zero tokens.
 
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
 knowledge base (Vectorize), secrets management (Cloudflare Secrets Store), observability —
@@ -1662,7 +1676,46 @@ the harness), payment integration, custom domains, and any listing page beyond "
 verification before publishing, visibility into what is running, and a kill switch. Free
 hosting with open signup invites phishing and spam; path-based hosting limits the blast
 radius, but a flagged domain still breaks everything at once. Check what Pickaxe's ToS does
-here first.
+here first. **Two of the four shipped 15 Sep 2026; one is half-done; one is blocked:**
+
+- **Reserved-word blocklist — done.** `RESERVED_TEAM_SLUGS` (`team-slug.ts`) closes two
+  unrelated holes with one list: the route collision this file already flagged (a team slugged
+  `chat` loses to the literal route and its agents are silently unreachable) *and*
+  impersonation (`stranded.page/admin/...` reads as ours, on our cert). It reserves more than
+  today's routes on purpose — reserving a spare word costs one random suffix, while reclaiming
+  one later means breaking a live team's MCP endpoint URL. Enforced **server-side** in
+  `auth.ts`'s `beforeCreateOrganization`, because `slugCandidates()` runs in the browser
+  (`/org/new` is a client component) and only ever covers the honest case. A test sweeps
+  `app/` so a new top-level route cannot ship unreserved — it caught `.well-known` immediately.
+- **Kill switch — done.** `team_agents.suspended_at`/`suspended_reason` (the *definition*
+  registry, so one action stops the owner's instance and every end user's at once), operator
+  routes at `/admin/agents*` behind `PLATFORM_ADMIN_SECRET`, and a panel in `apps/admin`.
+  Deliberately **not** a `status` value: archiving frees an agent slot against the plan cap,
+  and a builder must not be able to clear an operator action by archiving and unarchiving.
+  Two enforcement points so a new trigger cannot skip one — `beforeTurn` (the seven-trigger
+  chokepoint, refuses with a canned model so nothing is spent on the builder's key) and the
+  end-user availability probe the mint route already calls, plus the WS connection itself for
+  a token minted before the suspension. The visitor-facing text carries **no reason**.
+- **Visibility — half-done, and the missing half is structural.** `/admin/agents?teamId=`
+  lists one team's agents. Cross-team ("what is running *on the platform*") is not built and
+  is not a small addition: TeamDOs are per-team, the team list lives in web's D1, and
+  `PlatformDO` is already the hardest scaling ceiling here and must not grow a registry of
+  every agent. Whatever builds it should probably read D1 from `web`, not add a global index
+  to `agent`.
+- **Email verification before publishing — blocked on a product decision, not on code.**
+  `emailVerified` already exists (better-auth's default column) and better-auth ships
+  `requireEmailVerification`/`sendVerificationEmail`. What does not exist is **any** way to
+  send mail: inbound-only is a deliberate standing decision (Cloudflare Email Sending is beta,
+  so there is no `send_email` binding anywhere). So this needs a sending provider chosen first
+  — Cloudflare's beta, or Resend/Postmark. Gate **publishing**, not signup, per §10's own
+  wording: the friction belongs at the moment an agent becomes reachable by strangers, not on
+  the first screen of onboarding.
+
+The legal pages were brought in line the same day (Terms §1/§5/§9, Privacy §1) — the
+impersonation prohibition, the agent-level suspension right, and the end-user collection path
+that shipped on 14 Sep and was disclosed nowhere. **The landing page was deliberately left
+alone**: it is a positioning rewrite, not a factual correction, and it is still the largest
+open copy debt (see "Landing page — closed copy decisions" above).
 
 **The three stages.** Harness (now — free validation window with a stated end date, listing
 page live showing an honest "coming soon" and no implied date, recruiting builders who
