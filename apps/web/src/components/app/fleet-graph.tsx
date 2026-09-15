@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Bot, Cable, Clock, Cpu, Globe, Mail, MessageSquare, Plus, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { agentTabHref } from "@/lib/agent-nav";
 import {
   CONNECTIONS_OVERVIEW_QUERY_KEY,
   agentTriggers,
@@ -177,9 +178,8 @@ export function FleetGraph({
   }, [agents.map((a) => a.name).join(",")]);
 
   // Only bucket-A tools actually enabled on at least one agent become
-  // nodes - an unused-but-connected tool still lives on /connections, it
-  // just doesn't earn a spot in a diagram meant to show what's really wired
-  // up, not the full catalog.
+  // nodes - a connected-but-unused tool doesn't earn a spot in a diagram
+  // meant to show what's really wired up, not the full catalog.
   const usedToolIds = useMemo(() => {
     const ids = new Set<string>();
     for (const cfg of Object.values(configs)) {
@@ -196,6 +196,21 @@ export function FleetGraph({
   const toolConnected = useCallback(
     (id: string) => connections?.bucketA?.find((t) => t.id === id)?.connected ?? false,
     [connections],
+  );
+  /** Where a tool node goes. A bucket-A credential is pasted, toggled and
+   *  disconnected beside the trigger that uses it, on the Triggers tab of an
+   *  agent that has it enabled (mailbox-tool.tsx) - it used to be a section
+   *  on the team-wide Connections page, which is model keys only now. Every
+   *  rendered node has an owner by construction: `usedToolIds` is derived
+   *  from these same configs. */
+  const toolHref = useCallback(
+    (id: string) => {
+      const owner = Object.entries(configs).find(
+        ([, cfg]) => cfg !== "loading" && cfg !== "error" && cfg.tools.includes(id),
+      )?.[0];
+      return owner ? agentTabHref(owner, "triggers") : "/overview";
+    },
+    [configs],
   );
 
   const sortedToolIds = useMemo(
@@ -435,7 +450,7 @@ export function FleetGraph({
               return (
                 <div key={a.name} ref={registerNode(agentNode(a.name))}>
                   <button
-                    onClick={() => router.push(`/agents/${encodeURIComponent(a.name)}`)}
+                    onClick={() => router.push(agentTabHref(a.name))}
                     className="card-hover-effect w-full bg-card p-4 text-left"
                   >
                     <div className="mb-2 flex items-center gap-3">
@@ -518,7 +533,7 @@ export function FleetGraph({
             {sortedToolIds.map((id) => (
               <div key={id} ref={registerNode(toolNode(id))}>
                 <button
-                  onClick={() => router.push("/connections")}
+                  onClick={() => router.push(toolHref(id))}
                   className="card-hover-effect w-full bg-card p-4 text-left"
                 >
                   <div className="mb-2 flex items-center gap-3">

@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
-import { PageToc } from "@/components/app/page-toc";
 import {
   EffortField,
   LlmKeyForm,
@@ -13,7 +12,6 @@ import {
   type ModelEntry,
 } from "@/components/app/llm-key-form";
 import { RequestConnection } from "@/components/app/request-connection";
-import { ConnectionsOverview } from "@/components/app/connections-overview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -40,45 +38,29 @@ import {
 // at all. That whole section (Connected/Available vendors, the custom-server
 // form) moved to each agent's own edit page instead
 // (components/app/vendor-connections.tsx), where "which agent is this for"
-// is unambiguous because you're already looking at that agent. Bucket-A
-// (paste-a-key credentials) stays here since it really is team-shared, not
-// per-agent.
+// is unambiguous because you're already looking at that agent.
+//
+// **THIS IS "KEYS" NOW (15 Sep 2026), AND ONLY KEYS.** The last two sections
+// went the same way and for the same reason: "Connected" and the by-agent
+// overview both described per-agent state from a team-wide screen. The one
+// bucket-A credential that exists (a mailbox) is pasted, toggled and
+// disconnected on the agent's own Triggers tab, beside the email trigger it
+// belongs with (mailbox-tool.tsx) - which left this page fetching
+// /api/team/connections on every visit to render nothing, and the sidebar
+// with two rows called Connections meaning two different scopes. The nav
+// calls this Keys; so does the header below.
 
-type BucketAEntry = {
-  id: string;
-  label: string;
-  fields: string[];
-  connected: boolean;
-  /** Non-secret fields only (e.g. Sentry's org/project), never the token -
-   *  null while unconnected. */
-  details: Record<string, string> | null;
-  /** One-line disclosure shown under this provider's unconnected paste form
-   *  (e.g. IMAP's app password grants far more access than the one tool
-   *  that uses it) - null for providers that don't need one. */
-  warning: string | null;
-};
 // Per-agent model selection (Aug 2026): one team can now hold more than one
 // LLM credential - the always-present default (id "llm") plus any named
 // ones added from this page - so this is a list, not the single `LlmEntry`
-// it replaces. Fed by GET /api/team/llm-configs, not
-// /api/team/connections (which still returns bucketA/callbackUrl - bucketB
-// moved off this page's read entirely, see the module comment above).
-// The type, query key and fetcher now live in lib/llm-configs.ts, shared
-// with the empty-state check on memory/overview/agents/activity and the
-// "+ New agent" card's own key step.
-type ConnectionsResponse = {
-  bucketA?: BucketAEntry[];
-  error?: string;
-};
-
-const CONNECTIONS_QUERY_KEY = ["team-connections"] as const;
-
-async function fetchConnections(): Promise<BucketAEntry[]> {
-  const res = await fetch("/api/team/connections", { cache: "no-store" });
-  const data = (await res.json()) as ConnectionsResponse;
-  if (data.error) throw new Error(data.error);
-  return data.bucketA ?? [];
-}
+// it replaces. Fed by GET /api/team/llm-configs. The type, query key and
+// fetcher live in lib/llm-configs.ts, shared with the empty-state check on
+// overview/activity and the "+ New agent" card's own key step.
+//
+// GET /api/team/connections is no longer read here at all: with bucket-A
+// moved to the Triggers tab there was nothing left on this page for it to
+// render, and a page-load request whose result is never displayed is a cost
+// with no reader.
 
 export default function ConnectionsPage() {
   const router = useRouter();
@@ -86,29 +68,17 @@ export default function ConnectionsPage() {
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const queryClient = useQueryClient();
 
-  // Cached, not fetched fresh on every visit - what's connected changes
-  // rarely (a team adds or removes a credential, not every day), so this
-  // page used to reload its whole state, "Loading…" and all, on every
+  // Cached, not fetched fresh on every visit - a team's keys change rarely,
+  // so this page used to reload its whole state, "Loading…" and all, on every
   // sidebar click back to it. See query-provider.tsx's default staleTime.
-  const connectionsQuery = useQuery({
-    queryKey: CONNECTIONS_QUERY_KEY,
-    queryFn: fetchConnections,
-    enabled: !!org,
-  });
   const llmConfigsQuery = useQuery({
     queryKey: LLM_CONFIGS_QUERY_KEY,
     queryFn: fetchLlmConfigsList,
     enabled: !!org,
   });
-  const bucketA = connectionsQuery.data ?? null;
   const llmConfigs = llmConfigsQuery.data ?? null;
-  const error =
-    (connectionsQuery.error instanceof Error ? connectionsQuery.error.message : null) ??
-    (llmConfigsQuery.error instanceof Error ? llmConfigsQuery.error.message : null);
+  const error = llmConfigsQuery.error instanceof Error ? llmConfigsQuery.error.message : null;
 
-  function invalidateConnections() {
-    void queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY });
-  }
   function invalidateLlmConfigs() {
     void queryClient.invalidateQueries({ queryKey: LLM_CONFIGS_QUERY_KEY });
   }
@@ -130,11 +100,6 @@ export default function ConnectionsPage() {
   const [selectedEffortChoice, setSelectedEffortChoice] = useState<Record<string, string>>({});
   const [modelSaving, setModelSaving] = useState<string | null>(null);
   const [llmDeleting, setLlmDeleting] = useState<string | null>(null);
-
-  // Per-bucket-A-provider paste form state, keyed by provider id, so more
-  // than one unconnected provider can have its own form open without
-  // colliding.
-  const [disconnecting, setDisconnecting] = useState<string | null>(null);
 
   // Per-agent model selection: "Change model" opens this lighter flow
   // instead of the full LlmKeyForm - loads the real model list for the
@@ -201,16 +166,6 @@ export default function ConnectionsPage() {
     invalidateLlmConfigs();
   }
 
-
-
-  async function disconnectBucketA(providerId: string) {
-    if (!confirm(`Disconnect ${providerId}?`)) return;
-    setDisconnecting(providerId);
-    await fetch(`/api/team/credential/${encodeURIComponent(providerId)}`, { method: "DELETE" });
-    setDisconnecting(null);
-    invalidateConnections();
-  }
-
   if (sessionPending || orgPending) return null;
   if (!session) {
     router.push("/login");
@@ -221,16 +176,14 @@ export default function ConnectionsPage() {
     return null;
   }
 
-  const connectedA = bucketA?.filter((p) => p.connected) ?? [];
-  const loaded = bucketA !== null && llmConfigs !== null;
+  const loaded = llmConfigs !== null;
 
-  // Every mutating route behind this page - POST/DELETE /api/team/credential,
-  // POST/PATCH/DELETE /api/team/llm-configs - is already owner/admin gated on
-  // the agent side, which re-derives role from the verified capability token
-  // and is the real enforcement point. This page rendered all of it to
-  // members anyway, so "Disconnect" and "Remove" were live buttons that
-  // could only ever return 403: a member could take a team's tool
-  // connections and model keys away, as far as the UI let on, and got an
+  // Every mutating route behind this page - POST/PATCH/DELETE
+  // /api/team/llm-configs - is already owner/admin gated on the agent side,
+  // which re-derives role from the verified capability token and is the real
+  // enforcement point. This page rendered all of it to members anyway, so
+  // "Remove" was a live button that could only ever return 403: a member
+  // could take a team's model keys away, as far as the UI let on, and got an
   // error for their trouble. Same role lookup /org and the app shell use.
   const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
   const canManage = role === "owner" || role === "admin";
@@ -238,15 +191,14 @@ export default function ConnectionsPage() {
   return (
     <AppShell>
       <PageHeader
-        eyebrow="Tools"
-        title="Connections"
-        description="The model keys your agents think with, and the MCP servers they act through. Both are yours — nothing here is rented or resold."
+        eyebrow="Org"
+        title="Keys"
+        description="The model keys your agents think with. They are yours — you pay the provider directly and nothing here is rented or resold. What an agent can reach is on that agent's own Connections tab."
         action={
           <Button
             variant="outline"
             size="sm"
             onClick={() => {
-              connectionsQuery.refetch();
               llmConfigsQuery.refetch();
             }}
           >
@@ -265,10 +217,6 @@ export default function ConnectionsPage() {
         <div className="space-y-10">
           <section>
             <Skeleton className="mb-4 h-3 w-24" />
-            <SkeletonEntries count={1} />
-          </section>
-          <section>
-            <Skeleton className="mb-4 h-3 w-28" />
             <SkeletonEntries count={2} />
           </section>
         </div>
@@ -286,8 +234,8 @@ export default function ConnectionsPage() {
           <section id="llm-keys" className="scroll-mt-24">
             <SectionHeader label="LLM keys" />
             <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
-              Every agent uses the default key unless its own edit page points it at a
-              different one - a different model off the same key, or a different key
+              Every agent uses the default key unless its own Settings tab points it at a
+              different one — a different model off the same key, or a different key
               entirely.
             </p>
 

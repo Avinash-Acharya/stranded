@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { SuccessTick } from "@/components/ui/success-tick";
+import { agentTabHref } from "@/lib/agent-nav";
 import { cn } from "@/lib/utils";
 
 // The first screen after login, when there is nothing to show yet.
@@ -37,7 +38,18 @@ interface Item {
   cta: string;
 }
 
-export function GettingStarted({ state }: { state: GettingStartedState }) {
+export function GettingStarted({
+  state,
+  agentName,
+}: {
+  state: GettingStartedState;
+  /** The agent step 3 is about - the primary, or the first one there is.
+   *  Null before there is any agent at all, which is also exactly when step 3
+   *  is not the next step. The step used to point at `/agents` and rely on
+   *  that page to pick; the page is gone, and "set a job" has a tab of its
+   *  own now rather than a card buried in an eleven-card page. */
+  agentName?: string | null;
+}) {
   const items: Item[] = [
     {
       id: "key",
@@ -59,8 +71,8 @@ export function GettingStarted({ state }: { state: GettingStartedState }) {
       id: "task",
       done: state.hasTasks,
       title: "Give it something to do",
-      unlocks: "A schedule, a webhook, an email, Slack — then it runs without you.",
-      href: "/agents",
+      unlocks: "A schedule, a webhook, an email — then it runs without you.",
+      href: agentName ? agentTabHref(agentName, "schedule") : "/agents/new",
       cta: "Set a job",
     },
   ];

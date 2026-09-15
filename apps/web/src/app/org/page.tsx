@@ -323,7 +323,7 @@ export default function OrgPage() {
           Create your team
         </LinkButton>
         {/* THE WAY OUT, for somebody who is not here to build (15 Sep 2026).
-            Sign-in lands on /agents, AppShell sees a session with no active
+            Sign-in lands on /overview, AppShell sees a session with no active
             organization and sends it here, and this screen demands a team. For
             a builder that is exactly right. For somebody who signed in from an
             agent's public page and now has a dashboard full of agents they

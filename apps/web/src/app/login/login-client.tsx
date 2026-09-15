@@ -25,7 +25,11 @@ export default function LoginClient() {
       // lands back on /org, which auth.ts's session-create hook
       // auto-activates to *that* team, silently dropping the invite they
       // came here to accept.
-      callbackURL: next ?? "/agents",
+      // `/overview` since the agent list retired (15 Sep 2026). It used to be
+      // `/agents`, which is now a redirect that has to resolve a team and its
+      // agents client-side before it can move - a bounce through a loading
+      // screen as the first thing a returning user sees.
+      callbackURL: next ?? "/overview",
     });
     if (error) {
       setError(error.message ?? "Log in failed");

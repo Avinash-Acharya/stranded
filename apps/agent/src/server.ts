@@ -5042,18 +5042,26 @@ export class StrandedAgent extends Think<Env> {
     // real consent screen against this DO, and with no callback configured
     // the SDK had nowhere to send them back to.
     //
-    // A builder lands back on the agent's own edit page; an end user lands on
-    // their own connections page, which is the page they left. Deliberately
-    // not `/dashboard/<team>/<agent>`: the team SLUG is not knowable from
-    // inside this DO (it addresses everything by opaque teamId, and the slug
-    // is a display hint carried on a token - identity.ts), and inventing a
-    // way to thread it through the OAuth round trip to save one click is not
-    // worth a second source of truth for a team's name.
-    const agentName = this.instanceRef.definitionName;
+    // A builder lands back on the agent's own Connections tab; an end user
+    // lands on their own connections page, which is the page they left.
+    // Deliberately not `/dashboard/<team>/<agent>`: the team SLUG is not
+    // knowable from inside this DO (it addresses everything by opaque teamId,
+    // and the slug is a display hint carried on a token - identity.ts), and
+    // inventing a way to thread it through the OAuth round trip to save one
+    // click is not worth a second source of truth for a team's name.
+    //
+    // THE TAB IS PART OF THE PATH, not decoration (15 Sep 2026). `/agents/
+    // <name>` is a server redirect to the Settings tab now, and a redirect
+    // drops the query string - so sending a vendor's callback to the bare
+    // path landed the builder on the wrong tab with `?connected=1` and
+    // `?error=` both silently discarded, which is precisely the
+    // success-looks-like-failure confusion the two distinct URLs above exist
+    // to prevent.
+    const agentName = encodeURIComponent(this.instanceRef.definitionName);
     if (this.instanceRef.endUserId === null) {
       this.mcp.configureOAuthCallback({
-        successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}?connected=1`,
-        errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}`,
+        successRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}/connections?connected=1`,
+        errorRedirect: `${this.env.WEB_PUBLIC_URL}/agents/${agentName}/connections`,
       });
     } else {
       this.mcp.configureOAuthCallback({
@@ -7365,7 +7373,14 @@ export default {
     // authenticated settings route, and it is the only thing that says which
     // team and agent this install belongs to.
     if (url.pathname === SLACK_CALLBACK_PATH) {
-      const back = `${env.WEB_PUBLIC_URL.replace(/\/$/, "")}/agents`;
+      // Where the browser lands afterwards. Two stages, because until `state`
+      // verifies there is no agent to name: an early failure can only go
+      // somewhere generic, and `/agents` (the list) no longer exists to be
+      // that place - it redirects, which drops the `?slack=` the redirect is
+      // carrying. Once the claims are open, both outcomes land on the agent's
+      // own Triggers tab, where the Slack card lives.
+      const web = env.WEB_PUBLIC_URL.replace(/\/$/, "");
+      let back = `${web}/overview`;
       const fail = (why: string) =>
         Response.redirect(`${back}?slack=error&reason=${encodeURIComponent(why)}`, 302);
 
@@ -7376,6 +7391,7 @@ export default {
 
       const claims = await verifySlackState(state, env.AGENT_TOKEN_SECRET);
       if (!claims) return fail("expired");
+      back = `${web}/agents/${encodeURIComponent(claims.agentName)}/triggers`;
 
       // Exchange happens server-side with the client secret, which is why the
       // browser is only ever trusted to carry `code` and `state`.
@@ -7412,10 +7428,7 @@ export default {
         botToken: data.access_token,
         botUserId: data.bot_user_id ?? null,
       });
-      return Response.redirect(
-        `${back}/${encodeURIComponent(claims.agentName)}?slack=connected`,
-        302,
-      );
+      return Response.redirect(`${back}?slack=connected`, 302);
     }
 
     // Keeps the dynamic (admin-added) vendor overlay warm for every route

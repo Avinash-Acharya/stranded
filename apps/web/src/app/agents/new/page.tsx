@@ -16,6 +16,7 @@ import { Field, Input, Select } from "@/components/ui/input";
 import { InfoHint } from "@/components/ui/info-hint";
 import { StepProgress, type Step } from "@/components/ui/step-progress";
 import { SuccessNote } from "@/components/ui/success-tick";
+import { agentTabHref } from "@/lib/agent-nav";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
@@ -146,7 +147,7 @@ export default function NewAgentPage() {
 
   function finish() {
     if (!createdAgentName) return;
-    router.push(`/agents/${encodeURIComponent(createdAgentName)}`);
+    router.push(agentTabHref(createdAgentName));
   }
 
   if (sessionPending || orgPending) return null;
@@ -176,9 +177,9 @@ export default function NewAgentPage() {
               Finish
             </Button>
           ) : (
-            <Button variant="outline" size="sm" onClick={() => router.push("/agents")}>
+            <Button variant="outline" size="sm" onClick={() => router.push("/overview")}>
               <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
-              Back to agents
+              Back
             </Button>
           )
         }

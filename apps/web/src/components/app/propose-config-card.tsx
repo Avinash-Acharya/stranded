@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { agentTabHref } from "@/lib/agent-nav";
 
 // Task 7 of the onboarding redesign: renders a `propose_config` tool
 // call's proposed row as a confirm-card in the chat transcript (chat/page.tsx).
@@ -318,11 +319,11 @@ export function ProposeConfigCard({
       )}
       {state === "saved" && (
         <p className="mb-3 text-[13px] text-ok">
-          Saved{savedName ? ` to ${savedName}` : ""}. Reload{" "}
-          <a href={`/agents/${encodeURIComponent(savedName ?? currentAgentName)}`} className="underline">
-            the agent page
-          </a>{" "}
-          to see it.
+          Saved{savedName ? ` to ${savedName}` : ""}. See it in{" "}
+          <a href={agentTabHref(savedName ?? currentAgentName)} className="underline">
+            its settings
+          </a>
+          .
         </p>
       )}
 

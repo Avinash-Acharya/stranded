@@ -108,6 +108,7 @@ export default function OverviewPage() {
         {sorted && (
           <GettingStarted
             state={{ hasKeys, hasAgents: sorted.length > 0, hasTasks: taskCount > 0 }}
+            agentName={sorted[0]?.name ?? null}
           />
         )}
         {!sorted && !error && (
@@ -152,10 +153,11 @@ export default function OverviewPage() {
               <StatTile label="Running now" value={runningCount} icon={Zap} live={runningCount > 0} />
             </div>
 
-            {/* Creating an agent is /agents' job, not this page's - the
-                graph's own "add agent" node just sends you there rather than
-                duplicating that form inline. */}
-            <FleetGraph agents={sorted} onAddAgent={() => router.push("/agents")} />
+            {/* The graph's "add agent" node sends you to the create form
+                rather than duplicating it inline. It used to point at the
+                agent list, which is gone - and that list would only have
+                bounced you to an existing agent, never to a new one. */}
+            <FleetGraph agents={sorted} onAddAgent={() => router.push("/agents/new")} />
           </>
         )}
       </PageBody>

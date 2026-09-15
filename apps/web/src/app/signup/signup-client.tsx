@@ -26,7 +26,7 @@ export default function SignupClient() {
       // *either* kind of account is joining an existing team, not creating
       // one, so next overrides both destinations when present.
       newUserCallbackURL: next ?? "/org/new",
-      callbackURL: next ?? "/agents",
+      callbackURL: next ?? "/overview",
     });
     if (error) {
       setError(error.message ?? "Sign up failed");

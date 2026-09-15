@@ -2033,6 +2033,37 @@ the other order they get written twice.
    parameter now, and a customer's is `stranded-<org>`, which also stops three operators' servers
    colliding in one editor.
 
+   **The links did not all move with the pages (swept 15 Sep 2026).** Splitting a route is two
+   jobs, and only the first one is visible: the pages moved, and everything pointing at them
+   stayed. Most of it was cosmetic — sign-in and the marketing navbar landing on the retired
+   list, the graph's "add agent" node sending you to a page that could only bounce you to an
+   existing one, a checklist step with nowhere to go. **One was not.**
+
+   `configureSession()` pointed a vendor's OAuth callback at `/agents/<name>?connected=1`, and
+   that path is a server redirect now. **A redirect drops the query string.** The query string
+   was the entire payload: `?connected=1` versus `?error=<why>` is the only thing distinguishing
+   a finished connection from a failed one, which is why those two URLs were deliberately made
+   distinct in the first place (28 Aug 2026). So every outcome of connecting a vendor —
+   success, expired code, PKCE mismatch, vendor refusal — landed silently on the Settings tab
+   with nothing to say. The Slack install callback had the same shape and the same fault. Both
+   name a tab now, and `vendor-connections.tsx` strips the param with
+   `router.replace(window.location.pathname)` rather than a hardcoded path, because it is
+   mounted in onboarding too and a hardcoded one teleports whoever is there.
+
+   **This is not type-checkable, so it is a test.** A path is a string; a string that redirects
+   still "works" well enough to look fine in a browser, and nothing fails until a query
+   parameter matters. What makes it findable is that a retired route has a *shape*, so both
+   apps now scan their own source for those shapes (`retired-routes.test.ts`,
+   `web-links.test.ts`): the bare `/agents`, `/agents/<name>` with no tab, `/memory`. Each scan
+   asserts it still finds the links it is meant to police — the agent-side one failed that
+   self-check on its first draft, because anchoring the pattern to `WEB_PUBLIC_URL` missed the
+   Slack callback, which builds its origin into a local variable a dozen lines earlier.
+
+   **`/connections` is Keys and only Keys.** Deleting its two per-agent sections left the page
+   fetching `/api/team/connections` on every visit to render nothing, a dead disconnect handler,
+   an unused table-of-contents, and `connections-overview.tsx` mounted nowhere at all (deleted).
+   The header still said "Tools / Connections" while the sidebar said Keys.
+
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
 knowledge base (Vectorize — **done, item 6 above**), secrets management (Cloudflare Secrets Store
 — done), observability —

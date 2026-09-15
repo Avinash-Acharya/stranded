@@ -5,7 +5,7 @@ import { listEndUserTeams } from "@/lib/my-agents";
 // "Is this person a customer of anything?" - one D1 read, and deliberately
 // nothing more (15 Sep 2026).
 //
-// THE DEAD END THIS EXISTS TO CLOSE. Sign-in lands on `/agents`, `AppShell`
+// THE DEAD END THIS EXISTS TO CLOSE. Sign-in lands on `/overview`, `AppShell`
 // sees a session with no active organization and sends it to `/org`, and `/org`
 // with no teams renders "One last step — create your team". For a builder that
 // is exactly right. For somebody who signed in from an agent's public page,

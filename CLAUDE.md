@@ -115,6 +115,12 @@ rules below — both closed, not up for reinterpretation.
   unknown provenance means rebuild (`session-instructions.ts`).
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
   `keepAlive()` pattern instead (~100x cost difference).
+- **A link into the builder app names a tab.** `/agents/<name>` is a redirect now and
+  `/agents` and `/memory` are too, and **a redirect drops the query string** — which is how a
+  vendor's OAuth callback lost the `?connected=1`/`?error=` that is its entire payload. Build
+  one with `agentTabHref()`; both apps scan their own source for the retired shapes
+  (`retired-routes.test.ts`, `web-links.test.ts`), because a wrong path type-checks fine and
+  still renders a page.
 - All per-team bulk data lives in Durable Object SQLite, never shared D1. Credentials live in
   the per-team vault, keyed **per-instance** (`/a/<agentName>` for the builder,
   `/a/<agentName>/u/<endUserId>` for one customer — `instanceScopeName()`) — never copied into

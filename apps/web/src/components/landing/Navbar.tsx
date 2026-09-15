@@ -27,7 +27,7 @@ const SECTION_LINKS = [
 // people to (login-client.tsx's callbackURL), which forwards on to team
 // creation by itself when there is no team - so this stays right for someone
 // who signed up and never finished.
-const APP_HOME = "/agents";
+const APP_HOME = "/overview";
 
 export function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);

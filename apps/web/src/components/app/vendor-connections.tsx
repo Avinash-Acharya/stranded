@@ -128,8 +128,8 @@ export function VendorConnections({
   // Same "read once on mount, then strip the param" shape connections/page.tsx
   // used before this section moved - now reads `connected`/`error` off
   // *this* agent's own page URL, since server.ts's configureSession() now
-  // redirects a vendor's OAuth callback back to /agents/:name instead of the
-  // team-wide /connections. window.location.search directly, not
+  // redirects a vendor's OAuth callback back to the agent's Connections tab
+  // instead of the team-wide /connections. window.location.search directly, not
   // next/navigation's useSearchParams() - that hook forces a Suspense
   // boundary at build time for a page that's otherwise fully client-rendered
   // (confirmed live on the old /connections page, same reasoning applies
@@ -143,7 +143,12 @@ export function VendorConnections({
     if (!fromCallback && !connected) return;
     if (fromCallback) setOauthCallbackError(fromCallback);
     if (connected) setOauthConnected(true);
-    router.replace(`/agents/${encodeURIComponent(agentName)}`);
+    // The current path with its query dropped, NOT a path this component
+    // names. It is mounted on the Connections tab and inside onboarding's
+    // connect step, and a hardcoded destination would teleport one of them
+    // somewhere the person never asked to go - the whole point here is to
+    // clear `?connected=1` so a refresh doesn't re-announce it.
+    router.replace(window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
