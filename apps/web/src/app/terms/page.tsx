@@ -211,7 +211,17 @@ export default function TermsOfServicePage() {
         You grant us a limited license to host, process, and transmit that content solely to
         provide the Service to you. You are responsible for having the right to submit any
         content and credentials you provide — including content that reaches an agent through
-        an email address, webhook, or Slack workspace you connected.
+        an email address, webhook, or Slack workspace you connected, and including any document
+        you load into an agent&rsquo;s knowledge base by pasting it, uploading it, or pointing
+        us at a URL.
+      </p>
+      <p>
+        Knowledge-base material deserves its own sentence, because of who ends up reading it.
+        An agent can search that material while answering <em>anyone</em> it talks to, including
+        a stranger on its public page — so do not load anything you would not be willing to
+        show them, and do not load material you do not have the right to reproduce. We build a
+        search index over it using Cloudflare&rsquo;s AI platform; passages from it are then
+        sent to whichever model provider you configured, whenever the agent searches it.
       </p>
 
       <h2>7. Third-Party Services</h2>

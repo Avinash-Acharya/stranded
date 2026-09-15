@@ -20,10 +20,11 @@ contexts/    strategy doc, KB, full engineering reference, doc index
 **Pivoted 14 Sep 2026**: from "operational memory for a team's AI agents" to a **harness for
 vertical AI agents** with a marketplace endgame ("OpenRouter for AI agents"). Agents live at
 `stranded.page/<team-slug>/<agent>`. The four differentiators — scheduled runs, multi-day
-work, mid-run human approval, BYOK — are already built; most customer-facing copy (landing
-page, `/terms`, `/privacy`, `PLATFORM_CAPABILITIES`, MCP tool descriptions) still describes
-the old product and hasn't been rewritten. Full detail: `contexts/engineering-reference.md` →
-"What the pivot does to this codebase".
+work, mid-run human approval, BYOK — are already built. **The landing page is the one
+customer-facing surface still describing the old product** (checked 15 Sep 2026, not assumed:
+`/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP tool descriptions are all correct
+now). Rewriting it is a positioning call, deliberately left to the user. Full detail:
+`contexts/engineering-reference.md` → "What the pivot does to this codebase".
 
 ## Commands (run from an app directory)
 
@@ -82,8 +83,15 @@ rules below — both closed, not up for reinterpretation.
 - Mono is for tokens/ids/codes/numbers, never for sentences. A `<p>` of prose is sans at 13px+.
 - No tool-aggregation vendor (Composio etc.) — two buckets only: pasted API keys, or MCP/OAuth.
 - No vector/semantic memory for **team memory** (a four-rule write path, KB §9a.6). A
-  builder's ingested-knowledge retrieval index (Vectorize, not yet built) is a different,
-  unrelated store — do not merge the two.
+  builder's ingested-knowledge retrieval index (Vectorize, **shipped 15 Sep 2026** —
+  `agent_knowledge_docs` + `search_knowledge`) is a different, unrelated store — do not merge
+  the two. The separation is enforced in three places: a different physical store, a different
+  retrieval tool, and `isDurableFactCandidate`'s `retrievedText` gate, which stops a retrieved
+  passage being paraphrased back into team memory as if a teammate had said it.
+- Knowledge lives on **one Vectorize index per environment**, partitioned by a hashed `scope`
+  metadata filter that is the whole tenant boundary — never query without it. The `scope`
+  metadata index had to exist before the first vector was written and cannot be added
+  retroactively; recreating either index means re-ingesting every document.
 - Never refresh the system prompt mid-turn — only on an actual instruction-text change
   (`syncSessionInstructions`), or you break the customer's prompt-cache prefix.
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/

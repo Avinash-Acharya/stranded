@@ -28,7 +28,7 @@ export default function PrivacyPolicyPage() {
       </p>
 
       <h2>1. Information We Collect</h2>
-      <p>We collect information in five ways:</p>
+      <p>We collect information in six ways:</p>
       <ul>
         <li>
           <strong>Account information.</strong> Sign-in is Google-only. When you sign in we
@@ -64,6 +64,18 @@ export default function PrivacyPolicyPage() {
           person. Treat an agent the way you would treat any website run by a stranger, and do
           not send it passwords, card numbers, or anything you would not want its author to
           read.
+        </li>
+        <li>
+          <strong>Documents you load into an agent&rsquo;s knowledge base.</strong> You can give
+          an agent reference material by pasting text, uploading a file, or pointing us at a
+          URL, so it can search that material while it works. We store the text, and we send it
+          to Cloudflare&rsquo;s AI platform to build a search index over it — that step runs on
+          our own account, not on your model provider&rsquo;s. The material is then readable by
+          everyone who can talk to that agent, <strong>including visitors on its public
+          page</strong>, and passages from it are sent to the model provider you chose whenever
+          the agent searches it. Load only material you have the right to use and are content
+          for those people to see. Deleting a document removes both the text and its search
+          index.
         </li>
         <li>
           <strong>Usage data.</strong> Product analytics — page views, feature usage, device
@@ -306,7 +318,9 @@ export default function PrivacyPolicyPage() {
         Neither is configurable, and shortening or extending them is not something an agent or
         an API call can do. Your team&rsquo;s <strong>memory</strong> is deliberately not on
         that list: it is the durable record you asked us to keep, and it lives until you or
-        your team removes it.
+        your team removes it. The same is true of the documents you load into an agent&rsquo;s
+        knowledge base — they are kept until you delete them or the agent, and deleting either
+        removes the search index built from them.
       </p>
       <p>
         One more specific worth stating plainly.{" "}

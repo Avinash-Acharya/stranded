@@ -242,7 +242,12 @@ one that binds a builder's own agent at all.
 capability grid and `ThreeLinesSection` all still sell operational memory for a team's fleet,
 and `ThreeLinesSection` leads with flat pricing, which the pivot explicitly says not to do.
 The copy rules further down still govern *how* it gets rewritten; what it says is now wrong.
-Re-check the MCP tool descriptions before trusting either half of this paragraph.
+
+**The MCP tool descriptions were checked too (15 Sep 2026) and are fine** — that item was
+carried on the old list without anyone opening `mcp-server.ts`. All four (`recall`,
+`get_activity`, `run_agent`, `get_task`) describe exactly what they still do, and `recall`'s
+"this team's shared memory" is not pre-pivot language: team memory did not go anywhere, it
+simply stopped being the pitch. The one surface left is the landing page.
 
 **None of this is validated demand.** Pivot doc §12 is blunt: a competitor gap is not demand,
 and Pickaxe's users apparently live fine without scheduled runs. The question for five
@@ -1654,8 +1659,82 @@ the other order they get written twice.
    counter is an outage they have to clear by hand. A refused turn still runs, against a canned
    model, so it costs DO time and zero tokens.
 
+6. **Knowledge ingestion (Tier 1) — done (15 Sep 2026).** The largest remaining roadmap item,
+   and the thing separating "a harness that works" from "a harness someone else can ship a
+   vertical agent on" — until this, an agent knew only its instructions.
+
+   **Three sources, one path.** Paste, upload and URL differ only in how text is obtained
+   (`knowledge-source.ts`); everything after that — validate, meter, chunk, embed, index — is
+   `TeamDO.addKnowledgeDocument`, so the three cannot drift on what is too big or what counts
+   against a cap. Uploads and fetched pages go through `env.AI.toMarkdown()` (PDF, docx, xlsx,
+   HTML) rather than a per-format parser in the bundle; CSV/Markdown/plain text skip it, because
+   round-tripping a CSV through a converter rewrites the table the builder is about to ask
+   questions about. URL fetches reuse `rejectUnsafeVendorUrl` and carry its standing caveat.
+
+   **Where it lives.** `agent_knowledge_docs` on the **TeamDO**, keyed by agent *definition* —
+   so the builder's own instance and every end user's instance read the same documents, the same
+   sharing decision as `agent_profile`, avoiding the same rework. The **source text is stored**,
+   not only its embeddings: changing the model, chunk size or overlap would otherwise mean asking
+   every builder to re-upload, and keeping it makes that a background job. `MAX_DOC_CHARS` 200 KB,
+   `MAX_DOCS_PER_AGENT` 50, against a DO with 10 GB.
+
+   **One Vectorize index per environment** (`stranded-knowledge` / `stranded-knowledge-prod`),
+   created with `--preset=@cf/baai/bge-base-en-v1.5` so 768/cosine comes from the model rather
+   than from an assertion. Partitioned by a `scope` metadata filter — a 128-bit hash of
+   (teamId, agentName), **not** the two joined literally: Vectorize indexes only the first
+   **64 bytes** of a string property and matches filters against that truncation, so a long agent
+   name could push two agents onto one prefix — which is not a bad search result but one team's
+   documents answering another's. Namespaces are out for the same 64-byte reason plus their own
+   ceiling: **50,000 per index** would cap how many agents the platform could ever host. **The
+   `scope` filter is the entire tenant boundary and is never optional.** The metadata index had
+   to exist **before the first vector was written** (Vectorize only filters on metadata indexed
+   at insert time), so both were created on empty indexes and verified before deploy.
+
+   **Vector ids are capped at 64 bytes too**, which is why the scope is 32 hex characters and the
+   document id 12 — `scope:docId:chunkIndex` fits with room to spare. Deletion rebuilds ids from
+   the stored `chunk_count`, because Vectorize has **no delete-by-filter**; that column is what
+   makes deletion possible at all. Mutations are **asynchronous** (`mutationId`), so a document is
+   not searchable the moment ingest returns — the UI says so rather than animating a bar over an
+   interval nobody publishes.
+
+   **Two bugs the tests caught that reading the code did not.** `scopeKey` joined its inputs with
+   a newline under a comment asserting neither could contain one; the test showed two different
+   input pairs hashing identically. It is length-prefixed now, so there is nothing left to assume
+   in the function whose whole job is keeping one team's documents away from another's. And
+   `chunkText`'s target was not a bound at all: a full-size piece plus a full-size overlap tail
+   overshot it by `overlap + 2` every time.
+
+   **`KNOWLEDGE_INGESTS_PER_HOUR` is its own counter**, the one deliberate exception to "a new
+   trigger joins `recordTriggerFire`'s single per-team budget". Every kind in that counter spends
+   the *customer's* BYOK budget, which is why they must not add up; ingestion spends a Workers AI
+   call and a Vectorize write on *ours*. Folding it in would let a builder loading a document set
+   lock their own agents out of answering, and would meter a cost we pay against a ceiling sized
+   for a cost they pay.
+
+   **The memory gate shipped in the same commit**, per the standing rule. Retrieved passages never
+   reach `extractAndWriteMemory` directly — it only sees `userText`/`assistantText` — but the
+   reply is routinely a paraphrase of them, and a paraphrased manual looks exactly like a fact a
+   teammate stated. Unchecked, every question answered from a document copies a sentence of it
+   into team memory, merging the two stores CLAUDE.md requires to stay separate.
+   `isDurableFactCandidate` now takes `retrievedText` and rejects a restatement of it, reusing the
+   overlap gate built for a scheduled task's own prompt — on every branch, not only scheduled
+   runs, because a builder chatting with their own agent is where this fires most.
+
+   **`search_knowledge` is registered unconditionally**, including for agents with no documents.
+   `getTools()` is synchronous and runs *before* `beforeTurn`, so gating registration would need a
+   cache invalidated across the builder's instance and every end-user instance — precisely the
+   scheme `agent_profile` had to be rescued from. The empty case costs one `count(*)`.
+   `renderKnowledgeHits` carries the untrusted-content frame, which matters more here than for a
+   mid-turn fetch: this text was *invited in* and is retrieved again on every related question for
+   as long as the document exists.
+
+   **Vectorize is the one store a DO teardown does not clean up** — deleting a Durable Object
+   takes its SQLite with it, but the index is account-level — so `removeAgent` purges an agent's
+   vectors before its registry row goes.
+
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
-knowledge base (Vectorize), secrets management (Cloudflare Secrets Store), observability —
+knowledge base (Vectorize — **done, item 6 above**), secrets management (Cloudflare Secrets Store
+— done), observability —
 called out as the biggest "toy vs. trustworthy" divider and the main defence against support
 eating the week — and end-user auth. **Tier 2, what makes a vertical agent useful:**
 sandbox/code execution (Sandbox SDK on Containers), browser access (Browser Rendering, often
@@ -1666,7 +1745,7 @@ to wire up rather than things to build, which is a structural advantage over any
 
 **Worth borrowing from Pickaxe:** knowledge ingestion that is genuinely easy (paste text,
 upload a file, point at a URL) and a simple per-agent analytics panel — cost, users, runs,
-last 7 days.
+last 7 days. **Both shipped** (build-order items 6 and 4).
 
 **Hold until builders ask:** a full no-code builder UI (the BYOK chatbot that already writes
 instructions and schedules is enough — builders do not need to write code when Stranded is
@@ -1676,7 +1755,7 @@ the harness), payment integration, custom domains, and any listing page beyond "
 verification before publishing, visibility into what is running, and a kill switch. Free
 hosting with open signup invites phishing and spam; path-based hosting limits the blast
 radius, but a flagged domain still breaks everything at once. Check what Pickaxe's ToS does
-here first. **Two of the four shipped 15 Sep 2026; one is half-done; one is blocked:**
+here first. **Three of the four shipped 15 Sep 2026; one is blocked:**
 
 - **Reserved-word blocklist — done.** `RESERVED_TEAM_SLUGS` (`team-slug.ts`) closes two
   unrelated holes with one list: the route collision this file already flagged (a team slugged
@@ -1696,12 +1775,28 @@ here first. **Two of the four shipped 15 Sep 2026; one is half-done; one is bloc
   chokepoint, refuses with a canned model so nothing is spent on the builder's key) and the
   end-user availability probe the mint route already calls, plus the WS connection itself for
   a token minted before the suspension. The visitor-facing text carries **no reason**.
-- **Visibility — half-done, and the missing half is structural.** `/admin/agents?teamId=`
-  lists one team's agents. Cross-team ("what is running *on the platform*") is not built and
-  is not a small addition: TeamDOs are per-team, the team list lives in web's D1, and
-  `PlatformDO` is already the hardest scaling ceiling here and must not grow a registry of
-  every agent. Whatever builds it should probably read D1 from `web`, not add a global index
-  to `agent`.
+- **Visibility — done, in two halves.** `/admin/agents?teamId=` (agent Worker) lists one team's
+  agents and is the kill switch's own surface. Cross-team — "what is running *on the platform*"
+  — is `/api/platform/teams` and `/api/platform/agents` in **`apps/web`**, because the list of
+  every team exists in exactly one place (web's D1 `organization` table) and `agent` may not read
+  it. **No global index was added**: the team list is read where it lives, and each team's
+  registry is fetched from the Worker that owns it, one bounded page at a time.
+
+  **`PLATFORM_ADMIN_SECRET` stays on one Worker.** It is hand-typed and only one person holds it;
+  a second copy on `web` would be two things to rotate and two places to leak it from. The web
+  routes take it from the caller's header, verify it against `agent`'s new `/admin/whoami` over
+  the AGENT service binding, and forward that same header on the per-team fan-out — storing
+  nothing. Verification **fails closed**: an unreachable agent Worker is a 502, never a pass, or a
+  deploy blip becomes an unauthenticated listing of every team. One team's failure stays on that
+  team's row rather than rejecting the page, because this screen gets opened when something is
+  already wrong.
+
+  Page size is capped (`PLATFORM_MAX_LIMIT`) against both Workers' 200-subrequest limit, and
+  pagination is **offset**, deliberately — an operator console over tens of rows, where "page 3
+  of 7" is the shape the reader can act on. `apps/admin` grew a platform overview above the
+  by-team panel; both now render an agent through one shared builder using `textContent` rather
+  than `innerHTML`, since display names and suspension reasons are free text on the one page that
+  holds the admin secret.
 - **Email verification before publishing — blocked on a product decision, not on code.**
   `emailVerified` already exists (better-auth's default column) and better-auth ships
   `requireEmailVerification`/`sendVerificationEmail`. What does not exist is **any** way to
@@ -1713,7 +1808,10 @@ here first. **Two of the four shipped 15 Sep 2026; one is half-done; one is bloc
 
 The legal pages were brought in line the same day (Terms §1/§5/§9, Privacy §1) — the
 impersonation prohibition, the agent-level suspension right, and the end-user collection path
-that shipped on 14 Sep and was disclosed nowhere. **The landing page was deliberately left
+that shipped on 14 Sep and was disclosed nowhere. Knowledge ingestion added a sixth collection
+path the same week (Privacy §1/§6, Terms §6): text we store and send to Cloudflare's AI platform
+on *our* account, readable by everyone who can talk to that agent including visitors on its
+public page, with the right-to-reproduce obligation stated where a builder will see it. **The landing page was deliberately left
 alone**: it is a positioning rewrite, not a factual correction, and it is still the largest
 open copy debt (see "Landing page — closed copy decisions" above).
 
