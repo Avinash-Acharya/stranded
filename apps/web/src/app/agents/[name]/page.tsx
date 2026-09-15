@@ -16,6 +16,7 @@ import { SlackTrigger } from "@/components/app/slack-trigger";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { AgentAnalytics } from "@/components/app/agent-analytics";
+import { AgentKnowledge } from "@/components/app/agent-knowledge";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -96,6 +97,7 @@ type EditableTask = {
 const AGENT_TOC_ITEMS = [
   { id: "settings", label: "Settings" },
   { id: "analytics", label: "Analytics" },
+  { id: "knowledge", label: "Knowledge" },
   { id: "listing", label: "Listing" },
   { id: "tasks", label: "Tasks" },
   { id: "webhook", label: "Webhook" },
@@ -440,6 +442,15 @@ export default function AgentEditPage() {
           <Card id="analytics" className="scroll-mt-24 p-6">
             <SectionHeader label="Analytics" />
             <AgentAnalytics agentName={name} />
+          </Card>
+
+          {/* Knowledge ingestion (Tier 1, pivot doc §9). Placed directly under
+              Settings and above Tasks because it is part of what the agent
+              KNOWS, like its instructions - not part of what it DOES, which is
+              everything from Tasks down. */}
+          <Card id="knowledge" className="scroll-mt-24 p-6">
+            <SectionHeader label="Knowledge" />
+            <AgentKnowledge agentName={name} canManage={canManage} />
           </Card>
 
           <Card id="listing" className="scroll-mt-24 space-y-5 p-6">

@@ -416,3 +416,72 @@ describe("isDurableFactCandidate: the platform's own prompt is not a team fact",
     expect(isDurableFactCandidate(key, content, { turnText })).toBe(true);
   });
 });
+
+// Knowledge ingestion (Tier 1, pivot doc §9). CLAUDE.md's standing rule is
+// that every new source of text entering a turn is a new source of
+// extractable junk for team memory, and that the gate ships in the same
+// commit. `search_knowledge` is that new source: the passages never reach the
+// extractor directly - it only ever sees userText and assistantText - but the
+// assistant's reply is routinely a paraphrase of them, and a paraphrased
+// manual looks exactly like a fact a teammate stated.
+//
+// Unchecked, every question answered from an uploaded document copies a
+// sentence of that document into team memory, merging the two stores
+// CLAUDE.md requires to stay separate.
+describe("isDurableFactCandidate: retrieved documents are not team facts", () => {
+  const retrievedText =
+    "Refunds are issued within fourteen business days of an approved return. " +
+    "Shipping charges are not refundable. Customers must include the original " +
+    "packing slip with any returned merchandise.";
+
+  it("rejects a candidate that is mostly a restatement of a retrieved passage", () => {
+    expect(
+      isDurableFactCandidate(
+        "refund_window",
+        "Refunds are issued within fourteen business days of an approved return.",
+        { retrievedText },
+      ),
+    ).toBe(false);
+  });
+
+  it("rejects a reworded restatement, not just a verbatim copy", () => {
+    expect(
+      isDurableFactCandidate(
+        "refunds",
+        "Approved returns get refunds within fourteen business days; shipping charges are not refundable.",
+        { retrievedText },
+      ),
+    ).toBe(false);
+  });
+
+  // The gate must not swallow the turn entirely. A real team fact stated in
+  // the same conversation that happened to consult a document still belongs
+  // in team memory - overlap is measured against the passages, so something
+  // that is not a restatement of them still gets through.
+  it("still accepts a genuine team fact stated in a turn that consulted a document", () => {
+    expect(
+      isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.", {
+        retrievedText,
+        turnText: "we deploy every Tuesday",
+      }),
+    ).toBe(true);
+  });
+
+  // Applied on every branch, unlike promptText - a builder chatting with
+  // their own agent is the commonest way this fires, not a scheduled run.
+  it("is independent of whether the turn was scheduled", () => {
+    const content = "Shipping charges are not refundable.";
+    expect(isDurableFactCandidate("shipping", content, { retrievedText })).toBe(false);
+    expect(
+      isDurableFactCandidate("shipping", content, { retrievedText, promptText: "unrelated" }),
+    ).toBe(false);
+  });
+
+  it("changes nothing when the turn retrieved no documents", () => {
+    expect(
+      isDurableFactCandidate("deploy_cadence", "The team deploys every Tuesday.", {
+        turnText: "we deploy every Tuesday",
+      }),
+    ).toBe(true);
+  });
+});

@@ -179,6 +179,9 @@ import {
 import { withTaskManagementIfRunningATask } from "./tools/manage-tasks";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
+import { collectRetrievedText, searchKnowledgeTool } from "./tools/search-knowledge";
+import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
+import { extractKnowledgeSource } from "./knowledge-source";
 
 export { TeamDO } from "./team";
 export { PlatformDO } from "./platform";
@@ -2193,6 +2196,18 @@ export class StrandedAgent extends Think<Env> {
   // continuous turn-processing execution, with no idle gap for hibernation
   // to evict the instance in between.
   private _turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
+
+  // Knowledge ingestion (Tier 1, pivot doc §9): the passages this turn's
+  // `search_knowledge` calls returned, accumulated by the tool's own execute
+  // and read-and-cleared by onChatResponse. Exactly the `_turnUsage` pattern
+  // directly above, with the same hibernation argument - a tool call and the
+  // onChatResponse closing that turn are one continuous execution.
+  //
+  // It exists for the memory gate, not for the model: see
+  // tools/search-knowledge.ts's `collectRetrievedText` for why a turn that
+  // read the builder's documents must not have them mined back into team
+  // memory.
+  private _turnRetrievedText: string[] = [];
 
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
@@ -4931,7 +4946,27 @@ export class StrandedAgent extends Think<Env> {
     // stops the model being *told* to call it; this stops the tool being
     // there to call. Both halves are needed - prose is not enforcement, as
     // propose_config's own `name`-field history in CLAUDE.md records.
-    const baseTools = { ...toolSet, search_history: searchHistoryTool(this.session) };
+    // Knowledge ingestion (Tier 1, pivot doc §9). Registered on the same
+    // terms as search_history directly below - read-only, over material the
+    // builder curated themselves, with no external fetch and no state change
+    // - so it sits outside the propose_config/unattended-run threat model and
+    // is available on scheduled and approved runs too.
+    //
+    // Reads the DEFINITION's knowledge, deliberately: `definitionName`, not
+    // an instance key, so an end user chatting with a public agent searches
+    // the same documents the builder loaded. Same sharing decision as
+    // agent_profile, for the same reason.
+    const knowledgeTools = searchKnowledgeTool(async (query) => {
+      const hits = await team.searchAgentKnowledge(this.instanceRef.definitionName, query);
+      const text = collectRetrievedText(hits);
+      if (text) this._turnRetrievedText.push(text);
+      return hits;
+    });
+    const baseTools = {
+      ...toolSet,
+      ...knowledgeTools,
+      search_history: searchHistoryTool(this.session),
+    };
     return withTaskManagementIfRunningATask(
       this.instanceRef.endUserId !== null
         ? baseTools
@@ -5559,11 +5594,22 @@ export class StrandedAgent extends Think<Env> {
     //
     // If per-end-user memory is ever wanted it belongs on the end-user
     // instance's own DO, keyed to that instance - not in the team's.
+    // Read and cleared unconditionally, before the end-user branch below:
+    // an end-user turn never reaches the extractor at all, but it can still
+    // have called search_knowledge, and leaving that text on the field would
+    // hand it to whichever turn ran next on this instance.
+    const retrievedText = this._turnRetrievedText.join("\n");
+    this._turnRetrievedText = [];
     if (this.instanceRef.endUserId === null) {
       await extractAndWriteMemory(
         this.env.AI,
         team,
-        { userText, assistantText, isScheduledRun: scheduledKind === "scheduled" },
+        {
+          userText,
+          assistantText,
+          isScheduledRun: scheduledKind === "scheduled",
+          retrievedText: retrievedText || undefined,
+        },
         {
           writtenBy: EXTRACTOR_ATTRIBUTION,
           agentName,
@@ -7146,6 +7192,103 @@ export default {
         endUserId,
       });
       return Response.json({ name, ...usage });
+    }
+
+    // Knowledge ingestion (Tier 1, pivot doc §9) - list, add and remove the
+    // reference documents behind `search_knowledge`.
+    //
+    // GET has no role gate, matching /config's GET: any team member can
+    // already read this agent's instructions and tools, and a list of
+    // document titles is the same class of thing. WRITE is owner/admin only,
+    // matching /config's PATCH - ingestion changes what every instance of
+    // this definition answers with, including every end user's, which is a
+    // configuration change in everything but name.
+    //
+    // THREE SOURCES, ONE PATH. Paste, upload and URL differ only in how text
+    // is obtained; everything after that - validation, the rate window,
+    // chunking, embedding, indexing - is TeamDO.addKnowledgeDocument, so the
+    // three cannot drift on what is too big or what counts against the cap.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/knowledge") &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (request.method === "POST" && identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "knowledge") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+
+      if (request.method === "GET") {
+        return Response.json({
+          name,
+          documents: await team.listKnowledgeDocuments(name),
+          limits: { maxDocs: MAX_DOCS_PER_AGENT, maxChars: MAX_DOC_CHARS },
+        });
+      }
+
+      const extracted = await extractKnowledgeSource(request, env);
+      if (!extracted.ok) {
+        return Response.json({ error: extracted.error }, { status: extracted.status });
+      }
+      const result = await team.addKnowledgeDocument({
+        agentName: name,
+        title: extracted.title,
+        sourceKind: extracted.sourceKind,
+        sourceRef: extracted.sourceRef,
+        text: extracted.text,
+        createdBy: identity.userId,
+      });
+      if (!result.ok) {
+        return Response.json({ error: result.error }, { status: 400 });
+      }
+      await team.logActivity({
+        kind: "config",
+        agentName: name,
+        runId: crypto.randomUUID(),
+        triggeredBy: identity.userId,
+        userText: `Added knowledge document "${result.doc.title}" (${extracted.sourceKind})`,
+        assistantText: `${result.doc.chunk_count} passages indexed`,
+        status: "completed",
+      });
+      return Response.json({ document: result.doc });
+    }
+
+    // DELETE /api/team/agent/:name/knowledge/:docId - removes the row and its
+    // vectors together (TeamDO.deleteKnowledgeDocument does both, in the only
+    // order that cannot orphan vectors).
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.includes("/knowledge/") &&
+      request.method === "DELETE"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      const docId = decodeURIComponent(segments[2] ?? "");
+      if (!name || !docId || segments.length !== 3 || segments[1] !== "knowledge") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const removed = await team.deleteKnowledgeDocument(name, docId);
+      if (!removed) {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      return Response.json({ ok: true });
     }
 
     // Which propose_config proposals in this agent's transcript have already

@@ -243,7 +243,7 @@ function isRestatementOfPrompt(content: string, promptText: string): boolean {
 export function isDurableFactCandidate(
   key: string,
   content: string,
-  context?: { promptText?: string; turnText?: string },
+  context?: { promptText?: string; turnText?: string; retrievedText?: string },
 ): boolean {
   const text = content.trim();
   if (!key.trim() || text.length < MIN_FACT_LENGTH) return false;
@@ -260,6 +260,25 @@ export function isDurableFactCandidate(
   if (EVENT_COUNT_PATTERN.test(text)) return false; // "events" failure mode
   if (ASSISTANT_OFFER_PATTERN.test(text)) return false; // "let me know" failure mode
   if (context?.promptText && isRestatementOfPrompt(text, context.promptText)) return false;
+  // Knowledge ingestion (Tier 1, pivot doc §9). A turn that called
+  // `search_knowledge` had passages of the builder's own uploaded documents
+  // put in front of the model, and the reply is routinely a paraphrase of
+  // them - which this extractor cannot distinguish from a fact a teammate
+  // stated, because by construction it looks exactly like one. Unchecked,
+  // every question answered from a manual copies a sentence of that manual
+  // into team memory, and the two stores CLAUDE.md requires to stay separate
+  // merge one row at a time.
+  //
+  // Same overlap test as `promptText` above, and for the same underlying
+  // reason: this is text the model was HANDED, not text a human on the team
+  // chose to say. Applied to chat turns as well as scheduled ones, unlike
+  // `promptText` - a builder chatting with their own agent is exactly when
+  // this fires most.
+  //
+  // It does not catch a genuinely new fact stated in the same turn, which is
+  // correct: overlap is measured against the retrieved passages, so a fact
+  // that is not mostly a restatement of them still gets through.
+  if (context?.retrievedText && isRestatementOfPrompt(text, context.retrievedText)) return false;
   return true;
 }
 
@@ -353,7 +372,17 @@ export function existingSubjectsPromptBlock(
 export async function extractAndWriteMemory(
   ai: Ai,
   team: DurableObjectStub<TeamDO>,
-  turn: { userText: string; assistantText: string; isScheduledRun?: boolean },
+  turn: {
+    userText: string;
+    assistantText: string;
+    isScheduledRun?: boolean;
+    /**
+     * The passages `search_knowledge` returned during this turn, if any -
+     * see `isDurableFactCandidate`'s `retrievedText` gate for why a turn
+     * that read the builder's documents must not mine them into team memory.
+     */
+    retrievedText?: string;
+  },
   attribution: { writtenBy: string; agentName: string; runId: string },
 ): Promise<void> {
   if (!turn.assistantText.trim()) return;
@@ -398,6 +427,11 @@ export async function extractAndWriteMemory(
     const gateContext = {
       turnText: `${turn.userText}\n${turn.assistantText}`,
       ...(turn.isScheduledRun ? { promptText: turn.userText } : {}),
+      // Passed on every branch, like turnText and unlike promptText: a
+      // builder chatting with their own agent is the commonest way a
+      // knowledge document gets paraphrased into a plausible-looking "team
+      // fact", not a scheduled run.
+      ...(turn.retrievedText ? { retrievedText: turn.retrievedText } : {}),
     };
     for (const fact of object.facts) {
       if (!isDurableFactCandidate(fact.key, fact.content, gateContext)) {

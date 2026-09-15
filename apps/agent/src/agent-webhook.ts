@@ -86,6 +86,32 @@ export const RATE_WINDOW_MS = 60 * 60 * 1000;
  */
 export const INSTANCE_RUNS_PER_HOUR = 200;
 
+/**
+ * The per-team cap on knowledge ingestion (Tier 1, pivot doc §9).
+ *
+ * ITS OWN COUNTER, NOT `recordTriggerFire`'S - which is a deliberate exception
+ * to the rule directly above, and the reason is what each counter protects.
+ * Every kind in that shared counter spends the *customer's* BYOK model budget,
+ * which is why they cannot be allowed to add up. Ingestion spends neither a
+ * turn nor their key: it runs a Workers AI embedding call and a Vectorize
+ * write, both on OUR account. Folding it into the trigger budget would let a
+ * builder loading a document set lock their own agents out of answering, which
+ * is a worse outage than anything the shared ceiling prevents - and would
+ * meter a cost we pay against a ceiling sized for a cost they pay.
+ *
+ * WHY 60 AN HOUR. It has to clear the one legitimate burst that exists -
+ * setting an agent up by loading its whole document set at once - and
+ * `MAX_DOCS_PER_AGENT` is 50, so an hour must comfortably exceed a full
+ * per-agent load. It has to bite well before the real cost does: a document is
+ * up to 200 KB, so 60 is at most ~12 MB of text embedded per team per hour.
+ *
+ * Structural caps do most of the work here and the rate cap is the backstop,
+ * which is the other way round from the trigger budget: `MAX_DOCS_PER_AGENT`
+ * and `MAX_DOC_CHARS` (knowledge-ingest.ts) bound the store itself, and no
+ * amount of patience gets a builder past them.
+ */
+export const KNOWLEDGE_INGESTS_PER_HOUR = 60;
+
 /** Deliveries kept for the settings page's "recent deliveries" list, rejections included. */
 export const WEBHOOK_DELIVERY_LOG_SIZE = 50;
 

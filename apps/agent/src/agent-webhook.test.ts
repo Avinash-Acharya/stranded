@@ -7,6 +7,7 @@ import {
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
   INSTANCE_RUNS_PER_HOUR,
+  KNOWLEDGE_INGESTS_PER_HOUR,
   RATE_WINDOW_MS,
   readPresentedSecret,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
@@ -18,6 +19,7 @@ import {
 } from "./agent-webhook";
 import { INBOX_FIRES_PER_HOUR } from "./agent-email";
 import { SLACK_FIRES_PER_HOUR } from "./agent-slack";
+import { MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 
 const h = (init: Record<string, string>) => new Headers(init);
 
@@ -295,6 +297,15 @@ describe("evaluateRateWindow (the fire cap)", () => {
     expect(INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(HOOK_FIRES_PER_HOUR);
     // One instance must never out-run what the whole team is allowed.
     expect(INSTANCE_RUNS_PER_HOUR).toBeLessThanOrEqual(TEAM_WEBHOOK_FIRES_PER_HOUR);
+  });
+
+  it("lets a team load a full document set for one agent within the hour", () => {
+    // The knowledge cap is the one exception to the shared-counter rule, and
+    // its floor is a product requirement rather than a tuning choice: setting
+    // an agent up means loading its whole document set at once, and
+    // MAX_DOCS_PER_AGENT is the size of that set. A cap at or below it would
+    // stall a builder in the middle of their first serious use of the feature.
+    expect(KNOWLEDGE_INGESTS_PER_HOUR).toBeGreaterThan(MAX_DOCS_PER_AGENT);
   });
 });
 

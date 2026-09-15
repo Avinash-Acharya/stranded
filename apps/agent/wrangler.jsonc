@@ -45,6 +45,29 @@
   "ai": {
     "binding": "AI"
   },
+  // Tier 1 of the pivot doc's roadmap (§9): retrieval over a builder's
+  // ingested knowledge base. ONE index per environment, shared by every team,
+  // partitioned by a `scope` metadata filter - see knowledge-ingest.ts's
+  // `scopeKey` for why that rather than a namespace or an index per team
+  // (namespaces cap at 50,000 per index, which would be a ceiling on how many
+  // agents the platform could ever host).
+  //
+  // Created with `--preset=@cf/baai/bge-base-en-v1.5`, which fixes dimensions
+  // at 768 and the metric at cosine to match the embedding model rather than
+  // asserting those numbers by hand. The `scope` metadata index was created
+  // separately, and HAD to exist before the first vector was written -
+  // Vectorize only filters on metadata indexed at insert time, so a filter
+  // added later silently matches nothing for everything already in the index.
+  // Recreating either means re-ingesting every document, which is exactly why
+  // knowledge-store.ts keeps the source text.
+  //
+  // Not on the inherited list, so it is repeated in full inside env.preview.
+  "vectorize": [
+    {
+      "binding": "KNOWLEDGE",
+      "index_name": "stranded-knowledge-prod"
+    }
+  ],
   "vars": {
     // Master switch for every /debug/* route (server.ts's choke point, just
     // after resolveIdentity). Those are dev aids with no role gate of their
@@ -226,6 +249,17 @@
       "ai": {
         "binding": "AI"
       },
+      // A SEPARATE index from production's, not a shared one. The scope key
+      // is a hash of (teamId, agentName) and both environments have teams
+      // with real ids, so one index would put preview's test documents in the
+      // same store as a customer's - and a Vectorize index has no environment
+      // dimension to filter on afterwards.
+      "vectorize": [
+        {
+          "binding": "KNOWLEDGE",
+          "index_name": "stranded-knowledge"
+        }
+      ],
       // Namespace ids are scoped to the Worker, so preview and production can
       // share 2001 without sharing a counter (same note as apps/web's).
       "ratelimits": [

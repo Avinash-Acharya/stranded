@@ -1,6 +1,33 @@
 import { Agent } from "agents";
 import { AgentSearchProvider } from "agents/experimental/memory/session";
-import { evaluateRateWindow, TEAM_WEBHOOK_FIRES_PER_HOUR } from "./agent-webhook";
+import {
+  evaluateRateWindow,
+  KNOWLEDGE_INGESTS_PER_HOUR,
+  TEAM_WEBHOOK_FIRES_PER_HOUR,
+} from "./agent-webhook";
+import {
+  chunkText,
+  deriveTitle,
+  newDocumentId,
+  scopeKey,
+  validateDocumentText,
+} from "./knowledge-ingest";
+import {
+  deleteDocumentVectors,
+  indexDocument,
+  searchKnowledge,
+  type KnowledgeHit,
+} from "./knowledge-index";
+import {
+  countKnowledgeDocs,
+  deleteKnowledgeDoc,
+  getKnowledgeDoc,
+  insertKnowledgeDoc,
+  knowledgeDocRefs,
+  listKnowledgeDocs,
+  PREVIEW_CHARS,
+  type KnowledgeDocSummary,
+} from "./knowledge-store";
 import {
   discoverOAuthServerInfo,
   refreshAuthorization,
@@ -576,6 +603,46 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // Tier 1 of the pivot doc's roadmap (§9): a builder's ingested knowledge
+    // base, per agent DEFINITION - which is why it lives here and not on the
+    // agent DO, so the builder's own instance and every end user's instance
+    // read the same documents. knowledge-store.ts holds the CRUD and the full
+    // reasoning, including why the source text is stored rather than only its
+    // embeddings.
+    //
+    // NOT `team_knowledge`, and never to be merged with it. That table is
+    // team memory - the four-rule curated write path with a standing "no
+    // vector/semantic memory" decision on it. This is unrelated reference
+    // material belonging to one agent, and the separation is a closed
+    // decision in CLAUDE.md.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_knowledge_docs (
+        id           TEXT PRIMARY KEY,
+        agent_name   TEXT NOT NULL,
+        title        TEXT NOT NULL,
+        source_kind  TEXT NOT NULL,
+        source_ref   TEXT,
+        body         TEXT NOT NULL,
+        char_count   INTEGER NOT NULL,
+        chunk_count  INTEGER NOT NULL,
+        created_by   TEXT NOT NULL,
+        created_at   TEXT NOT NULL
+      )
+    `;
+    this.sql`
+      CREATE INDEX IF NOT EXISTS idx_agent_knowledge_docs_agent
+      ON agent_knowledge_docs (agent_name, created_at DESC)
+    `;
+    // The ingestion rate window (see recordKnowledgeIngest). Its own table
+    // rather than a row in trigger_fires, because it is counting a different
+    // kind of thing - see that method for why.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS knowledge_ingest_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
     this.ready = true;
   }
 
@@ -1127,6 +1194,197 @@ export class TeamDO extends Agent<Env> {
     return allowed;
   }
 
+  /**
+   * The per-team ingestion window. See `KNOWLEDGE_INGESTS_PER_HOUR` for why
+   * this is a separate counter from `recordTriggerFire` rather than another
+   * kind inside it - short version: that one bounds the customer's model
+   * spend, this one bounds ours.
+   *
+   * Counts a refused attempt too, same as every other window here.
+   */
+  async recordKnowledgeIngest(): Promise<boolean> {
+    this.ensureReady();
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM knowledge_ingest_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      KNOWLEDGE_INGESTS_PER_HOUR,
+    );
+    this.sql`
+      INSERT INTO knowledge_ingest_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  // ------------------------------------------------- knowledge (Tier 1, §9)
+  //
+  // The RPC surface over `agent_knowledge_docs`. Vectorize and Workers AI are
+  // both touched from HERE rather than from the caller, for one reason: the
+  // SQLite row and the vectors must not be able to disagree about what exists.
+  // Splitting them across a DO boundary would make "row written, vectors not"
+  // a routine outcome of a retry.
+
+  async listKnowledgeDocuments(agentName: string): Promise<KnowledgeDocSummary[]> {
+    this.ensureReady();
+    return listKnowledgeDocs(this.sql.bind(this), agentName);
+  }
+
+  async countKnowledgeDocuments(agentName: string): Promise<number> {
+    this.ensureReady();
+    return countKnowledgeDocs(this.sql.bind(this), agentName);
+  }
+
+  /**
+   * Chunks, embeds, indexes and records one document.
+   *
+   * ORDER MATTERS AND IS DELIBERATE: vectors first, row second. The two ways
+   * this can fail leave two different messes, and only one of them is
+   * recoverable by the builder.
+   *
+   *   - Vectors written, row not: orphaned vectors nobody can find or delete,
+   *     because deletion rebuilds ids from the row's chunk count. Invisible
+   *     and permanent.
+   *   - Row written, vectors not: a document listed in the UI that never
+   *     matches a search. Visible, and one click to delete and retry.
+   *
+   * Writing the row last means a failed embed leaves nothing at all, and the
+   * only orphan window is a crash in between - narrow, and the row is written
+   * synchronously right after.
+   */
+  async addKnowledgeDocument(input: {
+    agentName: string;
+    title?: string;
+    sourceKind: string;
+    sourceRef: string | null;
+    text: string;
+    createdBy: string;
+  }): Promise<{ ok: true; doc: KnowledgeDocSummary } | { ok: false; error: string }> {
+    this.ensureReady();
+    const sql = this.sql.bind(this);
+    const existing = countKnowledgeDocs(sql, input.agentName);
+    const validated = validateDocumentText(input.text, existing);
+    if (!validated.ok) return validated;
+
+    if (!(await this.recordKnowledgeIngest())) {
+      return {
+        ok: false,
+        error: "This team has hit its hourly limit on knowledge uploads. It resets within the hour.",
+      };
+    }
+
+    const chunks = chunkText(validated.text);
+    if (chunks.length === 0) {
+      return { ok: false, error: "There was no readable text in that." };
+    }
+    const title = (input.title?.trim() || deriveTitle(validated.text, input.sourceRef ?? "Untitled")).slice(0, 200);
+    const docId = newDocumentId();
+    const scope = await scopeKey(this.name, input.agentName);
+
+    try {
+      await indexDocument(this.env.AI, this.env.KNOWLEDGE, { scope, docId, title, chunks });
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Indexing failed: ${error instanceof Error ? error.message : "unknown error"}`,
+      };
+    }
+
+    const now = new Date().toISOString();
+    insertKnowledgeDoc(sql, {
+      id: docId,
+      agent_name: input.agentName,
+      title,
+      source_kind: input.sourceKind,
+      source_ref: input.sourceRef,
+      body: validated.text,
+      char_count: validated.text.length,
+      chunk_count: chunks.length,
+      created_by: input.createdBy,
+      created_at: now,
+    });
+    return {
+      ok: true,
+      doc: {
+        id: docId,
+        agent_name: input.agentName,
+        title,
+        source_kind: input.sourceKind,
+        source_ref: input.sourceRef,
+        char_count: validated.text.length,
+        chunk_count: chunks.length,
+        created_by: input.createdBy,
+        created_at: now,
+        preview: validated.text.slice(0, PREVIEW_CHARS),
+      },
+    };
+  }
+
+  /**
+   * Deletes a document and its vectors.
+   *
+   * Vectors first again, and for the mirror-image reason: dropping the row
+   * first would lose the chunk count that is the only way to name the vectors,
+   * leaving them in the index answering searches forever with no way to reach
+   * them.
+   */
+  async deleteKnowledgeDocument(agentName: string, id: string): Promise<boolean> {
+    this.ensureReady();
+    const sql = this.sql.bind(this);
+    const row = getKnowledgeDoc(sql, agentName, id);
+    if (!row) return false;
+    const scope = await scopeKey(this.name, agentName);
+    await deleteDocumentVectors(this.env.KNOWLEDGE, scope, id, row.chunk_count);
+    deleteKnowledgeDoc(sql, agentName, id);
+    return true;
+  }
+
+  /**
+   * Every document for one agent, gone - called when an agent is destroyed and
+   * when a team offboards, so Vectorize does not accumulate the only surviving
+   * copy of a deleted team's documents.
+   */
+  async purgeAgentKnowledge(agentName: string): Promise<{ purged: number }> {
+    this.ensureReady();
+    const sql = this.sql.bind(this);
+    const refs = knowledgeDocRefs(sql, agentName);
+    if (refs.length === 0) return { purged: 0 };
+    const scope = await scopeKey(this.name, agentName);
+    for (const ref of refs) {
+      // Best effort per document: one Vectorize failure must not stop the
+      // rest of a teardown, which is the caller's last chance to clean up.
+      try {
+        await deleteDocumentVectors(this.env.KNOWLEDGE, scope, ref.id, ref.chunk_count);
+      } catch {
+        // Swallowed deliberately - see above.
+      }
+      deleteKnowledgeDoc(sql, agentName, ref.id);
+    }
+    return { purged: refs.length };
+  }
+
+  /**
+   * The read path behind the `search_knowledge` tool.
+   *
+   * Returns hits, not rendered text: the framing that marks this as untrusted
+   * reference data belongs at the one place that hands it to a model
+   * (`renderKnowledgeHits`), not smeared across every caller.
+   */
+  async searchAgentKnowledge(agentName: string, query: string): Promise<KnowledgeHit[]> {
+    this.ensureReady();
+    if (!query.trim()) return [];
+    // Cheap guard against an embedding call for an agent that has never had a
+    // document: this is the common case for most agents on the platform, and
+    // the tool is registered unconditionally.
+    if (countKnowledgeDocs(this.sql.bind(this), agentName) === 0) return [];
+    const scope = await scopeKey(this.name, agentName);
+    return searchKnowledge(this.env.AI, this.env.KNOWLEDGE, scope, query);
+  }
+
   async logActivity(entry: ActivityEntry): Promise<void> {
     this.ensureReady();
     this.sql`
@@ -1313,6 +1571,18 @@ export class TeamDO extends Agent<Env> {
     // it already enumerates team_agents (destroyAllTeamAgents) instead of a
     // fixed name list.
     agentInstances.removeInstancesForDefinition(this.sql.bind(this), name);
+    // Knowledge ingestion (Tier 1, pivot doc §9): the vectors go with the
+    // agent. Vectorize is the one store in this product that a DO teardown
+    // does NOT clean up on its own - deleting a Durable Object takes its
+    // SQLite with it, but the index is account-level, so a deleted agent
+    // whose vectors survive is both a leak and a store nothing can ever
+    // reach again (the ids are rebuilt from a row that no longer exists).
+    //
+    // Deliberately before the registry row is removed. purgeAgentKnowledge
+    // reads `agent_knowledge_docs`, which is keyed by agent_name and not by
+    // anything removeAgent touches - but doing the destructive read first
+    // means a failure here leaves the agent visible rather than half-gone.
+    await this.purgeAgentKnowledge(name);
     teamAgents.removeAgent(this.sql.bind(this), name);
   }
 
