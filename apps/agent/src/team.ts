@@ -563,6 +563,19 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // The platform kill switch (pivot doc §10) - same idempotent-ALTER idiom
+    // again. Two columns rather than a `status` value, and team-agents.ts's
+    // TeamAgentRow.suspended_at carries the reasoning for that.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN suspended_at TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN suspended_reason TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     this.ready = true;
   }
 
@@ -1318,6 +1331,36 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentMetadata(this.sql.bind(this), name, metadata);
+  }
+
+  /**
+   * The platform kill switch's write side (pivot doc §10) - operator-only,
+   * reached from the agent Worker's /admin/agents routes behind
+   * PLATFORM_ADMIN_SECRET, never from any team-authenticated path. Passing
+   * null lifts the suspension.
+   *
+   * Nothing here checks that the agent exists: an operator suspending a name
+   * that was just deleted has already got what they wanted, and refusing
+   * would be a worse answer during the one situation this exists for.
+   */
+  async setAgentSuspension(
+    name: string,
+    suspension: { at: string; reason: string } | null,
+  ): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentSuspension(this.sql.bind(this), name, suspension);
+  }
+
+  /**
+   * The read side, called once per turn from the agent DO's beforeTurn and
+   * once per connection from the public availability probe. Kept as its own
+   * narrow RPC rather than having callers filter listAgents(): this is on the
+   * per-turn path, and listAgents() runs an instance-registry backfill loop
+   * over every row as a side effect.
+   */
+  async getAgentSuspension(name: string): Promise<{ at: string; reason: string } | null> {
+    this.ensureReady();
+    return teamAgents.getAgentSuspension(this.sql.bind(this), name);
   }
 
   // Lazily creates and returns this team's DEK. DOs are single-threaded only

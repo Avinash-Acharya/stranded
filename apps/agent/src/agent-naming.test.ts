@@ -44,7 +44,9 @@ function makeDb(): DatabaseSync {
       updated_at       TEXT NOT NULL,
       category         TEXT,
       description      TEXT,
-      pricing_note     TEXT
+      pricing_note     TEXT,
+      suspended_at     TEXT,
+      suspended_reason TEXT
     )
   `);
   return db;

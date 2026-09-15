@@ -79,6 +79,22 @@
   <button id="refreshBtn" class="secondary" type="button">Refresh</button>
 </fieldset>
 
+<!-- The platform kill switch (pivot doc §10). Scoped to one team per lookup
+     because TeamDOs are per-team and there is no cross-team agent index -
+     get the team id from the web side, paste it here. -->
+<fieldset id="killSection" style="display:none">
+  <legend>Agents — suspend / restore</legend>
+  <label>Team id (better-auth organization.id)</label>
+  <input id="killTeamId" placeholder="org_..." />
+  <button id="killLoadBtn" class="secondary" type="button">Load agents</button>
+  <div id="killMsg" class="msg"></div>
+  <div id="agentList"></div>
+  <p class="hint">Suspending stops every instance of that agent at once — the builder's own and
+    every end user's — across all seven triggers, and refuses the public chat page. It does not
+    delete anything and does not free an agent slot. The builder still sees the agent and the
+    reason; the reason is never shown to visitors.</p>
+</fieldset>
+
 <fieldset id="formSection" style="display:none">
   <legend>Add / update a vendor</legend>
   <form id="vendorForm">
@@ -207,11 +223,90 @@
       showMsg($("connectMsg"), "Connected.", true);
       $("listSection").style.display = "";
       $("formSection").style.display = "";
+      $("killSection").style.display = "";
+      $("killTeamId").value = localStorage.getItem("adminKillTeamId") || "";
       await loadVendors();
     } catch (e) {
       showMsg($("connectMsg"), "Connect failed: " + e.message, false);
     }
   });
+
+  // --- Kill switch (pivot doc §10) ---------------------------------------
+  $("killLoadBtn").addEventListener("click", () => loadAgents());
+
+  async function loadAgents() {
+    const teamId = $("killTeamId").value.trim();
+    if (!teamId) {
+      showMsg($("killMsg"), "Team id is required.", false);
+      return;
+    }
+    localStorage.setItem("adminKillTeamId", teamId);
+    const res = await fetch(baseUrl + "/admin/agents?teamId=" + encodeURIComponent(teamId), {
+      headers: headers(),
+    });
+    if (!res.ok) {
+      showMsg($("killMsg"), "Load failed: " + res.status + " " + (await res.text()), false);
+      return;
+    }
+    const data = await res.json();
+    const list = $("agentList");
+    list.innerHTML = "";
+    if (!data.agents || data.agents.length === 0) {
+      list.innerHTML = '<p class="hint">No agents registered for that team.</p>';
+      return;
+    }
+    showMsg($("killMsg"), "Loaded " + data.agents.length + " agent(s).", true);
+    for (const a of data.agents) {
+      const row = document.createElement("div");
+      row.className = "vendor";
+      const state = a.suspendedAt
+        ? "SUSPENDED " + a.suspendedAt + " — " + (a.suspendedReason || "no reason recorded")
+        : a.status;
+      row.innerHTML =
+        '<div class="meta"><div>' +
+        (a.displayName || a.name) +
+        "</div><div class=\"id\">" +
+        a.name +
+        " · " +
+        state +
+        "</div></div>";
+      const btn = document.createElement("button");
+      btn.type = "button";
+      if (a.suspendedAt) {
+        btn.className = "secondary";
+        btn.textContent = "Restore";
+        btn.addEventListener("click", () => setSuspension(a.name, null));
+      } else {
+        btn.className = "danger";
+        btn.textContent = "Suspend";
+        btn.addEventListener("click", () => {
+          // A reason is required by the route too - asked here so the refusal
+          // isn't the first time an operator learns that, mid-incident.
+          const reason = prompt("Why is " + a.name + " being suspended? (recorded, not shown to visitors)");
+          if (reason && reason.trim()) setSuspension(a.name, reason.trim());
+        });
+      }
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+  }
+
+  async function setSuspension(name, reason) {
+    const teamId = $("killTeamId").value.trim();
+    const url =
+      baseUrl + "/admin/agents/" + encodeURIComponent(name) + "/suspend?teamId=" + encodeURIComponent(teamId);
+    const res = await fetch(url, {
+      method: reason === null ? "DELETE" : "POST",
+      headers: headers({ "content-type": "application/json" }),
+      body: reason === null ? undefined : JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      showMsg($("killMsg"), "Failed: " + res.status + " " + (await res.text()), false);
+      return;
+    }
+    showMsg($("killMsg"), reason === null ? "Restored " + name + "." : "Suspended " + name + ".", true);
+    await loadAgents();
+  }
 
   async function loadVendors() {
     const res = await fetch(baseUrl + "/admin/vendors", { headers: headers() });

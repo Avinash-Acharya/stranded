@@ -77,15 +77,78 @@ export interface TeamAgentRow {
   category: string | null;
   description: string | null;
   pricing_note: string | null;
+  /**
+   * Platform kill switch (pivot doc §10). ISO timestamp an operator suspended
+   * this definition, or NULL. Every instance of the definition stops at once -
+   * the owner's and every end user's - because this is the definition
+   * registry, not the instance one.
+   *
+   * WHY NOT A `status` VALUE. `status` is the builder's own lifecycle
+   * (active/archived/destroying) and three things already read it: the
+   * archive flow frees an agent slot against the plan cap, `agentNamesForFanout`
+   * excludes 'destroying', and the builder's UI drives off it. A suspension
+   * is none of those. It must not free a slot (that would reward getting
+   * suspended with room to make another one), it must survive archive and
+   * unarchive, and above all the builder must not be able to clear it by
+   * flipping their own agent back to active. A separate column makes
+   * "operator-only, orthogonal to lifecycle" true by construction instead of
+   * by every future reader of `status` remembering it.
+   *
+   * The builder still SEES the agent, deliberately - it stays in the registry
+   * and in fan-out. Hiding it would mean an agent that stopped working with
+   * no visible reason, and the reason is exactly what they need.
+   */
+  suspended_at: string | null;
+  suspended_reason: string | null;
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
-           created_by, created_at, updated_at, category, description, pricing_note
+           created_by, created_at, updated_at, category, description, pricing_note,
+           suspended_at, suspended_reason
     FROM team_agents
     ORDER BY created_at ASC
   `;
+}
+
+/**
+ * The kill switch's write side - see TeamAgentRow.suspended_at for why this
+ * is its own column rather than a `status` value.
+ *
+ * `updated_at` is deliberately NOT touched. That column is the builder's own
+ * "when did I last change this", surfaced in their UI; an operator action is
+ * not an edit they made, and moving it would make a suspension look like
+ * their own last change.
+ */
+export function setAgentSuspension(
+  sql: SqlTaggedTemplate,
+  name: string,
+  suspension: { at: string; reason: string } | null,
+): void {
+  sql`
+    UPDATE team_agents
+    SET suspended_at = ${suspension ? suspension.at : null},
+        suspended_reason = ${suspension ? suspension.reason : null}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * Reads one definition's suspension without pulling the whole registry, since
+ * this is on the per-turn path (server.ts's beforeTurn). An unknown name reads
+ * as not suspended: the callers all validate existence separately, and a
+ * missing row must not become an outage for an agent that does exist.
+ */
+export function getAgentSuspension(
+  sql: SqlTaggedTemplate,
+  name: string,
+): { at: string; reason: string } | null {
+  const row = sql<{ suspended_at: string | null; suspended_reason: string | null }>`
+    SELECT suspended_at, suspended_reason FROM team_agents WHERE name = ${name}
+  `[0];
+  if (!row?.suspended_at) return null;
+  return { at: row.suspended_at, reason: row.suspended_reason ?? "" };
 }
 
 // No ON CONFLICT clause on purpose: a duplicate `name` must throw via

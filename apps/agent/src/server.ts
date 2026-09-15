@@ -844,6 +844,44 @@ function instanceRunLimitedModel(): MockLanguageModelV4 {
   });
 }
 
+// The platform kill switch's canned reply (pivot doc §10), same idiom again.
+// Deliberately says nothing about WHY - the reason an operator typed is for
+// the operator and the builder, not for whoever is sitting in front of a
+// suspended agent, and a suspension reason is exactly the kind of text that
+// should not be repeated back to an untrusted audience.
+const SUSPENDED_MESSAGE = "This agent has been suspended and is not currently available.";
+
+function suspendedModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: SUSPENDED_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "suspended" },
+          { type: "text-delta", id: "suspended", delta: SUSPENDED_MESSAGE },
+          { type: "text-end", id: "suspended" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
 function chatRateLimitedModel(): MockLanguageModelV4 {
   return new MockLanguageModelV4({
     doGenerate: async () => ({
@@ -1350,13 +1388,42 @@ async function handleEndUserChatRequest(
   // this function's own auth rather than opening a second unauthenticated
   // "does this agent exist" oracle - which, on a public URL, is exactly the
   // kind of thing a name-enumeration script would enjoy.
+  // The kill switch on the public surface (pivot doc §10). Asked only once
+  // the agent is known to exist, so this adds an RPC to the connection path
+  // and never to a probe for a name that was never there - which is also what
+  // keeps it from becoming a cheaper enumeration oracle than the 404 above.
+  //
+  // Answered as 403 rather than 404: an operator suspension is a different
+  // fact from a deleted agent, and the builder chasing "why did my agent
+  // stop" reads these two statuses in the same logs. The visitor-facing text
+  // is the same either way, and carries no reason - see SUSPENDED_MESSAGE.
+  const suspended = available ? await team.getAgentSuspension(identity.agentName) : null;
+
   if (new URL(request.url).pathname === END_USER_AVAILABILITY_PATH) {
+    if (suspended) {
+      return Response.json(
+        { available: false, error: "This agent has been suspended and is not currently available." },
+        { status: 403 },
+      );
+    }
     return available
       ? Response.json({ available: true })
       : Response.json(
           { available: false, error: "This agent is no longer available." },
           { status: 404 },
         );
+  }
+
+  // Not only the probe: a browser that already holds a token (minted before
+  // the suspension, or replayed) opens its WebSocket against this same
+  // function, so the connection itself has to be refused too. beforeTurn
+  // would still catch it, but a socket that connects and then answers every
+  // message with a canned refusal is a worse answer than not connecting.
+  if (suspended) {
+    return Response.json(
+      { error: "This agent has been suspended and is not currently available." },
+      { status: 403 },
+    );
   }
 
   if (!available) {
@@ -4052,6 +4119,22 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
 
+    // The platform kill switch (pivot doc §10). Checked here because
+    // beforeTurn is the only chokepoint all seven triggers pass through -
+    // suspending at each trigger instead would be seven checks that a new
+    // eighth trigger could silently skip. Keyed on the DEFINITION, so one
+    // operator action stops the owner's instance and every end user's at
+    // once.
+    //
+    // This stops the agent SPENDING and SPEAKING, which is what the switch is
+    // for; the public page is refused earlier and more visibly, at the
+    // availability probe (handleEndUserChatRequest), so a visitor gets a
+    // reason rather than a chat box that answers with this.
+    const suspension = await team.getAgentSuspension(this.instanceRef.definitionName);
+    if (suspension) {
+      return { model: suspendedModel(), stopWhen: loopPolicyStopWhen() };
+    }
+
     // End-user auth (14 Sep 2026), owner-instance turns unaffected: an
     // end-user turn is metered against the team's shared trigger budget
     // (recordTriggerFire's own comment has the full reasoning for why
@@ -5870,6 +5953,101 @@ export default {
         await platform.deleteVendorCatalogEntry(vendorId);
         await forceRefreshDynamicVendors(env);
         return Response.json({ ok: true }, { headers: cors });
+      }
+
+      return Response.json({ error: "not found" }, { status: 404, headers: cors });
+    }
+
+    // The platform kill switch's operator routes (pivot doc §10) - same gate,
+    // same CORS posture and the same "cross-tenant, so team auth is the wrong
+    // tool" reasoning as /admin/vendors above.
+    //
+    // Scoped to one team per call, by design. "Visibility into what is
+    // running" across ALL teams is the other half of that §10 line and is NOT
+    // built here: TeamDOs are per-team, the list of teams lives in web's D1,
+    // and the only cross-team object in this Worker (PlatformDO) is already
+    // the hardest scaling ceiling in the system and must not grow a registry
+    // of every agent on the platform. Suspending needs a team id, which the
+    // operator has from the web side - and the switch is the safety-critical
+    // half, so it ships without waiting for the index.
+    if (url.pathname === "/admin/agents" || url.pathname.startsWith("/admin/agents/")) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          headers: {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+            "access-control-allow-headers": "content-type, x-platform-admin-secret",
+          },
+        });
+      }
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
+        return Response.json(
+          { error: "Unauthorized" },
+          { status: 401, headers: { "access-control-allow-origin": "*" } },
+        );
+      }
+      const cors = { "access-control-allow-origin": "*" };
+      const teamId = url.searchParams.get("teamId");
+      if (!teamId) {
+        return Response.json({ error: "teamId is required" }, { status: 400, headers: cors });
+      }
+      // Addressing a TeamDO creates it, so a mistyped team id here leaves an
+      // empty one behind (with the daily prune cron its onStart schedules).
+      // Not guarded, because there is nothing in this Worker to validate a
+      // team id against - the team list lives in web's D1 - and an empty DO
+      // is a far smaller problem than an operator unable to suspend during
+      // the incident this route exists for.
+      const team = await getAgentByName(env.TeamDO, teamId);
+
+      // Visibility, for the one team asked about: what exists, and what is
+      // already suspended.
+      if (url.pathname === "/admin/agents" && request.method === "GET") {
+        const rows = await team.listAgents();
+        return Response.json(
+          {
+            agents: rows.map((row) => ({
+              name: row.name,
+              displayName: row.display_name,
+              status: row.status,
+              purpose: row.purpose,
+              taskCount: row.task_count,
+              scheduleSummary: row.schedule_summary,
+              createdAt: row.created_at,
+              suspendedAt: row.suspended_at,
+              suspendedReason: row.suspended_reason,
+            })),
+          },
+          { headers: cors },
+        );
+      }
+
+      const suspendMatch = url.pathname.match(/^\/admin\/agents\/([^/]+)\/suspend$/);
+      if (suspendMatch) {
+        const name = decodeURIComponent(suspendMatch[1]);
+        if (request.method === "DELETE") {
+          await team.setAgentSuspension(name, null);
+          return Response.json({ ok: true, name, suspendedAt: null }, { headers: cors });
+        }
+        if (request.method === "POST") {
+          const body = await request
+            .json<{ reason?: string }>()
+            .catch(() => ({}) as { reason?: string });
+          // A reason is required, and it is the one piece of validation worth
+          // having here: the whole value of the column is answering "why is
+          // this off" weeks later, and an optional field would be empty every
+          // time.
+          const reason = body.reason?.trim();
+          if (!reason) {
+            return Response.json({ error: "reason is required" }, { status: 400, headers: cors });
+          }
+          const at = new Date().toISOString();
+          await team.setAgentSuspension(name, { at, reason });
+          return Response.json({ ok: true, name, suspendedAt: at, reason }, { headers: cors });
+        }
       }
 
       return Response.json({ error: "not found" }, { status: 404, headers: cors });

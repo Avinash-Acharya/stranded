@@ -1,11 +1,13 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  getAgentSuspension,
   listAgents,
   markAgentDestroying,
   registerAgent,
   removeAgent,
   setAgentDisplayName,
+  setAgentSuspension,
   type SqlTaggedTemplate,
   updateAgentStage,
   updateAgentSummary,
@@ -64,7 +66,9 @@ function makeDb(): DatabaseSync {
       updated_at       TEXT NOT NULL,
       category         TEXT,
       description      TEXT,
-      pricing_note     TEXT
+      pricing_note     TEXT,
+      suspended_at     TEXT,
+      suspended_reason TEXT
     )
   `);
   return db;
@@ -166,5 +170,69 @@ describe("team_agents registry (Task 2)", () => {
     markAgentDestroying(sql, "agent_second");
     const rows = listAgents(sql);
     expect(rows.map((r) => r.name).sort()).toEqual(["agent_default", "agent_second"]);
+  });
+});
+
+describe("the platform kill switch (pivot doc §10)", () => {
+  it("a new agent is not suspended", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    expect(getAgentSuspension(sql, "agent_default")).toBeNull();
+    expect(listAgents(sql)[0].suspended_at).toBeNull();
+  });
+
+  it("suspend + lift round-trip", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "phishing" });
+    expect(getAgentSuspension(sql, "agent_default")).toEqual({
+      at: "2026-09-15T10:00:00.000Z",
+      reason: "phishing",
+    });
+    setAgentSuspension(sql, "agent_default", null);
+    expect(getAgentSuspension(sql, "agent_default")).toBeNull();
+  });
+
+  it("suspends one agent without touching its siblings", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    registerAgent(sql, "agent_second", "Second Agent", false, "u_dev");
+    setAgentSuspension(sql, "agent_second", { at: "2026-09-15T10:00:00.000Z", reason: "spam" });
+    expect(getAgentSuspension(sql, "agent_default")).toBeNull();
+    expect(getAgentSuspension(sql, "agent_second")).not.toBeNull();
+  });
+
+  it("leaves status alone, so a suspension is not an archive", () => {
+    // The two are orthogonal on purpose - see TeamAgentRow.suspended_at.
+    // If a suspension ever started writing `status`, archiving's plan-cap
+    // accounting would quietly hand the team a free agent slot.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "abuse" });
+    expect(listAgents(sql)[0].status).toBe("active");
+  });
+
+  it("does not move updated_at - an operator action is not the builder's edit", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    const before = listAgents(sql)[0].updated_at;
+    setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "abuse" });
+    expect(listAgents(sql)[0].updated_at).toBe(before);
+  });
+
+  it("reads an unknown name as not suspended rather than throwing", () => {
+    const sql = fakeSql(makeDb());
+    expect(getAgentSuspension(sql, "does_not_exist")).toBeNull();
+    expect(() => setAgentSuspension(sql, "does_not_exist", null)).not.toThrow();
+  });
+
+  it("survives a round-trip through archive and back", () => {
+    // A builder must not be able to clear an operator suspension by
+    // archiving and unarchiving their own agent.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "agent_default", "Default Agent", true, "u_dev");
+    setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "abuse" });
+    markAgentDestroying(sql, "agent_default");
+    expect(getAgentSuspension(sql, "agent_default")).not.toBeNull();
   });
 });
