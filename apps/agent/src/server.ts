@@ -1774,7 +1774,12 @@ async function handleEndUserApiRequest(
     });
   }
 
-  if (route === "schedules" && request.method === "PUT") {
+  // POST, not PUT, even though it replaces the whole set: every other write
+  // on this surface is a POST and the dashboard proxy speaks exactly the two
+  // verbs (`end-user-proxy.ts` picks by whether there is a body). One route
+  // needing a third verb would mean teaching the proxy a method parameter to
+  // express something no caller can see.
+  if (route === "schedules" && request.method === "POST") {
     const body = await request
       .json<{ tasks?: EndUserTaskInput[] }>()
       .catch(() => ({}) as { tasks?: EndUserTaskInput[] });

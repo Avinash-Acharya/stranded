@@ -19,7 +19,8 @@ contexts/    strategy doc, KB, full engineering reference, doc index
 
 **Pivoted 14 Sep 2026**: from "operational memory for a team's AI agents" to a **harness for
 vertical AI agents** with a marketplace endgame ("OpenRouter for AI agents"). Agents live at
-`stranded.page/<team-slug>/<agent>`, and their **customers** live at `stranded.page/dashboard`
+`stranded.page/<team-slug>/<agent>` (the builder picks that name at onboarding; it is the DO
+id and can never change), and their **customers** live at `stranded.page/dashboard`
 (the per-customer dashboard, §3's lead commercial rail — shipped 15 Sep 2026: their agents,
 their own connected accounts, their run history, and an MCP endpoint per operator so they can
 use an agent from their editor). Of the four differentiators, **three are built** —
@@ -105,7 +106,13 @@ rules below — both closed, not up for reinterpretation.
   metadata index had to exist before the first vector was written and cannot be added
   retroactively; recreating either index means re-ingesting every document.
 - Never refresh the system prompt mid-turn — only on an actual instruction-text change
-  (`syncSessionInstructions`), or you break the customer's prompt-cache prefix.
+  (`syncSessionInstructions`), or you break the customer's prompt-cache prefix. **But
+  "unchanged" must never be inferred from an in-memory field**: `withCachedPrompt()` stores the
+  rendered prompt in DO SQLite, so `freezeSystemPrompt()` returns it on later wakes *without*
+  re-running the context providers. A staleness check keyed on a field only those providers
+  write is one that never runs after the first wake — which froze every agent's instructions
+  permanently, builder chats included, until 15 Sep 2026. The fingerprint is durable now, and
+  unknown provenance means rebuild (`session-instructions.ts`).
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
   `keepAlive()` pattern instead (~100x cost difference).
 - All per-team bulk data lives in Durable Object SQLite, never shared D1. Credentials live in
@@ -120,6 +127,23 @@ rules below — both closed, not up for reinterpretation.
   Connections page. An end-user route must never write it, and must refuse a token-auth vendor
   outright — its credential is the team's single pasted key, so a "Connect" there is one
   customer overwriting the operator's key for every other customer (`end-user-connections.ts`).
+  **`end_user_schedules` is the same kind of grant** (15 Sep 2026) and gets the same treatment:
+  off by default, written only by a human on the builder's Schedule tab, deliberately absent
+  from `AgentProfileWrite` so no ordinary config save can carry a stale copy, and re-read at
+  fire time so revoking stops armed schedules rather than only new ones.
+- **A customer's turn text is never written to `activity_log`** (15 Sep 2026). That table is
+  team-scoped and the builder's Activity page renders it, so storing it made the Privacy page's
+  promise about end-user data false. Suppressed at the write, redacted on the read
+  (`activityDetail`, an allowlist of kinds so a new trigger type is silent by default), and the
+  free-text search over message columns is gone — **leaving it would be an oracle**: a count
+  from a LIKE recovers the text a character at a time. Redaction and search move together, or
+  neither is real.
+- **The primary agent is whatever `is_primary` says, never the string `agent_default`.** A
+  builder names their own during onboarding and that name is the DO id and the public URL
+  forever, so it is chosen *before* the DO is addressed. `agent_default` survives only for teams
+  created before this. Anything resolving "the primary agent" goes through
+  `primaryAgentName()`/`needsPrimaryBackfill()` — the name comparison those replaced would
+  have registered a *second* agent alongside a team's real primary.
 - **Addressing an instance DO creates it**, so every end-user path that does goes through
   `claimEndUserInstance()` first — the daily creation cap *and* the `agent_instances` row, which
   is what `agent-destroy.ts` enumerates. An unregistered instance survives its own agent's

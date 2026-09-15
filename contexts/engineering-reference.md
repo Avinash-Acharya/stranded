@@ -1930,6 +1930,109 @@ the other order they get written twice.
    in those words rather than drawing a badge that implies a subscription exists. There is no
    self-serve account deletion; the page says to ask rather than pretending otherwise.
 
+8. **The builder app, re-shaped around one agent — done (15 Sep 2026).** Plus the bug that made
+   the whole thing urgent, which was not a layout problem at all.
+
+   **INSTRUCTIONS NEVER PROPAGATED, AND THE FIX FROM 14 Sep WAS DEAD CODE.** Reported as "editing
+   the instructions does not reach the end-user chat, and the builder chat is two instructions
+   behind". The second half is the tell: a one-turn lag would be one behind, not two.
+
+   `syncSessionInstructions` compared the current text against `_sessionInstructions` and returned
+   early when that field was `undefined` — justified by a comment reading "the session has not
+   loaded its blocks yet, in which case whatever load() reads will be current by definition".
+   That premise is false. `withCachedPrompt()` hands the session an `AgentContextProvider` backed
+   by `cf_agents_context_blocks`, which is DO SQLite: the rendered prompt SURVIVES EVICTION. On
+   every wake after the first, `ContextBlocks.freezeSystemPrompt()` finds the stored prompt and
+   returns it *without* calling `load()` (read it in
+   node_modules/agents/dist/experimental/memory/session/index.js). The `instructions` provider's
+   `get()` is the one and only writer of that field, and only `load()` calls it. So the field was
+   permanently `undefined`, the guard returned every single time, and nothing ever compared
+   anything.
+
+   The consequence is worse than a lag: the cached prompt freezes at whatever edit happened to be
+   live when it was first rendered, **for the life of the Durable Object**, on the builder's own
+   chat as much as a customer's — and evicting the DO no longer helps, because the staleness is
+   durable too. Both symptoms in that report are the same bug, and neither was the end-user
+   plumbing it looked like.
+
+   Fixed by putting the fingerprint where the prompt it describes lives (`agent_meta`), and by
+   making **unknown provenance mean REBUILD, never skip** — which also unsticks every Durable
+   Object already frozen, at a cost of one extra render each, once. The three rules live in
+   `session-instructions.ts` with their own tests, because `server.ts` has none: a guard inside an
+   8,000-line DO class is one only a human reading it can check, and the human who read it wrote a
+   comment asserting the opposite of what the SDK does.
+
+   **A builder names their own primary agent.** `agent_default` was an internal placeholder
+   published at `/<org>/agent_default` — the one URL the pivot expects a builder to hand to
+   customers. It cannot be fixed afterwards: the name is the DO id from the instant
+   `registerAgent` writes it, so a rename is a move that strands the transcript, the vendor grants
+   and every customer's instance. Onboarding therefore asks BEFORE creating (llm → name → chat →
+   connect → meet; the chat step needs an agent to talk to, which is why the name could not stay
+   where it was). `is_primary` — a column that had existed all along — replaces the string
+   comparison everywhere, `needsPrimaryBackfill` included: left keyed on the name, it would have
+   answered "no primary registered" about a team that plainly had one and **registered a second
+   `agent_default` alongside it**, taking a plan slot and owning a DO nobody asked for. Existing
+   teams keep their slug; nothing moves.
+
+   **Eleven cards became seven routes.** `/agents/[name]` had grown to settings, analytics,
+   knowledge, listing, tasks, three trigger kinds, vendor connections and prompt footprint, with a
+   `PageToc` component invented to make it navigable. A table of contents inside a page is the
+   symptom; eleven unrelated jobs on one route is the disease. The sidebar now reads top-down as
+   the three questions actually asked in order — which org, which agent, then what about it — and
+   `lib/agent-nav.ts` is the single list the sidebar, the redirect and the path-matcher all read,
+   which they did not when each held its own copy.
+
+   `/agents` (the list) is gone: its only job was "choose an agent", and making that a destination
+   put a click in front of every navigation between two of them. It redirects rather than 404s,
+   because it is what every old link points at. **Its one irreplaceable part was lifted out rather
+   than lost** — retrying a stalled teardown, now `StuckAgents` on Overview. An agent in
+   `destroying` is hidden from the picker by construction (`agentNamesForFanout` excludes it,
+   because addressing a destroying DO resurrects it), so that list was the only place one could be
+   seen or fixed, and dropping it would have left "I deleted an agent and my plan still says I am
+   at the limit" with no explanation anywhere in the product.
+
+   `/memory` left the navigation too. Team memory is what an agent learned about the PEOPLE IT
+   WORKED WITH — the product this used to be. The store, its four rules, its conflict queue and
+   its routes are untouched, and it is still a different thing from knowledge in all three of the
+   places that enforce that; only the nav row is gone. `/connections` became **Keys**, so there
+   are no longer two rows called Connections meaning two different scopes.
+
+   **Activity is a log, not a transcript.** End-user turns were written to `activity_log` in full
+   — team-scoped, rendered on the builder's Activity page, for the whole 30-day window. The actor
+   was already anonymised to the constant `end_user`, which is the part that made this easy to
+   miss: withholding *who* said it while storing *what* they said is not privacy, and it made the
+   Privacy page's promise about end-user data false. Suppressed at the write (the text a product
+   never stores is the only text it cannot leak — this DO's contents also reach R2 via
+   `archiveToR2`), redacted on the read by kind, and **the free-text search went with it**: hiding
+   text from a response while still matching a LIKE against it leaves a working oracle, where a
+   result count recovers a message a character at a time. The Privacy page now says the builder
+   cannot see what a customer said, which is true for the first time.
+
+   **Customer schedules, when the builder grants them.** `end_user_schedules` is a capability
+   grant with the same posture as `enabled_vendors`: off by default, human-written only, and
+   deliberately absent from `AgentProfileWrite` so no ordinary config save can carry a stale copy
+   and silently flip it. A customer's tasks are rows in their OWN instance's `agent_tasks`, which
+   Think's `getScheduledTasks()` already reads on whatever DO it runs on — so this is a permission
+   question, not an architecture one. Two checks, not one: the write path, and `checkCredentials`
+   at FIRE time, because a customer's alarm is already armed and revoking the grant does not reach
+   into every instance to disarm it. Revoking stops schedules firing and deliberately does not
+   delete them.
+
+   **Slack's UI is hidden; its code is not.** The component, the tables, the signature
+   verification, the event routing and the rate window all stay and keep working for anyone who
+   set it up; what is gone is the entry point for setting up a new one. That is the honest version
+   of "later" — no migration, no data loss, nothing to rebuild. Do not tidy up the unused
+   component or its routes.
+
+   **One real collision found while checking a non-bug.** The worry was that a customer's terminal
+   snippet would reach the builder's agents. It does not: `/api/mcp/t/<org>` and `/api/mcp/u/<org>`
+   are different routes, different token types and different tool sets, and a customer's
+   `ask_agent` resolves `instanceKeyFor({endUserId})` — their own instance. But both snippets
+   named the MCP server `stranded`, and `claude mcp add stranded` twice REPLACES the first, so a
+   builder who is also somebody's customer would overwrite their own team endpoint. The name is a
+   parameter now, and a customer's is `stranded-<org>`, which also stops three operators' servers
+   colliding in one editor.
+
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
 knowledge base (Vectorize — **done, item 6 above**), secrets management (Cloudflare Secrets Store
 — done), observability —

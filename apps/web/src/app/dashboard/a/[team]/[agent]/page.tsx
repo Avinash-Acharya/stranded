@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowLeft, Check, Plug } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { ConnectionRows } from "@/components/app/end-user-connections";
+import { EndUserSchedules } from "@/components/app/end-user-schedules";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
@@ -161,6 +162,14 @@ export default function DashboardAgentPage() {
             />
           )}
         </section>
+
+        {/* -------------------------------------------------- your schedules */}
+        {/* Renders nothing unless this agent's operator switched customer
+            schedules on - see the component. Placed after connections because
+            a schedule is worth nothing until the accounts it needs are
+            connected, and before usage because it is something to DO rather
+            than something to read. */}
+        <EndUserSchedules team={team} agent={agentName} />
 
         {/* ------------------------------------------------------ your usage */}
         <section>

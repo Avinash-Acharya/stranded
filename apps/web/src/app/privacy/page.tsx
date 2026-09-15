@@ -57,13 +57,22 @@ export default function PrivacyPolicyPage() {
           team of your own. If you do, we receive your name, email address and profile picture
           from Google, and we store your conversation with that agent so it is there when you
           come back. <strong>Your messages are sent to the model provider that builder chose,
-          under that builder&rsquo;s own API key</strong> — so the builder, and that provider,
-          both see what you write. The builder can see your conversations with their agent. They
-          cannot export you as a contact, and the identifier we give them for you is specific to
-          their team: two builders cannot compare notes and work out that you are the same
-          person. Treat an agent the way you would treat any website run by a stranger, and do
-          not send it passwords, card numbers, or anything you would not want its author to
-          read.
+          under that builder&rsquo;s own API key</strong> — so that provider sees what you write,
+          and it is billed to the builder&rsquo;s account.{" "}
+          <strong>
+            {productName} does not show the builder what you said.
+          </strong>{" "}
+          Their own activity log records that a run happened, on which agent and whether it
+          worked, and no message text at all; your conversation stays on your own copy of the
+          agent, which no screen of theirs can open. What they can see is the shape of the usage:
+          how many runs, how many errors, how many distinct people — never which person did what.
+          They cannot export you as a contact, and the identifier we give them for you is specific
+          to their team, so two builders cannot compare notes and work out that you are the same
+          person. None of that is a promise about the agent itself: it is a program someone else
+          wrote, it can be told to do things with what you tell it, and it answers using the
+          builder&rsquo;s model account. Treat an agent the way you would treat any website run by
+          a stranger, and do not send it passwords, card numbers, or anything you would not want
+          its author to read.
         </li>
         <li>
           <strong>Accounts you connect so an agent can work on your behalf.</strong> An agent
@@ -323,7 +332,9 @@ export default function PrivacyPolicyPage() {
         </li>
         <li>
           <strong>Activity records are deleted after 30 days.</strong> That is the log of what
-          your agents did — what woke them, what they ran, whether it succeeded.
+          your agents did — which agent, what woke it, and whether it succeeded. It holds no
+          message text: a run started by one of your customers is recorded as a run, with nothing
+          about what was said and nothing identifying which customer it was.
         </li>
       </ul>
       <p>
