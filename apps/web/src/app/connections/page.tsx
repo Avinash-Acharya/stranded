@@ -283,13 +283,6 @@ export default function ConnectionsPage() {
 
       {loaded && (
         <div className="space-y-10">
-          <PageToc
-            items={[
-              { id: "llm-keys", label: "LLM keys" },
-              { id: "connected", label: "Connected" },
-              { id: "by-agent", label: "By agent" },
-            ]}
-          />
           <section id="llm-keys" className="scroll-mt-24">
             <SectionHeader label="LLM keys" />
             <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
@@ -482,67 +475,11 @@ export default function ConnectionsPage() {
             </div>
           </section>
 
-          <section id="connected" className="scroll-mt-24">
-            <SectionHeader label="Connected" count={connectedA.length} />
-            {connectedA.length === 0 && (
-              <p className="text-[13px] leading-relaxed text-muted-foreground">Nothing connected yet.</p>
-            )}
-            <div className="space-y-3">
-              {connectedA.map((p) => (
-                <Card key={p.id} className="flex items-center justify-between p-4">
-                  <div>
-                    <p className="font-sans text-base font-bold">{p.label}</p>
-                    <Badge tone="ok" className="mt-1">
-                      Connected
-                    </Badge>
-                    {/* Never the token - just what was pasted alongside it
-                        (e.g. Sentry's org/project), so a wrong-but-valid
-                        pairing (still connects fine, just points at the
-                        wrong project) is visible here instead of only
-                        showing "Connected" either way. */}
-                    {p.details && (
-                      <p className="mt-1 font-mono text-xs text-muted-foreground">
-                        {Object.entries(p.details)
-                          .map(([key, value]) => `${key}: ${value}`)
-                          .join(" · ")}
-                      </p>
-                    )}
-                  </div>
-                  {canManage && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={disconnecting === p.id}
-                      onClick={() => disconnectBucketA(p.id)}
-                    >
-                      {disconnecting === p.id ? "Disconnecting…" : "Disconnect"}
-                    </Button>
-                  )}
-                </Card>
-              ))}
-            </div>
-          </section>
-
           {/* Outside the canManage gate on purpose. Connecting a tool is
               owner/admin work; *asking* for one we have not built is not -
               the member who hit the missing integration is usually the person
               who knows what it was needed for. */}
           <RequestConnection />
-
-          {/* The screen this page was missing. Everything above is team-wide
-              (one model key, one mailbox credential); everything an agent is
-              actually reachable *by* lives on that agent, and used to be
-              visible nowhere else - see connections-overview.tsx. */}
-          <section id="by-agent" className="scroll-mt-24">
-            <SectionHeader label="By agent" />
-            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
-              Triggers and tools belong to one agent, not to the team — each agent signs in as
-              itself, so your review agent and your deploy agent can hold two different
-              accounts. This is every agent&apos;s wiring in one place; open an agent to change
-              any of it.
-            </p>
-            <ConnectionsOverview />
-          </section>
 
         </div>
       )}

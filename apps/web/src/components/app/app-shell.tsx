@@ -4,21 +4,20 @@ import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Activity,
-  Bot,
-  Brain,
-  LayoutDashboard,
-  MessageSquare,
-  Plug,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { UsernameGate } from "@/components/app/username-gate";
 import { TeamSwitcher } from "@/components/app/team-switcher";
+import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
+import {
+  AGENT_CHAT_ICON,
+  AGENT_TABS,
+  agentChatHref,
+  agentFromPathname,
+  agentTabHref,
+} from "@/lib/agent-nav";
 import { feedbackUrl } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 
@@ -31,44 +30,49 @@ import { cn } from "@/lib/utils";
 // the work, and the active row still inverts to the solid slab, which is
 // this system's own way of saying "here".
 
-// GROUPED SINCE 15 Sep 2026, AND THE GROUPING IS THE POINT. It was eight flat
-// peers in this order: Overview, Team, Agents, Connections, Chat, Memory,
-// Activity, Approvals - which is the shape of the product this used to be, a
+// AGENT-SCOPED SINCE 15 Sep 2026, AND THE SCOPING IS THE POINT.
+//
+// It was eight flat peers - Overview, Team, Agents, Connections, Chat,
+// Memory, Activity, Approvals - the shape of the product this used to be: a
 // team of people sharing a fleet of background workers. Agents came third,
 // behind the page for inviting colleagues; team memory sat at the same level
-// as the agents themselves; and nothing in the list was about the people on
-// the other side of a published agent, because there weren't any.
+// as the agents themselves.
 //
-// The product is now a harness for vertical agents with end users. So the
-// first group is the thing a builder ships, the second is what it did and what
-// is waiting on them, and the third is the workspace it all runs inside -
-// settings, in other words, which is what "Team" always actually was.
+// The product is a harness for vertical agents now, and a builder works on
+// ONE agent at a time. So the sidebar reads top-down as three questions in
+// the order they are actually asked: which organization (TeamSwitcher), which
+// agent (AgentSwitcher), then what about that agent - the first group below,
+// which is the former eleven-card `/agents/[name]` page split into real
+// routes (lib/agent-nav.ts). Everything after it is org-wide.
 //
-// Nothing moved on disk. Every route is where it was, because the tenancy,
-// the Durable Object keys and the public /<team>/<agent> URL are all built on
-// the organization this renames in the UI only.
-const NAV_GROUPS: NavGroup[] = [
-  {
-    label: null,
-    items: [
-      { href: "/agents", label: "Agents", icon: Bot },
-      { href: "/overview", label: "Overview", icon: LayoutDashboard },
-      { href: "/chat", label: "Chat", icon: MessageSquare },
-    ],
-  },
+// WHAT WENT: `/agents` (the list - the picker in the sidebar is the list now)
+// and `/memory` (team memory is not what this product does any more; the
+// per-agent Knowledge tab is what replaced it, and they were never the same
+// store - see CLAUDE.md's non-negotiable on keeping them apart).
+//
+// Nothing about tenancy moved. "Team" reads as "Org" here and nowhere else:
+// the Durable Object keys, the D1 rows and the public `/<team>/<agent>` URL
+// are all still the organization this renames in the UI only.
+const ORG_NAV_GROUPS: NavGroup[] = [
   {
     label: "Operations",
     items: [
+      { href: "/overview", label: "Overview", icon: LayoutDashboard },
       { href: "/activity", label: "Activity", icon: Activity },
       { href: "/approvals", label: "Approvals", icon: ShieldCheck },
     ],
   },
   {
-    label: "Workspace",
+    label: "Org",
     items: [
-      { href: "/connections", label: "Connections", icon: Plug },
-      { href: "/memory", label: "Memory", icon: Brain },
-      { href: "/org", label: "Settings", icon: Users },
+      // "Keys", not "Connections": with the per-agent vendor wiring moved to
+      // the agent's own Connections tab, what is left on this page is the
+      // model keys the whole org's agents think with. Two rows called
+      // Connections, one org-wide and one agent-scoped, is the ambiguity that
+      // made the old team-wide vendor section silently address the primary
+      // agent and nothing else.
+      { href: "/connections", label: "Keys", icon: KeyRound },
+      { href: "/org", label: "Org settings", icon: Users },
     ],
   },
 ];
@@ -138,16 +142,42 @@ async function fetchLlmConfigCount(): Promise<number> {
  * in the main navigation. It reappears the moment a second person is on the
  * team, and the route never went anywhere.
  */
-function builderNavGroups(pendingApprovals: number, hasCollaborators: boolean): NavGroup[] {
-  return NAV_GROUPS.map((group) => ({
-    ...group,
-    items: group.items
-      .filter((item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0)
-      // The one place the accent appears in the shell. A count that means
-      // "someone is blocked on you" is exactly the thing worth spending the
-      // product's only colour on.
-      .map((item) => (item.href === "/approvals" ? { ...item, badge: pendingApprovals } : item)),
-  })).filter((group) => group.items.length > 0);
+function builderNavGroups(
+  pendingApprovals: number,
+  hasCollaborators: boolean,
+  activeAgent: string | null,
+): NavGroup[] {
+  // The selected agent's own pages, first, because they are what a builder
+  // came here to do. Absent entirely on an org-wide page with no agent in the
+  // path: a group of seven rows that would all 404 is worse than none, and
+  // the picker directly above is the way back in.
+  const agentGroup: NavGroup[] = activeAgent
+    ? [
+        {
+          label: null,
+          items: [
+            { href: agentChatHref(activeAgent), label: "Chat", icon: AGENT_CHAT_ICON },
+            ...AGENT_TABS.map((tab) => ({
+              href: agentTabHref(activeAgent, tab.segment),
+              label: tab.label,
+              icon: tab.icon,
+            })),
+          ],
+        },
+      ]
+    : [];
+
+  return [...agentGroup, ...ORG_NAV_GROUPS]
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0)
+        // The one place the accent appears in the shell. A count that means
+        // "someone is blocked on you" is exactly the thing worth spending the
+        // product's only colour on.
+        .map((item) => (item.href === "/approvals" ? { ...item, badge: pendingApprovals } : item)),
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 /**
@@ -195,6 +225,11 @@ export function AppShell({
   hideNav?: boolean;
 }) {
   const pathname = usePathname();
+  // Read from the PATH, not held in state: a deep link, a refresh and the
+  // browser's back button must all agree with the page being rendered, and
+  // state is exactly what makes the sidebar and the page disagree the moment
+  // somebody uses browser navigation.
+  const activeAgent = agentFromPathname(pathname);
   const router = useRouter();
   const { data: session } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
@@ -383,12 +418,29 @@ export function AppShell({
     <>
       {identity}
       <NavShell
-        groups={builderNavGroups(pendingApprovals, hasCollaborators)}
+        groups={builderNavGroups(pendingApprovals, hasCollaborators, activeAgent)}
         pathname={pathname}
-        homeHref="/org"
+        homeHref="/overview"
         email={session?.user?.email}
         onSignOut={onSignOut}
-        aside={org ? <TeamSwitcher activeOrgId={org.id} activeOrgName={org.name} /> : undefined}
+        aside={
+          org
+            ? (close) => (
+                <>
+                  <TeamSwitcher
+                    activeOrgId={org.id}
+                    activeOrgName={org.name}
+                    onNavigate={close}
+                  />
+                  <AgentSwitcher activeAgent={activeAgent} onNavigate={close} />
+                  {/* Directly under the picker, so the address of the agent
+                      being edited is true on every tab rather than on one card
+                      of one page - see AgentPublicAddress. */}
+                  <AgentPublicAddress teamSlug={org.slug} agentName={activeAgent} />
+                </>
+              )
+            : undefined
+        }
         navAfter={<FeedbackLink pathname={pathname} />}
         hasAlert={pendingApprovals > 0}
       >

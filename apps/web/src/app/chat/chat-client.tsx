@@ -904,10 +904,10 @@ export default function ChatClient() {
               </Button>
               {gaveUpReconnecting && (
                 <Link
-                  href="/agents"
+                  href="/overview"
                   className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
                 >
-                  Agents
+                  Overview
                 </Link>
               )}
             </div>

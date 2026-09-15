@@ -100,16 +100,23 @@ export default function DashboardDeveloperPage() {
                     </>
                   }
                 />
-                <CodingAgentSetup url={endUserMcpUrl(origin, team.slug)} />
-                {/* The name matters more here than on the builder side: a
-                    person with three of these has three servers in one config,
-                    and three identically-named `ask_agent` tools is a model
-                    choosing blind between operators. */}
+                {/* NAMED PER OPERATOR, not left as the default `stranded`,
+                    and the snippet now arrives that way rather than asking the
+                    reader to edit it. Two collisions made this necessary: a
+                    person who uses agents from three builders would otherwise
+                    paste three servers with one name (and `claude mcp add`
+                    REPLACES rather than adds), and anybody who is also a
+                    builder would overwrite their own team endpoint with a
+                    customer one. Three identically-named `ask_agent` tools is
+                    also a model choosing blind between operators. */}
+                <CodingAgentSetup
+                  url={endUserMcpUrl(origin, team.slug)}
+                  serverName={`stranded-${team.slug}`}
+                />
                 <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
-                  Adding more than one? Give each a name you will recognise — swap{" "}
-                  <code className="font-mono text-xs">stranded</code> for{" "}
-                  <code className="font-mono text-xs">{team.slug}</code> in the snippet above, so
-                  your editor can tell this operator&rsquo;s agents from the rest.
+                  Named <code className="font-mono text-xs">stranded-{team.slug}</code> so your
+                  editor can tell this operator&rsquo;s agents from every other server you have
+                  connected. Rename it if you like — nothing on our side reads it.
                 </p>
               </section>
             ))}

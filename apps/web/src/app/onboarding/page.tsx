@@ -14,27 +14,37 @@ import { Field, Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 // Redesigned onboarding (per the user's own spec, given verbatim): LLM key
-// -> a real chat with the agent, which asks what job it should do and ends
-// in a propose_config confirm-card (the exact same mechanism /chat already
-// uses for an unconfigured agent - server.ts's BUILDER_MODE_INSTRUCTIONS)
-// -> name the agent (editable) -> connect whatever tools that config
-// actually needs -> Meet your agent. Every step from "chat" onward is
-// skippable; the one guarantee is an agent with an LLM key and model even
-// if everything else was skipped - never a silently seeded tool/task/name.
-type Step = "llm" | "chat" | "name" | "connect" | "meet";
+// -> name the agent -> a real chat with the agent, which asks what job it
+// should do and ends in a propose_config confirm-card (the exact same
+// mechanism /chat already uses for an unconfigured agent - server.ts's
+// BUILDER_MODE_INSTRUCTIONS) -> connect whatever tools that config actually
+// needs -> Meet your agent. Every step from "chat" onward is skippable; the
+// one guarantee is an agent with an LLM key and model even if everything else
+// was skipped - never a silently seeded tool/task/name.
+//
+// NAMING MOVED AHEAD OF THE CHAT (15 Sep 2026), AND IT HAD TO.
+//
+// The name used to be asked for AFTER the setup chat, and all it set was a
+// display name - the agent itself was created as `agent_default` the moment
+// the LLM key was saved. So every team on the platform published its flagship
+// agent at `/<org>/agent_default`: an internal placeholder, in the one URL
+// the pivot expects a builder to hand to their customers.
+//
+// It cannot be fixed after the fact. An agent's name is its Durable Object id
+// (`${teamId}:${name}`) from the instant `registerAgent` writes it, so a
+// rename is a move, not an edit - it would strand the transcript, the vendor
+// grants and every customer's own instance. The only place the real name can
+// be chosen is BEFORE the DO is addressed, which means before the chat step,
+// because the chat step talks to the agent.
+type Step = "llm" | "name" | "chat" | "connect" | "meet";
 type StepperKey = "setup" | "meet";
 
 // The task row the "Meet your agent" card displays and can trigger, once a
 // human has created one - only the fields that card needs (apps/agent's
-// AgentTaskRow has more; see apps/web/src/app/agents/[name]/page.tsx for the
-// full shape).
+// AgentTaskRow has more; see apps/web/src/lib/agent-config.ts for the full
+// shape).
 type AgentTask = { id: string; name: string; schedule: string; timezone: string };
 
-// Mirrors apps/agent/src/agent-destroy.ts's PRIMARY_AGENT_NAME. Per-agent
-// chat routing exists now (KB open decision #19, closed) - this stays a
-// literal, not a lookup, because onboarding always sets up a team's first,
-// zero-config agent specifically, never an arbitrary one.
-const PRIMARY_AGENT_NAME = "agent_default";
 
 const STEPS: { key: StepperKey; label: string }[] = [
   { key: "setup", label: "Set up" },
@@ -43,6 +53,28 @@ const STEPS: { key: StepperKey; label: string }[] = [
 
 function stepperKey(step: Step): StepperKey {
   return step === "meet" ? "meet" : "setup";
+}
+
+/**
+ * What the typed name will become in the URL.
+ *
+ * A MIRROR OF apps/agent's `slugify`, not an import - the two Workers
+ * deliberately share no code (CLAUDE.md), the same rule `actor-label.tsx`
+ * already follows for SCHEDULER_ATTRIBUTION. Shown rather than explained
+ * because "spaces become hyphens" is a sentence people skip and a preview is
+ * one they read, and this is the one field on the screen that is permanent.
+ *
+ * Only ever a PREVIEW: the server slugifies again and may append `-2` to
+ * resolve a collision, which is why the created agent's real name comes back
+ * in the response rather than being assumed here.
+ */
+function slugPreview(displayName: string): string {
+  const slug = displayName
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "agent";
 }
 
 function fireFunnelEvent(kind: string) {
@@ -86,8 +118,16 @@ export default function OnboardingPage() {
   const { data: session, isPending } = authClient.useSession();
   const [step, setStep] = useState<Step>("llm");
 
-  // "name" step
+  // "name" step. `agentName` is what the person TYPES; `primaryName` is the
+  // slug the server actually created from it, and the two are not the same
+  // ("Triage Bot" -> `triage-bot`, with a numeric suffix if it collided). Only
+  // the second one addresses anything.
   const [agentName, setAgentName] = useState("");
+  // Null until the agent exists. Every fetch below is guarded on it rather
+  // than defaulting to a literal: a default here is how the placeholder name
+  // got into production URLs in the first place, and a guard that fails loudly
+  // beats one that quietly addresses the wrong Durable Object.
+  const [primaryName, setPrimaryName] = useState<string | null>(null);
   const [nameSubmitting, setNameSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
 
@@ -102,24 +142,56 @@ export default function OnboardingPage() {
   >("idle");
   const [runReply, setRunReply] = useState<string | null>(null);
 
-  // Task 8 brief item 2, still true in this redesign: the team's primary
-  // agent is created as a direct, visible consequence of finishing the LLM-
-  // key step - never a background side effect of a page load or sign-in.
-  // It starts with no agent_profile row at all, which is what puts it in
-  // builder mode (server.ts's BUILDER_MODE_INSTRUCTIONS) for the chat step
-  // right after. POST /api/team/agent/primary is idempotent
-  // (needsPrimaryBackfill), so re-entering this step is safe.
+  /**
+   * Recovers the agent's name after a reload part-way through the flow.
+   *
+   * NEEDED BECAUSE THE NAME STOPPED BEING A CONSTANT. While every team's
+   * primary agent was called `agent_default`, a refresh on the connect step
+   * cost nothing - the literal was still right. Now the name is whatever the
+   * builder chose and lives in component state, so without this a reload
+   * between "name" and "meet" would leave every fetch below addressing
+   * nothing, and the flow would look broken with no error to explain it.
+   *
+   * Reads the registry rather than remembering anything in the browser: the
+   * agent's existence is a server fact, and `sessionStorage` would be one
+   * more thing that can disagree with it.
+   *
+   * Deliberately does NOT advance the step. Someone who reloads on "connect"
+   * should land back on the step they were on, and the step they were on is
+   * whatever `step` already says - this only makes that step able to work
+   * again. The one thing it does decide is that a team which already has a
+   * primary agent must not be shown the create-it form again.
+   */
+  useEffect(() => {
+    if (primaryName) return;
+    let cancelled = false;
+    fetch("/api/team/agents")
+      .then((res) => res.json() as Promise<{ agents?: { name: string; isPrimary: boolean }[] }>)
+      .then((data) => {
+        if (cancelled) return;
+        const existing = data.agents?.find((a) => a.isPrimary) ?? data.agents?.[0];
+        if (!existing) return;
+        setPrimaryName(existing.name);
+        // Only ever forward past the two steps that are now complete by
+        // definition - never backwards, and never past a step the person has
+        // not finished.
+        setStep((current) => (current === "llm" || current === "name" ? "chat" : current));
+      })
+      .catch(() => {
+        // Non-fatal: the name step can still create one, and the server's own
+        // idempotency is what stops that becoming a duplicate.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [primaryName]);
+
+  // The key, then the name. Creation moved off this step to the next one
+  // (see the Step type's comment): the agent cannot be created until it has a
+  // name, because the name is its Durable Object id forever.
   async function onLlmKeySaved() {
     fireFunnelEvent("llm_key_pasted");
-    const res = await fetch("/api/team/agent/primary", { method: "POST" });
-    if (!res.ok) {
-      // Rare (only a real backend failure - the route itself has no
-      // validation to fail here). Stay on this step; LlmKeyForm's own
-      // "Save key" button can just be pressed again once whatever broke
-      // clears, same retry story every other step in this flow already has.
-      return;
-    }
-    setStep("chat");
+    setStep("name");
   }
 
   // What the confirmed proposal wanted each task's `enabled` flag to be.
@@ -129,12 +201,12 @@ export default function OnboardingPage() {
   // armDeferredTasks handles - see there.
   const [proposedTasks, setProposedTasks] = useState<ProposedTask[] | null>(null);
 
-  // Fires once the chat step's confirm-card actually writes a config -
-  // moves on to naming, then to connecting whatever it decided this agent
-  // needs.
+  // Fires once the chat step's confirm-card actually writes a config - moves
+  // straight on to connecting whatever it decided this agent needs, since the
+  // agent already has its name by this point.
   function onConfigSaved(_agentName: string, tasks: ProposedTask[]) {
     setProposedTasks(tasks);
-    setStep("name");
+    setStep("connect");
   }
 
   /**
@@ -155,7 +227,8 @@ export default function OnboardingPage() {
    * agent has are the ones that proposal just created.
    */
   async function armDeferredTasks() {
-    const res = await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`);
+    if (!primaryName) return;
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(primaryName)}/config`);
     if (!res.ok) return;
     const config = (await res.json().catch(() => ({}))) as {
       tasks?: (AgentTask & { prompt?: string; enabled?: number | boolean })[];
@@ -173,34 +246,48 @@ export default function OnboardingPage() {
     }));
     // Nothing to arm - every task was proposed disabled on purpose.
     if (!tasks.some((t) => t.enabled)) return;
-    await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`, {
+    await fetch(`/api/team/agent/${encodeURIComponent(primaryName)}/config`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ tasks }),
     });
   }
 
+  /**
+   * Creates the team's primary agent, under the name just typed.
+   *
+   * THIS IS THE STEP THAT BRINGS THE AGENT INTO EXISTENCE - never a background
+   * side effect of a page load or sign-in (Task 8 brief item 2, still true).
+   * It starts with no `agent_profile` row at all, which is what puts it in
+   * builder mode (server.ts's BUILDER_MODE_INSTRUCTIONS) for the chat step
+   * right after.
+   *
+   * Idempotent on the server (`needsPrimaryBackfill`), so re-entering this
+   * step - a back-navigation, a slow network retry - returns the existing
+   * agent rather than creating a second one. That is also why the response's
+   * `name` is used rather than the typed value: on a re-entry the server
+   * answers with the name the agent ALREADY has, which may not be the one
+   * currently in the box.
+   *
+   * Skipping is still allowed and means "Agent" - the server's own default.
+   */
   async function onSubmitName(e: React.FormEvent) {
     e.preventDefault();
-    const trimmed = agentName.trim();
-    if (!trimmed) {
-      setStep("connect");
-      return;
-    }
     setNameSubmitting(true);
     setNameError(null);
-    const res = await fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`, {
-      method: "PATCH",
+    const res = await fetch("/api/team/agent/primary", {
+      method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ displayName: trimmed }),
+      body: JSON.stringify({ displayName: agentName.trim() }),
     });
+    const data = (await res.json().catch(() => ({}))) as { name?: string; error?: string };
     setNameSubmitting(false);
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      setNameError(data.error ?? "Could not save that name — try again.");
+    if (!res.ok || !data.name) {
+      setNameError(data.error ?? "Could not create your agent — try again.");
       return;
     }
-    setStep("connect");
+    setPrimaryName(data.name);
+    setStep("chat");
   }
 
   async function enterMeetStep() {
@@ -217,9 +304,11 @@ export default function OnboardingPage() {
     // the agent_default DO itself, and the config just saved to it, are
     // untouched. Best-effort and fire-and-forget: a failure here (e.g. the
     // onboarding user somehow isn't owner/admin) shouldn't block "meet".
-    void fetch(`/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/messages`, {
-      method: "DELETE",
-    }).catch(() => {});
+    if (primaryName) {
+      void fetch(`/api/team/agent/${encodeURIComponent(primaryName)}/messages`, {
+        method: "DELETE",
+      }).catch(() => {});
+    }
     try {
       // Before the tasks are read back below, so this card shows them in the
       // state they will actually be in. Awaited, not fire-and-forget: a
@@ -227,7 +316,7 @@ export default function OnboardingPage() {
       // about, and it must not be replaced by a racier version of itself.
       await armDeferredTasks();
       const configRes = await fetch(
-        `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/config`,
+        `/api/team/agent/${encodeURIComponent(primaryName ?? "")}/config`,
       );
       const config = (await configRes.json()) as { tasks?: AgentTask[]; error?: string };
       if (!configRes.ok || config.error) {
@@ -246,7 +335,7 @@ export default function OnboardingPage() {
     if (!task) return;
     setRunState("running");
     const res = await fetch(
-      `/api/team/agent/${encodeURIComponent(PRIMARY_AGENT_NAME)}/tasks/${encodeURIComponent(task.id)}/run`,
+      `/api/team/agent/${encodeURIComponent(primaryName ?? "")}/tasks/${encodeURIComponent(task.id)}/run`,
       { method: "POST" },
     );
     const data = (await res.json()) as { ok?: boolean; reply?: string | null; error?: string };
@@ -300,7 +389,9 @@ export default function OnboardingPage() {
               Tell it what you want, in your own words. Once you agree on a job, it&apos;ll show
               you a proposed configuration to confirm before anything is saved.
             </p>
-            <AgentSetupChat agentName={PRIMARY_AGENT_NAME} onConfigSaved={onConfigSaved} />
+            {primaryName && (
+              <AgentSetupChat agentName={primaryName} onConfigSaved={onConfigSaved} />
+            )}
             <div className="mt-4 text-center">
               <button
                 onClick={() => setStep("connect")}
@@ -315,18 +406,32 @@ export default function OnboardingPage() {
         {step === "name" && (
           <Card className="p-6 sm:p-8">
             <h2 className="mb-2 font-sans text-2xl font-thin uppercase tracking-tight">
-              Name your agent <span className="italic">(optional)</span>
+              Name your agent
             </h2>
+            {/* Says plainly that this one is permanent. It was "optional" and
+                "you can always rename it later", which was true of the display
+                name it used to set and is not true of this: the name becomes
+                the agent's Durable Object id and its public address the moment
+                it is created. Telling someone they can change it later, when
+                they cannot, is the version of this screen worth avoiding. */}
             <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
-              Defaults to &quot;Default Agent&quot; — you can always rename it later from its
-              settings.
+              This becomes its address — the link you give people. Pick something you will be
+              happy to hand out, because it can&apos;t be changed afterwards. Leave it blank and
+              it will just be called &quot;Agent&quot;.
             </p>
             <form onSubmit={onSubmitName} className="space-y-4">
-              <Field label="Name">
+              <Field
+                label="Name"
+                hint={
+                  agentName.trim()
+                    ? `Your agent will live at /‹your-org›/${slugPreview(agentName)}`
+                    : "Letters and numbers; spaces become hyphens."
+                }
+              >
                 <Input
                   value={agentName}
                   onChange={(e) => setAgentName(e.target.value)}
-                  placeholder="Default Agent"
+                  placeholder="Support triage"
                 />
               </Field>
               {nameError && (
@@ -335,7 +440,7 @@ export default function OnboardingPage() {
                 </p>
               )}
               <Button type="submit" disabled={nameSubmitting} className="w-full justify-center">
-                {nameSubmitting ? "Saving…" : "Continue"}
+                {nameSubmitting ? "Creating…" : "Create agent"}
               </Button>
             </form>
           </Card>
@@ -343,7 +448,7 @@ export default function OnboardingPage() {
 
         {step === "connect" && (
           <AgentConnectStep
-            agentName={PRIMARY_AGENT_NAME}
+            agentName={primaryName ?? ""}
             onDone={() => void enterMeetStep()}
             onToolKeySaved={() => fireFunnelEvent("tool_key_pasted")}
           />
@@ -417,7 +522,9 @@ export default function OnboardingPage() {
                 <LinkButton href="/chat" variant="outline">
                   Open chat
                 </LinkButton>
-                <LinkButton href="/agents">Go to your agents</LinkButton>
+                <LinkButton href={primaryName ? `/agents/${encodeURIComponent(primaryName)}/settings` : "/overview"}>
+                  Open its settings
+                </LinkButton>
               </div>
             </div>
           </Card>

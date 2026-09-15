@@ -6,6 +6,7 @@ import { authClient } from "@/lib/auth-client";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { FleetGraph } from "@/components/app/fleet-graph";
 import { GettingStarted } from "@/components/app/getting-started";
+import { StuckAgents } from "@/components/app/stuck-agents";
 import { SkeletonFleetGraph, SkeletonStatRail } from "@/components/ui/skeleton";
 import { Button, LinkButton } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -96,6 +97,11 @@ export default function OverviewPage() {
             {error}
           </p>
         )}
+        {/* An agent whose teardown stalled still holds a plan slot and is
+            hidden from the sidebar's picker by construction, so this is the
+            only place it can be seen or fixed. Renders nothing when there is
+            nothing wrong - see StuckAgents. */}
+        <StuckAgents />
         {/* Above the graph and outside the loading gate: this is the first
             screen after login and the checklist is the whole point of it
             until there is a fleet to look at. */}

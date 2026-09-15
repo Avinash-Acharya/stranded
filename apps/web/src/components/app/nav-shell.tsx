@@ -106,7 +106,17 @@ export function NavShell({
   groups,
   pathname,
   children,
-  /** Sits directly under the logo - the builder app's team switcher. */
+  /**
+   * Sits directly under the logo - the builder app's org and agent pickers.
+   *
+   * A function of `close` rather than a plain node, because these are
+   * CONTROLS, not links, and the mobile sheet has to close when one of them
+   * navigates. `NavLinks` already gets `onNavigate` for exactly this; without
+   * the same handle here, picking an agent on a phone routed correctly and
+   * left the full-screen menu sitting on top of the page it had gone to.
+   * Passing it down beats a click handler on the wrapper, which would close
+   * the sheet when somebody merely opened a dropdown inside it.
+   */
   aside,
   /** Shown above Sign out, so a person can tell which account they are in. */
   email,
@@ -122,7 +132,7 @@ export function NavShell({
   groups: NavGroup[];
   pathname: string;
   children: ReactNode;
-  aside?: ReactNode;
+  aside?: (close: () => void) => ReactNode;
   email?: string;
   onSignOut: () => void;
   homeHref: string;
@@ -142,7 +152,8 @@ export function NavShell({
           <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
           <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
         </Link>
-        {aside}
+        {/* Desktop has no sheet to close, so the callback is a no-op. */}
+        {aside?.(() => {})}
 
         <nav className="flex-1 overflow-y-auto py-4">
           <NavLinks groups={groups} pathname={pathname} after={navAfter} />
@@ -198,7 +209,7 @@ export function NavShell({
       </div>
       {mobileOpen && (
         <div className="fixed inset-x-0 top-[49px] z-30 border-b-2 border-foreground bg-card md:hidden dark:border-b">
-          {aside}
+          {aside?.(() => setMobileOpen(false))}
           <nav className="py-2">
             <NavLinks
               groups={groups}

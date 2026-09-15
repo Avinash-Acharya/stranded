@@ -1,0 +1,93 @@
+// The shape of GET /api/team/agent/:name/config, shared by every tab of the
+// builder's agent pages.
+//
+// ONE TYPE AND ONE QUERY KEY, because the eleven-card page this replaced had
+// one fetch and the seven pages that replaced it must not become seven. They
+// all read the same endpoint; sharing the key means navigating between tabs
+// re-renders from cache instead of re-fetching, which is what makes tabs feel
+// like tabs rather than like seven pages.
+
+export type AgentTaskRow = {
+  id: string;
+  name: string;
+  schedule: string;
+  timezone: string;
+  prompt: string;
+  enabled: number; // SQLite boolean: 0 or 1, matches apps/agent's AgentTaskRow
+};
+
+/** One of the team's stored LLM credentials this agent could run on - the
+ *  always-present default (id "llm") or a named one. Each is a full
+ *  {provider, key, model} bundle, so picking one already picks both which key
+ *  and which model. */
+export type LlmConfigEntry = {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  baseURL?: string;
+  /** Absent means "provider default" - see apps/agent/src/llm-effort.ts.
+   *  Shown in the option label because a team running the same model at two
+   *  effort levels has two configs whose names are the only other thing
+   *  telling them apart. */
+  effort?: string;
+};
+
+export type AgentConfigResponse = {
+  instructions: string;
+  tools: string[];
+  tasks: AgentTaskRow[];
+  llmConfigs: LlmConfigEntry[];
+  llmCredentialId: string;
+  chatRetentionDays: number;
+  /** Whether this agent's CUSTOMERS may manage schedules on their own
+   *  instances. A capability the builder grants - see `end_user_schedules` in
+   *  the agent Worker. */
+  endUserSchedules: boolean;
+  /** Listing metadata. Lives on the team registry rather than this agent's own
+   *  DO, but bundled into this same GET so no tab needs a second round-trip. */
+  category: string | null;
+  description: string | null;
+  pricingNote: string | null;
+  error?: string;
+};
+
+export function agentConfigQueryKey(name: string) {
+  return ["agent-config", name] as const;
+}
+
+export async function fetchAgentConfig(name: string): Promise<AgentConfigResponse> {
+  const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/config`);
+  const data = (await res.json()) as AgentConfigResponse;
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+/**
+ * PATCH the config, returning the server's error text rather than throwing.
+ *
+ * Every tab writes through this one function so that "what a save does"
+ * (which caches to invalidate, how an error is surfaced) is decided once. The
+ * body is deliberately a partial: a tab sends ONLY the fields it owns.
+ *
+ * That last point is load-bearing and was already a live bug on the page this
+ * replaces - it omitted `tools` from its save specifically because the
+ * mailbox toggle wrote that field directly, and sending a copy loaded when
+ * the form mounted would undo a toggle made since. With seven tabs open on
+ * the same config, that stops being a special case and becomes the rule.
+ */
+export async function patchAgentConfig(
+  name: string,
+  body: Record<string, unknown>,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok || data.error) {
+    return { ok: false, error: data.error ?? "Something went wrong — try again." };
+  }
+  return { ok: true };
+}

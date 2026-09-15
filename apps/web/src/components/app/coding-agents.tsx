@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 // and why none of the three needs a per-theme variant.
 
 type Setup =
-  | { kind: "cli"; command: (url: string) => string; note: string }
+  | { kind: "cli"; command: (url: string, serverName: string) => string; note: string }
   | { kind: "json"; path: string; note: string }
   | { kind: "toml"; path: string; note: string };
 
@@ -48,7 +48,7 @@ export const CODING_AGENTS: CodingAgent[] = [
     brand: "claude",
     setup: {
       kind: "cli",
-      command: (url) => `claude mcp add stranded --transport http ${url}`,
+      command: (url, serverName) => `claude mcp add ${serverName} --transport http ${url}`,
       note: "Run it in any project.",
     },
     hint: "Adds the server to that project only. Add --scope user to get it in every project on this machine.",
@@ -71,32 +71,32 @@ export const CODING_AGENTS: CodingAgent[] = [
     setup: {
       kind: "toml",
       path: "~/.codex/config.toml",
-      note: "Or run codex mcp add stranded --url <the url above>.",
+      note: "Or run codex mcp add <the name above> --url <the url above>.",
     },
-    hint: "Codex takes TOML here, not the JSON the others use, and picks the HTTP transport on its own from the url. If it asks you to sign in, that is codex mcp login stranded.",
+    hint: "Codex takes TOML here, not the JSON the others use, and picks the HTTP transport on its own from the url. If it asks you to sign in, that is codex mcp login followed by the server name.",
   },
 ];
 
 /* ------------------------------------------------------------------- view */
 
-function JsonSnippet({ url }: { url: string }) {
+function JsonSnippet({ url, serverName }: { url: string; serverName: string }) {
   // One shape covers Cursor, Windsurf, Cline and most of the rest - they all
   // take the same mcpServers object, which is exactly why they are one tile
   // and a sentence rather than four.
   return `{
   "mcpServers": {
-    "stranded": {
+    "${serverName}": {
       "url": "${url}"
     }
   }
 }`;
 }
 
-function TomlSnippet({ url }: { url: string }) {
+function TomlSnippet({ url, serverName }: { url: string; serverName: string }) {
   // Codex is the odd one out and used to be handed the JSON block above,
   // which would not parse in a .toml file. A `url` key and no `command` is
   // what tells it to use streamable HTTP.
-  return `[mcp_servers.stranded]
+  return `[mcp_servers.${serverName}]
 url = "${url}"`;
 }
 
@@ -133,15 +133,40 @@ function CopyButton({ value, label }: { value: string; label: string }) {
  * point of the row is that the person sees their own tool in it immediately —
  * "we support yours too" is not believable as a sentence, only as a logo.
  */
-export function CodingAgentSetup({ url, className }: { url: string; className?: string }) {
+export function CodingAgentSetup({
+  url,
+  /**
+   * What the MCP server is called in the person's own config.
+   *
+   * A PARAMETER SINCE 15 Sep 2026, AND IT WAS A REAL COLLISION BEFORE THAT.
+   * Both snippets - the builder's `/api/mcp/t/<org>` and a customer's
+   * `/api/mcp/u/<org>` - hardcoded the name `stranded`. The two URLs are
+   * genuinely different endpoints carrying different token types and
+   * advertising different tools, so that part was right; but a person who is
+   * both a builder and somebody else's customer pastes both into the same
+   * editor, and `claude mcp add stranded` twice REPLACES the first server
+   * rather than adding a second. The names have to differ for the same reason
+   * the URLs do.
+   *
+   * `stranded-agents` matches MCP_END_USER_SERVER_NAME on the agent Worker,
+   * so what the editor calls the server and what the server calls itself
+   * agree.
+   */
+  serverName = "stranded",
+  className,
+}: {
+  url: string;
+  serverName?: string;
+  className?: string;
+}) {
   const [selected, setSelected] = useState(CODING_AGENTS[0].id);
   const agent = CODING_AGENTS.find((a) => a.id === selected) ?? CODING_AGENTS[0];
   const snippet =
     agent.setup.kind === "cli"
-      ? agent.setup.command(url)
+      ? agent.setup.command(url, serverName)
       : agent.setup.kind === "toml"
-        ? TomlSnippet({ url })
-        : JsonSnippet({ url });
+        ? TomlSnippet({ url, serverName })
+        : JsonSnippet({ url, serverName });
 
   return (
     <div className={className}>

@@ -14,6 +14,16 @@ import { SkeletonEntries } from "@/components/ui/skeleton";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 
+// Mirrors `ActivityRow` in the agent Worker's activity-log.ts. NOTE WHAT IS
+// NOT HERE: `user_text` and `assistant_text`. A conversation turn's text no
+// longer leaves the Durable Object, so the builder's Activity page is a LOG -
+// what ran, on which agent, started by what, and whether it worked - and not
+// a transcript of their customers' conversations.
+//
+// `detail` is the operator-authored half only: the one-line notes the
+// system/config writers produce ("model changed", "Deleted 12 messages older
+// than 7 days"). It is always empty for a turn, decided by kind on the server
+// rather than by trusting this page not to render it.
 type ActivityRow = {
   id: string;
   kind: string;
@@ -21,8 +31,7 @@ type ActivityRow = {
   agent_name: string;
   run_id: string;
   triggered_by: string;
-  user_text: string;
-  assistant_text: string;
+  detail: string;
   status: string;
   created_at: string;
 };
@@ -42,12 +51,17 @@ type ActivityFacets = {
   error?: string;
 };
 
+// NO FREE-TEXT SEARCH (15 Sep 2026), and its absence is a security property
+// rather than a missing feature. The server stopped returning message text;
+// leaving a search that still matched a LIKE against those columns would have
+// left a working oracle - ask "how many rows contain 'invoice'", read the
+// count, recover a customer's message a character at a time. Redaction and
+// search had to go together or neither was real.
 type Filters = {
   kind: "" | "chat" | "scheduled" | "system" | "config" | "webhook" | "email" | "slack";
   status: "" | "completed" | "error";
   agent: string;
   actor: string;
-  q: string;
   since: string;
   until: string;
 };
@@ -57,16 +71,11 @@ const EMPTY_FILTERS: Filters = {
   status: "",
   agent: "",
   actor: "",
-  q: "",
   since: "",
   until: "",
 };
 
 const PAGE_SIZE = 30;
-// Keystrokes shouldn't each fire a request - this only affects the free-text
-// field; every other filter is a discrete select/date change and applies
-// immediately.
-const SEARCH_DEBOUNCE_MS = 350;
 
 function statusTone(status: string): "ok" | "wait" | "err" | "neutral" {
   const s = status.toLowerCase();
@@ -90,7 +99,6 @@ async function fetchActivityPage(
   if (filters.status) params.set("status", filters.status);
   if (filters.agent) params.set("agent", filters.agent);
   if (filters.actor) params.set("actor", filters.actor);
-  if (filters.q) params.set("q", filters.q);
   if (filters.since) params.set("since", filters.since);
   if (filters.until) params.set("until", filters.until);
   if (cursor) {
@@ -135,16 +143,6 @@ export default function ActivityPage() {
   const hasAgents = (agentsForEmptyState?.length ?? 0) > 0;
 
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
-  const [searchInput, setSearchInput] = useState("");
-
-  // Debounce only the free-text box into `filters.q` - every other field
-  // sets `filters` directly on change.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setFilters((f) => (f.q === searchInput ? f : { ...f, q: searchInput }));
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(t);
-  }, [searchInput]);
 
   const facetsQuery = useQuery({
     queryKey: ["activity-facets", org?.id],
@@ -207,11 +205,10 @@ export default function ActivityPage() {
     : undefined;
 
   const hasActiveFilters =
-    filters.kind || filters.status || filters.agent || filters.actor || filters.q || filters.since || filters.until;
+    filters.kind || filters.status || filters.agent || filters.actor || filters.since || filters.until;
 
   function clearFilters() {
     setFilters(EMPTY_FILTERS);
-    setSearchInput("");
   }
 
   if (sessionPending || orgPending) return null;
@@ -229,7 +226,13 @@ export default function ActivityPage() {
       <PageHeader
         eyebrow="Log"
         title="Activity"
-        description="Every run, every tool call, every failure — including the quiet ones. The first place to look when something did not happen."
+        description={
+          <>
+            Every run your agents took — which agent, what woke it, and whether it worked. Runs
+            your customers started appear here too, but never what they said: message text is not
+            recorded.
+          </>
+        }
         action={
           <Button variant="outline" size="sm" onClick={() => activityQuery.refetch()}>
             Refresh
@@ -240,15 +243,6 @@ export default function ActivityPage() {
       <PageBody>
       <Card className="mb-6 p-6">
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          <Field label="Search" className="col-span-2 lg:col-span-2">
-            <Input
-              type="search"
-              placeholder="Search activity…"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-          </Field>
-
           <Field label="Type">
             <Select
               value={filters.kind}
@@ -349,7 +343,7 @@ export default function ActivityPage() {
           message={
             hasActiveFilters
               ? "Try widening the date range or clearing the type filter."
-              : "Every run lands here — what woke the agent, which tools it called, and what failed. It is the first place to look when something did not happen."
+              : "Every run lands here — which agent, what woke it, and whether it worked. It is the first place to look when something did not happen."
           }
           action={
             hasActiveFilters ? (
@@ -359,7 +353,7 @@ export default function ActivityPage() {
             ) : !hasKeys ? (
               <LinkButton href="/onboarding">Add your keys</LinkButton>
             ) : !hasAgents ? (
-              <LinkButton href="/agents">+ New agent</LinkButton>
+              <LinkButton href="/agents/new">+ New agent</LinkButton>
             ) : undefined
           }
         />
@@ -376,22 +370,13 @@ export default function ActivityPage() {
                 <ActorLabel actorId={e.triggered_by} members={members} /> at {e.created_at}
               </span>
             </div>
-            {/* The speaker label is a token and stays mono; what was said is
-                prose and is not. These were both mono at 12px, which is the
-                single hardest thing on this page to read and the only thing
-                anyone opens it for. */}
-            <p className="text-[13px] leading-relaxed text-foreground/80">
-              <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                user{" "}
-              </span>
-              {e.user_text}
-            </p>
-            <p className="mt-1 text-[13px] leading-relaxed text-foreground/80">
-              <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                assistant{" "}
-              </span>
-              {e.assistant_text}
-            </p>
+            {/* Only ever an operator-authored log line - see ActivityRow.
+                A run row has nothing here, which is correct: this page says
+                that a run happened and how it ended, not what was said. */}
+            {e.detail && (
+              <p className="text-[13px] leading-relaxed text-foreground/80">{e.detail}</p>
+            )}
+            <p className="font-mono text-[11px] text-muted-foreground/70">run {e.run_id}</p>
           </Card>
         ))}
       </div>

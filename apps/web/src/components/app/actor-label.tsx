@@ -29,6 +29,13 @@ const SCHEDULER_ACTOR = "scheduler";
 // sentences a small model had inferred from their conversation.
 const EXTRACTOR_ACTOR = "extractor";
 
+// team.ts's END_USER_ATTRIBUTION, same cross-Worker literal rule as above.
+// Every run started by a CUSTOMER is logged against this one constant rather
+// than against the person, so there is nothing here to resolve and nothing a
+// builder could correlate between two runs - which is the point. Rendered as
+// a badge so it reads as a category, not as a user whose name failed to load.
+const END_USER_ACTOR = "end_user";
+
 // Fetched once per page via useTeamMembers below, not per-row - a team's
 // member list is small and doesn't change mid-session, so there's no reason
 // to look it up more than once per page load.
@@ -67,6 +74,9 @@ export function ActorLabel({ actorId, members }: { actorId: string; members: Tea
   }
   if (actorId === EXTRACTOR_ACTOR) {
     return <Badge tone="neutral">Auto-extracted</Badge>;
+  }
+  if (actorId === END_USER_ACTOR) {
+    return <Badge tone="neutral">Customer</Badge>;
   }
   return <span>{actorDisplayName(actorId, members) ?? actorId}</span>;
 }
