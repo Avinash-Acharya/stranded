@@ -61,7 +61,11 @@ export function NavLinks({
             </p>
           )}
           {group.items.map((item) => {
-            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            // Compared without the query string, or the Chat row - the one
+            // nav item whose agent lives in `?agent=`, not the path - could
+            // never match the page it was on and so never highlighted.
+            const itemPath = item.href.split("?")[0];
+            const active = pathname === itemPath || pathname.startsWith(`${itemPath}/`);
             const badge = item.badge && item.badge > 0 ? item.badge : null;
             const Icon = item.icon;
             return (

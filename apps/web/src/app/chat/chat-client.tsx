@@ -843,7 +843,10 @@ export default function ChatClient() {
   }
 
   return (
-    <AppShell>
+    // `agent` because this page is about one agent without saying so in its
+    // path - the shell keeps the sidebar on it rather than emptying the picker
+    // the moment somebody opens a chat.
+    <AppShell agent={agentName}>
       <PageHeader
         eyebrow="Live"
         title={agentDisplayName ?? "Chat"}

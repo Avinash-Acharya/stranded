@@ -28,9 +28,10 @@ export function AgentSwitcher({
   activeAgent,
   onNavigate,
 }: {
-  /** The agent the current page is about, from the PATH (agent-nav.ts's
-   *  `agentFromPathname`) - null on a team-wide page like Activity, where
-   *  this renders as a prompt rather than a selection. */
+  /** The agent the sidebar is about (agent-nav.ts's `resolveActiveAgent`):
+   *  the one in the path where there is one, and otherwise the last one
+   *  selected, so a trip to Activity or Keys does not clear the selection.
+   *  Null only for a team with no agents, where this renders nothing. */
   activeAgent: string | null;
   onNavigate?: () => void;
 }) {

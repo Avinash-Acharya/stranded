@@ -92,3 +92,53 @@ export function agentFromPathname(pathname: string): string | null {
     return match[1];
   }
 }
+
+/** Where the last-selected agent is remembered between org-wide pages. Per
+ *  browser, not per session, and never authoritative - see
+ *  `resolveActiveAgent`. */
+export const ACTIVE_AGENT_STORAGE_KEY = "stranded:active-agent";
+
+/**
+ * Which agent the sidebar is about, INCLUDING on a page that is not about an
+ * agent at all.
+ *
+ * The first version of the agent-scoped nav read the path and nothing else,
+ * on the reasoning that a deep link, a refresh and the back button must all
+ * agree with the page being rendered. That part is still true and is why
+ * `pathAgent` wins outright here. What it got wrong is what to do when the
+ * path says nothing: it showed no agent, so opening Overview, Activity, Chat,
+ * Keys or Org settings emptied the picker and took all seven agent rows out
+ * of the sidebar. Going to look at the org's activity should not cost you
+ * your place - and the way back was to reopen the picker and choose the agent
+ * you already had chosen.
+ *
+ * So selection is sticky, with the path always able to override it. The
+ * remembered name is a hint, never a fact: it is validated against the team's
+ * live agents before it is used, because the agent it names can be deleted,
+ * renamed out from under it, or belong to a different org entirely on a
+ * shared machine. `liveAgentNames` is null while that list is still loading,
+ * and the hint is trusted provisionally then - it is nearly always right, and
+ * the alternative is a sidebar that rebuilds itself half a second after every
+ * navigation.
+ */
+export function resolveActiveAgent(input: {
+  /** From the path (or, for `/chat`, the page's own resolved agent). */
+  pathAgent: string | null;
+  /** What was last selected, from storage. */
+  remembered: string | null;
+  /** This team's agents, or null while the list is loading. */
+  liveAgentNames: readonly string[] | null;
+  /** Where to land when nothing is remembered: the primary agent. */
+  primaryAgent: string | null;
+}): string | null {
+  if (input.pathAgent) return input.pathAgent;
+  if (input.remembered) {
+    if (input.liveAgentNames === null) return input.remembered;
+    if (input.liveAgentNames.includes(input.remembered)) return input.remembered;
+  }
+  // Nothing remembered, or what was remembered is gone. A builder's primary
+  // is the best guess left, and it is also the right first answer for
+  // somebody who has never picked one.
+  if (input.liveAgentNames === null) return null;
+  return input.primaryAgent;
+}

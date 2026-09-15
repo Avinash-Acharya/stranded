@@ -12,12 +12,15 @@ import { TeamSwitcher } from "@/components/app/team-switcher";
 import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
 import {
+  ACTIVE_AGENT_STORAGE_KEY,
   AGENT_CHAT_ICON,
   AGENT_TABS,
   agentChatHref,
   agentFromPathname,
   agentTabHref,
+  resolveActiveAgent,
 } from "@/lib/agent-nav";
+import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { feedbackUrl } from "@/lib/feedback";
 import { cn } from "@/lib/utils";
 
@@ -110,16 +113,6 @@ const APPROVAL_POLL_MS = 60_000;
 // below is by definition the last thing that happens before they do.
 const SETUP_STATE_STALE_MS = 60_000;
 
-async function fetchAgentCount(): Promise<number> {
-  // Same query key as /overview and /agents use for the same endpoint, so on
-  // those pages this shares their cached result instead of duplicating the
-  // request.
-  const res = await fetch("/api/team/agents");
-  const data = (await res.json()) as { agents?: unknown[]; error?: string };
-  if (data.error) throw new Error(data.error);
-  return data.agents?.length ?? 0;
-}
-
 async function fetchLlmConfigCount(): Promise<number> {
   const res = await fetch("/api/team/llm-configs");
   const data = (await res.json()) as { configs?: unknown[]; error?: string };
@@ -148,9 +141,9 @@ function builderNavGroups(
   activeAgent: string | null,
 ): NavGroup[] {
   // The selected agent's own pages, first, because they are what a builder
-  // came here to do. Absent entirely on an org-wide page with no agent in the
-  // path: a group of seven rows that would all 404 is worse than none, and
-  // the picker directly above is the way back in.
+  // came here to do. Present on org-wide pages too, because the selection
+  // outlives them (see `resolveActiveAgent`) - what it cannot survive is
+  // having no agent to be about at all, which is a team with none.
   const agentGroup: NavGroup[] = activeAgent
     ? [
         {
@@ -215,6 +208,7 @@ function FeedbackLink({ pathname }: { pathname: string }) {
 export function AppShell({
   children,
   hideNav = false,
+  agent,
 }: {
   children: ReactNode;
   // Onboarding renders inside AppShell but must not offer a way to wander
@@ -223,13 +217,14 @@ export function AppShell({
   // keeping sign-out (leaving the app entirely is fine; skipping ahead
   // inside it isn't).
   hideNav?: boolean;
+  /** For a page that is about one agent without saying so in its path.
+   *  `/chat?agent=<name>` is the only one: its agent lives in a query
+   *  parameter, which this shell deliberately does not read - `useSearchParams`
+   *  would force a Suspense boundary on every page in the app, since every page
+   *  is inside this shell. The page already knows the answer, so it passes it. */
+  agent?: string | null;
 }) {
   const pathname = usePathname();
-  // Read from the PATH, not held in state: a deep link, a refresh and the
-  // browser's back button must all agree with the page being rendered, and
-  // state is exactly what makes the sidebar and the page disagree the moment
-  // somebody uses browser navigation.
-  const activeAgent = agentFromPathname(pathname);
   const router = useRouter();
   const { data: session } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
@@ -245,6 +240,59 @@ export function AppShell({
   // (same "best-effort" spirit as the approvals poll below), so this only
   // ever blocks on a real, confirmed answer from the server.
   const [ownUsername, setOwnUsername] = useState<string | null | undefined>(undefined);
+
+  // WHICH AGENT THE SIDEBAR IS ABOUT, AND WHY IT SURVIVES A DETOUR.
+  //
+  // The path still decides whenever it can - a deep link, a refresh and the
+  // back button have to agree with the page being rendered. What changed
+  // (15 Sep 2026) is the answer on a page whose path names no agent: it used
+  // to be "none", so one click on Overview, Activity, Chat, Keys or Org
+  // settings emptied the picker and took all seven agent rows out of the
+  // sidebar. The agent group is where the work is; losing it because you
+  // glanced at the org's activity is losing your place.
+  //
+  // `remembered` starts null and is filled in from storage by the effect
+  // below rather than read during render: this shell is prerendered, and a
+  // first render that already knew what the browser remembered would not
+  // match the HTML the server produced.
+  const pathAgent = agentFromPathname(pathname) ?? agent ?? null;
+  const [remembered, setRemembered] = useState<string | null>(null);
+  // Shares the query key, fetcher and cache the agent picker and every
+  // agent-aware page already use, so this is free after the first page.
+  const { data: agents } = useQuery({
+    queryKey: TEAM_AGENTS_QUERY_KEY,
+    queryFn: fetchTeamAgents,
+    enabled: !!org,
+  });
+  const live = agents?.filter((a) => a.status !== "destroying") ?? null;
+  const activeAgent = resolveActiveAgent({
+    pathAgent,
+    remembered,
+    liveAgentNames: live?.map((a) => a.name) ?? null,
+    primaryAgent: live?.find((a) => a.isPrimary)?.name ?? live?.[0]?.name ?? null,
+  });
+
+  // Storage is best-effort in both directions: it throws in a private window
+  // and comes back empty behind blocked site data, and a nav that cannot
+  // render without it would be a nav that sometimes does not render.
+  useEffect(() => {
+    if (pathAgent) {
+      setRemembered(pathAgent);
+      try {
+        window.localStorage.setItem(ACTIVE_AGENT_STORAGE_KEY, pathAgent);
+      } catch {
+        // Nothing to do - selection is simply not sticky here.
+      }
+      return;
+    }
+    if (remembered) return;
+    try {
+      const stored = window.localStorage.getItem(ACTIVE_AGENT_STORAGE_KEY);
+      if (stored) setRemembered(stored);
+    } catch {
+      // As above.
+    }
+  }, [pathAgent, remembered]);
 
   // A signed-in session can have no active team at all, and until now that
   // was a dead end on every page except /org.
@@ -286,12 +334,11 @@ export function AppShell({
   // dead end; excluding /onboarding is what stops the redirect looping.
   const setupGateOn = !!org && isAdmin && !pathname.startsWith("/onboarding");
 
-  const { data: agentCount } = useQuery({
-    queryKey: ["team-agents-count"],
-    queryFn: fetchAgentCount,
-    enabled: setupGateOn,
-    staleTime: SETUP_STATE_STALE_MS,
-  });
+  // The agent list the picker above already loaded, counted - this used to be
+  // a second request to `/api/team/agents` under a query key of its own, which
+  // meant the shell asked the same endpoint the same question twice on every
+  // page load.
+  const agentCount = agents?.length;
   const { data: llmConfigCount } = useQuery({
     queryKey: ["team-llm-configs-count"],
     queryFn: fetchLlmConfigCount,

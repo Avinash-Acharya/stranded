@@ -5,6 +5,7 @@ import {
   agentChatHref,
   agentFromPathname,
   agentTabHref,
+  resolveActiveAgent,
 } from "./agent-nav";
 
 describe("agentTabHref", () => {
@@ -56,5 +57,99 @@ describe("agentFromPathname", () => {
   it("does not throw on a malformed escape", () => {
     // `decodeURIComponent("%E0%A4%A")` throws. The sidebar must not.
     expect(() => agentFromPathname("/agents/%E0%A4%A/settings")).not.toThrow();
+  });
+});
+
+describe("resolveActiveAgent", () => {
+  const team = ["triage", "billing"];
+
+  it("takes the agent in the path, always", () => {
+    // Even over a remembered one, and even when the team list has not
+    // arrived: the path is the page being rendered, and a sidebar that
+    // disagrees with it is worse than one that is briefly behind.
+    expect(
+      resolveActiveAgent({
+        pathAgent: "billing",
+        remembered: "triage",
+        liveAgentNames: team,
+        primaryAgent: "triage",
+      }),
+    ).toBe("billing");
+    expect(
+      resolveActiveAgent({
+        pathAgent: "billing",
+        remembered: null,
+        liveAgentNames: null,
+        primaryAgent: null,
+      }),
+    ).toBe("billing");
+  });
+
+  it("keeps the selection on a page whose path names no agent", () => {
+    // THE BUG THIS EXISTS FOR: Overview, Activity, Chat, Keys and Org
+    // settings each emptied the picker and took the whole agent group out of
+    // the sidebar, so glancing at the org's activity cost you your place.
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: "billing",
+        liveAgentNames: team,
+        primaryAgent: "triage",
+      }),
+    ).toBe("billing");
+  });
+
+  it("trusts what is remembered while the team's agents are still loading", () => {
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: "billing",
+        liveAgentNames: null,
+        primaryAgent: null,
+      }),
+    ).toBe("billing");
+  });
+
+  it("drops a remembered agent that is not this team's", () => {
+    // Deleted, or belonging to another org on a shared browser. The stored
+    // name is a hint, never a fact.
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: "someone-elses-bot",
+        liveAgentNames: team,
+        primaryAgent: "triage",
+      }),
+    ).toBe("triage");
+  });
+
+  it("falls back to the primary agent when nothing is remembered", () => {
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: null,
+        liveAgentNames: team,
+        primaryAgent: "triage",
+      }),
+    ).toBe("triage");
+  });
+
+  it("is null for a team with no agents, and while nothing is known", () => {
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: null,
+        liveAgentNames: [],
+        primaryAgent: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveActiveAgent({
+        pathAgent: null,
+        remembered: null,
+        liveAgentNames: null,
+        primaryAgent: null,
+      }),
+    ).toBeNull();
   });
 });
