@@ -31,6 +31,32 @@ export function agentNamesForFanout(
 }
 
 /**
+ * Which of a team's agents a CUSTOMER may reach over inbound MCP.
+ *
+ * The builder's grant (`team_agents.end_user_mcp`, 16 Sep 2026), narrowed from
+ * the same fan-out set every other caller uses rather than filtered
+ * independently - so an agent can only ever be reachable over MCP if it is
+ * reachable at all. Built on `agentNamesForFanout` for the reason
+ * `describeAgentRoster` gives for doing the same: a list that advertises a
+ * name the guard then rejects is worse than no list.
+ *
+ * ONE SET, READ ONCE, USED THREE TIMES - the roster in the tool descriptions,
+ * the `list_agents` answer, and the name check `ask_agent`/`get_usage` run
+ * first. That is what makes the grant a chokepoint rather than a rule three
+ * handlers have to remember: a fourth tool added to that server gets the same
+ * answer from the same variable, and an agent the builder has not opened up
+ * is not merely hidden from the list but unreachable by name.
+ */
+export function endUserMcpAgentNames(
+  agents: readonly Pick<TeamAgentRow, "name" | "status" | "end_user_mcp">[],
+): string[] {
+  const allowed = new Set(
+    agents.filter((a) => a.end_user_mcp === 1).map((a) => a.name),
+  );
+  return agentNamesForFanout(agents).filter((name) => allowed.has(name));
+}
+
+/**
  * Which of a team's agents is THE one, for every route that takes an optional
  * agent name and has to mean something when it is absent.
  *

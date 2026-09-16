@@ -1601,6 +1601,12 @@ async function handleEndUserApiRequest(
             // off deserves to know that is why it stopped answering; the
             // reason itself is still withheld, per the kill switch's rule.
             suspended: Boolean(row.suspended_at),
+            // Whether this operator offers this agent over MCP, so the
+            // customer's Developer page can say "not offered" instead of
+            // handing out a snippet that connects to a server with nothing in
+            // it. Says what is on offer, never anything about the builder's
+            // own workspace.
+            mcpEnabled: row.end_user_mcp === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -8011,6 +8017,10 @@ export default {
           category: registryRow?.category ?? null,
           description: registryRow?.description ?? null,
           pricingNote: registryRow?.pricing_note ?? null,
+          // The inbound-MCP grant, from the same registry row for the same
+          // reason: it lives on `team_agents` because the customer's MCP
+          // server needs every agent's answer at once (team-agents.ts).
+          endUserMcp: registryRow?.end_user_mcp === 1,
           toolCatalog: TOOL_CATALOG_ENTRIES,
           // Per-agent model selection: bundled into the same GET so the
           // edit page's model picker doesn't need a second round-trip -
@@ -8043,6 +8053,13 @@ export default {
           // may make it do (KB §16). Written through the dedicated
           // setEndUserSchedules RPC below, exactly like llmCredentialId.
           endUserSchedules?: boolean;
+          // The builder's other customer-facing grant (16 Sep 2026): may this
+          // agent's CUSTOMERS reach it from their editor over inbound MCP?
+          // Its own field for exactly the reason endUserSchedules is - a
+          // permission inside `profile` is a permission `propose_config` can
+          // ask for - and written through its own TeamDO RPC because it lives
+          // on the registry rather than in this agent's profile.
+          endUserMcp?: boolean;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -8101,6 +8118,15 @@ export default {
         }
         await agent.setLlmCredentialId(body.llmCredentialId);
         changeParts.push("model changed");
+      }
+      if (typeof body.endUserMcp === "boolean") {
+        await team.setAgentEndUserMcp(name, body.endUserMcp);
+        // Logged like every other capability change - turning this on is
+        // handing strangers' editors a way to spend this team's model key,
+        // and Activity is where a builder finds out when and by whom.
+        changeParts.push(
+          body.endUserMcp ? "customer editor access enabled" : "customer editor access disabled",
+        );
       }
       if (typeof body.endUserSchedules === "boolean") {
         await agent.setEndUserSchedules(body.endUserSchedules);

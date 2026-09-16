@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { agentNamesForFanout, describeAgentRoster, primaryAgentName } from "./agent-fanout";
+import {
+  agentNamesForFanout,
+  describeAgentRoster,
+  endUserMcpAgentNames,
+  primaryAgentName,
+} from "./agent-fanout";
 import { PRIMARY_AGENT_NAME } from "./agent-destroy";
 
 describe("primaryAgentName", () => {
@@ -244,5 +249,35 @@ describe("describeAgentRoster - the purpose column", () => {
     expect(roster).toBe(
       "agent_bot-1 (Bot 1), agent_bot-2 (Bot 2) - Posts the daily revenue summary",
     );
+  });
+});
+
+describe("endUserMcpAgentNames", () => {
+  const row = (name: string, end_user_mcp: number, status: "active" | "destroying" = "active") => ({
+    name,
+    status,
+    end_user_mcp,
+  });
+
+  it("is empty until a builder grants it, which is the whole point", () => {
+    // Off by default: a customer's editor can spend the builder's model key
+    // through `ask_agent`, so nothing is reachable until a human says so.
+    expect(endUserMcpAgentNames([row("triage", 0), row("billing", 0)])).toEqual([]);
+  });
+
+  it("returns only the granted agents", () => {
+    expect(endUserMcpAgentNames([row("triage", 1), row("billing", 0)])).toEqual(["triage"]);
+  });
+
+  it("never returns an agent that is being torn down, granted or not", () => {
+    // A grant cannot re-admit a name `agentNamesForFanout` excludes -
+    // addressing a destroying DO resurrects it.
+    expect(endUserMcpAgentNames([row("triage", 1, "destroying"), row("billing", 1)])).toEqual([
+      "billing",
+    ]);
+  });
+
+  it("keeps registry order, so the roster a model reads is stable", () => {
+    expect(endUserMcpAgentNames([row("a", 1), row("b", 1), row("c", 1)])).toEqual(["a", "b", "c"]);
   });
 });

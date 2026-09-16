@@ -519,9 +519,29 @@ export class TeamDO extends Agent<Env> {
         purpose          TEXT,
         created_by       TEXT NOT NULL,
         created_at       TEXT NOT NULL,
-        updated_at       TEXT NOT NULL
+        updated_at       TEXT NOT NULL,
+        end_user_mcp     INTEGER NOT NULL DEFAULT 0
       )
     `;
+    // The builder's grant: may this agent's CUSTOMERS reach it over inbound
+    // MCP (16 Sep 2026)? Same idempotent-ALTER idiom as every column below.
+    //
+    // ON THE REGISTRY, NOT IN `agent_profile` WITH ITS SIBLING GRANT, and the
+    // reader is why: the customer's MCP server has to answer "which of this
+    // team's agents may I reach" on every `initialize` and `tools/list`, for
+    // every agent at once. In `agent_profile` that is a fan-out across every
+    // agent Durable Object on each of those calls - the exact per-request cost
+    // `purpose` was denormalized here to avoid. It is also the only grant
+    // whose subject is the TEAM's endpoint rather than one instance's
+    // behaviour, so the team's own table is where it belongs.
+    //
+    // Default 0: a capability a customer can spend the builder's model key
+    // through is off until a human turns it on (CLAUDE.md).
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN end_user_mcp INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Stage visibility feature, added after team_agents already shipped -
     // same idempotent-ALTER idiom as knowledge_meta.last_retrieved above, for
     // a DO that created this table before the column existed.
@@ -1782,6 +1802,19 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentMetadata(this.sql.bind(this), name, metadata);
+  }
+
+  /**
+   * The inbound-MCP grant (16 Sep 2026): may this agent's CUSTOMERS reach it
+   * from their editor? Written only from the builder's own config PATCH, and
+   * deliberately its own RPC rather than a field on `setAgentMetadata` - that
+   * one is a whole-object write of three free-text fields the edit form shows
+   * together, and a permission does not belong in a write that replays a
+   * form's whole state.
+   */
+  async setAgentEndUserMcp(name: string, enabled: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentEndUserMcp(this.sql.bind(this), name, enabled);
   }
 
   /**

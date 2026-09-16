@@ -2064,6 +2064,49 @@ the other order they get written twice.
    an unused table-of-contents, and `connections-overview.tsx` mounted nowhere at all (deleted).
    The header still said "Tools / Connections" while the sidebar said Keys.
 
+9. **The builder decides who may reach an agent from an editor — done (16 Sep 2026).**
+   `end_user_mcp`, the third capability grant, and the first one that is not in `agent_profile`.
+
+   The customer's inbound MCP endpoint shipped switched on for everything a customer could
+   already open on the web, which is a different question from the one it looks like. What a
+   customer does in a browser tab they are sitting in front of; what `ask_agent` does is run a
+   real turn on the BUILDER'S model key, unattended, from a machine the builder will never see,
+   where a retry loop in somebody's editor is an ordinary Tuesday. That is the same thing
+   `end_user_schedules` guards, so it gets the same posture: off by default, written only by a
+   human, never reachable from `applyConfigPatch` and therefore never proposable by the model
+   whose own reach it governs (KB §16).
+
+   **IT LIVES ON THE TEAM REGISTRY, AND THAT IS THE ONE INTERESTING DECISION.** Its sibling
+   grants sit in `agent_profile`, on each agent's own Durable Object, because that is where the
+   thing they govern happens. This one is read by the customer's MCP server, which has to answer
+   "which of this operator's agents may I reach" for EVERY agent at once, on every `initialize`
+   and every `tools/list`. In `agent_profile` that is a fan-out across every agent DO per
+   request — exactly the cost `purpose` was denormalized onto `team_agents` to avoid, and the
+   registry was already being read on that path for the roster. So the grant sits beside the
+   roster it filters, written by its own narrow `UPDATE` (never `setAgentMetadata`, which
+   replays a form's whole state), and the config PATCH picks it up from the `listAgents()` row
+   it had already fetched.
+
+   **One filter, three uses, no remembered checks.** `endUserMcpAgentNames` narrows
+   `agentNamesForFanout`, and the single `validNames` it returns is the roster in the tool
+   descriptions, the `list_agents` answer, and the name check `ask_agent`/`get_usage` run first.
+   A denied agent is therefore not merely hidden from a list — it is unaddressable by name, and
+   a fourth tool added to that server inherits the gate by construction rather than by its
+   author remembering. Revocation is immediate without a reconnect: the MCP SDK builds the
+   server from its factory per request (`createMcpHandler`'s "per-request server factory" —
+   read, not assumed), so `validNames` is never older than the call using it.
+
+   **The refusal distinguishes "not that one" from "none of them"**, because the fixes differ
+   and only one of them is the caller's. A model told `Available: ` with nothing after it tries
+   again; told the operator has not enabled editor access, it stops and says so. The customer's
+   Developer page makes the same distinction visually — an operator offering nothing over MCP
+   gets a sentence rather than a snippet that would connect to an empty server and read as our
+   bug rather than their choice.
+
+   **Existing behaviour changes:** every agent that exists today is off until its builder turns
+   it on. That is the deliberate cost of the default, and the alternative — grandfathering
+   everything to "on" — would mean the one setting nobody chose is the one that spends money.
+
 **Tier 1, before anyone ships anything serious** (pivot doc §9): retrieval over an ingested
 knowledge base (Vectorize — **done, item 6 above**), secrets management (Cloudflare Secrets Store
 — done), observability —

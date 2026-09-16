@@ -26,6 +26,11 @@ export type MyAgent = {
   /** The operator has switched this agent off. The reason is deliberately not
    *  carried - see the kill switch's own rule. */
   suspended: boolean;
+  /** Whether this operator offers this agent over MCP - their grant, off by
+   *  default (16 Sep 2026). Carried so the Developer page can say an operator
+   *  does not offer editor access instead of handing out a snippet that
+   *  connects to a server with nothing in it. */
+  mcpEnabled: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;

@@ -31,6 +31,8 @@ type AgentRow = {
   description: string | null;
   pricingNote: string | null;
   suspended: boolean;
+  /** Whether this operator offers this agent over MCP - see MyAgent. */
+  mcpEnabled: boolean;
   runCount: number;
   errorCount: number;
   lastRunAt: string | null;

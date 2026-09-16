@@ -7,6 +7,7 @@ import {
   registerAgent,
   removeAgent,
   setAgentDisplayName,
+  setAgentEndUserMcp,
   setAgentSuspension,
   type SqlTaggedTemplate,
   updateAgentStage,
@@ -68,7 +69,8 @@ function makeDb(): DatabaseSync {
       description      TEXT,
       pricing_note     TEXT,
       suspended_at     TEXT,
-      suspended_reason TEXT
+      suspended_reason TEXT,
+      end_user_mcp     INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;
@@ -234,5 +236,46 @@ describe("the platform kill switch (pivot doc §10)", () => {
     setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "abuse" });
     markAgentDestroying(sql, "agent_default");
     expect(getAgentSuspension(sql, "agent_default")).not.toBeNull();
+  });
+});
+
+describe("the inbound-MCP grant (end_user_mcp)", () => {
+  it("is off on a newly registered agent", () => {
+    // The default a builder gets without touching anything, and the one that
+    // matters: `ask_agent` spends their model key from somebody else's editor.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    expect(listAgents(sql)[0].end_user_mcp).toBe(0);
+  });
+
+  it("round-trips on and off again", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    setAgentEndUserMcp(sql, "triage", true);
+    expect(listAgents(sql)[0].end_user_mcp).toBe(1);
+    setAgentEndUserMcp(sql, "triage", false);
+    expect(listAgents(sql)[0].end_user_mcp).toBe(0);
+  });
+
+  it("touches nothing else, and only the agent it names", () => {
+    // A permission that rides along with other writes is a permission that
+    // gets flipped by a form save carrying a stale copy of it.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    registerAgent(sql, "billing", "Billing", false, "u_dev");
+    updateAgentSummary(sql, "triage", { taskCount: 3, scheduleSummary: "daily", purpose: "sort" });
+    setAgentEndUserMcp(sql, "triage", true);
+
+    const triage = listAgents(sql).find((a) => a.name === "triage")!;
+    expect(triage.end_user_mcp).toBe(1);
+    expect(triage.task_count).toBe(3);
+    expect(triage.purpose).toBe("sort");
+    expect(triage.display_name).toBe("Triage");
+    expect(listAgents(sql).find((a) => a.name === "billing")!.end_user_mcp).toBe(0);
+  });
+
+  it("no-ops on a nonexistent name rather than throwing", () => {
+    const sql = fakeSql(makeDb());
+    expect(() => setAgentEndUserMcp(sql, "ghost", true)).not.toThrow();
   });
 });

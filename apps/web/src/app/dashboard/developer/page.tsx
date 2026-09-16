@@ -88,38 +88,71 @@ export default function DashboardDeveloperPage() {
               </dl>
             </Card>
 
-            {teams.map((team) => (
-              <section key={team.slug} className="mb-10">
-                <SectionHeader
-                  label={
+            {teams.map((team) => {
+              // ONLY THE AGENTS THIS OPERATOR OFFERS OVER MCP (16 Sep 2026).
+              // Editor access is their grant, per agent and off by default, so
+              // an operator can perfectly well have five agents and no endpoint
+              // worth adding. Handing out the snippet anyway would produce a
+              // server whose `list_agents` returns nothing, which reads as our
+              // bug rather than their choice.
+              const reachable = team.agents.filter((a) => a.mcpEnabled);
+              return (
+                <section key={team.slug} className="mb-10">
+                  <SectionHeader
+                    label={
+                      <>
+                        {team.name}
+                        <span className="font-sans text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
+                          {reachable.length} of {team.agents.length} agent
+                          {team.agents.length === 1 ? "" : "s"}
+                        </span>
+                      </>
+                    }
+                  />
+
+                  {reachable.length === 0 && (
+                    <Card className="p-5">
+                      <p className="text-[13px] leading-relaxed text-muted-foreground">
+                        {team.name} does not offer their agents from the editor yet — nothing to
+                        connect here. You can still use everything of theirs on the web, and ask
+                        them to switch it on if you want it.
+                      </p>
+                    </Card>
+                  )}
+
+                  {reachable.length > 0 && (
                     <>
-                      {team.name}
-                      <span className="font-sans text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
-                        {team.agents.length} agent{team.agents.length === 1 ? "" : "s"}
-                      </span>
+                      {/* NAMED PER OPERATOR, not left as the default
+                          `stranded`, and the snippet now arrives that way
+                          rather than asking the reader to edit it. Two
+                          collisions made this necessary: a person who uses
+                          agents from three builders would otherwise paste
+                          three servers with one name (and `claude mcp add`
+                          REPLACES rather than adds), and anybody who is also
+                          a builder would overwrite their own team endpoint
+                          with a customer one. Three identically-named
+                          `ask_agent` tools is also a model choosing blind
+                          between operators. */}
+                      <CodingAgentSetup
+                        url={endUserMcpUrl(origin, team.slug)}
+                        serverName={`stranded-${team.slug}`}
+                      />
+                      <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
+                        Named <code className="font-mono text-xs">stranded-{team.slug}</code> so
+                        your editor can tell this operator&rsquo;s agents from every other server
+                        you have connected. Rename it if you like — nothing on our side reads it.
+                      </p>
+                      <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                        Reaches {reachable.map((a) => a.displayName).join(", ")}
+                        {reachable.length < team.agents.length
+                          ? " — their other agents are web-only."
+                          : "."}
+                      </p>
                     </>
-                  }
-                />
-                {/* NAMED PER OPERATOR, not left as the default `stranded`,
-                    and the snippet now arrives that way rather than asking the
-                    reader to edit it. Two collisions made this necessary: a
-                    person who uses agents from three builders would otherwise
-                    paste three servers with one name (and `claude mcp add`
-                    REPLACES rather than adds), and anybody who is also a
-                    builder would overwrite their own team endpoint with a
-                    customer one. Three identically-named `ask_agent` tools is
-                    also a model choosing blind between operators. */}
-                <CodingAgentSetup
-                  url={endUserMcpUrl(origin, team.slug)}
-                  serverName={`stranded-${team.slug}`}
-                />
-                <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
-                  Named <code className="font-mono text-xs">stranded-{team.slug}</code> so your
-                  editor can tell this operator&rsquo;s agents from every other server you have
-                  connected. Rename it if you like — nothing on our side reads it.
-                </p>
-              </section>
-            ))}
+                  )}
+                </section>
+              );
+            })}
 
             <Card className="p-5">
               <h2 className="mb-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-foreground">

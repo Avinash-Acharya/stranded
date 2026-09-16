@@ -100,13 +100,30 @@ export interface TeamAgentRow {
    */
   suspended_at: string | null;
   suspended_reason: string | null;
+  /**
+   * The builder's grant: may this agent's CUSTOMERS reach it over the inbound
+   * MCP endpoint (`/api/mcp/u/<org>`, 16 Sep 2026)? 0 or 1, off by default.
+   *
+   * A capability grant with the same posture as `end_user_schedules`: written
+   * only by a human on the builder's own Connections tab, never by
+   * `applyConfigPatch` and so never proposable by the model whose reach it
+   * governs (KB §16). What it governs is spend - `ask_agent` runs a real turn
+   * on the builder's model key, unattended, from somebody's editor, where a
+   * retry loop is an ordinary Tuesday.
+   *
+   * Lives here rather than in `agent_profile` because of who reads it: the
+   * customer's MCP server needs every agent's answer at once, on every
+   * `initialize` and `tools/list`. See team.ts's migration for why that makes
+   * the registry the right table rather than a convenient one.
+   */
+  end_user_mcp: number; // SQLite boolean: 0 or 1
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
-           suspended_at, suspended_reason
+           suspended_at, suspended_reason, end_user_mcp
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -237,6 +254,25 @@ export function setAgentMetadata(
     SET category = ${metadata.category},
         description = ${metadata.description},
         pricing_note = ${metadata.pricingNote},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * The inbound-MCP grant's write side. A single narrow UPDATE rather than a
+ * field on any whole-object write: this is a permission, and the way a
+ * permission gets flipped by accident is riding along inside a form save that
+ * carried a stale copy of it.
+ *
+ * `updated_at` moves, unlike the kill switch's write - this one IS the
+ * builder's own change to their own agent, which is exactly what that column
+ * means.
+ */
+export function setAgentEndUserMcp(sql: SqlTaggedTemplate, name: string, enabled: boolean): void {
+  sql`
+    UPDATE team_agents
+    SET end_user_mcp = ${enabled ? 1 : 0},
         updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;

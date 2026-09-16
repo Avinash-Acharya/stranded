@@ -44,6 +44,10 @@ export type AgentConfigResponse = {
    *  instances. A capability the builder grants - see `end_user_schedules` in
    *  the agent Worker. */
   endUserSchedules: boolean;
+  /** Whether this agent's CUSTOMERS may reach it from their editor over the
+   *  inbound MCP endpoint. The builder's other capability grant, off by
+   *  default - see `end_user_mcp` on the team registry. */
+  endUserMcp: boolean;
   /** Listing metadata. Lives on the team registry rather than this agent's own
    *  DO, but bundled into this same GET so no tab needs a second round-trip. */
   category: string | null;

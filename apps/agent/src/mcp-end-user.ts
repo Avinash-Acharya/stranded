@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { getAgentByName } from "agents";
 import { z } from "zod";
-import { agentNamesForFanout } from "./agent-fanout";
+import { endUserMcpAgentNames } from "./agent-fanout";
 import { instanceKeyFor } from "./agent-instance";
 import { claimEndUserInstance } from "./end-user-instance";
 import { capture as captureAnalytics } from "./analytics";
@@ -63,7 +63,14 @@ export async function createEndUserMcpServer(
   // `initialize` and `tools/list` too - and a roster nobody can see is the
   // difference between a usable server and a guessing game.
   const agentRows = await team.listAgents();
-  const validNames = agentNamesForFanout(agentRows);
+  // THE BUILDER'S GRANT, AND THE ONLY PLACE IT IS APPLIED (16 Sep 2026).
+  // `end_user_mcp` is off until a human turns it on, so an agent whose builder
+  // has not opened it up is not in the roster, not in `list_agents`, and not
+  // addressable by name - see `endUserMcpAgentNames` for why all three come
+  // off one variable rather than three remembered checks. The grant governs
+  // spend: `ask_agent` runs a real turn on the builder's model key from
+  // somebody's editor.
+  const validNames = endUserMcpAgentNames(agentRows);
   const roster = agentRows
     .filter((row) => validNames.includes(row.name))
     .map((row) => `'${row.name}'${row.purpose ? ` (${row.purpose})` : ""}`)
@@ -127,6 +134,16 @@ export async function createEndUserMcpServer(
    *  what it could have asked for instead of a protocol error. */
   function rejectUnknown(name: string): string | null {
     if (validNames.includes(name)) return null;
+    // Distinguishes "not that one" from "none of them", because the two have
+    // different fixes and only one of them is the caller's. A model told
+    // "Available: " with nothing after it will try again; told that this
+    // operator has not turned editor access on, it stops and says so.
+    if (validNames.length === 0) {
+      return (
+        `This operator has not enabled editor access to any of their agents. ` +
+        `You can still use them on the web.`
+      );
+    }
     return `Unknown or unavailable agent '${name}'. Available: ${validNames.join(", ")}`;
   }
 

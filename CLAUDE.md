@@ -136,7 +136,14 @@ rules below — both closed, not up for reinterpretation.
   **`end_user_schedules` is the same kind of grant** (15 Sep 2026) and gets the same treatment:
   off by default, written only by a human on the builder's Schedule tab, deliberately absent
   from `AgentProfileWrite` so no ordinary config save can carry a stale copy, and re-read at
-  fire time so revoking stops armed schedules rather than only new ones.
+  fire time so revoking stops armed schedules rather than only new ones. **`end_user_mcp`**
+  (16 Sep 2026) is the third: may a customer reach this agent from their editor? Off by default
+  because `ask_agent` spends the builder's model key unattended. It lives on the TEAM REGISTRY,
+  not `agent_profile` — the customer's MCP server needs every agent's answer on every
+  `initialize`, and in the profile that is a fan-out across every agent DO per request. One
+  filter (`endUserMcpAgentNames`) feeds the roster, `list_agents` and the name check, so a new
+  tool on that server is gated by construction; the SDK builds the server per request, so
+  revoking lands without a reconnect.
 - **A customer's turn text is never written to `activity_log`** (15 Sep 2026). That table is
   team-scoped and the builder's Activity page renders it, so storing it made the Privacy page's
   promise about end-user data false. Suppressed at the write, redacted on the read

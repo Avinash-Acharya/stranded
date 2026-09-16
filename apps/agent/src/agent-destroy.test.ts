@@ -174,7 +174,8 @@ function makeRegistryDb(): DatabaseSync {
       description      TEXT,
       pricing_note     TEXT,
       suspended_at     TEXT,
-      suspended_reason TEXT
+      suspended_reason TEXT,
+      end_user_mcp     INTEGER NOT NULL DEFAULT 0
     )
   `);
   // Same DDL as team.ts's ensureReady() - end-user auth (14 Sep 2026).
@@ -576,6 +577,7 @@ describe("retry-destroy for a row stuck in 'destroying' (Task 4)", () => {
         pricing_note: null,
         suspended_at: null,
         suspended_reason: null,
+        end_user_mcp: 0,
       },
     ];
     expect(planRetryDestroy(rows, PRIMARY_AGENT_NAME).ok).toBe(true);
