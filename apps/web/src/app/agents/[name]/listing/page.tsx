@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ExternalLink, Minus } from "lucide-react";
+import { AlertTriangle, Check, ExternalLink, Minus } from "lucide-react";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
@@ -91,7 +91,11 @@ function ListingTab({
   });
 
   const publish = useMutation({
-    mutationFn: async (input: { published: boolean; demoMessageIds?: string[] }) => {
+    mutationFn: async (input: {
+      published?: boolean;
+      draft?: boolean;
+      demoMessageIds?: string[];
+    }) => {
       const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/listing`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -139,6 +143,33 @@ function ListingTab({
   // is already published", and the button says so.
   const reusingDemo = picked.length === 0 && (listing?.demo.length ?? 0) > 0;
   const demoIds = reusingDemo ? listing!.demo.map((t) => t.id) : picked;
+
+  // WHAT THE PUBLIC PAGE IS STILL SHOWING, versus what this agent's registry
+  // now says.
+  //
+  // A published listing is a SNAPSHOT, and that is deliberate: it should say
+  // what its builder decided it would say, not change under a customer because
+  // somebody edited a field. What was missing is the other half of that
+  // bargain - the tab showed the new copy in the form, the badge said Live, and
+  // nothing anywhere admitted the two had drifted apart. So a builder could
+  // "fix" their description, see it on screen, and never learn that strangers
+  // were still reading the old one.
+  //
+  // Compared against the SAVED config rather than the form state, because an
+  // unsaved edit is not drift - it is a save waiting to happen, and the save
+  // bar already says so.
+  const drifted = published
+    ? (
+        [
+          ["display name", displayName, listing!.displayName],
+          ["category", config.category ?? null, listing!.category],
+          ["description", config.description ?? null, listing!.summary],
+          ["pricing note", config.pricingNote ?? null, listing!.pricingNote],
+        ] as const
+      )
+        .filter(([, saved, snapshot]) => (saved ?? "") !== (snapshot ?? ""))
+        .map(([label]) => label)
+    : [];
 
   const checklist = [
     { label: "A display name", done: Boolean(displayName.trim()) },
@@ -360,6 +391,19 @@ function ListingTab({
           ))}
         </ul>
 
+        {drifted.length > 0 && (
+          <p className="mb-4 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              Your listing is behind. The public page still shows the old{" "}
+              {drifted.length === 1
+                ? drifted[0]
+                : `${drifted.slice(0, -1).join(", ")} and ${drifted[drifted.length - 1]}`}
+              . Update the listing to push {drifted.length === 1 ? "it" : "them"} live.
+            </span>
+          </p>
+        )}
+
         {publish.error && (
           <p
             role="alert"
@@ -377,6 +421,29 @@ function ListingTab({
           >
             {published ? "Update the listing" : "Publish it"}
           </Button>
+          {/* Before it is live, a builder can still see it - as the REAL page,
+              the same component a stranger gets, with a banner saying nobody
+              else can load it. A mock drawn here would be a preview of a
+              different page, which is exactly what the old copy-preview card
+              on this tab was. Saving the draft is what gives the page
+              something to read, so it is its own step rather than a hidden
+              side effect of pressing a link. */}
+          {!published && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!canManage || publish.isPending}
+              onClick={() => publish.mutate({ draft: true, demoMessageIds: demoIds })}
+            >
+              Save draft
+            </Button>
+          )}
+          {!published && listing && publicHref && (
+            <LinkButton href={`${publicHref}?preview=1`} variant="ghost" size="sm">
+              <ExternalLink className="h-3.5 w-3.5" />
+              Preview it
+            </LinkButton>
+          )}
           {published && (
             <>
               {publicHref && (

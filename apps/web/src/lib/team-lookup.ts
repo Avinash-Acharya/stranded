@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 
@@ -50,4 +50,33 @@ export async function resolveTeamSlugById(
     .where(eq(schema.organization.id, organizationId))
     .limit(1);
   return rows[0]?.slug ?? null;
+}
+
+/**
+ * The organization behind a public slug, but only if this person is on its
+ * team - the check behind a builder previewing their own unpublished listing.
+ *
+ * Returns the id so the caller can go straight on to read the draft, which is
+ * the only thing this is for: one query answers "may you" and "which one" at
+ * once, and there is no way to get the id back without passing the check.
+ *
+ * ROLE IS NOT CHECKED, deliberately. A plain member can already read this
+ * agent's whole config in the builder app; a preview of copy they can see
+ * anyway protects nothing. Publishing is the owner/admin action, and that gate
+ * is on the route that writes.
+ */
+export async function memberOrgIdBySlug(
+  d1: D1Database,
+  params: { userId: string; slug: string },
+): Promise<string | null> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select({ id: schema.organization.id })
+    .from(schema.organization)
+    .innerJoin(schema.member, eq(schema.member.organizationId, schema.organization.id))
+    .where(
+      and(eq(schema.organization.slug, params.slug), eq(schema.member.userId, params.userId)),
+    )
+    .limit(1);
+  return rows[0]?.id ?? null;
 }

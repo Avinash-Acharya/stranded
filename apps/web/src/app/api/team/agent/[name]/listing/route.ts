@@ -126,6 +126,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   const { name } = await params;
   const body = (await request.json().catch(() => ({}))) as {
     published?: boolean;
+    draft?: boolean;
     demoMessageIds?: string[];
   };
 
@@ -145,11 +146,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   // The copy gate, server-side rather than only in the form's checklist. A
   // listing missing any of these is a card with a name on it, and a directory
   // of those is worse than an empty one.
+  //
+  // NOT APPLIED TO A DRAFT. A draft exists so a builder can look at the real
+  // page before anyone else can, which is most useful precisely while it is
+  // still incomplete - refusing to save one until it is finished would make
+  // the preview available only once it was no longer needed.
   const missing: string[] = [];
   if (!copy.category?.trim()) missing.push("a category");
   if (!copy.description?.trim()) missing.push("a description");
   if (!copy.pricingNote?.trim()) missing.push("a note on what it costs");
-  if (missing.length > 0) {
+  if (!body.draft && missing.length > 0) {
     return Response.json(
       { error: `Still needs ${missing.join(", ")} before it can be listed.` },
       { status: 400 },
@@ -160,10 +166,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     teamSlug: slug,
     agentName: name,
   });
-  if (transcript.error) return Response.json({ error: transcript.error }, { status: 400 });
+  if (transcript.error && !body.draft) {
+    return Response.json({ error: transcript.error }, { status: 400 });
+  }
 
+  // Ids in, text out, always - the browser never supplies a word of this. A
+  // draft may carry no demo at all (there may be no conversation to record
+  // yet); a publish may not.
   const selection = selectDemoTurns(transcript.turns, body.demoMessageIds ?? []);
-  if (!selection.ok) return Response.json({ error: selection.error }, { status: 400 });
+  if (!selection.ok && !body.draft) {
+    return Response.json({ error: selection.error }, { status: 400 });
+  }
+  const demo = selection.ok ? selection.turns : [];
 
   await upsertListing(env.DB, {
     organizationId: minted.teamId,
@@ -173,9 +187,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     summary: copy.description,
     purpose: agent.purpose,
     pricingNote: copy.pricingNote,
-    demo: selection.turns,
-    publishedAt: new Date(),
+    demo,
+    publishedAt: body.draft ? null : new Date(),
   });
 
-  return Response.json({ ok: true, published: true, teamSlug: slug });
+  return Response.json({ ok: true, published: !body.draft, teamSlug: slug });
 }

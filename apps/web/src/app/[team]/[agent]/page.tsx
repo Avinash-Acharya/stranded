@@ -1,14 +1,18 @@
+import { cache } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
+import { headers } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { ArrowRight, KeyRound, Lock, MessageSquare } from "lucide-react";
+import { ArrowRight, Eye, KeyRound, Lock, MessageSquare } from "lucide-react";
+import { createAuth } from "@/lib/auth";
+import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggle } from "@/components/app/theme-toggle";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
-import { getPublishedListing, type PublicListing } from "@/lib/listings";
+import { getOwnListing, getPublishedListing, type PublicListing } from "@/lib/listings";
 
 // THE AGENT'S OWN PAGE (17 Sep 2026) - `stranded.page/<team>/<agent>`, the
 // shortest address in the product.
@@ -36,11 +40,60 @@ import { getPublishedListing, type PublicListing } from "@/lib/listings";
 
 export const dynamic = "force-dynamic";
 
-async function loadListing(team: string, agent: string): Promise<PublicListing | null> {
-  const { env } = await getCloudflareContext({ async: true });
-  return getPublishedListing(env.DB, { teamSlug: team, agentName: agent });
-}
+// ONE READ PER REQUEST, NOT TWO. `generateMetadata` and the page body both
+// need the listing, and Next calls them separately - without `cache()` every
+// visit was two identical D1 queries, because React only dedupes `fetch`, not
+// an arbitrary async function. Request-scoped, so nothing is ever shared
+// between two visitors.
+const loadListing = cache(
+  async (team: string, agent: string): Promise<PublicListing | null> => {
+    const { env } = await getCloudflareContext({ async: true });
+    return getPublishedListing(env.DB, { teamSlug: team, agentName: agent });
+  },
+);
 
+/**
+ * The DRAFT, for the one person allowed to see it: somebody on the team that
+ * owns this agent, asking for `?preview=1`.
+ *
+ * WHY THE REAL PAGE RATHER THAN A MOCK ON THE BUILDER'S TAB. Before this, the
+ * first time a builder saw their own listing was after a stranger could - the
+ * "View it" link only appears once it is live. A preview that renders anything
+ * other than this exact component is a preview of a different page, which is
+ * the failure mode the old copy-preview card on the Listing tab already had.
+ *
+ * Null for everyone else, including signed-out visitors, so the parameter is
+ * not a way to read unpublished copy off somebody else's team.
+ */
+const loadDraft = cache(async (team: string, agent: string): Promise<PublicListing | null> => {
+  const { env } = await getCloudflareContext({ async: true });
+  const session = await createAuth(env).api.getSession({ headers: await headers() });
+  if (!session) return null;
+  const organizationId = await memberOrgIdBySlug(env.DB, {
+    userId: session.user.id,
+    slug: team,
+  });
+  if (!organizationId) return null;
+  return getOwnListing(env.DB, { organizationId, agentName: agent });
+});
+
+// THE ONE PAGE IN THIS PRODUCT THAT NEEDS ITS OWN SOCIAL CARD (17 Sep 2026).
+//
+// `layout.tsx` declares a single card for the whole site, and its reasoning was
+// right at the time: every other route is behind a login, so a crawler
+// following a shared link sees the sign-in page, and a per-page card would
+// promise content the reader cannot open. This page broke that rule the day it
+// shipped - it is public, it is the page builders hand out, and being shared is
+// its entire job. Setting only `title`/`description` was not enough: Next
+// merges metadata per segment, so the inherited `openGraph`/`twitter` blocks
+// kept winning and every agent link previewed as the Stranded landing page.
+//
+// THE IMAGE IS STILL OURS, deliberately. `scripts/generate-og.mjs` exists
+// because a crawler fetches a card cold with a short timeout, and rendering one
+// per request would put satori plus a resvg WASM blob on the Worker. A
+// per-listing image is worth having eventually - generated at publish time and
+// stored, never per request - but the words carry the meaning, and they are the
+// agent's now.
 export async function generateMetadata({
   params,
 }: {
@@ -50,22 +103,50 @@ export async function generateMetadata({
   const listing = await loadListing(decodeURIComponent(team), decodeURIComponent(agent)).catch(
     () => null,
   );
-  if (!listing) return { title: "Agent — Stranded" };
+  if (!listing) return { title: "Agent \u2014 Stranded" };
+
+  const title = `${listing.displayName} \u2014 by ${listing.operatorName}`;
+  const description =
+    listing.summary ??
+    listing.purpose ??
+    `${listing.displayName}, an agent run by ${listing.operatorName} and hosted on Stranded.`;
+  const canonical = `/${listing.teamSlug}/${listing.agentName}`;
+
   return {
-    title: `${listing.displayName} — ${listing.operatorName} on Stranded`,
-    description: listing.summary ?? listing.purpose ?? undefined,
+    title: `${title}, on Stranded`,
+    description,
+    // Absolute via the root layout's `metadataBase` - a relative canonical is
+    // silently ignored by every crawler that matters.
+    alternates: { canonical },
+    openGraph: {
+      type: "website",
+      siteName: "Stranded",
+      url: canonical,
+      title,
+      description,
+    },
+    twitter: { card: "summary_large_image", title, description },
   };
 }
 
 export default async function AgentListingPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ team: string; agent: string }>;
+  searchParams: Promise<{ preview?: string }>;
 }) {
   const raw = await params;
   const team = decodeURIComponent(raw.team);
   const agent = decodeURIComponent(raw.agent);
-  const listing = await loadListing(team, agent);
+  const wantsPreview = (await searchParams).preview === "1";
+
+  const published = await loadListing(team, agent);
+  // The draft is consulted only when asked for AND when there is nothing
+  // published to show instead - so a live listing always renders live, and a
+  // builder previewing one sees what their readers see.
+  const draft = wantsPreview && !published ? await loadDraft(team, agent) : null;
+  const listing = published ?? draft;
   const chatHref = `/dashboard/a/${encodeURIComponent(team)}/${encodeURIComponent(agent)}/chat`;
 
   return (
@@ -87,6 +168,7 @@ export default async function AgentListingPage({
 
       <main className="flex-1 px-5 py-10 md:py-16">
         <div className="mx-auto w-full max-w-3xl">
+          {draft && <PreviewBanner />}
           {!listing ? (
             <NotListed team={team} agent={agent} chatHref={chatHref} />
           ) : (
@@ -274,5 +356,19 @@ function NotListed({
         <ArrowRight className="h-3.5 w-3.5" />
       </LinkButton>
     </Card>
+  );
+}
+
+// Shown only to somebody on the owning team, and only when nothing is
+// published - so it can never appear on a page a customer is reading.
+function PreviewBanner() {
+  return (
+    <p className="mb-8 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
+      <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <span>
+        Preview. This is your listing as a stranger would read it &mdash; nobody else can see
+        this page until you publish it from the Listing tab.
+      </span>
+    </p>
   );
 }
