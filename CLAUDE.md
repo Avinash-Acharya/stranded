@@ -153,6 +153,30 @@ rules below — both closed, not up for reinterpretation.
   own runs are paid for under. **The price is the one listing field read LIVE**
   rather than snapshotted - a stale description is a drift warning, a stale
   number is something a customer acts on.
+- **The payment webhook is the only unauthenticated write in the product that
+  moves money-adjacent state** (17 Sep 2026), and three rules keep it safe.
+  **Verify the signature over the RAW BODY** - read `request.text()` once,
+  HMAC-SHA256 over `${t}.${rawBody}`, hex, constant-time compare, 5-minute
+  tolerance, and **check every `v1` in the header**, because a builder rolling
+  their Stripe secret sends two and checking only the first rejects half their
+  events (all verified against Stripe's manual-verification docs, not recalled).
+  **Never return a non-2xx for a final answer**: a failure is retried for three
+  days, so duplicate / ignored / unmatched are all 200, and only a bad signature
+  or a missing secret is an error. **Never redirect** - Stripe counts a 3xx as a
+  delivery failure. Two idempotency guards, not one: the processor's event id,
+  and a `grant_key` naming the billing PERIOD, because a new subscription fires
+  both `checkout.session.completed` and an `invoice.paid` with
+  `billing_reason: subscription_create` and each means the same month. Read the
+  invoice's subscription from BOTH `invoice.subscription` and
+  `invoice.parent.subscription_details.subscription` - it moved, and the payload
+  shape is set by the builder's account API version, which we do not control.
+  A `checkout.session.completed` carries `client_reference_id`
+  (`<endUserId>__<planId>`); **nothing else does**, so the first payment must
+  write a `payer_binding` or no renewal can ever be matched. **There is no email
+  fallback and must not be one** - a billing address is regularly not the Google
+  login, so an email match is not one that occasionally misses but one that
+  occasionally hits the wrong person, silently. Unmatched money parks in
+  `unmatched_payment` for a human.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

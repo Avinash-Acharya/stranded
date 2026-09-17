@@ -11,6 +11,11 @@ declare global {
     AGENT_TOKEN_SECRET: string;
     AGENT_PUBLIC_URL: string;
     AGENT: Fetcher;
+    // 32 random bytes, base64, set with `wrangler secret put`. Encrypts the
+    // one secret `web` stores at rest: a payment processor's webhook signing
+    // secret (lib/secret-box.ts). Absent in a deployment that has never set
+    // it, which is why every read of it throws loudly rather than defaulting.
+    WEBHOOK_KEY: string;
     // Workers Rate Limiting bindings (GA). `RateLimit` comes from the
     // generated worker-configuration.d.ts runtime types. These front the two
     // unauthenticated writes the product has, both into the D1 that also

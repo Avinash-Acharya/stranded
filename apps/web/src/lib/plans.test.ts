@@ -143,11 +143,24 @@ describe("checkoutHref", () => {
   // Verified against Stripe's payment-link URL parameter documentation:
   // alphanumeric, dashes and underscores, up to 200 characters, echoed back on
   // checkout.session.completed.
-  it("appends the reference that identifies the payer", () => {
+  it("appends the reference that identifies the payer AND the tier", () => {
     const href = checkoutHref(plan(), "0199b2c1-4a5e-7f00-8c1d-2b3a4c5d6e7f")!;
     expect(new URL(href).searchParams.get("client_reference_id")).toBe(
-      "0199b2c1-4a5e-7f00-8c1d-2b3a4c5d6e7f",
+      "0199b2c1-4a5e-7f00-8c1d-2b3a4c5d6e7f__p1",
     );
+  });
+
+  // Two UUIDs and a separator is 74 characters of alphanumerics, dashes and
+  // underscores - inside the 200 Stripe documents, and inside the alphabet it
+  // documents.
+  it("stays within what the processor will carry", () => {
+    const href = checkoutHref(
+      plan({ id: "0199b2c1-4a5e-7f00-8c1d-2b3a4c5d6e70" }),
+      "0199b2c1-4a5e-7f00-8c1d-2b3a4c5d6e7f",
+    )!;
+    const reference = new URL(href).searchParams.get("client_reference_id")!;
+    expect(reference.length).toBeLessThanOrEqual(200);
+    expect(reference).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
   it("keeps the query string the builder already had", () => {
@@ -157,7 +170,7 @@ describe("checkoutHref", () => {
     )!;
     const params = new URL(href).searchParams;
     expect(params.get("prefilled_promo_code")).toBe("EARLY");
-    expect(params.get("client_reference_id")).toBe("abc123");
+    expect(params.get("client_reference_id")).toBe("abc123__p1");
   });
 
   it("has no link at all for a free tier", () => {

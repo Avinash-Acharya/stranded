@@ -74,7 +74,15 @@ export async function grantInitialEntitlement(
   });
 }
 
-export type EntitlementStatus = "granted" | "renewed" | "revoked" | "none";
+export type EntitlementStatus =
+  | "granted"
+  | "renewed"
+  | "revoked"
+  /** The last charge did not go through. A WARNING STATE, not a locked one:
+   *  a processor retries a failed card for days, and access ends by the
+   *  grant's own expiry if no payment ever lands - see schema.ts. */
+  | "payment_failed"
+  | "none";
 
 /**
  * Current status for a (endUserId, agentName) pair, derived as "most recent

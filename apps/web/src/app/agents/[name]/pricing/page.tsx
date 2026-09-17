@@ -250,9 +250,9 @@ function HowThisWorks() {
       <p className="mt-4 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>
-          Not yet enforced. Tiers show on your listing and the checkout link works, but nothing
-          is counted or cut off until you connect your processor&rsquo;s webhook — that step is
-          next. Until then, treat a payment as something you grant by hand.
+          Payments are recorded; runs are not counted yet. With your processor connected
+          below, we know who paid and what they bought — but nothing yet stops an agent
+          running for somebody who has used up their runs. That last piece is next.
         </span>
       </p>
     </Card>

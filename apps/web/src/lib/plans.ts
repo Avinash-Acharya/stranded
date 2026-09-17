@@ -340,13 +340,25 @@ export function planAllowanceLabel(plan: AgentPlan): string {
  * Stripe drops values it considers invalid without saying so, so this refuses
  * to guess: an id that would not survive the trip is left off entirely and the
  * payment lands unmatched, which is visible, rather than arriving mislabelled.
+ *
+ * THE TIER'S ID GOES ALONG TOO, as `<endUserId>__<planId>`. Without it the
+ * event says a payment happened and nothing about WHAT was bought - and the
+ * obvious substitute, matching the amount back to a tier, breaks the first
+ * time two tiers cost the same or somebody uses a discount code. Both halves
+ * are UUIDs, so the pair is 74 characters of the allowed alphabet and the
+ * double underscore cannot occur inside either half.
  */
-export function checkoutHref(plan: AgentPlan, endUserId: string): string | null {
+export function checkoutHref(
+  plan: AgentPlan,
+  endUserId: string,
+): string | null {
   if (!plan.checkoutUrl) return null;
-  if (!/^[A-Za-z0-9_-]{1,200}$/.test(endUserId)) return plan.checkoutUrl;
+  const reference = `${endUserId}__${plan.id}`;
   try {
     const url = new URL(plan.checkoutUrl);
-    url.searchParams.set("client_reference_id", endUserId);
+    if (/^[A-Za-z0-9_-]{1,200}$/.test(reference)) {
+      url.searchParams.set("client_reference_id", reference);
+    }
     return url.toString();
   } catch {
     return plan.checkoutUrl;

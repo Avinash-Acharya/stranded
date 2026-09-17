@@ -1,0 +1,451 @@
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "./db/schema";
+import type { NormalizedEvent } from "./webhooks/types";
+
+// TURNING A PAYMENT INTO PERMISSION.
+//
+// This is the only module that writes `end_user_entitlement_event`, and that
+// table is APPEND-ONLY on purpose: it is the answer to "why does this person
+// have 43 runs left", and a mutable counter cannot answer that question after
+// the fact. A ledger converts to a boolean whenever you want one; going the
+// other way is a migration nobody enjoys.
+//
+// THREE THINGS HAVE TO BE TRUE OR MONEY GOES WRONG:
+//
+//   1. A duplicate delivery must not double-credit. Guarded twice - once on
+//      the processor's event id, and once on a GRANT KEY naming the period,
+//      which catches two different events describing the same month.
+//   2. A payment must never be credited to the wrong person. Which is why
+//      there is no email fallback here: an unmatched payment is parked for a
+//      human, because being slow for one builder beats being silently wrong
+//      for one customer.
+//   3. What was paid for must not evaporate. A cancellation stops future
+//      grants; it never claws back the period somebody already bought.
+
+/** How long a grant outlives the period it paid for.
+ *
+ *  NOT A FREE TRIAL and not generosity - it is slack for webhook delivery. A
+ *  renewal lands at the start of the new period, and if that delivery is
+ *  delayed by an outage on either side, a paying customer would be locked out
+ *  of something they have paid for. Six hours covers a retry; it is far too
+ *  short to be worth having as a way of not paying, because the grant still
+ *  ends unless a renewal actually arrives. */
+const RENEWAL_GRACE_MS = 6 * 60 * 60 * 1000;
+
+export type ApplyOutcome =
+  | { outcome: "applied"; endUserId: string; agentName: string; granted: number | null }
+  | { outcome: "duplicate" }
+  | { outcome: "unmatched"; reason: string }
+  | { outcome: "ignored"; reason: string };
+
+/**
+ * Split a `client_reference_id` back into the two ids we put in it.
+ *
+ * The checkout URL carries `<endUserId>__<planId>`, because the event alone
+ * cannot otherwise say WHICH tier of WHICH agent was bought - and guessing
+ * from the amount breaks the moment two tiers cost the same or somebody uses a
+ * discount code. A double underscore separates them: Stripe's payment-link
+ * documentation allows alphanumerics, dashes and underscores, and a UUID
+ * contains no underscore, so the split is unambiguous.
+ */
+export function parseClientReference(
+  value: string | null,
+): { endUserId: string; planId: string } | null {
+  if (!value) return null;
+  const parts = value.split("__");
+  if (parts.length !== 2) return null;
+  const [endUserId, planId] = parts;
+  if (!endUserId || !planId) return null;
+  return { endUserId, planId };
+}
+
+export function buildClientReference(endUserId: string, planId: string): string {
+  return `${endUserId}__${planId}`;
+}
+
+/** `<provider>:sub:<id>` when there is a subscription, `<provider>:cus:<id>`
+ *  otherwise - the most specific key available, because one Stripe customer
+ *  can hold two subscriptions. */
+function lookupKeys(event: NormalizedEvent, provider: string): string[] {
+  const keys: string[] = [];
+  if (event.providerSubscriptionId) {
+    keys.push(`${provider}:sub:${event.providerSubscriptionId}`);
+  }
+  if (event.providerCustomerId) keys.push(`${provider}:cus:${event.providerCustomerId}`);
+  return keys;
+}
+
+/** Names the PERIOD rather than the message, so two different events covering
+ *  one month collapse to one grant however they are named. */
+function grantKeyFor(event: NormalizedEvent, provider: string): string {
+  if (event.providerSubscriptionId) {
+    const period = event.periodStart ? String(event.periodStart.getTime()) : "initial";
+    return `${provider}:sub:${event.providerSubscriptionId}:${period}`;
+  }
+  return `${provider}:evt:${event.id}`;
+}
+
+function expiryFor(
+  period: "month" | "year" | "once",
+  event: NormalizedEvent,
+): Date | null {
+  if (period === "once") return null;
+  // The processor's own period end is preferred - it knows about trials,
+  // proration and mid-cycle changes, and we do not.
+  if (event.periodEnd) return new Date(event.periodEnd.getTime() + RENEWAL_GRACE_MS);
+  const from = event.occurredAt.getTime();
+  const base = new Date(from);
+  if (period === "month") base.setUTCMonth(base.getUTCMonth() + 1);
+  else base.setUTCFullYear(base.getUTCFullYear() + 1);
+  return new Date(base.getTime() + RENEWAL_GRACE_MS);
+}
+
+/**
+ * Record that we have seen this event, and refuse to do so twice.
+ *
+ * Written BEFORE the grant, not after, and its failure is what stops the rest
+ * of the work. Two concurrent deliveries of the same event therefore resolve
+ * to one winner at the database rather than to whichever one happened to
+ * finish last - which is the shape the "at least once" delivery every
+ * processor promises actually requires.
+ */
+async function claimEvent(
+  d1: D1Database,
+  params: { organizationId: string; provider: string; event: NormalizedEvent },
+): Promise<boolean> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .insert(schema.processorEvent)
+    .values({
+      id: `${params.provider}:${params.event.id}`,
+      organizationId: params.organizationId,
+      provider: params.provider,
+      eventType: params.event.rawType,
+      outcome: "received",
+    })
+    .onConflictDoNothing()
+    .returning({ id: schema.processorEvent.id });
+  return rows.length > 0;
+}
+
+async function finishEvent(
+  d1: D1Database,
+  params: { organizationId: string; provider: string; eventId: string; outcome: string },
+): Promise<void> {
+  const db = drizzle(d1, { schema });
+  await db
+    .update(schema.processorEvent)
+    .set({ outcome: params.outcome })
+    .where(eq(schema.processorEvent.id, `${params.provider}:${params.eventId}`));
+}
+
+async function park(
+  d1: D1Database,
+  params: { organizationId: string; provider: string; event: NormalizedEvent },
+): Promise<void> {
+  const db = drizzle(d1, { schema });
+  await db.insert(schema.unmatchedPayment).values({
+    id: crypto.randomUUID(),
+    organizationId: params.organizationId,
+    provider: params.provider,
+    eventId: params.event.id,
+    eventType: params.event.rawType,
+    providerCustomerId: params.event.providerCustomerId,
+    providerSubscriptionId: params.event.providerSubscriptionId,
+    payerEmail: params.event.payerEmail,
+    amount: params.event.amount,
+    currency: params.event.currency,
+  });
+}
+
+/**
+ * Apply one verified event.
+ *
+ * Returns rather than throws for every outcome a processor could legitimately
+ * produce, because the caller has to answer 200 to all of them: a webhook that
+ * replies with an error gets retried for three days, and retrying a payment we
+ * genuinely cannot match just means parking it three more times.
+ */
+export async function applyEvent(
+  d1: D1Database,
+  params: { organizationId: string; provider: string; event: NormalizedEvent },
+): Promise<ApplyOutcome> {
+  const { organizationId, provider, event } = params;
+  const db = drizzle(d1, { schema });
+
+  if (!(await claimEvent(d1, params))) return { outcome: "duplicate" };
+
+  const settle = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
+    await finishEvent(d1, {
+      organizationId,
+      provider,
+      eventId: event.id,
+      outcome: outcome.outcome,
+    });
+    return outcome;
+  };
+
+  // WHO IS THIS. A first checkout says so outright; everything later has to
+  // be matched through the binding that first checkout wrote.
+  let binding: {
+    endUserId: string;
+    agentName: string;
+    planId: string | null;
+  } | null = null;
+
+  if (event.type === "subscribed") {
+    const reference = parseClientReference(event.clientReferenceId);
+    if (!reference) {
+      await park(d1, params);
+      return settle({ outcome: "unmatched", reason: "no reference on the checkout" });
+    }
+    // BOTH IDS ARE CHECKED AGAINST THIS ORGANIZATION. The reference travels
+    // through a third party and comes back as a string somebody could have
+    // edited, so it is treated as a claim to verify rather than a fact. An id
+    // belonging to another builder's customer must resolve to nothing here.
+    const [customer] = await db
+      .select({ id: schema.endUser.id })
+      .from(schema.endUser)
+      .where(
+        and(
+          eq(schema.endUser.id, reference.endUserId),
+          eq(schema.endUser.organizationId, organizationId),
+        ),
+      )
+      .limit(1);
+    const [plan] = await db
+      .select({
+        id: schema.agentPlan.id,
+        agentName: schema.agentPlan.agentName,
+        grantRuns: schema.agentPlan.grantRuns,
+        period: schema.agentPlan.period,
+      })
+      .from(schema.agentPlan)
+      .where(
+        and(
+          eq(schema.agentPlan.id, reference.planId),
+          eq(schema.agentPlan.organizationId, organizationId),
+        ),
+      )
+      .limit(1);
+    if (!customer || !plan) {
+      await park(d1, params);
+      return settle({ outcome: "unmatched", reason: "reference did not resolve" });
+    }
+
+    binding = { endUserId: customer.id, agentName: plan.agentName, planId: plan.id };
+
+    // Write the binding BEFORE the grant. If the grant then fails, a retry
+    // still knows who paid; if the binding were written second, a failure
+    // between the two would strand every renewal that followed.
+    for (const key of lookupKeys(event, provider)) {
+      await db
+        .insert(schema.payerBinding)
+        .values({
+          id: crypto.randomUUID(),
+          organizationId,
+          provider,
+          lookupKey: key,
+          endUserId: customer.id,
+          agentName: plan.agentName,
+          planId: plan.id,
+        })
+        .onConflictDoNothing();
+    }
+  } else {
+    const keys = lookupKeys(event, provider);
+    for (const key of keys) {
+      const [row] = await db
+        .select({
+          endUserId: schema.payerBinding.endUserId,
+          agentName: schema.payerBinding.agentName,
+          planId: schema.payerBinding.planId,
+        })
+        .from(schema.payerBinding)
+        .where(
+          and(
+            eq(schema.payerBinding.organizationId, organizationId),
+            eq(schema.payerBinding.lookupKey, key),
+          ),
+        )
+        .limit(1);
+      if (row) {
+        binding = row;
+        break;
+      }
+    }
+    if (!binding) {
+      // A cancellation or a failed payment for somebody we never saw pay is
+      // not worth a builder's attention - there is nothing to take away and
+      // nothing to resolve. Only money we cannot attribute gets parked.
+      if (event.type === "cancelled" || event.type === "payment_failed") {
+        return settle({ outcome: "ignored", reason: "no binding for this payer" });
+      }
+      await park(d1, params);
+      return settle({ outcome: "unmatched", reason: "no binding for this payer" });
+    }
+  }
+
+  // WHAT IT GRANTS. Read live from the tier rather than from anything the
+  // processor said, because the tier is the thing the builder controls and the
+  // processor does not know about it.
+  const [plan] = binding.planId
+    ? await db
+        .select({
+          grantRuns: schema.agentPlan.grantRuns,
+          period: schema.agentPlan.period,
+        })
+        .from(schema.agentPlan)
+        .where(eq(schema.agentPlan.id, binding.planId))
+        .limit(1)
+    : [];
+
+  if (event.type === "cancelled" || event.type === "payment_failed") {
+    await db.insert(schema.endUserEntitlementEvent).values({
+      id: crypto.randomUUID(),
+      endUserId: binding.endUserId,
+      agentName: binding.agentName,
+      eventType: event.type === "cancelled" ? "revoked" : "payment_failed",
+      occurredAt: event.occurredAt,
+      note: `${provider}:${event.rawType}`,
+      planId: binding.planId,
+    });
+    return settle({
+      outcome: "applied",
+      endUserId: binding.endUserId,
+      agentName: binding.agentName,
+      granted: null,
+    });
+  }
+
+  if (!plan) {
+    return settle({ outcome: "ignored", reason: "the tier that sold this no longer exists" });
+  }
+
+  const grantKey = grantKeyFor(event, provider);
+  const inserted = await db
+    .insert(schema.endUserEntitlementEvent)
+    .values({
+      id: crypto.randomUUID(),
+      endUserId: binding.endUserId,
+      agentName: binding.agentName,
+      eventType: event.type === "subscribed" ? "granted" : "renewed",
+      occurredAt: event.occurredAt,
+      note: `${provider}:${event.rawType}`,
+      planId: binding.planId,
+      grantRuns: plan.grantRuns,
+      expiresAt: expiryFor(plan.period, event),
+      grantKey,
+    })
+    .onConflictDoNothing()
+    .returning({ id: schema.endUserEntitlementEvent.id });
+
+  if (inserted.length === 0) return settle({ outcome: "duplicate" });
+
+  return settle({
+    outcome: "applied",
+    endUserId: binding.endUserId,
+    agentName: binding.agentName,
+    granted: plan.grantRuns,
+  });
+}
+
+// READS ------------------------------------------------------------------
+
+export type Balance = {
+  agentName: string;
+  /** Runs granted by every grant that has not expired. */
+  granted: number;
+  /** When the soonest-expiring live grant runs out. Null if nothing expires. */
+  resetsAt: string | null;
+  /** True once a revocation is the most recent thing that happened. */
+  cancelled: boolean;
+  /** True if the last payment attempt failed and nothing has succeeded since -
+   *  a thing to WARN about, never a thing to cut off for. */
+  paymentFailed: boolean;
+};
+
+/** One row of the ledger, as the summary below reads it. */
+export type LedgerRow = {
+  eventType: string;
+  grantRuns: number | null;
+  expiresAt: Date | null;
+};
+
+/**
+ * Sum the log into an answer. Pure, and separated from the query on purpose:
+ * this is the arithmetic that decides whether somebody may run something, and
+ * arithmetic that can only be exercised by standing up a database is
+ * arithmetic that does not get exercised.
+ *
+ * Expired grants are simply not counted, which is how a monthly plan "resets"
+ * without anything ever resetting it. There is no cron, and there cannot be
+ * one, so an unpaid month is not something a scheduler could grant by mistake.
+ *
+ * ROWS COME IN NEWEST FIRST, because the first one also answers "what is the
+ * most recent thing that happened" - a cancellation or a failed charge is a
+ * state, not a subtraction, and neither takes away runs already paid for.
+ */
+export function summariseLedger(rows: LedgerRow[], now: Date): Omit<Balance, "agentName"> {
+  let granted = 0;
+  let resetsAt: number | null = null;
+  for (const row of rows) {
+    if (row.eventType !== "granted" && row.eventType !== "renewed") continue;
+    if (row.expiresAt && row.expiresAt.getTime() <= now.getTime()) continue;
+    granted += row.grantRuns ?? 0;
+    if (row.expiresAt) {
+      const at = row.expiresAt.getTime();
+      resetsAt = resetsAt === null ? at : Math.min(resetsAt, at);
+    }
+  }
+  const latest = rows[0];
+  return {
+    granted,
+    resetsAt: resetsAt === null ? null : new Date(resetsAt).toISOString(),
+    cancelled: latest?.eventType === "revoked",
+    paymentFailed: latest?.eventType === "payment_failed",
+  };
+}
+
+/** What one customer is entitled to for one agent. */
+export async function readBalance(
+  d1: D1Database,
+  params: { endUserId: string; agentName: string; now?: Date },
+): Promise<Balance> {
+  const db = drizzle(d1, { schema });
+  const now = params.now ?? new Date();
+  const rows = await db
+    .select({
+      eventType: schema.endUserEntitlementEvent.eventType,
+      grantRuns: schema.endUserEntitlementEvent.grantRuns,
+      expiresAt: schema.endUserEntitlementEvent.expiresAt,
+      occurredAt: schema.endUserEntitlementEvent.occurredAt,
+    })
+    .from(schema.endUserEntitlementEvent)
+    .where(
+      and(
+        eq(schema.endUserEntitlementEvent.endUserId, params.endUserId),
+        eq(schema.endUserEntitlementEvent.agentName, params.agentName),
+      ),
+    )
+    .orderBy(desc(schema.endUserEntitlementEvent.occurredAt));
+
+  return { agentName: params.agentName, ...summariseLedger(rows, now) };
+}
+
+/** Payments a builder has to put a name to, newest first. */
+export async function listUnmatched(d1: D1Database, organizationId: string) {
+  const db = drizzle(d1, { schema });
+  return db
+    .select()
+    .from(schema.unmatchedPayment)
+    .where(
+      and(
+        eq(schema.unmatchedPayment.organizationId, organizationId),
+        isNull(schema.unmatchedPayment.resolvedAt),
+      ),
+    )
+    .orderBy(desc(schema.unmatchedPayment.receivedAt))
+    .limit(50);
+}

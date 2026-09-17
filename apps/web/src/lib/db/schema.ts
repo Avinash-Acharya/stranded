@@ -527,19 +527,56 @@ export const endUserEntitlementEvent = sqliteTable(
       .notNull()
       .references(() => endUser.id, { onDelete: "cascade" }),
     agentName: text("agent_name").notNull(),
+    // `payment_failed` joined the list on 17 Sep 2026 and needed NO migration:
+    // the column is plain `text NOT NULL` with no CHECK constraint, so this
+    // enum is a TypeScript narrowing and nothing more. The other three were
+    // deliberately reused rather than renamed - "subscribed" IS granted and
+    // "cancelled" IS revoked - so the rows already in production keep meaning
+    // what they said.
+    //
+    // A FAILED PAYMENT DOES NOT REVOKE ANYTHING, and this is the reason the
+    // value is recorded rather than acted on. Stripe retries a failed card for
+    // days; cutting somebody off on the first attempt punishes an expired card
+    // rather than a non-payer. It does not need to revoke either: a grant
+    // expires at the end of the period it was paid for, and the next period
+    // only exists because a renewal arrived. No payment, no grant, access ends
+    // on its own - so there is nothing here for a cron or a cut-off rule to
+    // get wrong.
     eventType: text("event_type", {
-      enum: ["granted", "renewed", "revoked"],
+      enum: ["granted", "renewed", "revoked", "payment_failed"],
     }).notNull(),
     occurredAt: integer("occurred_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
-    /** Free text: a future Dodo/Stripe reference id, "comped - pre-billing"
-     *  for now - never parsed, same role as user.plan_note. */
+    /** Free text: a processor reference, "comped - pre-billing" for the rows
+     *  written before billing existed - never parsed, same role as
+     *  user.plan_note. */
     note: text("note"),
+    /** Which tier this event came from. Null for a comped row. */
+    planId: text("plan_id"),
+    /** How many runs this event granted. The balance is the sum of these
+     *  minus what has been used, over rows that have not expired - which is
+     *  what makes the log the source of truth rather than a counter that can
+     *  drift from it. */
+    grantRuns: integer("grant_runs"),
+    /** When the grant dies. Null means never, which is what a prepaid pack is
+     *  and what makes a pack and a subscription the same row. */
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+    /** THE SECOND IDEMPOTENCY KEY, and the one that catches what an event id
+     *  cannot: two DIFFERENT events granting the same period. A new Stripe
+     *  subscription fires `checkout.session.completed` AND an `invoice.paid`
+     *  with `billing_reason: subscription_create` - both real, both new, both
+     *  meaning one month. Keyed on the period rather than the message, so the
+     *  second one loses whichever order they arrive in, and it works the same
+     *  way for a provider whose event names we have never seen. */
+    grantKey: text("grant_key"),
   },
   (table) => [
     index("end_user_entitlement_event_endUserId_idx").on(table.endUserId),
     index("end_user_entitlement_event_agentName_idx").on(table.agentName),
+    // SQLite treats NULLs as distinct in a unique index, so the comped rows
+    // and every non-grant event coexist happily without one.
+    uniqueIndex("end_user_entitlement_event_grantKey_uidx").on(table.grantKey),
   ],
 );
 
@@ -726,3 +763,183 @@ export const agentPlanRelations = relations(agentPlan, ({ one }) => ({
     references: [organization.id],
   }),
 }));
+
+// THE BUILDER'S OWN PAYMENT PROCESSOR, POINTED AT US (17 Sep 2026).
+//
+// One row per builder per provider. They paste the URL we generate into their
+// Stripe dashboard once, and paste the signing secret back here. That is the
+// entire integration: events come IN, nothing ever goes out.
+//
+// WHY A SIGNING SECRET IS NOT AN API KEY, and why holding one does not break
+// the "no Stripe keys" rule. A signing secret can do exactly one thing: prove
+// that a message we received was sent by the account that holds it. It cannot
+// charge a card, read a customer, issue a refund or list a balance - there is
+// no API it is accepted by. The rule exists so that a compromise of Stranded
+// can never move somebody's money, and a verification-only secret cannot.
+// This is also why the code hand-rolls HMAC over WebCrypto instead of adding
+// the Stripe SDK: shipping an API client into a Worker that must never call
+// the API is how "no keys" quietly stops being true.
+export const processorEndpoint = sqliteTable(
+  "processor_endpoint",
+  {
+    /** Opaque, and the first path segment of the webhook URL. NOT the
+     *  organization id: the URL is pasted into a third party's dashboard and
+     *  may be read by anyone with access to that account, so it should name
+     *  nothing about us. */
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** "stripe" today. The column exists so that adding Razorpay is a new
+     *  adapter and a new row rather than a second table. */
+    provider: text("provider").notNull(),
+    /** SHA-256 of the URL's second segment. HASHED, NOT ENCRYPTED, because
+     *  nothing ever needs to read it back - a request either presents the
+     *  right one or it does not. Its job is to stop somebody who guesses an
+     *  endpoint id from being able to post to it at all, which keeps
+     *  unsigned junk away from the signature check rather than being the
+     *  security boundary itself. */
+    pathSecretHash: text("path_secret_hash").notNull(),
+    /** AES-GCM, key from the WEBHOOK_KEY Worker secret. ENCRYPTED rather than
+     *  hashed because HMAC verification needs the real bytes back. */
+    signingSecretCiphertext: text("signing_secret_ciphertext"),
+    signingSecretIv: text("signing_secret_iv"),
+    /** Last time anything arrived, and the last thing that went wrong. Both
+     *  shown to the builder, because "I pasted the URL and nothing happened"
+     *  is otherwise unanswerable without reading logs they cannot see. */
+    lastEventAt: integer("last_event_at", { mode: "timestamp_ms" }),
+    lastErrorAt: integer("last_error_at", { mode: "timestamp_ms" }),
+    lastError: text("last_error"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("processor_endpoint_org_provider_uidx").on(
+      table.organizationId,
+      table.provider,
+    ),
+  ],
+);
+
+// EVERY EVENT WE HAVE ALREADY SEEN. Stripe's own documentation is explicit
+// that endpoints "might occasionally receive the same event more than once"
+// and that the fix is to log event ids - and equally explicit that `created`
+// must NOT be used for this, because distinct events can share a timestamp
+// and arrive out of order. So the primary key is the id and nothing else.
+//
+// A duplicate that double-credited would be a customer paying once and
+// receiving twice, which is the single most expensive bug this design can
+// have. The insert happens BEFORE the grant is applied and its failure is the
+// signal to stop, so the race between two concurrent deliveries of the same
+// event resolves to exactly one winner rather than to whichever finished last.
+export const processorEvent = sqliteTable(
+  "processor_event",
+  {
+    /** `<provider>:<the provider's own event id>`. Namespaced so two
+     *  processors cannot collide on an id neither knows the other uses. */
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    /** The provider's own type string, kept verbatim rather than mapped, so a
+     *  delivery can be found again in their dashboard. */
+    eventType: text("event_type").notNull(),
+    /** "applied", "unmatched", "ignored" or "failed" - what we did with it. */
+    outcome: text("outcome").notNull(),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [index("processor_event_org_idx").on(table.organizationId, table.receivedAt)],
+);
+
+// WHICH CUSTOMER A PROCESSOR'S PAYER IS.
+//
+// THIS TABLE EXISTS BECAUSE ONLY THE FIRST PAYMENT SAYS WHO IS PAYING. A
+// checkout carries `client_reference_id`, which we set to the customer's
+// `end_user.id` - a renewal three months later carries nothing but a customer
+// and subscription id. So the first payment has to write down the link, or
+// nothing after it can ever be matched.
+//
+// AND WHY NOT MATCH ON EMAIL. Because the billing address on a card is not the
+// Google account somebody signed in with, and the two differ constantly - a
+// work card, a partner's card, a plus-address. An email match is not a
+// fallback that occasionally misses; it is one that occasionally hits the
+// WRONG person, silently, and puts a stranger's runs on somebody else's
+// balance with nothing in the data to show it happened. An unmatched payment
+// is parked for a human instead. That is worse for one builder once and better
+// for everybody always.
+export const payerBinding = sqliteTable(
+  "payer_binding",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    /** `<provider>:sub:<id>` when there is a subscription, `<provider>:cus:<id>`
+     *  otherwise. The most specific key available, because one person can hold
+     *  two subscriptions on one customer record. */
+    lookupKey: text("lookup_key").notNull(),
+    endUserId: text("end_user_id")
+      .notNull()
+      .references(() => endUser.id, { onDelete: "cascade" }),
+    /** Which agent this payment buys. A builder may sell several. */
+    agentName: text("agent_name").notNull(),
+    /** Which tier, so a renewal grants what the tier grants today. Nullable:
+     *  a tier can be archived while somebody is still on it. */
+    planId: text("plan_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("payer_binding_org_key_uidx").on(table.organizationId, table.lookupKey),
+    index("payer_binding_endUserId_idx").on(table.endUserId),
+  ],
+);
+
+// A PAYMENT WE COULD NOT PUT A NAME TO - parked, visible, and resolvable by
+// hand rather than guessed at.
+//
+// This is the honest half of refusing to match on email. It will happen: a
+// builder shares a payment link somewhere other than through Stranded, a
+// customer pays from a second Stripe account, a `client_reference_id` gets
+// stripped by a link shortener. Each of those ends here, where the builder can
+// see the amount and the payer's email side by side with their customer list
+// and say which person it was.
+//
+// THE EMAIL IS STORED, and it is the only place in this product that keeps a
+// customer's billing email. It is here because without it the row is
+// unresolvable - "somebody paid you $5" is not something a human can act on -
+// and it is their own customer's address, which their processor already shows
+// them. Deleted with the row once resolved.
+export const unmatchedPayment = sqliteTable(
+  "unmatched_payment",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    eventId: text("event_id").notNull(),
+    eventType: text("event_type").notNull(),
+    providerCustomerId: text("provider_customer_id"),
+    providerSubscriptionId: text("provider_subscription_id"),
+    payerEmail: text("payer_email"),
+    amount: integer("amount"),
+    currency: text("currency"),
+    receivedAt: integer("received_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("unmatched_payment_org_idx").on(table.organizationId, table.resolvedAt),
+  ],
+);
