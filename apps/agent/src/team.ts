@@ -44,6 +44,17 @@ import {
   type ActivityQueryInput,
 } from "./activity-log";
 import {
+  consumeRun as consumeRunRow,
+  dropAgentAllowances as dropAllowancesForAgent,
+  pruneAllowances as pruneAllowanceRows,
+  recordGrant as recordGrantRow,
+  refundRun as refundRunRow,
+  summariseAllowance as summariseAllowanceRows,
+  type AllowanceGrant,
+  type AllowanceSummary,
+  type ConsumeResult,
+} from "./allowance";
+import {
   getEndUserAgentBriefs as getEndUserAgentBriefRows,
   getUsageByAgent as getUsageByAgentRows,
   getUsageSummary as getUsageSummaryRow,
@@ -595,6 +606,51 @@ export class TeamDO extends Agent<Env> {
       CREATE INDEX IF NOT EXISTS idx_run_outcomes_agent_created
       ON run_outcomes (agent_name, created_at DESC)
     `;
+    // THE METER (17 Sep 2026). What each customer has left on each agent -
+    // one row per grant, never one row per customer. allowance.ts's header
+    // has the full reasoning, including why the counter lives here while the
+    // money record stays in D1, and why storing the grants rather than a
+    // running total is what makes a monthly allowance expire correctly.
+    //
+    // `grant_key` is the PRIMARY KEY and it is the same key D1's entitlement
+    // ledger used, which is what makes pushing the same payment twice a
+    // no-op. Stripe retries a delivery for three days; the idempotency has to
+    // be structural, not a check somebody remembers to write.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS end_user_allowance (
+        grant_key   TEXT PRIMARY KEY,
+        end_user_id TEXT NOT NULL,
+        agent_name  TEXT NOT NULL,
+        plan_name   TEXT,
+        runs        INTEGER NOT NULL,
+        used        INTEGER NOT NULL DEFAULT 0,
+        expires_at  INTEGER,
+        created_at  INTEGER NOT NULL
+      )
+    `;
+    // Every read in allowance.ts filters on exactly this pair, and one of
+    // them runs before every metered turn.
+    this.sql`
+      CREATE INDEX IF NOT EXISTS idx_end_user_allowance_lookup
+      ON end_user_allowance (end_user_id, agent_name)
+    `;
+    // Is this agent metered at all? Off for every agent that exists today,
+    // and it has to be: the check in beforeTurn refuses a customer with no
+    // grant, so flipping this on for an agent whose builder never declared a
+    // price would silently close every public agent in the product.
+    //
+    // ON THE REGISTRY rather than derived from the allowance rows, because a
+    // customer who has never paid has no rows at all - and "no rows" has to
+    // mean "free, unmetered" for an agent with no plans and "refuse" for an
+    // agent with plans. Nothing in this Durable Object can tell those apart
+    // without being told, and it cannot read D1 to find out (CLAUDE.md). So
+    // `web` sets it when a builder saves or clears their pricing tiers, the
+    // same way every other capability grant on this table arrives.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN metered INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Build order item 4's other half: agent metadata (category,
     // description, pricing note) for the eventual listing page (stage 2).
     // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
@@ -723,6 +779,17 @@ export class TeamDO extends Agent<Env> {
       DELETE FROM activity_log
       WHERE created_at < datetime('now', ${"-" + retentionDays + " days"})
     `;
+    // Rides along with the daily prune rather than getting its own cron
+    // (17 Sep 2026). A second scheduled callback would be a second thing to
+    // keep alive across DO wakes for a table that grows by one row per
+    // customer per month.
+    //
+    // ONLY LONG-EXPIRED ROWS, and never one that has not expired. Unlike
+    // `activity_log`, this table is a live counter - deleting a row a
+    // customer still holds runs against would hand them the runs back. See
+    // allowance.ts for why ninety days, and for why the durable record of
+    // what was paid is D1's and not this.
+    pruneAllowanceRows(this.sql.bind(this));
   }
 
   // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." Excludes
@@ -1745,6 +1812,18 @@ export class TeamDO extends Agent<Env> {
     // means a failure here leaves the agent visible rather than half-gone.
     await this.purgeAgentKnowledge(name);
     await this.purgeAgentOAuthGrants(name);
+    // THE METER (17 Sep 2026): a deleted agent's allowance rows go with it.
+    //
+    // Not because they leak - they are a handful of small rows in this team's
+    // own SQLite - but because they are the only thing left that could
+    // silently apply if a builder later recreated an agent under the same
+    // name. That new agent is a different product; somebody's leftover runs
+    // from the old one are not runs they bought for it.
+    //
+    // The RECORD survives, in D1's entitlement ledger, which is where a
+    // refund conversation is held and which this deliberately does not
+    // touch.
+    dropAllowancesForAgent(this.sql.bind(this), name);
     teamAgents.removeAgent(this.sql.bind(this), name);
   }
 
@@ -1815,6 +1894,83 @@ export class TeamDO extends Agent<Env> {
   async setAgentEndUserMcp(name: string, enabled: boolean): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentEndUserMcp(this.sql.bind(this), name, enabled);
+  }
+
+  /**
+   * THE METER's write side (17 Sep 2026): a payment landed, so these runs are
+   * now available to this customer on this agent.
+   *
+   * Pushed from `web`'s webhook handler over the service binding, because
+   * that is the only side that can verify a processor signature and the only
+   * side that holds the money record. Idempotent on `grantKey` - the same key
+   * D1's entitlement ledger used - so a redelivered webhook grants nothing
+   * twice. Returns whether this was new, which is what the caller logs.
+   */
+  async grantAllowance(grant: AllowanceGrant): Promise<{ granted: boolean }> {
+    this.ensureReady();
+    return { granted: recordGrantRow(this.sql.bind(this), grant) };
+  }
+
+  /**
+   * Take one run, atomically, and say whether there was one to take.
+   *
+   * Called once per turn from the agent DO's `beforeTurn`, and ONLY for a
+   * metered agent's end-user instance - the builder's own chat with their own
+   * agent is not a sale and is never counted. A single call rather than a
+   * read followed by a write, for the reason `consumeRun` itself documents:
+   * the gap between them is worth one free run per browser tab.
+   */
+  async consumeRun(input: {
+    endUserId: string;
+    agentName: string;
+  }): Promise<ConsumeResult> {
+    this.ensureReady();
+    return consumeRunRow(this.sql.bind(this), input);
+  }
+
+  /**
+   * Put a run back after a turn failed outright. Scoped to the grant it came
+   * from, so this can never invent runs against a grant that was not spent.
+   */
+  async refundRun(grantKey: string): Promise<void> {
+    this.ensureReady();
+    refundRunRow(this.sql.bind(this), grantKey);
+  }
+
+  /**
+   * What one customer has left on one agent, for their own dashboard. Also
+   * the read behind the "you are out of runs" refusal's wording, which needs
+   * `everGranted` to tell "your month ran out" from "you have not started".
+   */
+  async readAllowance(input: {
+    endUserId: string;
+    agentName: string;
+  }): Promise<AllowanceSummary> {
+    this.ensureReady();
+    return summariseAllowanceRows(this.sql.bind(this), input);
+  }
+
+  /**
+   * Is this agent metered? Its own RPC rather than a field on an existing
+   * read, for the same reason `setAgentEndUserMcp` is: `beforeTurn` asks this
+   * on every end-user turn and wants one boolean, not an agent's whole
+   * registry row.
+   */
+  async isAgentMetered(name: string): Promise<boolean> {
+    this.ensureReady();
+    return teamAgents.isAgentMetered(this.sql.bind(this), name);
+  }
+
+  /**
+   * The builder declared a price, or removed the last tier. Written only from
+   * their own Pricing tab in `web` - a capability grant like `end_user_mcp`
+   * and `end_user_schedules`, so no agent-authored config patch can reach it
+   * (CLAUDE.md: an agent must never edit the terms its own runs are paid
+   * for).
+   */
+  async setAgentMetered(name: string, metered: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentMetered(this.sql.bind(this), name, metered);
   }
 
   /**

@@ -37,6 +37,21 @@ import { planAllowanceLabel, planPriceLabel, type AgentPlan } from "@/lib/plans"
  *  that buys it, already carrying the reference that says who is paying. */
 type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
 
+/** What the meter says this customer has left. `metered: false` is a complete
+ *  answer and means this agent does not charge - every other field is absent
+ *  in that case, which is why they are all optional here rather than
+ *  defaulted to zero somewhere that would render "0 runs left" at somebody
+ *  using a free agent. */
+type AllowanceView = {
+  metered: boolean;
+  granted?: number;
+  used?: number;
+  remaining?: number;
+  resetsAt?: number | null;
+  everGranted?: boolean;
+  planNames?: string[];
+};
+
 export default function CustomerAgentAboutPage() {
   const params = useParams<{ team: string; agent: string }>();
   const team = params.team;
@@ -65,6 +80,30 @@ export default function CustomerAgentAboutPage() {
     // A pricing read failing must not take the rest of the page with it: what
     // this card falls back to is the operator's own sentence about cost, which
     // is what was here before tiers existed at all.
+    retry: false,
+  });
+
+  // The balance, read from the agent Worker (which owns the counter) through
+  // this app's own route (which owns the free-tier claim and the repair
+  // path). See /api/me/allowance for why those three steps are one request.
+  //
+  // `staleTime: 0` and a refetch on focus, deliberately: somebody who just
+  // paid in another tab comes back to this one, and a cached balance would
+  // still say they have nothing.
+  const { data: allowance } = useQuery({
+    queryKey: ["my-agent-allowance", team, agentName],
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/me/allowance?team=${encodeURIComponent(team)}&agent=${encodeURIComponent(agentName)}`,
+      );
+      const body = (await res.json().catch(() => ({}))) as AllowanceView & { error?: string };
+      if (!res.ok || body.error) throw new Error(body.error ?? "Could not read your balance.");
+      return body;
+    },
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    // Same reasoning as the pricing read above: this card disappearing is a
+    // better failure than the page not rendering.
     retry: false,
   });
 
@@ -107,6 +146,8 @@ export default function CustomerAgentAboutPage() {
                 </p>
               )}
             </Card>
+
+            {allowance && <Balance allowance={allowance} />}
 
             <Card className="space-y-4 p-6">
               <SectionHeader label="What it costs" />
@@ -179,6 +220,97 @@ export default function CustomerAgentAboutPage() {
         )}
       </PageBody>
     </CustomerAgentShell>
+  );
+}
+
+/** WHAT YOU HAVE LEFT (17 Sep 2026).
+ *
+ *  `metered: false` renders NOTHING, and that is the whole reason this
+ *  component owns the decision rather than the page: an agent whose operator
+ *  has declared no price has no balance, and inventing "unlimited" for it
+ *  would be a promise that breaks the day they add a tier.
+ *
+ *  THE BAR FILLS WITH WHAT IS LEFT, not with what is spent. A progress bar
+ *  that fills up as you approach a wall reads as achievement; the thing being
+ *  shown here is a reserve running down, so it empties. Warm colour under a
+ *  fifth remaining, because that is the point at which somebody should have
+ *  time to act rather than discover it mid-conversation.
+ *
+ *  NO PRICE AND NO BUTTON HERE. The tiers and the link that buys one are the
+ *  next card down, read live from the operator's own declaration - repeating
+ *  a number here would be a second place for it to go stale. */
+function Balance({ allowance }: { allowance: AllowanceView }) {
+  if (!allowance.metered) return null;
+
+  const granted = allowance.granted ?? 0;
+  const used = allowance.used ?? 0;
+  const remaining = allowance.remaining ?? 0;
+  const pct = granted > 0 ? Math.round((remaining / granted) * 100) : 0;
+  const low = granted > 0 && remaining / granted <= 0.2;
+  const out = remaining === 0;
+
+  return (
+    <Card className="space-y-4 p-6">
+      <SectionHeader
+        label="What you have left"
+        action={
+          <Badge tone={out ? "err" : low ? "wait" : "ok"} dot={!out}>
+            {out ? "None left" : `${remaining} left`}
+          </Badge>
+        }
+      />
+
+      {granted > 0 ? (
+        <>
+          <p className="font-sans text-[22px] font-bold leading-none tracking-tight tabular-nums">
+            {used} of {granted} runs used
+          </p>
+          <div
+            className="h-1.5 w-full overflow-hidden rounded-full bg-sunken"
+            role="progressbar"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Runs remaining"
+          >
+            <div
+              className={`h-full rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none ${
+                out ? "bg-err" : low ? "bg-warn" : "bg-ok"
+              }`}
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </>
+      ) : (
+        <p className="font-sans text-[22px] font-bold leading-none tracking-tight">
+          {/* Told apart deliberately. "Your month ran out" is a renewal
+              prompt; "you have not started" is a pricing page. A zero on its
+              own cannot say which, which is why the meter carries the
+              difference all the way up here. */}
+          {allowance.everGranted ? "Your allowance is used up" : "No plan yet"}
+        </p>
+      )}
+
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
+        {out
+          ? allowance.everGranted
+            ? "This agent will not take a turn until your allowance renews or you add more. Your next payment renews it — nothing renews on its own."
+            : "Pick a plan below to start using this agent."
+          : allowance.resetsAt
+            ? `Renews ${new Date(allowance.resetsAt).toLocaleDateString(undefined, {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}, when your next payment goes through.`
+            : "These runs do not expire."}
+      </p>
+
+      {allowance.planNames && allowance.planNames.length > 0 && (
+        <p className="text-[13px] leading-relaxed text-muted-foreground">
+          From {allowance.planNames.join(" + ")}.
+        </p>
+      )}
+    </Card>
   );
 }
 

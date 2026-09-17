@@ -1,5 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { applyEvent } from "@/lib/entitlements";
+import { pushGrant } from "@/lib/meter-push";
 import { recordDelivery, resolveEndpoint } from "@/lib/processor";
 import { openSecret } from "@/lib/secret-box";
 import { PROVIDERS } from "@/lib/webhooks/stripe";
@@ -111,6 +112,32 @@ export async function POST(
     provider: endpoint.provider,
     event: verified.event,
   });
+
+  // THE METER (17 Sep 2026). The ledger row is committed; mirror the runs
+  // into the agent Worker so the customer can actually spend them.
+  //
+  // AFTER the write, never instead of it, and its failure never fails this
+  // request. A non-2xx here would make Stripe retry a payment that has
+  // already been recorded, and the far side is idempotent on `grantKey`
+  // anyway - so the worst case of a push that never lands is a customer whose
+  // balance is short until their next payment re-pushes, which is recoverable
+  // from a record that already exists. The opposite failure, a retried
+  // webhook granting a second month, is not recoverable at all.
+  //
+  // The error is written onto the endpoint row rather than only logged,
+  // because the builder's Billing page is where somebody would go looking
+  // when a customer says they paid and cannot run anything.
+  if (result.outcome === "applied" && result.grant) {
+    const pushed = await pushGrant(env, endpoint.organizationId, result.grant);
+    if (!pushed.ok) {
+      await recordDelivery(env.DB, {
+        id: endpoint.id,
+        error: `Recorded the payment but could not reach the agent: ${pushed.error}`,
+      });
+      return done("applied", "recorded, meter update pending");
+    }
+  }
+
   await recordDelivery(env.DB, { id: endpoint.id });
   return done(result.outcome, "reason" in result ? result.reason : undefined);
 }

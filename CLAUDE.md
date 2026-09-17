@@ -177,6 +177,32 @@ rules below — both closed, not up for reinterpretation.
   login, so an email match is not one that occasionally misses but one that
   occasionally hits the wrong person, silently. Unmatched money parks in
   `unmatched_payment` for a human.
+- **The meter is a counter in TeamDO, never a read of D1** (17 Sep 2026). D1
+  holds what was PAID (`end_user_entitlement_event`); `end_user_allowance` in
+  TeamDO holds what is LEFT. Grants travel one way - pushed by `web` after a
+  verified payment, over the service binding with a self-minted token - and
+  consumption never travels back, because a run is subtracted on the hot path
+  of every turn and `agent` cannot read D1 anyway. **One row per GRANT, not
+  one per customer**: a single `granted`/`used` pair breaks in month two, when
+  `granted` must drop as last month expires while `used` keeps climbing. An
+  expired row simply stops counting, carrying its own `used` out of the sum -
+  which is the same arithmetic `summariseLedger` does on the D1 side, and what
+  keeps the two halves agreeing on "remaining". **Check and decrement in ONE
+  call** (`consumeRun`): asking "may I?" then acting on the answer is one free
+  run per browser tab, against the builder's own model key. Taken up front in
+  `beforeTurn`, refunded in `onChatResponse` only on `status === "error"` -
+  **never on abort**, where the model call was already made and paid for.
+  Refusal is the `MockLanguageModelV4` idiom, parameterised on `everGranted`,
+  because "your month ran out" and "you have not started" are a renewal prompt
+  and a pricing page. **`team_agents.metered` has to be pushed, not derived**:
+  "this customer holds no grant" means *free* on an agent with no plans and
+  *refuse* on an agent with plans, and nothing in the DO can tell those apart.
+  Saving a tier switches it on; removing the last switches it off. **A
+  zero-price tier is the one thing allowed to create a period without a
+  payment** (`claimFreeTier`), and it is still not a cron - a calendar-period
+  key is computed when a customer actually turns up, so a customer who never
+  returns is granted nothing. Without it, declaring a first paid plan locks
+  out every existing customer.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

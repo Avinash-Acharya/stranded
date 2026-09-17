@@ -1,5 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
+import { pushMetered } from "@/lib/meter-push";
 import {
   listPlans,
   replacePlans,
@@ -85,5 +86,34 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     agentName: name,
     plans: coerced.plans,
   });
+
+  // THE METER's on switch (17 Sep 2026). Declaring a price is what turns
+  // metering on for an agent, and removing the last tier is what turns it
+  // off - there is no separate toggle, because a second switch is a second
+  // thing to get out of step with the first.
+  //
+  // The agent Worker cannot read D1, so this has to be pushed. It is pushed
+  // AFTER the tiers are saved, so a failure here leaves the price declared
+  // and the meter off: the agent keeps working and the builder is told to
+  // save again. The other order would take an agent off the air on a
+  // transient network error.
+  //
+  // A FAILED ENABLE IS A FAILED SAVE, said out loud. The tiers are stored
+  // either way - re-saving is idempotent - but a builder who saw "saved" and
+  // then found nobody was being charged would have no way to know which of
+  // the two halves had not happened.
+  const metered = plans.length > 0;
+  const pushed = await pushMetered(env, minted.teamId, name, metered);
+  if (!pushed.ok) {
+    return Response.json(
+      {
+        plans,
+        error: metered
+          ? "Saved your tiers, but could not switch metering on. Save again in a moment."
+          : "Saved, but could not switch metering off. Save again in a moment.",
+      },
+      { status: 502 },
+    );
+  }
   return Response.json({ plans });
 }

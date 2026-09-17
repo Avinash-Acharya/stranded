@@ -47,7 +47,8 @@ function makeDb(): DatabaseSync {
       pricing_note     TEXT,
       suspended_at     TEXT,
       suspended_reason TEXT,
-      end_user_mcp     INTEGER NOT NULL DEFAULT 0
+      end_user_mcp     INTEGER NOT NULL DEFAULT 0,
+      metered          INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;

@@ -33,8 +33,38 @@ import type { NormalizedEvent } from "./webhooks/types";
  *  ends unless a renewal actually arrives. */
 const RENEWAL_GRACE_MS = 6 * 60 * 60 * 1000;
 
+/** Everything the METER needs to be told about a grant (17 Sep 2026), handed
+ *  back by `applyEvent` rather than pushed from inside it.
+ *
+ *  WHY THIS FUNCTION DOES NOT PUSH IT ITSELF. `applyEvent` takes a D1 handle
+ *  and nothing else, which is what makes the money arithmetic testable
+ *  without a Worker binding or a running Durable Object. Reaching the agent
+ *  Worker needs the service binding and a minted token, so the push belongs
+ *  to the route that already has both. The split also makes the ordering
+ *  right by construction: the ledger row is committed before anything tries
+ *  to mirror it, so a failed push leaves a recoverable record rather than
+ *  runs nobody was charged for. */
+export type GrantPush = {
+  grantKey: string;
+  endUserId: string;
+  agentName: string;
+  planName: string | null;
+  runs: number;
+  /** Epoch ms, or null for a grant that never expires. */
+  expiresAt: number | null;
+};
+
 export type ApplyOutcome =
-  | { outcome: "applied"; endUserId: string; agentName: string; granted: number | null }
+  | {
+      outcome: "applied";
+      endUserId: string;
+      agentName: string;
+      granted: number | null;
+      /** Present only when runs were actually added - absent on a
+       *  cancellation or a failed payment, which change the record and grant
+       *  nothing. */
+      grant?: GrantPush;
+    }
   | { outcome: "duplicate" }
   | { outcome: "unmatched"; reason: string }
   | { outcome: "ignored"; reason: string };
@@ -293,6 +323,7 @@ export async function applyEvent(
   const [plan] = binding.planId
     ? await db
         .select({
+          name: schema.agentPlan.name,
           grantRuns: schema.agentPlan.grantRuns,
           period: schema.agentPlan.period,
         })
@@ -324,6 +355,7 @@ export async function applyEvent(
   }
 
   const grantKey = grantKeyFor(event, provider);
+  const expiresAt = expiryFor(plan.period, event);
   const inserted = await db
     .insert(schema.endUserEntitlementEvent)
     .values({
@@ -335,7 +367,7 @@ export async function applyEvent(
       note: `${provider}:${event.rawType}`,
       planId: binding.planId,
       grantRuns: plan.grantRuns,
-      expiresAt: expiryFor(plan.period, event),
+      expiresAt,
       grantKey,
     })
     .onConflictDoNothing()
@@ -348,6 +380,14 @@ export async function applyEvent(
     endUserId: binding.endUserId,
     agentName: binding.agentName,
     granted: plan.grantRuns,
+    grant: {
+      grantKey,
+      endUserId: binding.endUserId,
+      agentName: binding.agentName,
+      planName: plan.name,
+      runs: plan.grantRuns,
+      expiresAt: expiresAt ? expiresAt.getTime() : null,
+    },
   });
 }
 

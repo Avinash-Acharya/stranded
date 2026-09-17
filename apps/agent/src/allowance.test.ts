@@ -1,0 +1,302 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import type { SqlTaggedTemplate } from "./team-agents";
+import {
+  consumeRun,
+  dropAgentAllowances,
+  pruneAllowances,
+  readBalance,
+  recordGrant,
+  refundRun,
+  summariseAllowance,
+  type AllowanceGrant,
+} from "./allowance";
+
+// The arithmetic that decides whether a paying customer may speak to an
+// agent, run against real embedded SQLite rather than a mocked Durable
+// Object - same fake-`this.sql` idiom as run-outcomes.test.ts.
+
+function fakeSql(db: DatabaseSync): SqlTaggedTemplate {
+  return <T = Record<string, unknown>>(
+    strings: TemplateStringsArray,
+    ...values: (string | number | boolean | null)[]
+  ): T[] => {
+    let text = strings[0];
+    for (let i = 0; i < values.length; i++) {
+      text += "?" + strings[i + 1];
+    }
+    const bound = values.map((v) => (typeof v === "boolean" ? (v ? 1 : 0) : v));
+    const stmt = db.prepare(text);
+    if (/^\s*select/i.test(text)) {
+      return stmt.all(...bound) as T[];
+    }
+    stmt.run(...bound);
+    return [] as T[];
+  };
+}
+
+// Same DDL as team.ts's ensureReady(), kept literally in sync there rather
+// than shared as a string constant - tagged templates bind values, they do
+// not splice SQL.
+function makeSql(): SqlTaggedTemplate {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE end_user_allowance (
+      grant_key   TEXT PRIMARY KEY,
+      end_user_id TEXT NOT NULL,
+      agent_name  TEXT NOT NULL,
+      plan_name   TEXT,
+      runs        INTEGER NOT NULL,
+      used        INTEGER NOT NULL DEFAULT 0,
+      expires_at  INTEGER,
+      created_at  INTEGER NOT NULL
+    )
+  `);
+  return fakeSql(db);
+}
+
+const NOW = Date.parse("2026-09-17T12:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
+const WHO = { endUserId: "u1", agentName: "triage" };
+
+function grant(overrides: Partial<AllowanceGrant> = {}): AllowanceGrant {
+  return {
+    grantKey: "stripe:sub:sub_1:1756000000000",
+    endUserId: "u1",
+    agentName: "triage",
+    planName: "Starter",
+    runs: 100,
+    expiresAt: NOW + 14 * DAY,
+    ...overrides,
+  };
+}
+
+describe("recording a grant", () => {
+  it("makes runs available", () => {
+    const sql = makeSql();
+    expect(recordGrant(sql, grant(), NOW)).toBe(true);
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(100);
+  });
+
+  // Stripe retries a delivery for three days. The same payment arriving twice
+  // must not be two months, and the primary key rather than a remembered
+  // check is what guarantees it.
+  it("is a no-op the second time the same grant arrives", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant(), NOW);
+    expect(recordGrant(sql, grant(), NOW)).toBe(false);
+    expect(readBalance(sql, WHO, NOW).granted).toBe(100);
+  });
+
+  it("stacks two different grants", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "a" }), NOW);
+    recordGrant(sql, grant({ grantKey: "b", runs: 50 }), NOW);
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(150);
+  });
+
+  it("refuses a grant of nothing rather than storing an unspendable row", () => {
+    const sql = makeSql();
+    expect(recordGrant(sql, grant({ runs: 0 }), NOW)).toBe(false);
+    expect(recordGrant(sql, grant({ runs: -5 }), NOW)).toBe(false);
+    expect(readBalance(sql, WHO, NOW).granted).toBe(0);
+  });
+
+  it("keeps one customer's runs away from another's", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant(), NOW);
+    expect(readBalance(sql, { endUserId: "u2", agentName: "triage" }, NOW).remaining).toBe(0);
+    expect(readBalance(sql, { endUserId: "u1", agentName: "billing" }, NOW).remaining).toBe(0);
+  });
+});
+
+describe("the balance", () => {
+  // This is how a monthly plan "resets" with no cron and nothing resetting
+  // it: last month's grant stops counting, and its spent runs leave the sum
+  // along with it.
+  it("stops counting an expired grant, used runs and all", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "last-month", expiresAt: NOW - DAY }), NOW - 30 * DAY);
+    consumeRun(sql, WHO, NOW - 20 * DAY);
+    const balance = readBalance(sql, WHO, NOW);
+    expect(balance.granted).toBe(0);
+    expect(balance.used).toBe(0);
+    expect(balance.remaining).toBe(0);
+  });
+
+  it("counts a grant that never expires", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ expiresAt: null }), NOW);
+    expect(readBalance(sql, WHO, NOW + 365 * DAY).remaining).toBe(100);
+  });
+
+  it("reports the soonest expiry as the reset date", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "a", expiresAt: NOW + 30 * DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "b", expiresAt: NOW + 5 * DAY }), NOW);
+    expect(readBalance(sql, WHO, NOW).resetsAt).toBe(NOW + 5 * DAY);
+  });
+
+  // A month already spent to zero expiring tonight is not a refill anybody is
+  // waiting for, and showing it as one promises something no payment will
+  // cause.
+  it("ignores a spent grant when picking the reset date", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "spent", runs: 1, expiresAt: NOW + DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "live", runs: 5, expiresAt: NOW + 20 * DAY }), NOW);
+    consumeRun(sql, WHO, NOW); // drains "spent" - it expires soonest
+    expect(readBalance(sql, WHO, NOW).resetsAt).toBe(NOW + 20 * DAY);
+  });
+
+  // "Your month ran out" and "you have not started" are a renewal prompt and
+  // a pricing page. A zero balance alone cannot tell them apart.
+  it("remembers that an expired customer once had something", () => {
+    const sql = makeSql();
+    expect(readBalance(sql, WHO, NOW).everGranted).toBe(false);
+    recordGrant(sql, grant({ expiresAt: NOW - DAY }), NOW - 30 * DAY);
+    const balance = readBalance(sql, WHO, NOW);
+    expect(balance.remaining).toBe(0);
+    expect(balance.everGranted).toBe(true);
+  });
+});
+
+describe("taking a run", () => {
+  it("subtracts one and says which grant it came from", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant(), NOW);
+    const taken = consumeRun(sql, WHO, NOW);
+    expect(taken.allowed).toBe(true);
+    expect(taken.grantKey).toBe("stripe:sub:sub_1:1756000000000");
+    expect(taken.remaining).toBe(99);
+    expect(readBalance(sql, WHO, NOW).used).toBe(1);
+  });
+
+  it("refuses once the allowance is gone, and keeps refusing", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 2 }), NOW);
+    expect(consumeRun(sql, WHO, NOW).allowed).toBe(true);
+    expect(consumeRun(sql, WHO, NOW).allowed).toBe(true);
+    const third = consumeRun(sql, WHO, NOW);
+    expect(third.allowed).toBe(false);
+    expect(third.remaining).toBe(0);
+    expect(readBalance(sql, WHO, NOW).used).toBe(2);
+  });
+
+  it("refuses somebody who has never paid, and says so", () => {
+    const sql = makeSql();
+    const taken = consumeRun(sql, WHO, NOW);
+    expect(taken.allowed).toBe(false);
+    expect(taken.everGranted).toBe(false);
+  });
+
+  it("will not spend an expired grant", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ expiresAt: NOW - 1 }), NOW - DAY);
+    expect(consumeRun(sql, WHO, NOW).allowed).toBe(false);
+  });
+
+  // The perishable one first. Spending the prepaid pack while a paid month
+  // ticks away unused is the wrong way round for the customer every time.
+  it("drains the soonest-expiring grant before one that never expires", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "pack", runs: 10, expiresAt: null }), NOW);
+    recordGrant(sql, grant({ grantKey: "month", runs: 2, expiresAt: NOW + 5 * DAY }), NOW);
+    expect(consumeRun(sql, WHO, NOW).grantKey).toBe("month");
+    expect(consumeRun(sql, WHO, NOW).grantKey).toBe("month");
+    expect(consumeRun(sql, WHO, NOW).grantKey).toBe("pack");
+  });
+
+  it("moves on to the next grant when the soonest one is drained", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "soon", runs: 1, expiresAt: NOW + DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "later", runs: 1, expiresAt: NOW + 10 * DAY }), NOW);
+    expect(consumeRun(sql, WHO, NOW).grantKey).toBe("soon");
+    expect(consumeRun(sql, WHO, NOW).grantKey).toBe("later");
+    expect(consumeRun(sql, WHO, NOW).allowed).toBe(false);
+  });
+});
+
+describe("refunding a failed turn", () => {
+  it("puts the run back into the grant it came from", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 3 }), NOW);
+    const taken = consumeRun(sql, WHO, NOW);
+    refundRun(sql, taken.grantKey!);
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(3);
+  });
+
+  // A duplicated refund must not manufacture runs out of a grant that was
+  // never spent.
+  it("cannot push a grant below zero used", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 3 }), NOW);
+    const taken = consumeRun(sql, WHO, NOW);
+    refundRun(sql, taken.grantKey!);
+    refundRun(sql, taken.grantKey!);
+    refundRun(sql, taken.grantKey!);
+    expect(readBalance(sql, WHO, NOW).used).toBe(0);
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(3);
+  });
+
+  it("does nothing for a grant key that does not exist", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant(), NOW);
+    refundRun(sql, "not-a-grant");
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(100);
+  });
+});
+
+describe("pruning", () => {
+  it("drops long-expired grants and keeps live ones", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "ancient", expiresAt: NOW - 200 * DAY }), NOW - 230 * DAY);
+    recordGrant(sql, grant({ grantKey: "recent", expiresAt: NOW - 10 * DAY }), NOW - 40 * DAY);
+    recordGrant(sql, grant({ grantKey: "live", expiresAt: NOW + 10 * DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "forever", expiresAt: null }), NOW);
+    expect(pruneAllowances(sql, NOW)).toBe(1);
+    expect(readBalance(sql, WHO, NOW).remaining).toBe(200);
+    // The recently-expired one is still there to answer "where did my runs
+    // go", and the never-expiring pack is never a candidate at all.
+    expect(readBalance(sql, WHO, NOW).everGranted).toBe(true);
+  });
+});
+
+describe("the dashboard summary", () => {
+  it("names the tiers behind a stacked balance, soonest first", () => {
+    const sql = makeSql();
+    recordGrant(
+      sql,
+      grant({ grantKey: "pack", planName: "Top-up 500", runs: 500, expiresAt: null }),
+      NOW,
+    );
+    recordGrant(
+      sql,
+      grant({ grantKey: "month", planName: "Starter", runs: 100, expiresAt: NOW + 5 * DAY }),
+      NOW,
+    );
+    const summary = summariseAllowance(sql, WHO, NOW);
+    expect(summary.remaining).toBe(600);
+    expect(summary.planNames).toEqual(["Starter", "Top-up 500"]);
+  });
+
+  it("does not repeat a tier name across two months of it", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "m1", planName: "Starter", expiresAt: NOW + 2 * DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "m2", planName: "Starter", expiresAt: NOW + 32 * DAY }), NOW);
+    expect(summariseAllowance(sql, WHO, NOW).planNames).toEqual(["Starter"]);
+  });
+});
+
+describe("deleting an agent", () => {
+  // A builder recreating an agent under a deleted one's name is shipping a
+  // different product. Somebody's leftover runs are not runs they bought for
+  // it.
+  it("takes that agent's balances with it and leaves the others alone", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "a", agentName: "triage" }), NOW);
+    recordGrant(sql, grant({ grantKey: "b", agentName: "billing" }), NOW);
+    dropAgentAllowances(sql, "triage");
+    expect(readBalance(sql, WHO, NOW).everGranted).toBe(false);
+    expect(readBalance(sql, { endUserId: "u1", agentName: "billing" }, NOW).remaining).toBe(100);
+  });
+});

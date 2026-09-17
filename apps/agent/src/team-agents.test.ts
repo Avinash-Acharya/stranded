@@ -2,12 +2,14 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
   getAgentSuspension,
+  isAgentMetered,
   listAgents,
   markAgentDestroying,
   registerAgent,
   removeAgent,
   setAgentDisplayName,
   setAgentEndUserMcp,
+  setAgentMetered,
   setAgentSuspension,
   type SqlTaggedTemplate,
   updateAgentStage,
@@ -70,7 +72,8 @@ function makeDb(): DatabaseSync {
       pricing_note     TEXT,
       suspended_at     TEXT,
       suspended_reason TEXT,
-      end_user_mcp     INTEGER NOT NULL DEFAULT 0
+      end_user_mcp     INTEGER NOT NULL DEFAULT 0,
+      metered          INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;
@@ -236,6 +239,38 @@ describe("the platform kill switch (pivot doc §10)", () => {
     setAgentSuspension(sql, "agent_default", { at: "2026-09-15T10:00:00.000Z", reason: "abuse" });
     markAgentDestroying(sql, "agent_default");
     expect(getAgentSuspension(sql, "agent_default")).not.toBeNull();
+  });
+});
+
+describe("the meter's on switch (metered)", () => {
+  it("is off until a price is declared", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    expect(isAgentMetered(sql, "triage")).toBe(false);
+    expect(listAgents(sql)[0].metered).toBe(0);
+  });
+
+  it("turns on and off again", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    setAgentMetered(sql, "triage", true);
+    expect(isAgentMetered(sql, "triage")).toBe(true);
+    setAgentMetered(sql, "triage", false);
+    expect(isAgentMetered(sql, "triage")).toBe(false);
+  });
+
+  // A lookup miss must not refuse a turn: an agent that is not in the
+  // registry cannot have had a price declared for it.
+  it("answers false for an agent that does not exist", () => {
+    expect(isAgentMetered(fakeSql(makeDb()), "ghost")).toBe(false);
+  });
+
+  it("does not touch its neighbours", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    registerAgent(sql, "billing", "Billing", false, "u_dev");
+    setAgentMetered(sql, "triage", true);
+    expect(isAgentMetered(sql, "billing")).toBe(false);
   });
 });
 

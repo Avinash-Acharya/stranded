@@ -942,6 +942,65 @@ function chatRateLimitedModel(): MockLanguageModelV4 {
   });
 }
 
+// THE METER's refusal (17 Sep 2026), same canned-response idiom as the four
+// models above and for the same structural reason: this hook can change what
+// model a turn runs against, but it has no way to cancel the turn outright,
+// and a thrown exception would surface as "the agent broke" rather than "you
+// are out of runs". A refusal that speaks is also the only kind a customer
+// can act on.
+//
+// PARAMETERISED, unlike its neighbours, because there are two genuinely
+// different situations behind a zero balance and sending the same sentence
+// for both is a support ticket either way. Somebody whose month ran out needs
+// to know it will come back; somebody who never started needs to know there
+// is something to buy. `everGranted` is the only thing that can tell them
+// apart, which is why the allowance store carries it.
+//
+// SAYS NOTHING ABOUT PRICE. The numbers live on the builder's own pricing
+// surfaces and are read live from D1 there precisely so they cannot go stale;
+// quoting one here would mean a figure baked into a sentence in a Durable
+// Object that no plan edit can ever reach.
+export const OUT_OF_RUNS_MESSAGE =
+  "You have used all the runs included in your current plan for this agent. " +
+  "Your allowance renews when your next payment goes through - see Billing in " +
+  "your dashboard for the details.";
+
+export const NO_ALLOWANCE_MESSAGE =
+  "This agent needs an active plan before it can take a turn. " +
+  "See Billing in your dashboard to pick one.";
+
+function outOfRunsModel(everGranted: boolean): MockLanguageModelV4 {
+  const message = everGranted ? OUT_OF_RUNS_MESSAGE : NO_ALLOWANCE_MESSAGE;
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: message }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "out-of-runs" },
+          { type: "text-delta", id: "out-of-runs", delta: message },
+          { type: "text-end", id: "out-of-runs" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
 // Multi-provider BYOK, generalized from an Anthropic-only default that was
 // never actually required by the KB (it consistently says generic "bring
 // your own model key" - the Anthropic-only build was an unstated assumption,
@@ -1686,6 +1745,47 @@ async function handleEndUserApiRequest(
       endUserId: identity.endUserId,
     });
     return Response.json({ name: agentName, ...usage });
+  }
+
+  // THE METER's read side (17 Sep 2026): what this customer has left on this
+  // agent, for their own Billing panel.
+  //
+  // ABOVE `claimEndUserInstance`, deliberately, exactly like `usage` directly
+  // above and for the same reason: asking "what do I have left" must not be
+  // the thing that brings an instance into existence. A customer who has
+  // never run this agent gets a truthful zero without a Durable Object being
+  // created to tell them so.
+  //
+  // `endUserId` comes from the token and the route offers no way to name
+  // another one - the same property that makes `usage` safe on a surface
+  // where the only thing between two customers is which token arrived.
+  //
+  // `metered: false` is a complete answer on its own and the client renders
+  // nothing at all for it. An agent whose builder has declared no price has
+  // no balance to report, and inventing "unlimited" for it would be a promise
+  // the moment that builder adds a tier.
+  if (route === "allowance" && request.method === "GET") {
+    const metered = await team.isAgentMetered(agentName);
+    if (!metered) {
+      return Response.json({ name: agentName, metered: false });
+    }
+    const allowance = await team.readAllowance({
+      endUserId: identity.endUserId,
+      agentName,
+    });
+    return Response.json({
+      name: agentName,
+      metered: true,
+      granted: allowance.granted,
+      used: allowance.used,
+      remaining: allowance.remaining,
+      // Epoch ms rather than an ISO string, matching how it is stored and
+      // leaving the formatting to the one place that knows the reader's
+      // locale.
+      resetsAt: allowance.resetsAt,
+      everGranted: allowance.everGranted,
+      planNames: allowance.planNames,
+    });
   }
 
   // The accounts this customer has connected to their own instance, and the
@@ -2734,6 +2834,20 @@ export class StrandedAgent extends Think<Env> {
   // continuous turn-processing execution, with no idle gap for hibernation
   // to evict the instance in between.
   private _turnUsage: { inputTokens: number; outputTokens: number; totalTokens: number } | undefined;
+
+  // THE METER (17 Sep 2026): which allowance grant this turn's run was taken
+  // out of, set by beforeTurn and read-and-cleared by onChatResponse so a
+  // turn that fails outright can put it back. Undefined on an unmetered
+  // agent, on the builder's own instance, and on a refused turn - and the
+  // refund path checks for exactly that, so "no run was taken" can never
+  // become "a run was returned".
+  //
+  // The same single-execution argument as `_turnUsage` directly above
+  // applies, with one addition worth stating: if this field WERE somehow
+  // lost, the failure is that a customer is charged for a broken turn, not
+  // that anybody gets free inference. That is the right way round for the
+  // one that can fail.
+  private _consumedGrantKey: string | undefined;
 
   // Knowledge ingestion (Tier 1, pivot doc §9): the passages this turn's
   // `search_knowledge` calls returned, accumulated by the tool's own execute
@@ -4854,6 +4968,43 @@ export class StrandedAgent extends Think<Env> {
       // already spent every turn, so sharing the config is not slower than
       // checking whether a copy of it had gone stale.
       await this.refreshDefinitionProfile();
+
+      // THE METER (17 Sep 2026). Last of the four gates, and deliberately
+      // last: the three above are safety limits that apply whether or not
+      // anybody is paying, and spending a customer's paid run on a turn that
+      // a rate limit was about to refuse anyway would be charging them for
+      // our own ceiling.
+      //
+      // END-USER INSTANCES ONLY, which is what this whole branch already
+      // scopes. The builder talking to their own agent is not a sale, and
+      // metering it would mean a builder buying runs from themselves to test
+      // the thing they are selling.
+      //
+      // ONE EXTRA RPC, ONLY ON A METERED AGENT. `isAgentMetered` is a single
+      // indexed column read on a Durable Object this turn has already woken
+      // twice; for the overwhelming majority of agents - every one whose
+      // builder has declared no price - it answers false and nothing else
+      // runs. That is the shape to keep: the cost of the meter falls on the
+      // agents that charge.
+      if (await team.isAgentMetered(this.instanceRef.definitionName)) {
+        // Check and decrement in ONE call. Asking "may I?" and then acting on
+        // the answer is a race worth one free run per browser tab, and the
+        // thing on the other side of it is the builder's own model key. See
+        // allowance.ts's consumeRun.
+        const taken = await team.consumeRun({
+          endUserId: this.instanceRef.endUserId,
+          agentName: this.instanceRef.definitionName,
+        });
+        if (!taken.allowed) {
+          return { model: outOfRunsModel(taken.everGranted), stopWhen: loopPolicyStopWhen() };
+        }
+        // Held for onChatResponse, which is the only place that learns
+        // whether this turn actually worked. Read-and-cleared there, exactly
+        // like `_turnUsage` and `currentRunKind` - the two halves are one
+        // continuous execution, so a field is the right carrier and a stale
+        // one cannot outlive the turn that set it.
+        this._consumedGrantKey = taken.grantKey ?? undefined;
+      }
     }
 
     // Both instance kinds, deliberately. The end-user case is the one that
@@ -6362,6 +6513,27 @@ export class StrandedAgent extends Think<Env> {
           error: result.error ?? "The agent could not complete that turn.",
         }),
       );
+    }
+
+    // THE METER's settlement (17 Sep 2026). Read and cleared before the
+    // aborted early-return below, so a stale key can never outlive the turn
+    // that set it and be refunded against the next one.
+    //
+    // A RUN IS SPENT UNLESS THE TURN FAILED. The subtraction already happened
+    // in beforeTurn - see `_consumedGrantKey` for why it is taken up front
+    // rather than settled here - so this is only ever about giving one back.
+    //
+    // ERROR REFUNDS, ABORT DOES NOT. An error is the agent breaking: the
+    // customer asked, got nothing usable, and billing them for that is
+    // billing them for somebody else's bug. An abort is the customer pressing
+    // stop after the model call was already made, which the builder has
+    // already paid the provider for - refunding there would hand free
+    // inference to anyone willing to press it.
+    const consumedGrantKey = this._consumedGrantKey;
+    this._consumedGrantKey = undefined;
+    if (consumedGrantKey && result.status === "error") {
+      const refundTeam = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
+      await refundTeam.refundRun(consumedGrantKey);
     }
 
     if (result.status === "aborted") return;
@@ -8383,6 +8555,124 @@ export default {
         return Response.json({ error: "Not found" }, { status: 404 });
       }
       return Response.json({ ok: true });
+    }
+
+    // POST /api/team/agent/:name/allowance - THE METER's write side
+    // (17 Sep 2026). A payment landed for one of this team's customers, so
+    // these runs are now theirs.
+    //
+    // NOT A HUMAN-FACING ROUTE. Its only caller is `web`'s payment-webhook
+    // handler, over the service binding, with a token it mints for itself
+    // after it has verified a processor signature - the one place in the
+    // product that can know a payment is real. A builder cannot reach it from
+    // their browser (nothing in the UI calls it) and would gain nothing by
+    // doing so; granting themselves runs on their own agent is not a thing
+    // anybody needs to be stopped from.
+    //
+    // Owner/admin, like every other capability write on this Worker. The
+    // webhook mints owner because it acts for the team, not for a person.
+    //
+    // IDEMPOTENT ON `grantKey`, and that is the whole safety property. Stripe
+    // retries a failed delivery for three days, and `web` answers 200 to
+    // everything precisely so it stops - but a redelivery that slipped
+    // through must still not hand out a second month. The key is the same one
+    // D1's ledger used, so the two stores agree on what "this grant" means.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/allowance") &&
+      request.method === "POST"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "allowance") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const body = await request
+        .json<{
+          grantKey?: unknown;
+          endUserId?: unknown;
+          planName?: unknown;
+          runs?: unknown;
+          expiresAt?: unknown;
+        }>()
+        .catch(() => null);
+      if (!body) return Response.json({ error: "invalid JSON" }, { status: 400 });
+      const grantKey = typeof body.grantKey === "string" ? body.grantKey.trim() : "";
+      const endUserId = typeof body.endUserId === "string" ? body.endUserId.trim() : "";
+      const runs = typeof body.runs === "number" ? body.runs : NaN;
+      if (!grantKey || !endUserId || !Number.isInteger(runs) || runs <= 0) {
+        return Response.json(
+          { error: "grantKey, endUserId and a positive integer runs are required" },
+          { status: 400 },
+        );
+      }
+      // Narrowed positively rather than passed through: `expiresAt` decides
+      // when somebody's access ends, and a string that happens to be a number
+      // arriving here as one is not a shape worth being relaxed about.
+      const expiresAt =
+        typeof body.expiresAt === "number" && Number.isFinite(body.expiresAt)
+          ? Math.trunc(body.expiresAt)
+          : null;
+      const planName = typeof body.planName === "string" ? body.planName.slice(0, 64) : null;
+      const result = await team.grantAllowance({
+        grantKey,
+        endUserId,
+        agentName: name,
+        planName,
+        runs,
+        expiresAt,
+      });
+      // `granted: false` means "already had it", which is a success. The
+      // caller logs it and does not retry - see the route's own note on why
+      // a redelivery must be quiet.
+      return Response.json(result);
+    }
+
+    // POST /api/team/agent/:name/metered - does this agent charge?
+    //
+    // Written from the builder's own Pricing tab in `web` (on when they save
+    // at least one live tier, off when they remove the last), and from
+    // nowhere else. A capability grant with the same posture as
+    // `end_user_mcp`: owner/admin, human-initiated, and deliberately absent
+    // from `applyConfigPatch`, so the agent whose runs are being sold can
+    // never turn its own meter off (CLAUDE.md).
+    //
+    // Its own route rather than a field on the config save, for the reason
+    // `setAgentEndUserMcp` documents: a permission does not belong in a write
+    // that replays a whole form's state, where a stale copy of the form
+    // silently reverts it.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/metered") &&
+      request.method === "POST"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "metered") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const body = await request.json<{ metered?: unknown }>().catch(() => null);
+      if (!body || typeof body.metered !== "boolean") {
+        return Response.json({ error: "metered must be a boolean" }, { status: 400 });
+      }
+      await team.setAgentMetered(name, body.metered);
+      return Response.json({ ok: true, metered: body.metered });
     }
 
     // Which propose_config proposals in this agent's transcript have already

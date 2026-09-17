@@ -244,15 +244,22 @@ function HowThisWorks() {
         <li>
           <strong className="text-foreground">We count the runs.</strong> A tier buys a number of
           runs. Monthly and yearly tiers refill when a renewal arrives; a one-off pack never
-          expires.
+          expires. A customer who runs out is told so and the agent stops — it never runs on
+          your model key unpaid.
+        </li>
+        <li>
+          <strong className="text-foreground">A tier that costs nothing is your free plan.</strong>{" "}
+          Set the price to zero and customers get those runs automatically, refilling each
+          period, with no card and no checkout link.
         </li>
       </ul>
       <p className="mt-4 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <span>
-          Payments are recorded; runs are not counted yet. With your processor connected
-          below, we know who paid and what they bought — but nothing yet stops an agent
-          running for somebody who has used up their runs. That last piece is next.
+          Saving your first tier switches metering on for this agent. From that moment a
+          customer needs an allowance to run it — so if you want everyone to keep working for
+          free, add a free tier alongside the paid ones. Removing every tier switches metering
+          back off.
         </span>
       </p>
     </Card>

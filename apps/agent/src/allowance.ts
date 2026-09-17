@@ -1,0 +1,313 @@
+import type { SqlTaggedTemplate } from "./team-agents";
+
+/**
+ * THE METER (17 Sep 2026). What a customer has left, and the one place a run
+ * is subtracted from it.
+ *
+ * WHY THIS LIVES IN TeamDO AND NOT IN D1. D1 holds the money record - every
+ * payment the builder's processor told us about, in
+ * `end_user_entitlement_event`. That table is written a handful of times per
+ * customer per year and read by a human. A *counter* is the opposite shape:
+ * written on every single turn, read before every single turn, and never
+ * interesting on its own. Putting it in D1 would mean a cross-worker write on
+ * the hot path of every conversation, and `apps/agent` does not read D1 at all
+ * (CLAUDE.md). So the money record and the counter are two different stores on
+ * purpose, and the direction of travel between them is one-way: a grant is
+ * PUSHED here when a payment lands, and consumption never travels back.
+ *
+ * ONE ROW PER GRANT, NOT ONE ROW PER CUSTOMER. The tempting shape is a single
+ * row holding `granted` and `used`, recomputed whenever a payment arrives. It
+ * is wrong in a way that only shows up in the second month: `granted` would
+ * have to drop when last month's allowance expires, while `used` kept climbing
+ * from the beginning of time, and the difference between them would stop
+ * meaning anything. Storing the grants themselves instead makes the expiry do
+ * all the work - an expired row simply stops being counted, carrying its own
+ * `used` out of the sum with it. That is the same arithmetic `summariseLedger`
+ * does on the D1 side, which is not a coincidence; it is what keeps the two
+ * halves agreeing on the word "remaining".
+ *
+ * It also means a subscription, a prepaid pack and a free tier need no special
+ * cases here whatsoever. They differ only in what `expires_at` holds, exactly
+ * as they differ only in `period` on the plan (CLAUDE.md's one-mechanism rule).
+ *
+ * NOTHING IN THIS FILE RESETS ANYTHING ON A SCHEDULE, and there is no cron
+ * anywhere near it. A customer's allowance "renews" because a renewal payment
+ * arrived and pushed a new row. If the payment never comes, the old row
+ * expires and the balance goes to zero on its own. That is the whole cutoff
+ * mechanism, and it is why a failed charge needs no separate lockout path -
+ * see `end-user-entitlement`'s note on dunning.
+ *
+ * THE COUNTER IS AUTHORITATIVE AND THE LEDGER IS NOT, for consumption. If this
+ * Durable Object's storage were ever lost, the grants can be re-pushed from D1
+ * but the `used` counts cannot be reconstructed - `run_outcomes` is not a
+ * substitute, because it has no notion of which grant a run was drawn from and
+ * includes runs from before metering existed. The failure mode is that
+ * customers get their runs back, which is the right way round for that to
+ * fail.
+ *
+ * Same DDL-in-team.ts / logic-here split as run-outcomes.ts and
+ * activity-log.ts, for the same reason: this repo's vitest has no
+ * @cloudflare/vitest-pool-workers, so the arithmetic that decides whether
+ * somebody may speak to an agent is tested against real embedded SQLite
+ * instead of a mocked Durable Object.
+ */
+
+export interface AllowanceGrant {
+  /** The SAME key D1's ledger used for this grant, which is what makes
+   *  pushing one twice a no-op. A renewal arriving over two webhook
+   *  deliveries (Stripe retries for three days) must not hand out two
+   *  months, and the primary key is what guarantees that here rather than a
+   *  check somebody could forget to write. */
+  grantKey: string;
+  endUserId: string;
+  agentName: string;
+  /** Display only - "Starter", so the dashboard can say which tier these
+   *  runs came from. Never read by any decision in this file. */
+  planName: string | null;
+  runs: number;
+  /** Epoch ms, or null for a grant that never expires (a prepaid pack). */
+  expiresAt: number | null;
+}
+
+export interface AllowanceBalance {
+  /** Runs in grants that have not expired. */
+  granted: number;
+  /** Runs drawn from those same grants. Deliberately not a lifetime total:
+   *  "43 of 100 used" has to be about the allowance a customer currently
+   *  holds, or it reads as an accusation the second month. */
+  used: number;
+  remaining: number;
+  /** When the soonest-expiring live grant runs out - the honest answer to
+   *  "when does this reset", with the caveat that it only actually resets if
+   *  a payment arrives. Null when nothing held expires. */
+  resetsAt: number | null;
+  /** Whether this customer has EVER held a grant for this agent, expired
+   *  ones included. The difference between "your month ran out" and "you
+   *  have not started" is the difference between a renewal prompt and a
+   *  pricing page, and a zero balance alone cannot tell them apart. */
+  everGranted: boolean;
+}
+
+interface GrantRow {
+  grant_key: string;
+  runs: number;
+  used: number;
+  expires_at: number | null;
+}
+
+/**
+ * Push one grant in. Returns whether it was new - false means this exact
+ * grant has already been recorded, which is the expected answer on a webhook
+ * redelivery and not an error anywhere.
+ *
+ * A grant of zero or fewer runs is refused rather than stored: it would sit
+ * in the table forever being picked up by `consumeRun`'s scan and never
+ * satisfying it.
+ */
+export function recordGrant(sql: SqlTaggedTemplate, grant: AllowanceGrant, now = Date.now()): boolean {
+  if (!Number.isInteger(grant.runs) || grant.runs <= 0) return false;
+  const before = sql<{ n: number }>`
+    SELECT COUNT(*) AS n FROM end_user_allowance WHERE grant_key = ${grant.grantKey}
+  `[0];
+  if ((before?.n ?? 0) > 0) return false;
+  sql`
+    INSERT INTO end_user_allowance
+      (grant_key, end_user_id, agent_name, plan_name, runs, used, expires_at, created_at)
+    VALUES
+      (${grant.grantKey}, ${grant.endUserId}, ${grant.agentName}, ${grant.planName},
+       ${grant.runs}, 0, ${grant.expiresAt}, ${now})
+  `;
+  return true;
+}
+
+function liveGrants(
+  sql: SqlTaggedTemplate,
+  endUserId: string,
+  agentName: string,
+  now: number,
+): GrantRow[] {
+  return sql<GrantRow>`
+    SELECT grant_key, runs, used, expires_at
+    FROM end_user_allowance
+    WHERE end_user_id = ${endUserId}
+      AND agent_name = ${agentName}
+      AND (expires_at IS NULL OR expires_at > ${now})
+    ORDER BY (expires_at IS NULL), expires_at, created_at
+  `;
+}
+
+export function readBalance(
+  sql: SqlTaggedTemplate,
+  input: { endUserId: string; agentName: string },
+  now = Date.now(),
+): AllowanceBalance {
+  const rows = liveGrants(sql, input.endUserId, input.agentName, now);
+  const granted = rows.reduce((sum, r) => sum + r.runs, 0);
+  const used = rows.reduce((sum, r) => sum + r.used, 0);
+  // Only grants with runs still on them can move the reset date: a month
+  // already spent to zero expiring tonight is not a reset anybody is waiting
+  // for, and showing it as one would promise a refill that no payment is
+  // going to cause.
+  const expiries = rows
+    .filter((r) => r.used < r.runs)
+    .map((r) => r.expires_at)
+    .filter((e): e is number => e !== null);
+  const ever =
+    rows.length > 0 ||
+    (sql<{ n: number }>`
+      SELECT COUNT(*) AS n FROM end_user_allowance
+      WHERE end_user_id = ${input.endUserId} AND agent_name = ${input.agentName}
+    `[0]?.n ?? 0) > 0;
+  return {
+    granted,
+    used,
+    remaining: Math.max(0, granted - used),
+    resetsAt: expiries.length > 0 ? Math.min(...expiries) : null,
+    everGranted: ever,
+  };
+}
+
+export interface ConsumeResult {
+  allowed: boolean;
+  /** Which grant the run came out of, so a turn that fails can put it back
+   *  into the same one rather than into whichever is cheapest to find later. */
+  grantKey: string | null;
+  remaining: number;
+  everGranted: boolean;
+  resetsAt: number | null;
+}
+
+/**
+ * Take one run, if there is one. CHECK AND DECREMENT IN THE SAME CALL,
+ * deliberately - the caller must never be able to ask "may I?" and act on the
+ * answer, because a customer with one run left and five browser tabs would get
+ * five runs out of it. What is being protected is the builder's own model key,
+ * so the race is worth money and the single call is the fix.
+ *
+ * SPENDS THE PERISHABLE FIRST. Grants are ordered by expiry, so a monthly
+ * allowance is drawn down before a prepaid pack that never expires. The
+ * alternative wastes the month and then bills against runs the customer paid
+ * separately for, which is the wrong way round for the customer every time.
+ */
+export function consumeRun(
+  sql: SqlTaggedTemplate,
+  input: { endUserId: string; agentName: string },
+  now = Date.now(),
+): ConsumeResult {
+  const rows = liveGrants(sql, input.endUserId, input.agentName, now);
+  const target = rows.find((r) => r.used < r.runs);
+  const balance = readBalance(sql, input, now);
+  if (!target) {
+    return {
+      allowed: false,
+      grantKey: null,
+      remaining: 0,
+      everGranted: balance.everGranted,
+      resetsAt: balance.resetsAt,
+    };
+  }
+  sql`
+    UPDATE end_user_allowance
+    SET used = used + 1
+    WHERE grant_key = ${target.grant_key} AND used < runs
+  `;
+  return {
+    allowed: true,
+    grantKey: target.grant_key,
+    remaining: Math.max(0, balance.remaining - 1),
+    everGranted: true,
+    resetsAt: balance.resetsAt,
+  };
+}
+
+/**
+ * Put a consumed run back, into the grant it came out of.
+ *
+ * Called when a turn fails outright - the customer asked, the agent broke, and
+ * charging for that is charging for our own bug. Deliberately NOT called when a
+ * turn is aborted: the model call was already made and the builder has already
+ * paid for those tokens, so refunding there would hand out free inference to
+ * anybody willing to press stop.
+ *
+ * Floored at zero, and scoped to the one grant key, so a duplicated refund
+ * cannot manufacture runs out of a grant that was never spent.
+ */
+export function refundRun(sql: SqlTaggedTemplate, grantKey: string): void {
+  sql`
+    UPDATE end_user_allowance
+    SET used = used - 1
+    WHERE grant_key = ${grantKey} AND used > 0
+  `;
+}
+
+/**
+ * Drop grants that expired long enough ago that nobody is going to ask about
+ * them.
+ *
+ * Unlike `run_outcomes` - which is deliberately never pruned, because a rating
+ * computed from a run is meant to outlive it - these rows are a working
+ * counter, not a record. The record is D1's entitlement ledger, which keeps
+ * every grant forever and is what a billing question is actually answered
+ * from. Ninety days is long enough that the dashboard's history and any
+ * "where did my runs go" conversation are both still answerable from here.
+ */
+export const ALLOWANCE_RETENTION_DAYS = 90;
+
+export function pruneAllowances(sql: SqlTaggedTemplate, now = Date.now()): number {
+  const cutoff = now - ALLOWANCE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  const doomed = sql<{ n: number }>`
+    SELECT COUNT(*) AS n FROM end_user_allowance
+    WHERE expires_at IS NOT NULL AND expires_at < ${cutoff}
+  `[0];
+  sql`
+    DELETE FROM end_user_allowance
+    WHERE expires_at IS NOT NULL AND expires_at < ${cutoff}
+  `;
+  return doomed?.n ?? 0;
+}
+
+/**
+ * Everything a customer's own dashboard needs to show for one agent, in one
+ * read: the balance plus the tier names behind it.
+ */
+export interface AllowanceSummary extends AllowanceBalance {
+  /** Distinct tier names across the live grants, in the order they expire.
+   *  Usually one; two when somebody has a subscription and a top-up pack. */
+  planNames: string[];
+}
+
+export function summariseAllowance(
+  sql: SqlTaggedTemplate,
+  input: { endUserId: string; agentName: string },
+  now = Date.now(),
+): AllowanceSummary {
+  const balance = readBalance(sql, input, now);
+  const rows = sql<{ plan_name: string | null }>`
+    SELECT plan_name
+    FROM end_user_allowance
+    WHERE end_user_id = ${input.endUserId}
+      AND agent_name = ${input.agentName}
+      AND (expires_at IS NULL OR expires_at > ${now})
+    ORDER BY (expires_at IS NULL), expires_at, created_at
+  `;
+  const planNames: string[] = [];
+  for (const row of rows) {
+    if (row.plan_name && !planNames.includes(row.plan_name)) planNames.push(row.plan_name);
+  }
+  return { ...balance, planNames };
+}
+
+/**
+ * Everything this agent ever granted anybody, gone.
+ *
+ * Called from `removeAgent` when a builder deletes an agent. Scoped by agent
+ * name and nothing else, which is also why recreating an agent under a
+ * deleted one's name does not inherit its customers' balances - that new
+ * agent is a different product, and somebody's leftover runs are not runs
+ * they bought for it.
+ *
+ * The RECORD of what was paid lives in D1 and is untouched by this.
+ */
+export function dropAgentAllowances(sql: SqlTaggedTemplate, agentName: string): void {
+  sql`DELETE FROM end_user_allowance WHERE agent_name = ${agentName}`;
+}

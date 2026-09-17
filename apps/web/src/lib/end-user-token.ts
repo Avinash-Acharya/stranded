@@ -41,7 +41,12 @@ export async function signEndUserToken(
 }
 
 export type MintedEndUserToken =
-  | { ok: true; token: string; teamId: string }
+  /** `endUserId` is returned (17 Sep 2026) so a caller can act for THIS
+   *  customer without re-deriving them from the session - the free-tier
+   *  claim on the chat mint needs it, and re-resolving it would be a second
+   *  lookup that could disagree with the one the token was signed from. It
+   *  is the id, never anything derived from their Google account. */
+  | { ok: true; token: string; teamId: string; endUserId: string }
   | { ok: false; status: number; error: string };
 
 /**
@@ -97,7 +102,7 @@ export async function mintEndUserTeamToken(
     { endUserId: team.endUserId, teamId: teamId.teamId, agentName: "", teamSlug: team.slug },
     env,
   );
-  return { ok: true, token, teamId: teamId.teamId };
+  return { ok: true, token, teamId: teamId.teamId, endUserId: team.endUserId };
 }
 
 export async function mintEndUserToken(
@@ -132,5 +137,5 @@ export async function mintEndUserToken(
     { endUserId, teamId: team.teamId, agentName: params.agentName, teamSlug: params.teamSlug },
     env,
   );
-  return { ok: true, token, teamId: team.teamId };
+  return { ok: true, token, teamId: team.teamId, endUserId };
 }

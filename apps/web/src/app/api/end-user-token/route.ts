@@ -1,5 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintEndUserToken } from "@/lib/end-user-token";
+import { claimFreeTier } from "@/lib/free-tier";
 
 // Duplicated from apps/agent's END_USER_AVAILABILITY_PATH rather than
 // imported - the two Workers are separate builds with separate tsconfigs
@@ -36,6 +37,26 @@ export async function GET(request: Request) {
   if (!minted.ok) {
     return Response.json({ error: minted.error }, { status: minted.status });
   }
+
+  // THE FREE TIER (17 Sep 2026). A customer is about to start a
+  // conversation, so if this agent offers a tier that costs nothing, this is
+  // the moment they get this period's runs from it.
+  //
+  // HERE rather than anywhere that runs on its own, which is the whole
+  // design: no scheduled job hands out free months, a customer who never
+  // returns is granted nothing, and the key carries the calendar period so
+  // firing on every single connection grants exactly one period's worth.
+  // See free-tier.ts for why a zero-price tier is the one case allowed to
+  // create a period without a payment.
+  //
+  // Awaited but never able to fail this route - `claimFreeTier` swallows its
+  // own errors and reports a reason, because a customer who is PAYING must
+  // not be kept out of a chat by a problem with a tier they are not on.
+  await claimFreeTier(env, {
+    organizationId: minted.teamId,
+    endUserId: minted.endUserId,
+    agentName: agent,
+  });
 
   // Confirm the agent still exists before handing back a token (14 Sep 2026,
   // live-caught). The browser cannot read the status of a failed WebSocket

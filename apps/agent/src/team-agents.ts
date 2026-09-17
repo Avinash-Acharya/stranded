@@ -117,13 +117,31 @@ export interface TeamAgentRow {
    * the registry the right table rather than a convenient one.
    */
   end_user_mcp: number; // SQLite boolean: 0 or 1
+  /**
+   * Does this agent charge (17 Sep 2026)? 0 or 1, off by default and off for
+   * every agent that existed before pricing did.
+   *
+   * Set by `web` whenever a builder saves their Pricing tab - on when at
+   * least one live tier exists, off when they remove the last one. NOT
+   * derived, and it cannot be: the meter refuses a customer holding no
+   * grant, so "this customer has no allowance rows" has to mean *free* on an
+   * agent with no plans and *refuse* on an agent with plans, and nothing in
+   * this Durable Object can tell those apart on its own. Reading D1 to find
+   * out is not available here and never will be (CLAUDE.md).
+   *
+   * The same capability-grant posture as `end_user_mcp` above, and for a
+   * sharper reason: this one decides what a customer is charged for, so an
+   * agent able to propose it would be an agent able to rewrite its own
+   * terms.
+   */
+  metered: number; // SQLite boolean: 0 or 1
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
-           suspended_at, suspended_reason, end_user_mcp
+           suspended_at, suspended_reason, end_user_mcp, metered
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -269,6 +287,34 @@ export function setAgentMetadata(
  * builder's own change to their own agent, which is exactly what that column
  * means.
  */
+/**
+ * The meter's on switch - see TeamAgentRow.metered. Written only from the
+ * builder's own Pricing tab, and its own function rather than a field on a
+ * broader write for the same reason `setAgentEndUserMcp` is: a permission
+ * does not belong in a call that replays a form's whole state.
+ */
+export function setAgentMetered(sql: SqlTaggedTemplate, name: string, metered: boolean): void {
+  sql`
+    UPDATE team_agents
+    SET metered = ${metered ? 1 : 0},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * Asked once per end-user turn, so it reads one column rather than the row.
+ * An unknown agent name answers false - an agent that is not in the registry
+ * cannot have had a price declared for it, and refusing a turn on the basis
+ * of a missing row would turn a lookup miss into an outage.
+ */
+export function isAgentMetered(sql: SqlTaggedTemplate, name: string): boolean {
+  const row = sql<{ metered: number }>`
+    SELECT metered FROM team_agents WHERE name = ${name}
+  `[0];
+  return (row?.metered ?? 0) === 1;
+}
+
 export function setAgentEndUserMcp(sql: SqlTaggedTemplate, name: string, enabled: boolean): void {
   sql`
     UPDATE team_agents
