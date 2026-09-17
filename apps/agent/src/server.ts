@@ -70,6 +70,11 @@ import {
 } from "./end-user-schedules";
 import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
+  MAX_TRANSCRIPT_TURNS,
+  transcriptTurns,
+  type TranscriptTurn,
+} from "./listing-demo";
+import {
   buildWebhookMessage,
   evaluateRateWindow,
   extractEventId,
@@ -1692,6 +1697,25 @@ async function handleEndUserApiRequest(
   // otherwise each be one forgotten line away from being the hole.
   const claimed = await claimEndUserInstance(team, instance);
   if (!claimed.ok) return Response.json({ error: claimed.error }, { status: claimed.status });
+
+  // The caller's own transcript with this agent, flattened to text turns.
+  //
+  // Exists for ONE caller: the builder's Listing tab, recording a demo of
+  // their own agent from the customer side (`listing-demo.ts`). It is on the
+  // end-user surface rather than the team one deliberately - the only
+  // conversation anybody may publish is one they had themselves, and routing
+  // the read through this identity is what makes that true by construction
+  // rather than by a role check somebody could relax later.
+  //
+  // Content-free elsewhere: nothing writes these turns to `activity_log`, and
+  // this route hands them only back to the person who said them.
+  if (route === "transcript" && request.method === "GET") {
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      getInstanceTranscript(limit?: number): Promise<TranscriptTurn[]>;
+    };
+    return Response.json({ agentName, turns: await rpc.getInstanceTranscript() });
+  }
 
   if (route === "connections" && request.method === "GET") {
     const inputs = await endUserConnectionInputs(env, team, instance);
@@ -5502,6 +5526,28 @@ export class StrandedAgent extends Think<Env> {
    *  does - the flag is never a property of the customer's own DO. */
   private endUserSchedulesAllowed(): boolean {
     return endUserSchedulesFromRow(this.getAgentProfileRow());
+  }
+
+  /**
+   * This instance's own conversation, flattened to publishable turns.
+   *
+   * WHOSE CONVERSATION: this DO's. On an end-user instance that is that one
+   * customer's transcript and nobody else's - which is exactly why the
+   * listing flow reads it through the CUSTOMER path (the builder opening
+   * their own agent the way a buyer does) rather than through any
+   * team-authenticated route. A builder can publish a demo of a conversation
+   * they had themselves; there is no route here, and must not be one, that
+   * hands them somebody else's.
+   *
+   * Asserted to be an end-user instance for that reason and one more: the
+   * builder's own chat with the definition is full of `propose_config` cards
+   * and setup talk, which is the worst possible advertisement for what the
+   * agent does.
+   */
+  async getInstanceTranscript(limit?: number): Promise<TranscriptTurn[]> {
+    this.assertEndUserInstance("getInstanceTranscript");
+    const history = await this.session.getHistory();
+    return transcriptTurns(history, limit ?? MAX_TRANSCRIPT_TURNS);
   }
 
   // ------------------------------------------------------------------

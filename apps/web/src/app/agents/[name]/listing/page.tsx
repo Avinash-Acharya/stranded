@@ -1,68 +1,119 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Minus } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, ExternalLink, Minus } from "lucide-react";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
+import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Badge } from "@/components/ui/badge";
+import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Textarea } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { patchAgentConfig } from "@/lib/agent-config";
+import { MAX_DEMO_TURNS, type TranscriptTurn } from "@/lib/listing-demo";
+import type { PublicListing } from "@/lib/listings";
 import { cn } from "@/lib/utils";
 
-// How this agent will read to somebody who is not its builder.
+// HOW THIS AGENT READS TO SOMEBODY WHO IS NOT ITS BUILDER - and, since
+// 17 Sep 2026, the button that makes that page exist.
 //
-// A TAB RATHER THAN A CARD, and with two things the card did not have: a
-// preview and a readiness list. The card was three inputs under the sentence
-// "Shown when this agent is listed on Stranded (stage 2 — not live yet).
-// Optional for now", which is a sentence that makes every field beneath it
-// feel optional forever. Nobody fills in a form for a page they cannot see.
+// This tab used to be three text inputs and a preview of a page that did not
+// exist. It does now: `/<team>/<agent>` is the agent's listing, and
+// `/directory` is the index over every published one. So the tab's job changed
+// from "have the copy ready" to "publish it", and the shape of the page
+// follows the order the work actually happens in: write the copy, record a
+// demo, press the button.
 //
-// So the preview shows the copy in the shape a stranger meets it, and the
-// checklist says plainly what is still missing - without inventing a
-// submission flow or implying a date, both of which the directory page is
-// under explicit instructions not to do (pivot doc §11, and that page's own
-// header). Listing is not open. What a builder can do today is have the copy
-// ready, and this is the page that makes that worth doing.
+// THE DEMO IS THE PART WORTH BEING STUBBORN ABOUT. It is not a textarea, and
+// the text is not sent from this page. The builder opens their own agent the
+// way a customer does - same URL, same sign-in, same connected accounts - has
+// a real conversation, and then picks which of those messages to show. The
+// server re-reads the transcript and slices it by id, so a published demo can
+// only ever be words the agent actually produced (lib/listing-demo.ts). What
+// that costs a builder is walking their own onboarding once before they can
+// sell. What it buys everyone else is a directory where every demo is real.
 
-/** Bounds that exist so a listing stays scannable next to other listings,
- *  not because the column is narrow. Mirrored in the counters below. */
 const MAX_DESCRIPTION = 280;
 const MAX_CATEGORY = 40;
 const MAX_PRICING_NOTE = 80;
+
+type ListingResponse = {
+  teamSlug: string;
+  listing: PublicListing | null;
+  transcript: TranscriptTurn[];
+  transcriptError: string | null;
+  error?: string;
+};
+
+function listingQueryKey(name: string) {
+  return ["agent-listing", name] as const;
+}
+
+async function fetchListing(name: string): Promise<ListingResponse> {
+  const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/listing`);
+  const data = (await res.json()) as ListingResponse;
+  if (data.error) throw new Error(data.error);
+  return data;
+}
 
 export default function AgentListingPage() {
   return (
     <AgentTabShell
       tab="Listing"
-      description="What a stranger sees before they decide to try this agent. Not published anywhere yet — the directory is not open — but this is the copy that goes with it when it is."
+      description="What a stranger sees before they decide to try this agent — and the button that puts it in the directory."
     >
-      {(ctx) => <ListingForm key={ctx.name} {...ctx} />}
+      {(ctx) => <ListingTab key={ctx.name} {...ctx} />}
     </AgentTabShell>
   );
 }
 
-function ListingForm({
+function ListingTab({
   name,
   displayName,
   canManage,
   config,
   invalidate,
 }: Parameters<Parameters<typeof AgentTabShell>[0]["children"]>[0]) {
+  const queryClient = useQueryClient();
   const [category, setCategory] = useState(config.category ?? "");
   const [description, setDescription] = useState(config.description ?? "");
   const [pricingNote, setPricingNote] = useState(config.pricingNote ?? "");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+
+  const listingQuery = useQuery({
+    queryKey: listingQueryKey(name),
+    queryFn: () => fetchListing(name),
+  });
+
+  const publish = useMutation({
+    mutationFn: async (input: { published: boolean; demoMessageIds?: string[] }) => {
+      const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/listing`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok || body.error) throw new Error(body.error ?? "That did not work.");
+      return body;
+    },
+    onSuccess: () => {
+      setPicked([]);
+      void queryClient.invalidateQueries({ queryKey: listingQueryKey(name) });
+    },
+  });
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setSaveError(null);
     setSaved(false);
-    // Only the three fields this tab owns - see patchAgentConfig's note on
-    // why every tab sends a partial.
+    // Only the three fields this tab owns - see patchAgentConfig's note on why
+    // every tab sends a partial.
     const result = await patchAgentConfig(name, {
       category: category.trim() || null,
       description: description.trim() || null,
@@ -77,101 +128,224 @@ function ListingForm({
     invalidate();
   }
 
-  // What a listing needs before it is worth showing anyone. `instructions` is
-  // on the list because an agent with none does nothing - a listing for it
-  // would be a promise with no implementation behind it, which is the single
-  // thing a directory cannot afford to carry.
+  const data = listingQuery.data;
+  const listing = data?.listing ?? null;
+  const published = Boolean(listing?.publishedAt);
+  const transcript = data?.transcript ?? [];
+  const publicHref = data ? `/${data.teamSlug}/${name}` : null;
+
+  // A demo can be carried over: re-publishing after an edit should not make
+  // somebody re-pick the same six messages. Picking nothing means "keep what
+  // is already published", and the button says so.
+  const reusingDemo = picked.length === 0 && (listing?.demo.length ?? 0) > 0;
+  const demoIds = reusingDemo ? listing!.demo.map((t) => t.id) : picked;
+
   const checklist = [
     { label: "A display name", done: Boolean(displayName.trim()) },
-    { label: "Instructions, so it actually does something", done: Boolean(config.instructions.trim()) },
+    {
+      label: "Instructions, so it actually does something",
+      done: Boolean(config.instructions.trim()),
+    },
     { label: "A category", done: Boolean(category.trim()) },
     { label: "A description", done: Boolean(description.trim()) },
     { label: "A note on what it costs", done: Boolean(pricingNote.trim()) },
+    {
+      label: "A recorded conversation to show",
+      done: demoIds.length > 0,
+    },
   ];
   const remaining = checklist.filter((c) => !c.done).length;
 
   return (
-    <form onSubmit={onSubmit} className="space-y-6">
-      <Card className="space-y-5 p-6">
-        <SectionHeader label="Listing copy" />
-        <Field label="Category" hint="One or two words. What kind of job this is, not what it is called.">
-          <Input
-            value={category}
-            onChange={(e) => setCategory(e.target.value.slice(0, MAX_CATEGORY))}
-            disabled={!canManage}
-            placeholder="e.g. customer support, research, coding"
-          />
-        </Field>
-        <Field
-          label="Description"
-          hint={`What this agent does, for someone who isn't you. ${description.length}/${MAX_DESCRIPTION}`}
-        >
-          <Textarea
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value.slice(0, MAX_DESCRIPTION))}
-            disabled={!canManage}
-            placeholder="Triages inbound support email, answers what it can from your docs, and escalates the rest with a summary."
-          />
-        </Field>
-        <Field
-          label="Pricing note"
-          hint="Descriptive only — Stranded doesn't process payments or enforce this. You bill your own customers through your own processor."
-        >
-          <Input
-            value={pricingNote}
-            onChange={(e) => setPricingNote(e.target.value.slice(0, MAX_PRICING_NOTE))}
-            disabled={!canManage}
-            placeholder="e.g. Free, or $5/mo via my own Stripe"
-          />
-        </Field>
-      </Card>
-
-      {/* THE PREVIEW. Deliberately plain: it is the copy in the shape a
-          stranger meets it, not a mock of a directory card that does not
-          exist yet. Drawing a fake marketplace tile would be promising a
-          surface nobody has built. */}
-      <Card className="p-6">
-        <SectionHeader label="How it reads" />
-        <div className="rounded-lg border border-border-strong bg-sunken p-5">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <h3 className="font-sans text-lg font-bold">{displayName || name}</h3>
-            {category.trim() ? (
-              <Badge tone="neutral">{category.trim()}</Badge>
-            ) : (
-              <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground/60">
-                no category
-              </span>
-            )}
-          </div>
-          <p
-            className={cn(
-              "text-sm leading-relaxed",
-              description.trim() ? "text-foreground/80" : "text-muted-foreground/60 italic",
-            )}
+    <div className="space-y-6">
+      <form onSubmit={onSubmit} className="space-y-6">
+        <Card className="space-y-5 p-6">
+          <SectionHeader label="Listing copy" />
+          <Field
+            label="Category"
+            hint="One or two words. What kind of job this is, not what it is called."
           >
-            {description.trim() || "No description yet — a stranger would see only the name."}
-          </p>
-          {pricingNote.trim() && (
-            <p className="mt-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-              {pricingNote.trim()}
-            </p>
-          )}
-        </div>
-      </Card>
+            <Input
+              value={category}
+              onChange={(e) => setCategory(e.target.value.slice(0, MAX_CATEGORY))}
+              disabled={!canManage}
+              placeholder="e.g. customer support, research, coding"
+            />
+          </Field>
+          <Field
+            label="Description"
+            hint={`What this agent does, for someone who isn't you. ${description.length}/${MAX_DESCRIPTION}`}
+          >
+            <Textarea
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value.slice(0, MAX_DESCRIPTION))}
+              disabled={!canManage}
+              placeholder="Triages inbound support email, answers what it can from your docs, and escalates the rest with a summary."
+            />
+          </Field>
+          <Field
+            label="Pricing note"
+            hint="Descriptive only — Stranded doesn't process payments or enforce this. You bill your own customers through your own processor."
+          >
+            <Input
+              value={pricingNote}
+              onChange={(e) => setPricingNote(e.target.value.slice(0, MAX_PRICING_NOTE))}
+              disabled={!canManage}
+              placeholder="e.g. Free, or $5/mo via my own Stripe"
+            />
+          </Field>
+        </Card>
+        <AgentSaveBar canManage={canManage} saving={saving} saved={saved} error={saveError} />
+      </form>
 
+      {/* ------------------------------------------------------------ demo */}
       <Card className="p-6">
         <SectionHeader
-          label="Before it can be listed"
+          label="The demo"
           action={
-            remaining === 0 ? (
+            listing && listing.demo.length > 0 ? (
+              <Badge tone="ok">{listing.demo.length} messages recorded</Badge>
+            ) : (
+              <Badge tone="neutral">Nothing recorded</Badge>
+            )
+          }
+        />
+        <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
+          A listing shows a real conversation, not one you write. Open your agent the way a
+          customer does — connect the accounts you ask them for, and make it actually work — then
+          pick the messages worth showing. We record the words; you choose which ones.
+        </p>
+
+        {listingQuery.isPending && <Skeleton className="h-32 w-full" />}
+
+        {data?.transcriptError && (
+          <div className="rounded-lg border border-dashed border-border-strong bg-sunken px-5 py-6 text-center">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
+              {data.transcriptError}
+            </p>
+            {publicHref && (
+              <LinkButton href={`/dashboard/a/${data.teamSlug}/${name}/chat`} size="sm">
+                <ExternalLink className="h-3.5 w-3.5" />
+                Open it as a customer
+              </LinkButton>
+            )}
+          </div>
+        )}
+
+        {data && !data.transcriptError && transcript.length === 0 && (
+          <div className="rounded-lg border border-dashed border-border-strong bg-sunken px-5 py-6 text-center">
+            <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
+              You have opened this agent as a customer but not said anything to it yet.
+            </p>
+            <LinkButton href={`/dashboard/a/${data.teamSlug}/${name}/chat`} size="sm">
+              <ExternalLink className="h-3.5 w-3.5" />
+              Go and have a conversation
+            </LinkButton>
+          </div>
+        )}
+
+        {transcript.length > 0 && (
+          <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                {picked.length === 0
+                  ? reusingDemo
+                    ? "keeping the recorded demo"
+                    : "pick the messages to show"
+                  : `${picked.length} of ${MAX_DEMO_TURNS} picked`}
+              </p>
+              {picked.length > 0 && (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setPicked([])}>
+                  Clear
+                </Button>
+              )}
+            </div>
+            <div className="max-h-[28rem] space-y-2 overflow-y-auto rounded-lg border border-border bg-sunken p-3">
+              {transcript.map((turn) => {
+                const on = picked.includes(turn.id);
+                return (
+                  <button
+                    key={turn.id}
+                    type="button"
+                    disabled={!canManage}
+                    onClick={() =>
+                      setPicked((prev) =>
+                        prev.includes(turn.id)
+                          ? prev.filter((id) => id !== turn.id)
+                          : [...prev, turn.id],
+                      )
+                    }
+                    className={cn(
+                      "flex w-full gap-3 rounded-md border p-3 text-left transition-colors",
+                      on
+                        ? "border-foreground bg-card"
+                        : "border-transparent hover:border-border hover:bg-card",
+                    )}
+                  >
+                    <span
+                      aria-hidden
+                      className={cn(
+                        "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border",
+                        on ? "border-foreground bg-foreground text-background" : "border-border-strong",
+                      )}
+                    >
+                      {on && <Check className="h-3 w-3" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                        {turn.role === "user" ? "you asked" : "it answered"}
+                      </span>
+                      <span className="block text-[13px] leading-relaxed text-foreground/80">
+                        {turn.text.length > 240 ? `${turn.text.slice(0, 240)}…` : turn.text}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {listing && listing.demo.length > 0 && (
+          <div className="mt-6">
+            <SectionHeader label="What is published now" />
+            <div className="space-y-3 rounded-lg border border-border-strong bg-sunken p-4">
+              {listing.demo.map((turn) => (
+                <div key={turn.id} className={turn.role === "user" ? "text-right" : "text-left"}>
+                  <div
+                    className={
+                      turn.role === "user"
+                        ? "inline-block max-w-[85%] rounded-md bg-foreground px-3 py-2 text-left text-[13px] leading-relaxed text-background"
+                        : "inline-block max-w-[85%] rounded-md border border-border bg-card px-3 py-2 text-[13px] leading-relaxed"
+                    }
+                  >
+                    <ChatMarkdown text={turn.text} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* --------------------------------------------------------- publish */}
+      <Card className="p-6">
+        <SectionHeader
+          label={published ? "Published" : "Before it can be listed"}
+          action={
+            published ? (
+              <Badge tone="ok" dot>
+                Live
+              </Badge>
+            ) : remaining === 0 ? (
               <Badge tone="ok">Ready</Badge>
             ) : (
               <Badge tone="neutral">{remaining} to go</Badge>
             )
           }
         />
-        <ul className="space-y-2">
+        <ul className="mb-5 space-y-2">
           {checklist.map((item) => (
             <li key={item.label} className="flex items-center gap-2 text-[13px]">
               {item.done ? (
@@ -185,16 +359,55 @@ function ListingForm({
             </li>
           ))}
         </ul>
-        {/* States the condition, never a date - the same rule the directory
-            page itself is written under. */}
+
+        {publish.error && (
+          <p
+            role="alert"
+            className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err"
+          >
+            {publish.error instanceof Error ? publish.error.message : "That did not work."}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            disabled={!canManage || remaining > 0 || publish.isPending}
+            onClick={() => publish.mutate({ published: true, demoMessageIds: demoIds })}
+          >
+            {published ? "Update the listing" : "Publish it"}
+          </Button>
+          {published && (
+            <>
+              {publicHref && (
+                <LinkButton href={publicHref} variant="outline" size="sm">
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  View it
+                </LinkButton>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={!canManage || publish.isPending}
+                onClick={() => publish.mutate({ published: false })}
+              >
+                Take it down
+              </Button>
+            </>
+          )}
+        </div>
+
+        {/* Publishing governs the DIRECTORY, never access. Said here because
+            the word "publish" implies otherwise, and a builder taking a
+            listing down would reasonably fear they had just cut off the
+            customers they already have. */}
         <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
-          The directory isn&apos;t open yet, and there&apos;s no queue to join — it opens when
-          there is enough in it to be worth opening. Until then your agent is reachable at its own
-          address, which is in the sidebar, and you can share that with anyone.
+          {published
+            ? "Listed in the directory and readable by anyone at its own address. Taking it down removes it from both — it does not switch the agent off, and the people already using it keep it."
+            : "Publishing puts this agent in the directory and turns its address into a page a stranger can read. It changes nothing about who may use it: that address already works for anyone you send it to."}
         </p>
       </Card>
-
-      <AgentSaveBar canManage={canManage} saving={saving} saved={saved} error={saveError} />
-    </form>
+    </div>
   );
 }

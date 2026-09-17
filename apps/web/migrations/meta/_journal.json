@@ -57,6 +57,13 @@
       "when": 1789389432080,
       "tag": "0007_typical_frank_castle",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1789618126061,
+      "tag": "0008_futuristic_proteus",
+      "breakpoints": true
     }
   ]
 }

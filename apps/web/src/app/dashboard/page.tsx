@@ -15,6 +15,7 @@ import {
   type MyAgent,
   type MyTeam,
 } from "@/lib/my-agents-client";
+import { customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
 
 // THE PER-CUSTOMER DASHBOARD'S HOME (pivot doc §1/§3, 15 Sep 2026): every
@@ -54,6 +55,17 @@ export default function DashboardPage() {
         eyebrow="Your account"
         title="Your agents"
         description="Everything you use on Stranded, and who runs it. Each agent keeps its own memory, connected accounts and history for you."
+        action={
+          // "More agents" is a browsing problem, not a creating one - a
+          // customer does not make agents, they find them. So the only way out
+          // of this page is the directory, and it is here rather than only in
+          // the empty state, where somebody who already has two would never
+          // see it.
+          <LinkButton href="/directory" variant="outline" size="sm">
+            <Store className="h-3.5 w-3.5" />
+            Find more agents
+          </LinkButton>
+        }
       />
 
       <PageBody>
@@ -193,14 +205,21 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
         </div>
       </dl>
 
+      {/* Both land in the same place - this agent's own dashboard - and
+          differ only in which tab. That is the point of the split
+          (17 Sep 2026): the conversation is no longer somewhere else. It used
+          to be on the public `/<team>/<agent>` URL, which is that agent's
+          LISTING now; a customer who has already decided belongs inside their
+          own dashboard for it, not back on the page that sold it to them. */}
       <div className="flex flex-wrap gap-2">
-        <LinkButton href={`/dashboard/a/${team.slug}/${agent.name}`} variant="outline" size="sm">
+        <LinkButton
+          href={customerAgentHref(team.slug, agent.name, "setup")}
+          variant="outline"
+          size="sm"
+        >
           Manage
         </LinkButton>
-        {/* The chat itself stays where it has always been - the public,
-            unbranded `/<team>/<agent>` page. The dashboard manages the
-            relationship; it does not reimplement the conversation. */}
-        <LinkButton href={`/${team.slug}/${agent.name}`} size="sm">
+        <LinkButton href={customerAgentHref(team.slug, agent.name)} size="sm">
           Open chat
         </LinkButton>
       </div>

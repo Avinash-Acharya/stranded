@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
+import { customerAgentHref } from "@/lib/customer-nav";
 
 // THE CUSTOMER'S ACCOUNT PAGE (15 Sep 2026) - who they are on Stranded, who
 // they have relationships with, and what each side actually holds.
@@ -81,7 +82,7 @@ export default function DashboardAccountPage() {
                       className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                     >
                       <Link
-                        href={`/dashboard/a/${team.slug}/${agent.name}`}
+                        href={customerAgentHref(team.slug, agent.name)}
                         className="text-[13px] underline underline-offset-2 hover:text-foreground"
                       >
                         {agent.displayName}

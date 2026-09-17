@@ -136,6 +136,12 @@ export function AgentSwitcher({
  * built from. Renders nothing until it is known rather than guessing: a link
  * to the wrong address is worse than no link, because it is one somebody will
  * copy and send.
+ *
+ * WHAT IS AT THAT ADDRESS CHANGED on 17 Sep 2026: it used to open straight
+ * into a chat, and it is the agent's LISTING now - what it does, who runs it,
+ * what it costs, and a real conversation it had. The chat is one click further
+ * in, inside the customer's own dashboard. The link is unchanged, which is the
+ * point: it is the address a builder has already handed out.
  */
 export function AgentPublicAddress({
   teamSlug,
@@ -152,7 +158,7 @@ export function AgentPublicAddress({
       target="_blank"
       rel="noreferrer"
       className="flex items-center gap-2 border-b border-border px-5 py-2.5 transition-colors hover:bg-muted"
-      title={`Open ${href} - what your customers see`}
+      title={`Open ${href} - this agent's public listing`}
     >
       <span className="min-w-0 flex-1">
         <span className="block font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground/60">

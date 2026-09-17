@@ -28,3 +28,26 @@ export async function resolveTeamIdBySlug(
   const row = rows[0];
   return row ? { teamId: row.id } : null;
 }
+
+/**
+ * The other direction: an `organizationId` (what a builder session carries) to
+ * the slug its public URLs are built from.
+ *
+ * Needed because the builder's own app knows which team is active but not what
+ * it is called in a URL, and anything that has to reach the CUSTOMER side of
+ * that team - minting an end-user token to read a demo transcript, linking to
+ * an agent's public page - is addressed by slug. Null where a team somehow has
+ * none; every caller treats that as "no public address", which is what it is.
+ */
+export async function resolveTeamSlugById(
+  d1: D1Database,
+  organizationId: string,
+): Promise<string | null> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select({ slug: schema.organization.slug })
+    .from(schema.organization)
+    .where(eq(schema.organization.id, organizationId))
+    .limit(1);
+  return rows[0]?.slug ?? null;
+}

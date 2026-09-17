@@ -14,6 +14,7 @@ import {
   relativeTime,
   type MyRun,
 } from "@/lib/my-agents-client";
+import { customerAgentHref } from "@/lib/customer-nav";
 
 // WHAT EVERY AGENT HAS DONE FOR THIS PERSON, in one feed (15 Sep 2026).
 //
@@ -108,7 +109,7 @@ export default function DashboardActivityPage() {
                     </td>
                     <td className="px-4 py-3 text-[13px]">
                       <a
-                        href={`/dashboard/a/${run.teamSlug}/${run.agentName}`}
+                        href={customerAgentHref(run.teamSlug, run.agentName, "activity")}
                         className="underline underline-offset-2 hover:text-foreground"
                       >
                         {run.agentLabel}

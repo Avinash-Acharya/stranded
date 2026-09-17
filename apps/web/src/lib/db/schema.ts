@@ -564,3 +564,73 @@ export const endUserEntitlementEventRelations = relations(
     }),
   }),
 );
+
+// THE PUBLIC LISTING INDEX (17 Sep 2026) - one row per agent that has been
+// published, and the only table in D1 that exists to be read ACROSS teams.
+//
+// WHY THIS IS IN D1 AT ALL, given that all per-team data lives in Durable
+// Object SQLite. Because the question it answers is not a per-team question.
+// "Show me the agents somebody could use" spans every organization at once,
+// and a Durable Object is by construction unable to answer it - a directory
+// built on the registries would mean waking every team's DO on every page
+// load, which is the same fan-out `team_agents` denormalizes columns to avoid
+// at the scale of one team. The slug and the operator's name this has to join
+// against live here too. So: cross-tenant read, keyed on something only D1
+// knows, one small row per PUBLISHED agent, nothing per-customer and nothing
+// operational.
+//
+// IT IS A SNAPSHOT, NOT THE SOURCE OF TRUTH. The registry on the agent Worker
+// still owns an agent's real category/description/pricing; publishing copies
+// them here, and editing the copy on the builder's Listing tab is what moves
+// them. That is deliberate: a listing should say what the builder decided it
+// would say when they published it, not silently change under an existing
+// customer because somebody edited a field. Unpublishing clears
+// `publishedAt` and keeps the row, so re-publishing does not cost the demo.
+export const agentListing = sqliteTable(
+  "agent_listing",
+  {
+    /** `<organizationId>/<agentName>` - derived, never random, so publishing
+     *  twice updates rather than duplicating. */
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** The agent's DO name - the second segment of its public URL, and the one
+     *  thing about an agent that can never change. */
+    agentName: text("agent_name").notNull(),
+    displayName: text("display_name").notNull(),
+    category: text("category"),
+    /** The builder's description - what this does, for someone who isn't them. */
+    summary: text("summary"),
+    /** Denormalized from the registry's `purpose`, which is derived from the
+     *  agent's own instructions. Shown under the description as the agent's
+     *  own one-liner rather than the marketing one. */
+    purpose: text("purpose"),
+    /** Descriptive only. Stranded is not in the money flow (BYOP) and enforces
+     *  nothing here - the listing page says so in those words. */
+    pricingNote: text("pricing_note"),
+    /** JSON `TranscriptTurn[]`, sliced SERVER-SIDE out of a conversation the
+     *  agent really had with its builder on the customer path. Never text the
+     *  browser supplied - see lib/listing-demo.ts. */
+    demo: text("demo").notNull(),
+    demoRecordedAt: integer("demo_recorded_at", { mode: "timestamp_ms" }),
+    /** NULL means "not listed": either never published, or taken down. The
+     *  agent still works and its customers still have it - publishing governs
+     *  the directory and the public page, never access. */
+    publishedAt: integer("published_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("agent_listing_org_agent_uidx").on(table.organizationId, table.agentName),
+    index("agent_listing_publishedAt_idx").on(table.publishedAt),
+  ],
+);
+
+export const agentListingRelations = relations(agentListing, ({ one }) => ({
+  organization: one(organization, {
+    fields: [agentListing.organizationId],
+    references: [organization.id],
+  }),
+}));

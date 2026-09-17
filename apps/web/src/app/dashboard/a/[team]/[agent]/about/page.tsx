@@ -1,0 +1,133 @@
+"use client";
+
+import { useParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { ExternalLink, Terminal } from "lucide-react";
+import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
+import { PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { LinkButton } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
+import { agentListingHref } from "@/lib/customer-nav";
+
+// WHO YOU ARE BUYING FROM, AND WHAT THEY SAID IT WOULD DO.
+//
+// Every word on this page is the operator's own listing copy - the same
+// sentences a stranger reads on the public page before deciding to try it.
+// That is the point of having it here: the promise you signed up on should
+// still be readable from inside the thing, months later, without going back
+// out to a marketing page and hoping it has not quietly changed.
+//
+// It is also where the honest caveats live, because they are about the
+// RELATIONSHIP rather than about any one screen: the pricing note is
+// descriptive and Stranded is not in the money flow; the operator - not
+// Stranded - is who you go to when the agent is wrong.
+
+export default function CustomerAgentAboutPage() {
+  const params = useParams<{ team: string; agent: string }>();
+  const team = params.team;
+  const agentName = params.agent;
+
+  const { data: teams, isPending } = useQuery({
+    queryKey: MY_AGENTS_QUERY_KEY,
+    queryFn: fetchMyAgents,
+  });
+  const teamRow = teams?.find((t) => t.slug === team);
+  const agent = teamRow?.agents.find((a) => a.name === agentName);
+
+  return (
+    <CustomerAgentShell team={team} agent={agentName}>
+      <PageHeader
+        eyebrow={teamRow ? `Run by ${teamRow.name}` : "This agent"}
+        title="About"
+        description="What this agent is for, who runs it, and what they say it costs."
+        action={
+          <LinkButton href={agentListingHref(team, agentName)} variant="outline" size="sm">
+            <ExternalLink className="h-3.5 w-3.5" />
+            Public page
+          </LinkButton>
+        }
+      />
+
+      <PageBody width="narrow">
+        {isPending && <Skeleton className="h-48 w-full" />}
+
+        {!isPending && !agent && (
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            This agent is no longer available from this operator.
+          </p>
+        )}
+
+        {agent && (
+          <div className="space-y-6">
+            <Card className="space-y-4 p-6">
+              <SectionHeader
+                label="What it does"
+                action={agent.category ? <Badge tone="neutral">{agent.category}</Badge> : null}
+              />
+              <p className="text-sm leading-relaxed text-foreground/80">
+                {agent.description ?? agent.purpose ?? "Its operator has not described it yet."}
+              </p>
+              {agent.description && agent.purpose && (
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  {agent.purpose}
+                </p>
+              )}
+            </Card>
+
+            <Card className="space-y-3 p-6">
+              <SectionHeader label="What it costs" />
+              <p className="text-sm leading-relaxed text-foreground/80">
+                {agent.pricingNote ?? "Its operator has not said."}
+              </p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                Descriptive only. Stranded does not process payments for this agent and enforces
+                nothing here — whatever you pay, if anything, you pay to{" "}
+                {teamRow?.name ?? "its operator"} directly.
+              </p>
+            </Card>
+
+            <Card className="space-y-3 p-6">
+              <SectionHeader
+                label="From your editor"
+                action={
+                  <Badge tone={agent.mcpEnabled ? "ok" : "neutral"} dot={agent.mcpEnabled}>
+                    {agent.mcpEnabled ? "Offered" : "Not offered"}
+                  </Badge>
+                }
+              />
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {agent.mcpEnabled
+                  ? "This operator offers this agent over MCP, so your coding agent can ask it things directly. The endpoint and the snippet are on your Developer page."
+                  : "This operator has not switched on editor access for this agent. It is theirs to enable — every run from an editor spends their model credits."}
+              </p>
+              {agent.mcpEnabled && (
+                <div>
+                  <LinkButton href="/dashboard/developer" variant="outline" size="sm">
+                    <Terminal className="h-3.5 w-3.5" />
+                    Developer page
+                  </LinkButton>
+                </div>
+              )}
+            </Card>
+
+            <Card className="space-y-3 p-6">
+              <SectionHeader label="Who runs it" />
+              <p className="text-sm leading-relaxed text-foreground/80">
+                {teamRow?.name ?? team}
+              </p>
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                This agent is run by its own operator, not by Stranded. We host it, hold your
+                sign-in and your connected accounts, and keep them out of the operator&rsquo;s
+                reach — but what the agent does, and what it says, is theirs. They are who to ask
+                when it is wrong.
+              </p>
+            </Card>
+          </div>
+        )}
+      </PageBody>
+    </CustomerAgentShell>
+  );
+}

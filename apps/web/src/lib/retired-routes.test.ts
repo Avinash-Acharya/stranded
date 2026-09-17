@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_TABS } from "./agent-nav";
+import { CUSTOMER_AGENT_TABS } from "./customer-nav";
 
 // EVERY LINK IN THE APP, CHECKED AGAINST THE ROUTES THAT ACTUALLY EXIST.
 //
@@ -28,6 +29,11 @@ import { AGENT_TABS } from "./agent-nav";
 
 const SRC = path.resolve(__dirname, "..");
 const TAB_SEGMENTS = new Set(AGENT_TABS.map((t) => t.segment));
+// The customer side grew the same shape on 17 Sep 2026, so it inherits the
+// same rule: `/dashboard/a/<team>/<agent>` is a redirect now, and a redirect
+// drops the query string.
+const CUSTOMER_TAB_SEGMENTS = new Set(CUSTOMER_AGENT_TABS.map((t) => t.segment));
+const CUSTOMER_PREFIX = "/dashboard/a/";
 
 /** Paths that are real routes despite matching a banned shape. */
 const ALLOWED = new Set(["/agents/new"]);
@@ -36,8 +42,10 @@ const ALLOWED = new Set(["/agents/new"]);
  *  and the module that builds the sanctioned ones. */
 const EXEMPT_FILES = new Set([
   path.join("lib", "agent-nav.ts"),
+  path.join("lib", "customer-nav.ts"),
   path.join("app", "agents", "page.tsx"),
   path.join("app", "agents", "[name]", "page.tsx"),
+  path.join("app", "dashboard", "a", "[team]", "[agent]", "page.tsx"),
   path.join("app", "memory", "page.tsx"),
 ]);
 
@@ -72,6 +80,15 @@ function complaint(target: string): string | null {
   if (target === "/agents" || target === "/agents/") {
     return "the agent list is retired - link a tab (agentTabHref) or /overview";
   }
+  if (target.startsWith(CUSTOMER_PREFIX)) {
+    // `/dashboard/a/<team>/<agent>/<tab>` - five segments, last one known.
+    const segments = target.slice(1).split("/");
+    const tab = segments[4]?.split("?")[0];
+    if (segments.length < 5 || !tab || !CUSTOMER_TAB_SEGMENTS.has(tab)) {
+      return `/dashboard/a/<team>/<agent> redirects and drops the query string - name a tab (customerAgentHref), got "${target}"`;
+    }
+    return null;
+  }
   if (!target.startsWith("/agents/")) return null;
 
   const segments = target.slice(1).split("/");
@@ -102,6 +119,11 @@ describe("no link points at a retired route", () => {
     expect(complaint("/overview")).toBeNull();
     // A fetch is not navigation, and the API path is not this rule's business.
     expect(complaint("/api/team/memory")).toBeNull();
+    // The customer side, same rule.
+    expect(complaint("/dashboard/a/${team.slug}/${agent.name}")).toContain("drops the query");
+    expect(complaint("/dashboard/a/acme/triage/chat")).toBeNull();
+    expect(complaint("/dashboard/a/acme/triage/setup")).toBeNull();
+    expect(complaint("/dashboard/connections")).toBeNull();
   });
 
   it("has no navigation to a page that no longer exists", () => {

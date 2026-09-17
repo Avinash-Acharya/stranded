@@ -15,6 +15,7 @@ import {
   fetchMyConnections,
   myConnectionsKey,
 } from "@/lib/my-agents-client";
+import { customerAgentHref } from "@/lib/customer-nav";
 
 // EVERY ACCOUNT THIS PERSON HAS CONNECTED, ACROSS EVERY AGENT (15 Sep 2026).
 //
@@ -150,7 +151,7 @@ export default function ConnectionsClient() {
                   }
                   action={
                     <LinkButton
-                      href={`/dashboard/a/${team.slug}/${agent.name}`}
+                      href={customerAgentHref(team.slug, agent.name, "setup")}
                       variant="ghost"
                       size="sm"
                     >

@@ -115,13 +115,40 @@ rules below — both closed, not up for reinterpretation.
   unknown provenance means rebuild (`session-instructions.ts`).
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
   `keepAlive()` pattern instead (~100x cost difference).
-- **A link into the builder app names a tab.** `/agents/<name>` is a redirect now and
-  `/agents` and `/memory` are too, and **a redirect drops the query string** — which is how a
-  vendor's OAuth callback lost the `?connected=1`/`?error=` that is its entire payload. Build
-  one with `agentTabHref()`; both apps scan their own source for the retired shapes
+- **A link into an agent names a tab, on both sides.** `/agents/<name>` is a redirect and so
+  are `/agents`, `/memory` and (17 Sep 2026) `/dashboard/a/<team>/<agent>`, and **a redirect
+  drops the query string** — which is how a vendor's OAuth callback lost the
+  `?connected=1`/`?error=` that is its entire payload. Build one with `agentTabHref()` or
+  `customerAgentHref()`; both apps scan their own source for the retired shapes
   (`retired-routes.test.ts`, `web-links.test.ts`), because a wrong path type-checks fine and
   still renders a page.
-- All per-team bulk data lives in Durable Object SQLite, never shared D1. Credentials live in
+- **`/<team>/<agent>` is the agent's LISTING, not its chat** (17 Sep 2026). The chat moved
+  inside the customer's own dashboard (`/dashboard/a/<team>/<agent>/chat`), which is where a
+  customer manages one agent the way a builder does — Chat, Setup, Activity, About, with the
+  AGENT's name over the sidebar and ours reduced to one line under the composer. A public URL
+  that opened a WebSocket for every passer-by was both the wrong first impression and a free
+  way to wake somebody else's Durable Object. There is no Schedule row on that sidebar on
+  purpose: customer schedules are a grant the operator may not have given, and a nav row
+  leading to "not offered" is the disabled-control-as-upsell `end-user-schedules.tsx` refuses
+  to draw.
+- **`agent_listing` is the only D1 table read across teams**, and the exception proves the
+  rule: "which agents could somebody use" spans every organization at once, which a Durable
+  Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It
+  is a SNAPSHOT — the registry still owns an agent's real copy; publishing copies it, so a
+  listing says what the builder decided it would say rather than changing under a customer.
+  Publishing governs the directory and the public page, **never access**: that address already
+  worked for anyone sent it. Deleting an agent unpublishes (`/api/team/agent/[name]`); a
+  platform SUSPENSION does not, and cannot from where it is pressed — see `lib/listings.ts`.
+- **A published demo is a recording, never typed.** The builder opens their own agent the way a
+  customer does — same URL, same sign-in, the accounts they ask customers for actually
+  connected — and then picks which messages to show. **The browser sends ids; the server
+  re-reads the transcript and slices it** (`listing-demo.ts`, both apps), so a demo's words can
+  only ever be words the agent really produced, and turns come back in transcript order so a
+  reordered pick cannot fabricate a conversation out of real sentences. The read goes through
+  the END-USER identity, not a team route, which is what makes "you may only publish a
+  conversation you had yourself" true by construction.
+- All per-team bulk data lives in Durable Object SQLite, never shared D1 (`agent_listing` is
+  the one deliberate exception, above, and it is cross-tenant by definition). Credentials live in
   the per-team vault, keyed **per-instance** (`/a/<agentName>` for the builder,
   `/a/<agentName>/u/<endUserId>` for one customer — `instanceScopeName()`) — never copied into
   a DO. **An end-user scope must never fall back to the team-wide legacy grant**; that fallback

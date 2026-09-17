@@ -128,6 +128,24 @@ export function NavShell({
   /** Where the logo links to. The builder's app points at its settings page;
    *  the customer dashboard points at its own home. */
   homeHref,
+  /**
+   * What sits in the top-left slot, in place of the Stranded mark.
+   *
+   * WHOSE NAME IS OVER THE SIDEBAR IS A PRODUCT DECISION, not a styling one
+   * (17 Sep 2026). On a builder's own app it is ours, because Stranded is what
+   * they signed up for. Inside one agent on the customer side it is the
+   * AGENT's, because what that person bought is somebody else's product and we
+   * are the substrate it runs on - putting our wordmark over an operator's
+   * agent would claim a relationship with their customer that we do not have,
+   * and that the Terms explicitly disclaim. We say so once, quietly, at the
+   * bottom of the conversation instead.
+   */
+  brand,
+  /** Pinned to the top-right of the content area. Where our own mark goes on
+   *  the customer's account-level pages - present, because that surface really
+   *  is theirs-and-ours, but demoted out of the slot the agent's name earns
+   *  one level down. */
+  topRight,
   navAfter,
   /** Drives the dot on the closed mobile menu button, so a badge inside the
    *  sheet is not invisible until it is opened. */
@@ -140,10 +158,19 @@ export function NavShell({
   email?: string;
   onSignOut: () => void;
   homeHref: string;
+  brand?: ReactNode;
+  topRight?: ReactNode;
   navAfter?: ReactNode;
   hasAlert?: boolean;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const mark = brand ?? (
+    <>
+      <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
+      <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+    </>
+  );
 
   return (
     <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
@@ -151,10 +178,9 @@ export function NavShell({
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex dark:border-r">
         <Link
           href={homeHref}
-          className="flex items-center gap-3 border-b border-border px-5 py-5 transition-colors hover:bg-muted"
+          className="flex min-w-0 items-center gap-3 border-b border-border px-5 py-5 transition-colors hover:bg-muted"
         >
-          <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
-          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+          {mark}
         </Link>
         {/* Desktop has no sheet to close, so the callback is a no-op. */}
         {aside?.(() => {})}
@@ -193,11 +219,12 @@ export function NavShell({
 
       {/* Mobile top bar */}
       <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 md:hidden dark:border-b">
-        <Link href={homeHref} className="flex items-center gap-2">
-          <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
-          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+        <Link href={homeHref} className="flex min-w-0 items-center gap-2">
+          {mark}
         </Link>
-        <button
+        <div className="flex items-center gap-2">
+          {topRight}
+          <button
           onClick={() => setMobileOpen((v) => !v)}
           className="relative flex h-9 w-9 items-center justify-center"
           aria-label="Toggle menu"
@@ -209,7 +236,8 @@ export function NavShell({
               aria-label="Something needs your attention"
             />
           )}
-        </button>
+          </button>
+        </div>
       </div>
       {mobileOpen && (
         <div className="fixed inset-x-0 top-[49px] z-30 border-b-2 border-foreground bg-card md:hidden dark:border-b">
@@ -246,6 +274,9 @@ export function NavShell({
       )}
 
       <main className="flex-1 px-5 pb-16 pt-20 md:ml-60 md:px-10 md:pb-16 md:pt-10">
+        {/* Desktop only: on a phone it already sits in the top bar, and
+            repeating it here would put the same mark on screen twice. */}
+        {topRight && <div className="mb-6 hidden justify-end md:flex">{topRight}</div>}
         {children}
       </main>
     </div>

@@ -1,0 +1,218 @@
+import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "./db/schema";
+import { parseDemo, type TranscriptTurn } from "./listing-demo";
+
+// READS AND WRITES OF THE PUBLIC LISTING INDEX - see `agent_listing` in
+// schema.ts for why this one table lives in D1 rather than on a Durable
+// Object.
+//
+// KNOWN GAP, WRITTEN DOWN RATHER THAN QUIETLY LIVED WITH: a platform
+// SUSPENSION does not take a listing down. The kill switch lives on the agent
+// Worker (`suspended_at` on the team registry) and is pressed from the
+// operator console, which talks to that Worker directly - and that Worker
+// cannot read D1 at all, by design. So a suspended agent keeps its card in the
+// directory until somebody unpublishes it here. What a visitor gets is a
+// listing whose "Start using it" button leads to an agent that says it is
+// unavailable, which is wrong but not dangerous - nothing is reachable that
+// should not be. Closing it properly means the suspension passing through a
+// surface that can see both stores; the deletion path already does
+// (`/api/team/agent/[name]`), and this one does not.
+//
+// THE SLUG AND THE OPERATOR'S NAME ARE JOINED, NEVER COPIED. Both live on
+// `organization` and both are editable there; a denormalized copy here would
+// go stale the first time somebody renamed their org, and the symptom would be
+// a directory full of links to addresses that no longer resolve. The join is
+// one indexed lookup, on a page that is cacheable anyway.
+
+/** One listing as the public surfaces render it. */
+export type PublicListing = {
+  teamSlug: string;
+  operatorName: string;
+  agentName: string;
+  displayName: string;
+  category: string | null;
+  summary: string | null;
+  purpose: string | null;
+  pricingNote: string | null;
+  demo: TranscriptTurn[];
+  demoRecordedAt: string | null;
+  publishedAt: string | null;
+};
+
+type Row = {
+  agentName: string;
+  displayName: string;
+  category: string | null;
+  summary: string | null;
+  purpose: string | null;
+  pricingNote: string | null;
+  demo: string;
+  demoRecordedAt: Date | null;
+  publishedAt: Date | null;
+  teamSlug: string | null;
+  operatorName: string;
+};
+
+function toPublic(row: Row): PublicListing {
+  return {
+    // `organization.slug` is nullable in better-auth's schema but is set for
+    // every team this product creates, and a team without one has no public
+    // address at all. Falling back to the empty string keeps the type honest;
+    // the callers below filter such rows out rather than linking to `//agent`.
+    teamSlug: row.teamSlug ?? "",
+    operatorName: row.operatorName,
+    agentName: row.agentName,
+    displayName: row.displayName,
+    category: row.category,
+    summary: row.summary,
+    purpose: row.purpose,
+    pricingNote: row.pricingNote,
+    demo: parseDemo(row.demo),
+    demoRecordedAt: row.demoRecordedAt?.toISOString() ?? null,
+    publishedAt: row.publishedAt?.toISOString() ?? null,
+  };
+}
+
+const SELECTION = {
+  agentName: schema.agentListing.agentName,
+  displayName: schema.agentListing.displayName,
+  category: schema.agentListing.category,
+  summary: schema.agentListing.summary,
+  purpose: schema.agentListing.purpose,
+  pricingNote: schema.agentListing.pricingNote,
+  demo: schema.agentListing.demo,
+  demoRecordedAt: schema.agentListing.demoRecordedAt,
+  publishedAt: schema.agentListing.publishedAt,
+  teamSlug: schema.organization.slug,
+  operatorName: schema.organization.name,
+} as const;
+
+/**
+ * The published listing at `/<slug>/<agent>`, or null.
+ *
+ * Unpublished reads as absent, deliberately: a taken-down listing and one that
+ * never existed are the same fact to a stranger, and distinguishing them would
+ * turn this into a probe for which agents an operator is working on.
+ */
+export async function getPublishedListing(
+  d1: D1Database,
+  params: { teamSlug: string; agentName: string },
+): Promise<PublicListing | null> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select(SELECTION)
+    .from(schema.agentListing)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentListing.organizationId))
+    .where(
+      and(
+        eq(schema.organization.slug, params.teamSlug),
+        eq(schema.agentListing.agentName, params.agentName),
+        isNotNull(schema.agentListing.publishedAt),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  return row ? toPublic(row as Row) : null;
+}
+
+/** Every published listing, newest first. The directory's whole data source. */
+export async function listPublishedListings(
+  d1: D1Database,
+  limit = 60,
+): Promise<PublicListing[]> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select(SELECTION)
+    .from(schema.agentListing)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentListing.organizationId))
+    .where(isNotNull(schema.agentListing.publishedAt))
+    .orderBy(desc(schema.agentListing.publishedAt))
+    .limit(limit);
+  return (rows as Row[]).map(toPublic).filter((listing) => listing.teamSlug !== "");
+}
+
+/** One builder's own row, published or not - what their Listing tab renders. */
+export async function getOwnListing(
+  d1: D1Database,
+  params: { organizationId: string; agentName: string },
+): Promise<PublicListing | null> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select(SELECTION)
+    .from(schema.agentListing)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentListing.organizationId))
+    .where(
+      and(
+        eq(schema.agentListing.organizationId, params.organizationId),
+        eq(schema.agentListing.agentName, params.agentName),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  return row ? toPublic(row as Row) : null;
+}
+
+/**
+ * Write the snapshot. One function for publish, re-publish and take-down,
+ * because they differ only in what `publishedAt` ends up as - and a separate
+ * `unpublish` would be a second place that has to remember not to drop the
+ * demo on the way past.
+ */
+export async function upsertListing(
+  d1: D1Database,
+  input: {
+    organizationId: string;
+    agentName: string;
+    displayName: string;
+    category: string | null;
+    summary: string | null;
+    purpose: string | null;
+    pricingNote: string | null;
+    demo: TranscriptTurn[];
+    publishedAt: Date | null;
+  },
+): Promise<void> {
+  const db = drizzle(d1, { schema });
+  const id = `${input.organizationId}/${input.agentName}`;
+  const now = new Date();
+  const values = {
+    id,
+    organizationId: input.organizationId,
+    agentName: input.agentName,
+    displayName: input.displayName,
+    category: input.category,
+    summary: input.summary,
+    purpose: input.purpose,
+    pricingNote: input.pricingNote,
+    demo: JSON.stringify(input.demo),
+    // Stamped from the write, not from the turns: the turns carry the Session's
+    // own timestamps and a conversation can be older than the decision to
+    // publish it, which is the thing a reader wants dated.
+    demoRecordedAt: now,
+    publishedAt: input.publishedAt,
+    updatedAt: now,
+  };
+  await db
+    .insert(schema.agentListing)
+    .values(values)
+    .onConflictDoUpdate({ target: schema.agentListing.id, set: values });
+}
+
+/** Take a listing down without touching anything else - used when an agent is
+ *  deleted, where there is no new snapshot to write. */
+export async function unpublishListing(
+  d1: D1Database,
+  params: { organizationId: string; agentName: string },
+): Promise<void> {
+  const db = drizzle(d1, { schema });
+  await db
+    .update(schema.agentListing)
+    .set({ publishedAt: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.agentListing.organizationId, params.organizationId),
+        eq(schema.agentListing.agentName, params.agentName),
+      ),
+    );
+}

@@ -1,12 +1,23 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarClock, HandCoins, KeyRound, ShieldCheck, Timer, UserRoundCheck } from "lucide-react";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { ArrowRight, CalendarClock, HandCoins, KeyRound, ShieldCheck, Timer, UserRoundCheck } from "lucide-react";
 import { Navbar } from "@/components/landing/Navbar";
 import { Footer } from "@/components/landing/Footer";
 import { Mark, Reveal } from "@/components/landing/HarmonyComponents";
+import { Badge } from "@/components/ui/badge";
+import { listPublishedListings, type PublicListing } from "@/lib/listings";
 
 // The listing page (pivot doc §11, stage 1: *"Listing page live showing
 // 'coming soon' — honest copy, no implied date"*).
+//
+// IT HAS TWO STATES NOW (17 Sep 2026), and the empty one is still the whole
+// page below. What changed is that agents can be PUBLISHED - a builder writes
+// the copy, records a real conversation, and presses a button
+// (`agent_listing`) - so when there is something to browse, this browses it.
+// When there is not, it says so in exactly the words it always did. Nothing
+// here fakes a populated directory: the grid renders rows that exist or does
+// not render.
 //
 // IT IS NOT A WAITING ROOM, IT IS THE BUILDER-RECRUITMENT PAGE. Stage 1's own
 // instruction is "recruit builders who already have an audience", and the
@@ -39,6 +50,12 @@ import { Mark, Reveal } from "@/components/landing/HarmonyComponents";
 // with JS off - one glyph, a short title and one sentence per tile, at most
 // two Marks in a section, and mono only on labels, never on a sentence.
 
+// Rendered per request, not at build time. The grid below is a D1 read, and a
+// prerendered directory is one that shows whatever was published the day we
+// last deployed - which, for a page whose whole job is to be current, is worse
+// than being slightly slower.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Directory — Stranded",
   description:
@@ -70,7 +87,13 @@ const WHAT_RUNS_HERE = [
   },
 ];
 
-export default function DirectoryPage() {
+export default async function DirectoryPage() {
+  const { env } = await getCloudflareContext({ async: true });
+  // A failed read must not take the page down: everything below the grid is
+  // static copy that is still worth showing, and "the directory is briefly
+  // unreadable" should look like an empty directory, not like a 500.
+  const listings = await listPublishedListings(env.DB).catch(() => [] as PublicListing[]);
+
   return (
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
       <Navbar />
@@ -79,7 +102,10 @@ export default function DirectoryPage() {
         <div className="mx-auto max-w-3xl">
           <Reveal>
             <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
-              Directory · not open yet
+              {/* The eyebrow tells the truth about which of this page's two
+                  states you are looking at, so a visitor never reads "not open
+                  yet" directly above a grid of things to open. */}
+              Directory {listings.length === 0 ? "· not open yet" : "· early"}
             </p>
             <h1 className="mb-6 text-4xl font-thin uppercase tracking-tight md:text-6xl">
               Agents that <span className="italic font-normal">work</span>
@@ -96,20 +122,41 @@ export default function DirectoryPage() {
           </Reveal>
 
           <Reveal delay={150}>
-            {/* The honest first sentence. A visitor who came here to browse
-                finds out in one line, above the fold, rather than after
-                scrolling a page that reads like a storefront. */}
-            <div className="mb-16 border-l-2 border-ink/15 pl-5">
-              <p className="mb-3 text-base leading-relaxed text-foreground/80">
-                There is nothing to browse yet. The directory opens when there are enough
-                agents in it to be worth opening &mdash; a near-empty list is worse than an
-                honest empty page, and we would rather you saw this one.
-              </p>
-              <p className="text-[13px] leading-relaxed text-muted-foreground">
-                No date, because we do not have one. It is a question of how many builders
-                ship something here, not of a launch we are counting down to.
-              </p>
-            </div>
+            {listings.length === 0 ? (
+              /* The honest first sentence. A visitor who came here to browse
+                 finds out in one line, above the fold, rather than after
+                 scrolling a page that reads like a storefront. */
+              <div className="mb-16 border-l-2 border-ink/15 pl-5">
+                <p className="mb-3 text-base leading-relaxed text-foreground/80">
+                  There is nothing to browse yet. The directory opens when there are enough
+                  agents in it to be worth opening &mdash; a near-empty list is worse than an
+                  honest empty page, and we would rather you saw this one.
+                </p>
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  No date, because we do not have one. It is a question of how many builders
+                  ship something here, not of a launch we are counting down to.
+                </p>
+              </div>
+            ) : (
+              <div className="mb-16">
+                <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                    Published so far
+                  </p>
+                  {/* Said plainly rather than dressed up. However few there
+                      are, the count is the count - a storefront that hides how
+                      small it is has told its first lie on the first screen. */}
+                  <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                    {listings.length} {listings.length === 1 ? "agent" : "agents"}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {listings.map((listing) => (
+                    <ListingCard key={`${listing.teamSlug}/${listing.agentName}`} listing={listing} />
+                  ))}
+                </div>
+              </div>
+            )}
           </Reveal>
 
           <Reveal delay={200}>
@@ -243,5 +290,37 @@ export default function DirectoryPage() {
 
       <Footer />
     </div>
+  );
+}
+
+// One agent in the grid. Deliberately the SAME four facts the Listing tab
+// previews for a builder - name, category, description, what it costs - so the
+// thing they were writing copy against is the thing that ships.
+function ListingCard({ listing }: { listing: PublicListing }) {
+  return (
+    <Link
+      href={`/${listing.teamSlug}/${listing.agentName}`}
+      className="group flex flex-col rounded-md border border-border bg-card p-5 transition-colors hover:border-border-strong"
+    >
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <h3 className="min-w-0 truncate font-sans text-base font-bold">{listing.displayName}</h3>
+        {listing.category && <Badge tone="neutral">{listing.category}</Badge>}
+      </div>
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+        by {listing.operatorName}
+      </p>
+      <p className="mb-4 flex-1 text-[13px] leading-relaxed text-muted-foreground">
+        {listing.summary ?? listing.purpose ?? "No description."}
+      </p>
+      <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
+        <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          {listing.pricingNote ?? "Pricing not stated"}
+        </span>
+        <ArrowRight
+          className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+          aria-hidden
+        />
+      </div>
+    </Link>
   );
 }

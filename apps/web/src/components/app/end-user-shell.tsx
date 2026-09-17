@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import Link from "next/link";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { Bot, Activity, Plug, Terminal, UserCircle } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
@@ -109,6 +111,34 @@ export function EndUserShell({
         groups={groups}
         pathname={pathname}
         homeHref="/dashboard"
+        // WHOSE NAME IS OVER THIS SIDEBAR (17 Sep 2026). Not ours, and not any
+        // one operator's: at this level the person is looking at a list of
+        // relationships with several builders, and the only honest label for
+        // that is their own account. Our mark moves to `topRight` - present,
+        // because this surface really is ours, and demoted out of the slot an
+        // agent's own name takes one level down (`CustomerAgentShell`).
+        brand={
+          <span className="min-w-0">
+            <span className="block truncate font-sans text-sm font-bold leading-tight text-foreground">
+              Your agents
+            </span>
+            <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+              across every operator
+            </span>
+          </span>
+        }
+        topRight={
+          <Link
+            href="/"
+            className="flex items-center gap-2 text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em]">Hosted on</span>
+            <Image src="/logo.svg" alt="" width={16} height={16} className="dark:invert" />
+            <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
+              Stranded
+            </span>
+          </Link>
+        }
         email={session?.user?.email}
         onSignOut={onSignOut}
         hasAlert={pendingConnections > 0}

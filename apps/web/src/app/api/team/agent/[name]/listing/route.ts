@@ -1,0 +1,181 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { mintAgentToken } from "@/lib/agent-token";
+import { mintEndUserTeamToken } from "@/lib/end-user-token";
+import { resolveTeamSlugById } from "@/lib/team-lookup";
+import { selectDemoTurns, type TranscriptTurn } from "@/lib/listing-demo";
+import { getOwnListing, unpublishListing, upsertListing } from "@/lib/listings";
+
+// PUBLISHING AN AGENT (17 Sep 2026) - the write side of `agent_listing`, and
+// the only route that may set `publishedAt`.
+//
+// THE UNUSUAL THING HERE IS THE TRANSCRIPT READ, and it is unusual on purpose.
+// This is a builder-authenticated route, but the demo it publishes is fetched
+// with an END-USER token for the same person against their own team. That is
+// not a workaround: the only conversation anybody may publish is one they had
+// themselves, on the customer path, with whatever accounts they ask their
+// customers to connect actually connected - so reading it through the customer
+// identity is what makes "this demo really happened, the way a buyer would see
+// it" true by construction rather than by a rule somebody has to remember.
+//
+// `mintEndUserTeamToken`, NOT `mintEndUserToken`: the second one self-provisions
+// an `end_user` row on first use, and a builder merely OPENING their Listing tab
+// must not silently enroll them as a customer of themselves. They become one by
+// actually going and using their agent, which is the step this is trying to make
+// them take. Until they have, the tab says so and the picker is empty.
+
+type RegistryAgent = {
+  name: string;
+  displayName: string;
+  purpose: string | null;
+};
+
+type ListingCopy = {
+  category: string | null;
+  description: string | null;
+  pricingNote: string | null;
+};
+
+/** The builder's own transcript with their own agent, or why there isn't one.
+ *  A failure here is never fatal to the page - it is the difference between
+ *  "pick a conversation" and "go and have one". */
+async function readOwnTranscript(
+  env: CloudflareEnv,
+  headers: Headers,
+  params: { teamSlug: string; agentName: string },
+): Promise<{ turns: TranscriptTurn[]; error: string | null }> {
+  const minted = await mintEndUserTeamToken(env, headers, { teamSlug: params.teamSlug });
+  if (!minted.ok) {
+    return {
+      turns: [],
+      error:
+        "Open your agent the way a customer does and have a real conversation — that is what gets recorded here.",
+    };
+  }
+  const res = await env.AGENT.fetch(
+    `https://agent/api/end-user/transcript?agent=${encodeURIComponent(params.agentName)}`,
+    { headers: { Authorization: `Bearer ${minted.token}` } },
+  );
+  const body = (await res.json().catch(() => ({}))) as { turns?: TranscriptTurn[]; error?: string };
+  if (!res.ok) return { turns: [], error: body.error ?? "Could not read that conversation." };
+  return { turns: body.turns ?? [], error: null };
+}
+
+async function readRegistry(
+  env: CloudflareEnv,
+  token: string,
+  name: string,
+): Promise<{ agent: RegistryAgent | null; copy: ListingCopy }> {
+  // Two reads rather than one because the answer is split: the registry list
+  // carries the display name and the purpose, the config route carries the
+  // listing copy. Both are cheap and this runs once, when somebody presses
+  // Publish - not on a page load.
+  const [agentsRes, configRes] = await Promise.all([
+    env.AGENT.fetch("https://agent/api/team/agents", {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    env.AGENT.fetch(`https://agent/api/team/agent/${encodeURIComponent(name)}/config`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+  ]);
+  const agents = (await agentsRes.json().catch(() => ({}))) as { agents?: RegistryAgent[] };
+  const config = (await configRes.json().catch(() => ({}))) as Partial<ListingCopy>;
+  return {
+    agent: agents.agents?.find((a) => a.name === name) ?? null,
+    copy: {
+      category: config.category ?? null,
+      description: config.description ?? null,
+      pricingNote: config.pricingNote ?? null,
+    },
+  };
+}
+
+export async function GET(request: Request, { params }: { params: Promise<{ name: string }> }) {
+  const { env } = await getCloudflareContext({ async: true });
+  const minted = await mintAgentToken(env, request.headers);
+  if (!minted.ok) return Response.json({ error: minted.error }, { status: minted.status });
+
+  const { name } = await params;
+  const slug = await resolveTeamSlugById(env.DB, minted.teamId);
+  if (!slug) return Response.json({ error: "This team has no public address." }, { status: 400 });
+
+  const [listing, transcript] = await Promise.all([
+    getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name }),
+    readOwnTranscript(env, request.headers, { teamSlug: slug, agentName: name }),
+  ]);
+
+  return Response.json({
+    teamSlug: slug,
+    listing,
+    transcript: transcript.turns,
+    transcriptError: transcript.error,
+  });
+}
+
+export async function POST(request: Request, { params }: { params: Promise<{ name: string }> }) {
+  const { env } = await getCloudflareContext({ async: true });
+  const minted = await mintAgentToken(env, request.headers);
+  if (!minted.ok) return Response.json({ error: minted.error }, { status: minted.status });
+  // Publishing is the most public thing a team can do, so it takes the same
+  // role as creating and deleting an agent. Defense in depth only for the
+  // reads below, but this route's write is entirely in D1 - which the agent
+  // Worker never sees - so here it IS the enforcement point.
+  if (minted.role === "member") {
+    return Response.json({ error: "owner or admin required" }, { status: 403 });
+  }
+
+  const { name } = await params;
+  const body = (await request.json().catch(() => ({}))) as {
+    published?: boolean;
+    demoMessageIds?: string[];
+  };
+
+  if (body.published === false) {
+    await unpublishListing(env.DB, { organizationId: minted.teamId, agentName: name });
+    return Response.json({ ok: true, published: false });
+  }
+
+  const slug = await resolveTeamSlugById(env.DB, minted.teamId);
+  if (!slug) return Response.json({ error: "This team has no public address." }, { status: 400 });
+
+  const { agent, copy } = await readRegistry(env, minted.token, name);
+  if (!agent) {
+    return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+  }
+
+  // The copy gate, server-side rather than only in the form's checklist. A
+  // listing missing any of these is a card with a name on it, and a directory
+  // of those is worse than an empty one.
+  const missing: string[] = [];
+  if (!copy.category?.trim()) missing.push("a category");
+  if (!copy.description?.trim()) missing.push("a description");
+  if (!copy.pricingNote?.trim()) missing.push("a note on what it costs");
+  if (missing.length > 0) {
+    return Response.json(
+      { error: `Still needs ${missing.join(", ")} before it can be listed.` },
+      { status: 400 },
+    );
+  }
+
+  const transcript = await readOwnTranscript(env, request.headers, {
+    teamSlug: slug,
+    agentName: name,
+  });
+  if (transcript.error) return Response.json({ error: transcript.error }, { status: 400 });
+
+  const selection = selectDemoTurns(transcript.turns, body.demoMessageIds ?? []);
+  if (!selection.ok) return Response.json({ error: selection.error }, { status: 400 });
+
+  await upsertListing(env.DB, {
+    organizationId: minted.teamId,
+    agentName: name,
+    displayName: agent.displayName || name,
+    category: copy.category,
+    summary: copy.description,
+    purpose: agent.purpose,
+    pricingNote: copy.pricingNote,
+    demo: selection.turns,
+    publishedAt: new Date(),
+  });
+
+  return Response.json({ ok: true, published: true, teamSlug: slug });
+}
