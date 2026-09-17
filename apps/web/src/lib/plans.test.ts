@@ -8,6 +8,8 @@ import {
   formatPrice,
   fromMinorUnits,
   planAllowanceLabel,
+  planFromLabel,
+  planListingKey,
   planPriceLabel,
   toMinorUnits,
   validatePlan,
@@ -140,6 +142,60 @@ describe("labels", () => {
     expect(planAllowanceLabel(plan({ period: "once" }))).toBe("100 runs, no expiry");
     expect(planAllowanceLabel(plan({ period: "month" }))).toBe("100 runs a month");
     expect(planAllowanceLabel(plan({ grantRuns: 1 }))).toBe("1 run a month");
+  });
+});
+
+describe("the cheapest tier, as a directory card says it", () => {
+  it("says nothing at all when a builder has declared no tiers", () => {
+    expect(planFromLabel([])).toBeNull();
+  });
+
+  // One tier is a price, not a floor. "From $5/mo" when $5/mo is the only
+  // thing on offer implies a ceiling that does not exist.
+  it("quotes a lone tier as a price rather than as a floor", () => {
+    expect(planFromLabel([plan({ priceAmount: 500, period: "month" })])).toBe("$5/mo");
+  });
+
+  it("quotes the smallest of several as a floor", () => {
+    expect(
+      planFromLabel([
+        plan({ id: "a", priceAmount: 2000, period: "month" }),
+        plan({ id: "b", priceAmount: 500, period: "month" }),
+      ]),
+    ).toBe("From $5/mo");
+  });
+
+  // The honest answer, not the flattering one: a free tier genuinely is the
+  // least somebody could pay, and hiding it to print a bigger number on the
+  // card would be the first lie on the first screen.
+  it("leads with a free tier when there is one", () => {
+    expect(
+      planFromLabel([
+        plan({ id: "paid", priceAmount: 2000, period: "month" }),
+        plan({ id: "free", priceAmount: 0, period: "month" }),
+      ]),
+    ).toBe("Free");
+  });
+
+  it("does not order by the number a reader sees, which spans periods", () => {
+    // $49/yr is cheaper per year than $5/mo and the sort is on minor units,
+    // so the floor is the $5 - which is also the smallest single payment.
+    expect(
+      planFromLabel([
+        plan({ id: "y", priceAmount: 4900, period: "year" }),
+        plan({ id: "m", priceAmount: 500, period: "month" }),
+      ]),
+    ).toBe("From $5/mo");
+  });
+});
+
+describe("how a directory row is keyed", () => {
+  // An agent name is unique within a team and not across the product, so the
+  // pair is the identity. Keying on the name alone would print one team's
+  // price on another team's card.
+  it("is the team and the agent together", () => {
+    expect(planListingKey("acme", "triage")).toBe("acme/triage");
+    expect(planListingKey("acme", "triage")).not.toBe(planListingKey("other", "triage"));
   });
 });
 

@@ -1,0 +1,70 @@
+import Link from "next/link";
+import { Receipt, UserRound } from "lucide-react";
+import type { PublicListing } from "@/lib/listings";
+
+// ONE AGENT, AS A TILE. Used by the directory grid and by the "More agents"
+// row at the foot of a listing, so the thing a reader clicks away from looks
+// exactly like the thing they clicked to get there.
+//
+// DELIBERATELY QUIET. The old version carried a bold title, a category badge,
+// an operator line in mono small-caps, a description and an arrow - five
+// competing weights on a 200px tile, which is why a grid of them read as
+// noise rather than as a list. What is left is a plain title, two lines of
+// what it does, and two facts a reader actually chooses on: who runs it and
+// the smallest number they could pay.
+//
+// The category moved to the filter rail. It is a way to narrow a list, not a
+// thing worth repeating on every row of the narrowed one.
+
+export type AgentCardData = Pick<
+  PublicListing,
+  "teamSlug" | "agentName" | "displayName" | "operatorName" | "summary" | "purpose"
+> & {
+  /** "Free", "From $5/mo" - live from `agent_plan`, not the builder's prose.
+   *  Null when they have declared no tiers. */
+  priceLabel: string | null;
+  /** The builder's own sentence about price. A fallback only: shown when
+   *  there are no tiers to quote, never alongside a real number. */
+  pricingNote: string | null;
+};
+
+export function AgentCard({ listing }: { listing: AgentCardData }) {
+  const blurb = listing.summary ?? listing.purpose;
+  return (
+    <Link
+      href={`/${listing.teamSlug}/${listing.agentName}`}
+      className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:border-border-strong"
+    >
+      <h3 className="text-[15px] font-medium leading-snug tracking-tight text-foreground">
+        {listing.displayName}
+      </h3>
+      {blurb && (
+        <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
+          {blurb}
+        </p>
+      )}
+      {/* Pushes the facts to the bottom edge so a row of cards lines its
+          metadata up even when one description is a line shorter. */}
+      <div className="mt-4 flex-1" />
+      <div className="space-y-1.5">
+        <Fact icon={<UserRound className="h-3.5 w-3.5" strokeWidth={1.5} />}>
+          {listing.operatorName}
+        </Fact>
+        <Fact icon={<Receipt className="h-3.5 w-3.5" strokeWidth={1.5} />}>
+          {listing.priceLabel ?? listing.pricingNote ?? "Pricing not stated"}
+        </Fact>
+      </div>
+    </Link>
+  );
+}
+
+function Fact({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <p className="flex items-center gap-2 text-[12px] leading-snug text-muted-foreground">
+      <span className="shrink-0" aria-hidden>
+        {icon}
+      </span>
+      <span className="truncate">{children}</span>
+    </p>
+  );
+}

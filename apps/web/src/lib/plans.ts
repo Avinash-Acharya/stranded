@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 
@@ -130,6 +130,79 @@ export async function listPlansBySlug(
     )
     .orderBy(asc(schema.agentPlan.sort), asc(schema.agentPlan.createdAt));
   return rows.map(toPlan);
+}
+
+/** `<teamSlug>/<agentName>` - how a directory row is keyed. */
+export function planListingKey(teamSlug: string, agentName: string): string {
+  return `${teamSlug}/${agentName}`;
+}
+
+/**
+ * Every live tier for a whole page of listings, in ONE read.
+ *
+ * The directory used to print `pricingNote` - a sentence the builder typed -
+ * or "Pricing not stated", while real tiers sat in `agent_plan` two clicks
+ * away. That is the same staleness the listing page already refuses to accept
+ * for a price: the note is prose and may drift, the number is the thing a
+ * reader acts on. Per the money rules, the price is the one listing field
+ * read LIVE, and a grid of thirty cards cannot do that with thirty queries.
+ *
+ * Over-selects slightly on purpose. An agent name is unique within a team and
+ * not across the product, so the pair is what identifies a row, and D1 has no
+ * tuple `IN`. Filtering on the two columns separately can return a plan for
+ * `otherTeam/support` when the page holds `thisTeam/support`, so the bucketing
+ * below keys on the exact pair and the extra rows fall on the floor - never
+ * into another team's card.
+ */
+export async function listPlansForListings(
+  d1: D1Database,
+  listings: { teamSlug: string; agentName: string }[],
+): Promise<Map<string, AgentPlan[]>> {
+  const out = new Map<string, AgentPlan[]>();
+  if (listings.length === 0) return out;
+
+  const db = drizzle(d1, { schema });
+  const slugs = [...new Set(listings.map((l) => l.teamSlug))];
+  const names = [...new Set(listings.map((l) => l.agentName))];
+  const wanted = new Set(listings.map((l) => planListingKey(l.teamSlug, l.agentName)));
+
+  const rows = await db
+    .select({ ...SELECTION, teamSlug: schema.organization.slug })
+    .from(schema.agentPlan)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentPlan.organizationId))
+    .where(
+      and(
+        inArray(schema.organization.slug, slugs),
+        inArray(schema.agentPlan.agentName, names),
+        isNull(schema.agentPlan.archivedAt),
+      ),
+    )
+    .orderBy(asc(schema.agentPlan.sort), asc(schema.agentPlan.createdAt));
+
+  for (const row of rows) {
+    const key = planListingKey(row.teamSlug ?? "", row.agentName);
+    if (!wanted.has(key)) continue;
+    const list = out.get(key);
+    if (list) list.push(toPlan(row as Row));
+    else out.set(key, [toPlan(row as Row)]);
+  }
+  return out;
+}
+
+/**
+ * The smallest number somebody could pay, as a label - "Free", "From $5/mo",
+ * "$20 once" - or null when the builder has declared no tiers at all.
+ *
+ * A free tier wins the comparison when there is one, which is the honest
+ * answer rather than a flattering one: it is genuinely the least a reader can
+ * pay, and burying it to show a bigger number on the card would be the first
+ * lie on the first screen.
+ */
+export function planFromLabel(plans: AgentPlan[]): string | null {
+  if (plans.length === 0) return null;
+  const cheapest = [...plans].sort((a, b) => a.priceAmount - b.priceAmount)[0]!;
+  const label = planPriceLabel(cheapest);
+  return plans.length > 1 && cheapest.priceAmount > 0 ? `From ${label}` : label;
 }
 
 // WRITES ----------------------------------------------------------------

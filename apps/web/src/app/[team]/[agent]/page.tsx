@@ -4,18 +4,36 @@ import Link from "next/link";
 import Image from "next/image";
 import { headers } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { ArrowRight, Eye, KeyRound, Lock, MessageSquare } from "lucide-react";
+import {
+  ArrowRight,
+  CalendarDays,
+  Eye,
+  KeyRound,
+  Lock,
+  MessageSquare,
+  Receipt,
+  Tag,
+  UserRound,
+} from "lucide-react";
 import { createAuth } from "@/lib/auth";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
-import { ThemeToggle } from "@/components/app/theme-toggle";
-import { Badge } from "@/components/ui/badge";
+import { ThemeToggleIcon } from "@/components/app/theme-toggle";
+import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
-import { getOwnListing, getPublishedListing, type PublicListing } from "@/lib/listings";
+import {
+  getOwnListing,
+  getPublishedListing,
+  listPublishedListings,
+  type PublicListing,
+} from "@/lib/listings";
 import {
   listPlansBySlug,
+  listPlansForListings,
   planAllowanceLabel,
+  planFromLabel,
+  planListingKey,
   planPriceLabel,
   type AgentPlan,
 } from "@/lib/plans";
@@ -36,6 +54,15 @@ import {
 // real conversation it really had. The chat moved inside the customer's own
 // dashboard, where it belongs, one click away behind the button below.
 //
+// LAID OUT IN BANDS, not in one column of stacked cards (17 Sep 2026). The
+// page is a sequence of full-width sections divided by hairlines - hero,
+// what it does, the conversation, the price, the three things a customer
+// should know, the way in - with the content inside each one held to a common
+// left edge. The hero carries a metadata rail on the right (who runs it, what
+// category, the cheapest tier, when it was listed), which is the one place in
+// the product where a reader wants four unrelated facts at once and should
+// not have to read four paragraphs to collect them.
+//
 // A SERVER COMPONENT, unlike almost everything else in this app, and for a
 // reason this page has and the others do not: it is the page people SHARE.
 // Rendering it on the server is what gives it a real <title> and description
@@ -45,6 +72,10 @@ import {
 // unauthenticated.
 
 export const dynamic = "force-dynamic";
+
+/** How many other agents to show at the foot of a listing. Enough to be a
+ *  row, few enough that the page still ends with the agent it is about. */
+const RELATED_LIMIT = 4;
 
 // ONE READ PER REQUEST, NOT TWO. `generateMetadata` and the page body both
 // need the listing, and Next calls them separately - without `cache()` every
@@ -62,6 +93,44 @@ const loadPlans = cache(async (team: string, agent: string): Promise<AgentPlan[]
   const { env } = await getCloudflareContext({ async: true });
   return listPlansBySlug(env.DB, { teamSlug: team, agentName: agent }).catch(() => []);
 });
+
+/**
+ * The other agents in the directory, for the row at the bottom.
+ *
+ * NEWEST, NOT "SIMILAR". There is no similarity signal worth the name yet -
+ * category is free text a builder typed once - and a "related" row that is
+ * secretly just a recent list is a small lie told by a heading. So the
+ * heading says what the query does. One over the limit, because this page's
+ * own listing is in the result and has to come out.
+ *
+ * Failure is empty rather than fatal: it is a courtesy row at the foot of
+ * somebody else's page.
+ */
+const loadRelated = cache(
+  async (team: string, agent: string): Promise<AgentCardData[]> => {
+    const { env } = await getCloudflareContext({ async: true });
+    const rows = await listPublishedListings(env.DB, RELATED_LIMIT + 1).catch(
+      () => [] as PublicListing[],
+    );
+    const others = rows
+      .filter((row) => !(row.teamSlug === team && row.agentName === agent))
+      .slice(0, RELATED_LIMIT);
+    if (others.length === 0) return [];
+    const plans = await listPlansForListings(env.DB, others).catch(
+      () => new Map<string, never[]>(),
+    );
+    return others.map((row) => ({
+      teamSlug: row.teamSlug,
+      agentName: row.agentName,
+      displayName: row.displayName,
+      operatorName: row.operatorName,
+      summary: row.summary,
+      purpose: row.purpose,
+      pricingNote: row.pricingNote,
+      priceLabel: planFromLabel(plans.get(planListingKey(row.teamSlug, row.agentName)) ?? []),
+    }));
+  },
+);
 
 /**
  * The DRAFT, for the one person allowed to see it: somebody on the team that
@@ -114,9 +183,9 @@ export async function generateMetadata({
   const listing = await loadListing(decodeURIComponent(team), decodeURIComponent(agent)).catch(
     () => null,
   );
-  if (!listing) return { title: "Agent \u2014 Stranded" };
+  if (!listing) return { title: "Agent — Stranded" };
 
-  const title = `${listing.displayName} \u2014 by ${listing.operatorName}`;
+  const title = `${listing.displayName} — by ${listing.operatorName}`;
   const description =
     listing.summary ??
     listing.purpose ??
@@ -138,6 +207,31 @@ export async function generateMetadata({
     },
     twitter: { card: "summary_large_image", title, description },
   };
+}
+
+/** The common horizontal frame. Every band on this page holds its content to
+ *  the same left edge and the same width, which is what makes a stack of
+ *  unrelated sections read as one page rather than as five panels. */
+function Band({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={`border-t border-border px-5 py-10 md:py-14 ${className}`}>
+      <div className="mx-auto w-full max-w-5xl">{children}</div>
+    </section>
+  );
+}
+
+/** A band's title. Small, mono, uppercase - a label on a section rather than
+ *  a heading competing with the agent's name. */
+function BandTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <h2 className="mb-5 font-mono text-[11px] font-bold uppercase tracking-[0.2em]">{children}</h2>
+  );
 }
 
 export default async function AgentListingPage({
@@ -167,12 +261,15 @@ export default async function AgentListingPage({
   // description does not suit a bill, so this one field joins at request time
   // and a change is public the moment it is saved.
   const plans = listing ? await loadPlans(team, agent) : [];
+  // Only under a live listing. A draft is a page one person can see, and a
+  // row of other people's agents on it is an advert inside a preview.
+  const related = published ? await loadRelated(team, agent) : [];
   const chatHref = `/dashboard/a/${encodeURIComponent(team)}/${encodeURIComponent(agent)}/chat`;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--page-bg)] text-foreground">
       <header className="border-b border-border bg-card">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 px-5 py-4">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-5 py-4">
           <Link href="/directory" className="flex items-center gap-2 text-muted-foreground">
             {/* Small, and on the left where a publisher's mark goes - not the
                 page's title. The name at the top of this page is the agent's;
@@ -182,23 +279,46 @@ export default async function AgentListingPage({
               Stranded
             </span>
           </Link>
-          <ThemeToggle />
+          <ThemeToggleIcon />
         </div>
       </header>
 
-      <main className="flex-1 px-5 py-10 md:py-16">
-        <div className="mx-auto w-full max-w-3xl">
-          {draft && <PreviewBanner />}
-          {!listing ? (
-            <NotListed team={team} agent={agent} chatHref={chatHref} />
-          ) : (
-            <Listing listing={listing} plans={plans} chatHref={chatHref} />
-          )}
+      {/* The breadcrumb. One line, and the only navigation on the page: a
+          reader who arrived here from a shared link has no other way back
+          into the directory, and a reader who came from it wants the way
+          back exactly where they expect it. */}
+      <nav className="border-b border-border px-5 py-2.5" aria-label="Breadcrumb">
+        <div className="mx-auto flex w-full max-w-5xl items-center gap-2 text-[12px] text-muted-foreground">
+          <Link href="/directory" className="hover:text-foreground">
+            Directory
+          </Link>
+          <span aria-hidden>/</span>
+          <span className="truncate text-foreground">{listing?.displayName ?? agent}</span>
         </div>
+      </nav>
+
+      <main className="flex-1">
+        {draft && (
+          <div className="mx-auto w-full max-w-5xl px-5 pt-8">
+            <PreviewBanner />
+          </div>
+        )}
+        {!listing ? (
+          <div className="mx-auto w-full max-w-5xl px-5 py-12">
+            <NotListed team={team} agent={agent} chatHref={chatHref} />
+          </div>
+        ) : (
+          <Listing
+            listing={listing}
+            plans={plans}
+            related={related}
+            chatHref={chatHref}
+          />
+        )}
       </main>
 
       <footer className="border-t border-border">
-        <div className="mx-auto w-full max-w-3xl px-5 py-6">
+        <div className="mx-auto w-full max-w-5xl px-5 py-6">
           <p className="text-center text-[13px] leading-relaxed text-muted-foreground">
             Hosted on{" "}
             <Link href="/" className="underline underline-offset-2 hover:text-foreground">
@@ -216,60 +336,110 @@ export default async function AgentListingPage({
 function Listing({
   listing,
   plans,
+  related,
   chatHref,
 }: {
   listing: PublicListing;
   plans: AgentPlan[];
+  related: AgentCardData[];
   chatHref: string;
 }) {
   // "From $5/mo" beside the button, because the one thing somebody wants next
   // to a call to action is the smallest number they could pay. The free tier
   // wins that comparison when there is one, which is the honest answer.
-  const cheapest = plans.length > 0 ? [...plans].sort((a, b) => a.priceAmount - b.priceAmount)[0]! : null;
+  const priceLabel = planFromLabel(plans);
+  const listedOn = listing.publishedAt
+    ? new Date(listing.publishedAt).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      })
+    : null;
+
   return (
     <>
-      <div className="mb-10">
-        <p className="mb-3 flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
-          {listing.category && <Badge tone="neutral">{listing.category}</Badge>}
-          <span>by {listing.operatorName}</span>
-        </p>
-        <h1 className="mb-4 font-sans text-[32px] font-bold leading-none tracking-tight sm:text-[40px]">
-          {listing.displayName}
-        </h1>
-        {listing.summary && (
-          <p className="mb-3 max-w-2xl text-base leading-relaxed text-foreground/80">
-            {listing.summary}
-          </p>
-        )}
-        {listing.purpose && listing.purpose !== listing.summary && (
-          <p className="max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+      {/* HERO ------------------------------------------------------------ */}
+      <section className="px-5 py-12 md:py-16">
+        <div className="mx-auto grid w-full max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_220px]">
+          <div>
+            <h1 className="mb-4 font-sans text-[32px] font-bold leading-tight tracking-tight sm:text-[40px]">
+              {listing.displayName}
+            </h1>
+            {listing.summary && (
+              <p className="max-w-xl text-base leading-relaxed text-foreground/80">
+                {listing.summary}
+              </p>
+            )}
+            <div className="mt-8 flex flex-wrap items-center gap-4">
+              <LinkButton href={chatHref}>
+                Start using it
+                <ArrowRight className="h-3.5 w-3.5" />
+              </LinkButton>
+              <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                {priceLabel ?? listing.pricingNote ?? "Pricing not stated"}
+              </span>
+            </div>
+          </div>
+
+          {/* The rail. Four facts a reader collects at a glance instead of
+              mining them out of prose - and the only place on the page where
+              "who runs this" is stated as a field rather than as a sentence,
+              because that is the question a stranger asks first. */}
+          <dl className="flex flex-col gap-4 border-t border-border pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-1">
+            <RailFact
+              icon={<UserRound className="h-3.5 w-3.5" strokeWidth={1.5} />}
+              label="Run by"
+              value={listing.operatorName}
+            />
+            {listing.category && (
+              <RailFact
+                icon={<Tag className="h-3.5 w-3.5" strokeWidth={1.5} />}
+                label="Category"
+                value={listing.category}
+              />
+            )}
+            <RailFact
+              icon={<Receipt className="h-3.5 w-3.5" strokeWidth={1.5} />}
+              label="Price"
+              value={priceLabel ?? listing.pricingNote ?? "Not stated"}
+            />
+            {listedOn && (
+              <RailFact
+                icon={<CalendarDays className="h-3.5 w-3.5" strokeWidth={1.5} />}
+                label="Listed"
+                value={listedOn}
+              />
+            )}
+          </dl>
+        </div>
+      </section>
+
+      {/* WHAT IT DOES ----------------------------------------------------- */}
+      {listing.purpose && listing.purpose !== listing.summary && (
+        <Band>
+          <BandTitle>What it does</BandTitle>
+          {/* Narrow, and left-aligned to the same edge as the title above it.
+              A 900px line of body copy is one nobody finishes. */}
+          <p className="max-w-2xl whitespace-pre-line text-[15px] leading-relaxed text-foreground/80">
             {listing.purpose}
           </p>
-        )}
+        </Band>
+      )}
 
-        <div className="mt-7 flex flex-wrap items-center gap-4">
-          <LinkButton href={chatHref}>
-            Start using it
-            <ArrowRight className="h-3.5 w-3.5" />
-          </LinkButton>
-          <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-            {cheapest
-              ? plans.length > 1
-                ? `From ${planPriceLabel(cheapest)}`
-                : planPriceLabel(cheapest)
-              : (listing.pricingNote ?? "Pricing not stated")}
-          </span>
-        </div>
-      </div>
+      {listing.demo.length > 0 && (
+        <Band>
+          <Demo listing={listing} />
+        </Band>
+      )}
 
-      {listing.demo.length > 0 && <Demo listing={listing} />}
+      {plans.length > 0 && (
+        <Band>
+          <Pricing listing={listing} plans={plans} chatHref={chatHref} />
+        </Band>
+      )}
 
-      {plans.length > 0 && <Pricing listing={listing} plans={plans} chatHref={chatHref} />}
-
-      <section className="mb-10">
-        <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
-          What you should know
-        </h2>
+      <Band>
+        <BandTitle>What you should know</BandTitle>
         <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-3">
           <Fact
             icon={<Lock className="h-4 w-4" strokeWidth={1.5} />}
@@ -287,23 +457,63 @@ function Listing({
             body="The operator sees that you ran it and how much it cost. What you said to it is not written to anything they can read."
           />
         </div>
-      </section>
+      </Band>
 
-      <section className="rounded-md border border-border bg-sunken p-6 md:p-8">
-        <p className="mb-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
-          Getting started
-        </p>
-        <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
-          Sign in with Google and you get your own copy of {listing.displayName} — its own memory
-          of your work, your own connected accounts, and your own history. Nothing is shared with
-          anyone else who uses it.
+      {/* GETTING STARTED -------------------------------------------------- */}
+      <Band className="bg-sunken">
+        <BandTitle>Getting started</BandTitle>
+        <p className="mb-6 max-w-2xl text-[15px] leading-relaxed text-foreground/80">
+          Sign in with Google and you get your own copy of {listing.displayName} — its own
+          memory of your work, your own connected accounts, and your own history. Nothing is
+          shared with anyone else who uses it.
         </p>
         <LinkButton href={chatHref}>
           Start using it
           <ArrowRight className="h-3.5 w-3.5" />
         </LinkButton>
-      </section>
+      </Band>
+
+      {related.length > 0 && (
+        <Band>
+          <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
+            <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
+              Recently listed
+            </h2>
+            <Link
+              href="/directory"
+              className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground"
+            >
+              All agents
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {related.map((row) => (
+              <AgentCard key={`${row.teamSlug}/${row.agentName}`} listing={row} />
+            ))}
+          </div>
+        </Band>
+      )}
     </>
+  );
+}
+
+function RailFact({
+  icon,
+  label,
+  value,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+}) {
+  return (
+    <div>
+      <dt className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+        <span aria-hidden>{icon}</span>
+        {label}
+      </dt>
+      <dd className="mt-1 text-[13px] leading-snug text-foreground">{value}</dd>
+    </div>
   );
 }
 
@@ -320,8 +530,8 @@ function Demo({ listing }: { listing: PublicListing }) {
       })
     : null;
   return (
-    <section className="mb-10">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+    <>
+      <div className="mb-5 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
           A real conversation
         </h2>
@@ -331,7 +541,7 @@ function Demo({ listing }: { listing: PublicListing }) {
           </p>
         )}
       </div>
-      <Card className="space-y-4 p-5">
+      <Card className="max-w-3xl space-y-4 p-5">
         {listing.demo.map((turn) => (
           <div key={turn.id} className={turn.role === "user" ? "text-right" : "text-left"}>
             <div
@@ -346,11 +556,11 @@ function Demo({ listing }: { listing: PublicListing }) {
           </div>
         ))}
       </Card>
-      <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
+      <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Not a script. {listing.operatorName} had this conversation with {listing.displayName} and
         chose which of it to show — Stranded records the words, they only pick the messages.
       </p>
-    </section>
+    </>
   );
 }
 
@@ -379,7 +589,7 @@ function NotListed({
   chatHref: string;
 }) {
   return (
-    <Card className="p-8">
+    <Card className="max-w-2xl p-8">
       <p className="mb-2 font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
         {team}
       </p>
@@ -419,12 +629,26 @@ function Pricing({
   plans: AgentPlan[];
   chatHref: string;
 }) {
+  // The columns follow the tier count. This grid draws its dividers by
+  // letting `bg-border` show through a 1px gap, which means a row that is not
+  // full does not leave a gap - it leaves a grey rectangle where the missing
+  // tier would be. Four tiers is the cap (`MAX_PLANS_PER_AGENT`), so there are
+  // only four cases and naming them beats a runtime-built class string that
+  // Tailwind cannot see to compile.
+  const columns =
+    plans.length >= 4
+      ? "sm:grid-cols-2 lg:grid-cols-4"
+      : plans.length === 3
+        ? "sm:grid-cols-3"
+        : plans.length === 2
+          ? "sm:grid-cols-2"
+          : "";
   return (
-    <section className="mb-10">
-      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
-        What it costs
-      </h2>
-      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-2">
+    <>
+      <BandTitle>What it costs</BandTitle>
+      <div
+        className={`grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border ${columns}`}
+      >
         {plans.map((plan) => (
           <div key={plan.id} className="bg-card p-5">
             <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -444,7 +668,7 @@ function Pricing({
           </div>
         ))}
       </div>
-      <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
+      <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Billed by {listing.operatorName} through their own payment provider — Stranded never
         holds your card and takes no cut.{" "}
         <Link href={chatHref} className="underline underline-offset-2 hover:text-foreground">
@@ -453,11 +677,11 @@ function Pricing({
         and you can pick a tier from your own dashboard.
       </p>
       {listing.pricingNote && (
-        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
           {listing.pricingNote}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
@@ -465,7 +689,7 @@ function Pricing({
 // published - so it can never appear on a page a customer is reading.
 function PreviewBanner() {
   return (
-    <p className="mb-8 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
+    <p className="flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn">
       <Eye className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
       <span>
         Preview. This is your listing as a stranger would read it &mdash; nobody else can see
