@@ -172,9 +172,27 @@ export default async function Image({
     },
   ].filter((font): font is Exclude<typeof font, null | false | undefined> => Boolean(font));
 
-  const title = listing?.displayName ?? agent;
+  // NOTHING PUBLISHED, NOTHING PERSONALISED - and that is a rule about abuse
+  // rather than about tidiness.
+  //
+  // This first read the agent name out of the URL when the listing was
+  // missing, which seemed harmless: the worst case looked like a card
+  // saying "nothing" for a typo. It is not harmless. The name is a path
+  // segment anybody can choose, so it made this route a way to render
+  // ARBITRARY TEXT, in our typeface, under our wordmark, at an address on
+  // our own domain - which is a phishing image generator with extra steps.
+  // Caught by fetching `/nobody/nothing/opengraph-image/card` against the
+  // deployed preview and reading what came back.
+  //
+  // So every string on this card now comes from a row a builder published,
+  // and an unpublished address gets the generic one. Same answer the page
+  // itself gives a stranger, for the same reason.
+  const title = listing?.displayName ?? "Stranded";
   const operator = listing?.operatorName ?? null;
-  const blurb = listing?.summary ?? listing?.purpose ?? null;
+  const blurb =
+    listing?.summary ??
+    listing?.purpose ??
+    (listing ? null : "A directory of agents that run on a schedule, work for days, and pause for your approval.");
   const footer = [listing?.category, priceLabel].filter((x): x is string => Boolean(x));
 
   return new ImageResponse(
