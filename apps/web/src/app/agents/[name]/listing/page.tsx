@@ -223,7 +223,7 @@ function ListingTab({
           </Field>
           <Field
             label="Pricing note"
-            hint="Descriptive only — Stranded doesn't process payments or enforce this. You bill your own customers through your own processor."
+            hint="A sentence, not a price. Real tiers — what a payment buys and how many runs it grants — live on the Pricing tab, and those are the ones we count."
           >
             <Input
               value={pricingNote}

@@ -8673,6 +8673,44 @@ export default {
       return Response.json(result);
     }
 
+    // GET /api/team/agent/:name/customers - THE METER's read side for the
+    // BUILDER (17 Sep 2026, slice 5). Who is holding runs on this agent, and
+    // how many are left.
+    //
+    // WHAT THIS DELIBERATELY DOES NOT RETURN, because a builder's customer
+    // list is the one place in the product where the privacy posture could
+    // quietly be given away. No name, no email, no run history, no timing,
+    // nothing about what anybody asked the agent. An opaque per-team
+    // `endUserId`, the tier names behind their live grants, and three
+    // numbers - granted, used, left. Those numbers are the quantity the
+    // customer is being BILLED for and the identical figure their own
+    // dashboard shows them; they are not behaviour, and the promise on the
+    // privacy page ("never which person did what") is about behaviour.
+    //
+    // Owner/admin, because it is a commercial read: a member who can talk to
+    // an agent has no business knowing who is paying for it.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/customers") &&
+      request.method === "GET"
+    ) {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "customers") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const validNames = agentNamesForFanout(await team.listAgents());
+      if (!validNames.includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const holders = await team.listAgentAllowances(name);
+      return Response.json({ holders });
+    }
+
     // POST /api/team/agent/:name/metered - does this agent charge?
     //
     // Written from the builder's own Pricing tab in `web` (on when they save

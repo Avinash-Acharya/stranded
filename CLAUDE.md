@@ -214,6 +214,25 @@ rules below — both closed, not up for reinterpretation.
   (a fifth, floored at five runs, capped at the grant) is a constant in both
   Workers, not a setting - the agent's copy is authoritative and ships `low`
   on the frame; `web`'s exists only for the moment before the first frame.
+- **The builder's customer list names nobody** (17 Sep 2026). A builder can
+  finally see who is paying them (`/agents/<name>/customers`), and the
+  privacy page is why that page shows the opaque per-team `endUserId` and the
+  PROCESSOR's own reference instead of a name or an email. Two live promises
+  to every customer are at stake in one screen: that a builder sees usage
+  shape and "never which person did what", and that they "cannot export you
+  as a contact". Neither may be weakened without editing `/privacy` in the
+  same commit - and the right answer is not a weaker version of the list: a
+  builder wanting the name, the card and the invoices opens their own Stripe,
+  which has all three plus a refund button, and `cus_...` is what gets them
+  there. Run counts DO cross, and that is a different thing: a count is the
+  quantity being billed for, it is the identical number the customer sees on
+  their own dashboard, and a bill nobody can itemise is not a bill. The list
+  is a JOIN and has to be - D1 drives the roster (it alone holds everyone who
+  ever paid, lapsed customers included) and the meter fills in what is left
+  (it alone knows), so neither store can answer alone and the merge happens
+  in `web`, the one Worker that can reach both. A meter that cannot be
+  reached degrades to the ledger rather than erroring: what was bought is
+  still right, usage is merely stale.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

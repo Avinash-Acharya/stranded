@@ -5,6 +5,7 @@ import {
   consumeRun,
   dropAgentAllowances,
   isLowBalance,
+  listAllowanceHolders,
   lowBalanceThreshold,
   pruneAllowances,
   readBalance,
@@ -375,5 +376,78 @@ describe("what a consumed run reports back", () => {
     // Threshold on 8 runs is 5, so the warning starts once 5 are left (the
     // third turn) and stops at zero (the eighth).
     expect(seen).toEqual([false, false, true, true, true, true, true, false]);
+  });
+});
+
+// THE BUILDER'S SIDE OF THE METER. One question about every customer at once,
+// and the number beside somebody's name has to be the number that person sees
+// on their own dashboard - so these assert against `readBalance` wherever the
+// two could disagree.
+describe("listing who holds runs", () => {
+  it("is empty for an agent nobody has bought", () => {
+    const sql = makeSql();
+    expect(listAllowanceHolders(sql, "triage", NOW)).toEqual([]);
+  });
+
+  it("gives one row per customer, not one per grant", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "g1", endUserId: "u1", runs: 100 }), NOW);
+    recordGrant(
+      sql,
+      grant({ grantKey: "g2", endUserId: "u1", runs: 500, planName: "Pack", expiresAt: null }),
+      NOW,
+    );
+    recordGrant(sql, grant({ grantKey: "g3", endUserId: "u2", runs: 50 }), NOW);
+
+    const holders = listAllowanceHolders(sql, "triage", NOW);
+    expect(holders).toHaveLength(2);
+    const u1 = holders.find((h) => h.endUserId === "u1")!;
+    expect(u1.granted).toBe(600);
+    expect(u1.planNames).toEqual(["Starter", "Pack"]);
+  });
+
+  it("agrees with readBalance for every customer it lists", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "g1", endUserId: "u1", runs: 10 }), NOW);
+    recordGrant(sql, grant({ grantKey: "g2", endUserId: "u1", runs: 20, expiresAt: null }), NOW);
+    recordGrant(sql, grant({ grantKey: "g3", endUserId: "u2", runs: 7 }), NOW);
+    for (let i = 0; i < 12; i++) consumeRun(sql, { endUserId: "u1", agentName: "triage" }, NOW);
+    consumeRun(sql, { endUserId: "u2", agentName: "triage" }, NOW);
+
+    for (const holder of listAllowanceHolders(sql, "triage", NOW)) {
+      const direct = readBalance(sql, { endUserId: holder.endUserId, agentName: "triage" }, NOW);
+      expect(holder.granted).toBe(direct.granted);
+      expect(holder.used).toBe(direct.used);
+      expect(holder.remaining).toBe(direct.remaining);
+      expect(holder.resetsAt).toBe(direct.resetsAt);
+    }
+  });
+
+  // A lapsed customer is not a customer with runs. They still exist in D1's
+  // ledger, which is what puts them on the builder's page as "Lapsed" - see
+  // web's customers.ts - but the meter has nothing live to report.
+  it("leaves out a customer whose every grant has expired", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "g1", endUserId: "u1", expiresAt: NOW - DAY }), NOW - 2 * DAY);
+    recordGrant(sql, grant({ grantKey: "g2", endUserId: "u2" }), NOW);
+    expect(listAllowanceHolders(sql, "triage", NOW).map((h) => h.endUserId)).toEqual(["u2"]);
+  });
+
+  // The builder's list is per agent, and a team sells more than one.
+  it("never leaks another agent's customers", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "g1", endUserId: "u1", agentName: "triage" }), NOW);
+    recordGrant(sql, grant({ grantKey: "g2", endUserId: "u2", agentName: "billing" }), NOW);
+    expect(listAllowanceHolders(sql, "triage", NOW).map((h) => h.endUserId)).toEqual(["u1"]);
+  });
+
+  // Same rule `readBalance` applies: a month already spent to zero expiring
+  // tonight is not a renewal anybody is waiting for.
+  it("ignores a spent grant when saying when things reset", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "g1", runs: 2, expiresAt: NOW + DAY }), NOW);
+    recordGrant(sql, grant({ grantKey: "g2", runs: 5, expiresAt: NOW + 10 * DAY }), NOW);
+    for (let i = 0; i < 2; i++) consumeRun(sql, WHO, NOW);
+    expect(listAllowanceHolders(sql, "triage", NOW)[0]!.resetsAt).toBe(NOW + 10 * DAY);
   });
 });

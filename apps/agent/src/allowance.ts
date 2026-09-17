@@ -348,6 +348,94 @@ export function summariseAllowance(
 }
 
 /**
+ * WHO HOLDS RUNS ON THIS AGENT RIGHT NOW (17 Sep 2026, slice 5) - the meter's
+ * half of the builder's customer list.
+ *
+ * WHY THIS IS A SEPARATE READ RATHER THAN `readBalance` IN A LOOP. The
+ * builder's list is one question about every customer at once, and a loop
+ * would be one SQL round trip per person on a table whose whole point is that
+ * it is cheap to scan. One indexed scan, folded in memory, is the same answer
+ * for any number of customers.
+ *
+ * LIVE GRANTS ONLY, and identically to `readBalance` - same predicate, same
+ * ordering - because the number a builder sees next to somebody's name has to
+ * be the number that customer sees on their own dashboard. Two different
+ * definitions of "remaining" on two screens is a support conversation nobody
+ * can win.
+ *
+ * NO IDENTITY AND NO BEHAVIOUR COMES OUT OF HERE. An opaque per-team
+ * `endUserId`, a count of runs and a tier name. Who that id belongs to is a
+ * question only D1 can answer and the route above deliberately does not ask;
+ * what they did with the runs is not recorded anywhere this could reach.
+ */
+export interface AllowanceHolder {
+  endUserId: string;
+  granted: number;
+  used: number;
+  remaining: number;
+  resetsAt: number | null;
+  planNames: string[];
+}
+
+export function listAllowanceHolders(
+  sql: SqlTaggedTemplate,
+  agentName: string,
+  now = Date.now(),
+): AllowanceHolder[] {
+  const rows = sql<{
+    end_user_id: string;
+    plan_name: string | null;
+    runs: number;
+    used: number;
+    expires_at: number | null;
+  }>`
+    SELECT end_user_id, plan_name, runs, used, expires_at
+    FROM end_user_allowance
+    WHERE agent_name = ${agentName}
+      AND (expires_at IS NULL OR expires_at > ${now})
+    ORDER BY end_user_id, (expires_at IS NULL), expires_at, created_at
+  `;
+
+  const byUser = new Map<string, AllowanceHolder>();
+  // Tracked beside the holder rather than on it: a grant already spent to
+  // zero must not move the reset date, for the reason `readBalance` gives -
+  // it promises a refill that no payment is going to cause.
+  const expiries = new Map<string, number[]>();
+
+  for (const row of rows) {
+    let holder = byUser.get(row.end_user_id);
+    if (!holder) {
+      holder = {
+        endUserId: row.end_user_id,
+        granted: 0,
+        used: 0,
+        remaining: 0,
+        resetsAt: null,
+        planNames: [],
+      };
+      byUser.set(row.end_user_id, holder);
+      expiries.set(row.end_user_id, []);
+    }
+    holder.granted += row.runs;
+    holder.used += row.used;
+    if (row.plan_name && !holder.planNames.includes(row.plan_name)) {
+      holder.planNames.push(row.plan_name);
+    }
+    if (row.expires_at !== null && row.used < row.runs) {
+      expiries.get(row.end_user_id)!.push(row.expires_at);
+    }
+  }
+
+  for (const holder of byUser.values()) {
+    holder.remaining = Math.max(0, holder.granted - holder.used);
+    const live = expiries.get(holder.endUserId) ?? [];
+    holder.resetsAt = live.length > 0 ? Math.min(...live) : null;
+  }
+
+  return [...byUser.values()];
+}
+
+/**
  * Everything this agent ever granted anybody, gone.
  *
  * Called from `removeAgent` when a builder deletes an agent. Scoped by agent

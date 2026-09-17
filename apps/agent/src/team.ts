@@ -46,11 +46,13 @@ import {
 import {
   consumeRun as consumeRunRow,
   dropAgentAllowances as dropAllowancesForAgent,
+  listAllowanceHolders as listAllowanceHolderRows,
   pruneAllowances as pruneAllowanceRows,
   recordGrant as recordGrantRow,
   refundRun as refundRunRow,
   summariseAllowance as summariseAllowanceRows,
   type AllowanceGrant,
+  type AllowanceHolder,
   type AllowanceSummary,
   type ConsumeResult,
 } from "./allowance";
@@ -1948,6 +1950,17 @@ export class TeamDO extends Agent<Env> {
   }): Promise<AllowanceSummary> {
     this.ensureReady();
     return summariseAllowanceRows(this.sql.bind(this), input);
+  }
+
+  /**
+   * Everyone holding runs on one agent, for the BUILDER's customer list
+   * (17 Sep 2026). Owner/admin only on the way in - see the route in
+   * server.ts - and opaque on the way out: ids and counts, never a name and
+   * never anything about what a customer did with the runs.
+   */
+  async listAgentAllowances(agentName: string): Promise<AllowanceHolder[]> {
+    this.ensureReady();
+    return listAllowanceHolderRows(this.sql.bind(this), agentName);
   }
 
   /**

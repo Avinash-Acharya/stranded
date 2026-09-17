@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info, Plus, Trash2 } from "lucide-react";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
+import { ProcessorCard } from "@/components/app/processor-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -163,69 +164,77 @@ function PricingTab({
   const currency = drafts[0]?.currency ?? "usd";
 
   return (
-    <form
-      className="space-y-6"
-      onSubmit={(e) => {
-        e.preventDefault();
-        save.mutate(drafts);
-      }}
-    >
-      <HowThisWorks />
+    <div className="space-y-6">
+      {/* OUTSIDE THE FORM, deliberately. The processor card has its own text
+          input for the signing secret, and an input nested in this form means
+          pressing Enter in it saves the pricing tiers instead - a keystroke
+          that silently does the wrong one of two adjacent jobs. */}
+      <ProcessorCard canManage={canManage} />
 
-      {drafts.length === 0 ? (
-        <Card className="p-6">
-          <p className="text-[13px] leading-relaxed text-muted-foreground">
-            No tiers yet, so this agent is free and uncounted — anyone signed in can use it as
-            much as they like. Add a tier to say what it costs.
-          </p>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {drafts.map((draft, index) => (
-            <TierCard
-              key={draft.key}
-              draft={draft}
-              index={index}
-              canManage={canManage}
-              onChange={(changes) => patch(draft.key, changes)}
-              onRemove={() => {
-                setSaved(false);
-                setDrafts((rows) => (rows ?? []).filter((r) => r.key !== draft.key));
-              }}
-            />
-          ))}
-        </div>
-      )}
+      <form
+        className="space-y-6"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(drafts);
+        }}
+      >
+        <HowThisWorks />
 
-      {canManage && drafts.length < MAX_PLANS_PER_AGENT && (
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            setSaved(false);
-            setDrafts((rows) => [...(rows ?? []), emptyDraft(currency)]);
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          Add a tier
-        </Button>
-      )}
+        {drafts.length === 0 ? (
+          <Card className="p-6">
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              No tiers yet, so this agent is free and uncounted — anyone signed in can use it as
+              much as they like. Add a tier to say what it costs.
+            </p>
+          </Card>
+        ) : (
+          <div className="space-y-3">
+            {drafts.map((draft, index) => (
+              <TierCard
+                key={draft.key}
+                draft={draft}
+                index={index}
+                canManage={canManage}
+                onChange={(changes) => patch(draft.key, changes)}
+                onRemove={() => {
+                  setSaved(false);
+                  setDrafts((rows) => (rows ?? []).filter((r) => r.key !== draft.key));
+                }}
+              />
+            ))}
+          </div>
+        )}
 
-      <AgentSaveBar
-        canManage={canManage}
-        saving={save.isPending}
-        saved={saved}
-        error={save.error ? (save.error as Error).message : null}
-      />
-    </form>
+        {canManage && drafts.length < MAX_PLANS_PER_AGENT && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setSaved(false);
+              setDrafts((rows) => [...(rows ?? []), emptyDraft(currency)]);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add a tier
+          </Button>
+        )}
+
+        <AgentSaveBar
+          canManage={canManage}
+          saving={save.isPending}
+          saved={saved}
+          error={save.error ? (save.error as Error).message : null}
+        />
+      </form>
+    </div>
   );
 }
 
-/** The honest part. Pricing is declared here and shown on the public page from
- *  the moment it is saved; what is NOT here yet is the thing that turns a
- *  payment into an allowance, and a builder who assumed otherwise would be
- *  selling something nobody gets. Said plainly rather than left to be
- *  discovered. */
+/** The honest part, kept honest. This said "what is NOT here yet is the thing
+ *  that turns a payment into an allowance" until the meter shipped on
+ *  17 Sep 2026; it now does, and the sentence that warned about it would be
+ *  the lie it was written to prevent. What is still true and still worth
+ *  saying out loud is which side of the money each party is on. */
 function HowThisWorks() {
   return (
     <Card className="p-5">

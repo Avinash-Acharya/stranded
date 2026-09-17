@@ -7,6 +7,7 @@ import {
   Receipt,
   SlidersHorizontal,
   Store,
+  Users,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -52,6 +53,7 @@ export const AGENT_TABS: AgentTab[] = [
   { segment: "connections", label: "Connections", icon: Plug },
   { segment: "listing", label: "Listing", icon: Store },
   { segment: "pricing", label: "Pricing", icon: Receipt },
+  { segment: "customers", label: "Customers", icon: Users },
   { segment: "analytics", label: "Analytics", icon: Activity },
 ];
 
