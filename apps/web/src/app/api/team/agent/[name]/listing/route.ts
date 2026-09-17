@@ -4,6 +4,7 @@ import { mintEndUserTeamToken } from "@/lib/end-user-token";
 import { resolveTeamSlugById } from "@/lib/team-lookup";
 import { selectDemoTurns, type TranscriptTurn } from "@/lib/listing-demo";
 import { getOwnListing, unpublishListing, upsertListing } from "@/lib/listings";
+import { listPlans } from "@/lib/plans";
 
 // PUBLISHING AN AGENT (17 Sep 2026) - the write side of `agent_listing`, and
 // the only route that may set `publishedAt`.
@@ -98,9 +99,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ name
   const slug = await resolveTeamSlugById(env.DB, minted.teamId);
   if (!slug) return Response.json({ error: "This team has no public address." }, { status: 400 });
 
-  const [listing, transcript] = await Promise.all([
+  const [listing, transcript, plans] = await Promise.all([
     getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name }),
     readOwnTranscript(env, request.headers, { teamSlug: slug, agentName: name }),
+    listPlans(env.DB, { organizationId: minted.teamId, agentName: name }),
   ]);
 
   return Response.json({
@@ -108,6 +110,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ name
     listing,
     transcript: transcript.turns,
     transcriptError: transcript.error,
+    // Just the count: the checklist on this tab needs to know whether the cost
+    // question has been answered somewhere, and the answer itself lives on the
+    // Pricing tab. Sending the tiers here too would be two pages owning one
+    // piece of state.
+    planCount: plans.length,
   });
 }
 
@@ -151,10 +158,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   // page before anyone else can, which is most useful precisely while it is
   // still incomplete - refusing to save one until it is finished would make
   // the preview available only once it was no longer needed.
+  //
+  // A DECLARED PLAN SATISFIES THE COST REQUIREMENT. The free-text note and the
+  // Pricing tab answer the same question - "what does this cost" - and asking
+  // for both would mean a builder who has set out real tiers still being told
+  // their listing is incomplete until they wrote a sentence restating them.
+  // The note stays useful for the things a tier cannot say ("first month on
+  // us"), which is why it is an alternative rather than a replacement.
+  const plans = await listPlans(env.DB, { organizationId: minted.teamId, agentName: name });
   const missing: string[] = [];
   if (!copy.category?.trim()) missing.push("a category");
   if (!copy.description?.trim()) missing.push("a description");
-  if (!copy.pricingNote?.trim()) missing.push("a note on what it costs");
+  if (!copy.pricingNote?.trim() && plans.length === 0) {
+    missing.push("a price - either a tier on the Pricing tab, or a note on what it costs");
+  }
   if (!body.draft && missing.length > 0) {
     return Response.json(
       { error: `Still needs ${missing.join(", ")} before it can be listed.` },

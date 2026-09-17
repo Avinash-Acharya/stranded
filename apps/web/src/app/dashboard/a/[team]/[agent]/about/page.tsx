@@ -11,6 +11,7 @@ import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { agentListingHref } from "@/lib/customer-nav";
+import { planAllowanceLabel, planPriceLabel, type AgentPlan } from "@/lib/plans";
 
 // WHO YOU ARE BUYING FROM, AND WHAT THEY SAID IT WOULD DO.
 //
@@ -21,9 +22,20 @@ import { agentListingHref } from "@/lib/customer-nav";
 // out to a marketing page and hoping it has not quietly changed.
 //
 // It is also where the honest caveats live, because they are about the
-// RELATIONSHIP rather than about any one screen: the pricing note is
-// descriptive and Stranded is not in the money flow; the operator - not
-// Stranded - is who you go to when the agent is wrong.
+// RELATIONSHIP rather than about any one screen: the operator - not Stranded -
+// is who you go to when the agent is wrong, and it is their payment provider,
+// not ours, that takes the money.
+//
+// THE PRICE IS THE ONE THING READ LIVE. Everything else on this page comes
+// from the operator's listing, which is a snapshot on purpose. A price is not
+// copy - a stale one is a number somebody acts on - so the tiers are fetched
+// fresh, and the link that buys one is built on the server so that the
+// reference identifying this customer never has to be handed to the browser
+// on its own.
+
+/** A tier as this customer sees it: the operator's declaration, plus the link
+ *  that buys it, already carrying the reference that says who is paying. */
+type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
 
 export default function CustomerAgentAboutPage() {
   const params = useParams<{ team: string; agent: string }>();
@@ -36,6 +48,25 @@ export default function CustomerAgentAboutPage() {
   });
   const teamRow = teams?.find((t) => t.slug === team);
   const agent = teamRow?.agents.find((a) => a.name === agentName);
+
+  const { data: plans } = useQuery({
+    queryKey: ["my-agent-plans", team, agentName],
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/me/plans?team=${encodeURIComponent(team)}&agent=${encodeURIComponent(agentName)}`,
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        plans?: PurchasablePlan[];
+        error?: string;
+      };
+      if (!res.ok || body.error) throw new Error(body.error ?? "Could not read the pricing.");
+      return body.plans ?? [];
+    },
+    // A pricing read failing must not take the rest of the page with it: what
+    // this card falls back to is the operator's own sentence about cost, which
+    // is what was here before tiers existed at all.
+    retry: false,
+  });
 
   return (
     <CustomerAgentShell team={team} agent={agentName}>
@@ -77,15 +108,34 @@ export default function CustomerAgentAboutPage() {
               )}
             </Card>
 
-            <Card className="space-y-3 p-6">
+            <Card className="space-y-4 p-6">
               <SectionHeader label="What it costs" />
-              <p className="text-sm leading-relaxed text-foreground/80">
-                {agent.pricingNote ?? "Its operator has not said."}
-              </p>
+              {plans && plans.length > 0 ? (
+                <>
+                  <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-2">
+                    {plans.map((plan) => (
+                      <PlanTier
+                        key={plan.id}
+                        plan={plan}
+                        operator={teamRow?.name ?? "its operator"}
+                      />
+                    ))}
+                  </div>
+                  {agent.pricingNote && (
+                    <p className="text-[13px] leading-relaxed text-muted-foreground">
+                      {agent.pricingNote}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm leading-relaxed text-foreground/80">
+                  {agent.pricingNote ?? "Its operator has not said."}
+                </p>
+              )}
               <p className="text-[13px] leading-relaxed text-muted-foreground">
-                Descriptive only. Stranded does not process payments for this agent and enforces
-                nothing here — whatever you pay, if anything, you pay to{" "}
-                {teamRow?.name ?? "its operator"} directly.
+                You pay {teamRow?.name ?? "its operator"} through their own payment provider.
+                Stranded never sees your card, takes no cut, and cannot refund you — that is
+                theirs to do.
               </p>
             </Card>
 
@@ -129,5 +179,45 @@ export default function CustomerAgentAboutPage() {
         )}
       </PageBody>
     </CustomerAgentShell>
+  );
+}
+
+/** A tier, plus the one button that leaves this product.
+ *
+ *  The link is whatever the operator pasted on their own Pricing tab, with a
+ *  reference appended server-side saying who is paying. It is deliberately a
+ *  plain link and not a form: Stranded initiates no charge, holds no key to
+ *  anybody's processor, and the last thing it does in this flow is hand over a
+ *  URL. `rel="noopener"` because that destination is a third party's page. */
+function PlanTier({ plan, operator }: { plan: PurchasablePlan; operator: string }) {
+  return (
+    <div className="bg-card p-5">
+      <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+        {plan.name}
+      </p>
+      <p className="mb-1 font-sans text-[22px] font-bold leading-none tracking-tight">
+        {planPriceLabel(plan)}
+      </p>
+      <p className="text-[13px] leading-relaxed text-foreground/80">
+        {planAllowanceLabel(plan)}
+      </p>
+      {plan.blurb && (
+        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{plan.blurb}</p>
+      )}
+      {plan.checkoutHref && (
+        <div className="mt-4">
+          <LinkButton
+            href={plan.checkoutHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="outline"
+            size="sm"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Pay {operator}
+          </LinkButton>
+        </div>
+      )}
+    </div>
   );
 }

@@ -634,3 +634,95 @@ export const agentListingRelations = relations(agentListing, ({ one }) => ({
     references: [organization.id],
   }),
 }));
+
+// BUILDER-DECLARED PLANS (17 Sep 2026) - what an agent costs, in a shape a
+// machine can meter against, rather than the free-text `pricingNote` beside it.
+//
+// STRANDED IS NOT IN THE MONEY FLOW AND THIS TABLE DOES NOT PUT IT THERE. The
+// builder keeps their own processor, their own checkout, their own customer
+// relationship; an India-based entity cannot act as a payment aggregator, so
+// there is no Connect, no platform account, no revenue share and no payout
+// anywhere in this design. What a row here says is "a payment of this size
+// buys this much use of this agent" - a declaration, not an integration. Money
+// in is the builder's processor's job. Metering and cutoff are ours.
+//
+// ONE MECHANISM, NOT THREE. A plan grants a number of RUNS and optionally
+// expires:
+//   flat monthly   -> grants N, period "month", expires at the period end
+//   prepaid credits-> grants N, period "once",  never expires
+//   free tier      -> grants N, price 0, no checkout URL, expires or not
+// There is no `kind` column and no branch on one, because the difference
+// between a subscription and a credit pack is entirely "does the grant
+// expire". Everything downstream sums live grants and subtracts use.
+//
+// NOTHING RESETS ON A SCHEDULE. A new period exists because a renewal payment
+// arrived, so there is no cron that can grant an unpaid month and no clock to
+// get wrong. `period` here only sets how far out a grant's expiry is written
+// when one lands.
+//
+// THE PRICE IS READ LIVE, unlike the listing copy beside it. `agent_listing`
+// is deliberately a snapshot so a builder's words cannot change under a
+// customer mid-read, but a price is not copy: a stale one is a number somebody
+// may act on, and the drift warning that suits a description does not suit a
+// bill. So the public page joins this table at request time and a price change
+// is live the moment it is saved.
+export const agentPlan = sqliteTable(
+  "agent_plan",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** The agent's DO name. Not a foreign key - the agent registry lives in
+     *  Durable Object storage, which D1 cannot reference. */
+    agentName: text("agent_name").notNull(),
+    /** The builder's name for the tier: "Starter", "Pro", "Top-up". */
+    name: text("name").notNull(),
+    /** One line under the name on the public card. Optional. */
+    blurb: text("blurb"),
+    /** MINOR UNITS (cents, paise) so no float ever touches a price. 0 is a
+     *  free tier, which is a real plan and not an absence of one. */
+    priceAmount: integer("price_amount").notNull().default(0),
+    /** ISO 4217, lower case, as processors write it. */
+    currency: text("currency").notNull().default("usd"),
+    /** How many runs one payment buys. The unit is a RUN, decided rather than
+     *  assumed: it is the thing a customer can count, and the only quantity
+     *  every one of the seven triggers produces exactly one of. */
+    grantRuns: integer("grant_runs").notNull(),
+    /** "month"/"year" expire the grant at the end of that period and expect a
+     *  renewal to replace it; "once" never expires, which is what makes a
+     *  credit pack and a subscription the same row. */
+    period: text("period", { enum: ["month", "year", "once"] })
+      .notNull()
+      .default("month"),
+    /** The BUILDER'S OWN checkout link - a Stripe Payment Link, a Razorpay
+     *  page, anything that takes money on their account. Stranded appends
+     *  `client_reference_id` and sends the customer there; it never sees the
+     *  payment. NULL means this tier needs no payment (a free tier), which is
+     *  the only case where a grant can land without one. */
+    checkoutUrl: text("checkout_url"),
+    /** Display order on the public page. */
+    sort: integer("sort").notNull().default(0),
+    /** ARCHIVED, NEVER DELETED. Entitlement events reference the plan that
+     *  granted them, and a ledger whose grants point at rows that no longer
+     *  exist cannot be audited. Archiving hides a tier from the public page
+     *  and stops new signups; it leaves everyone already on it alone. */
+    archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    index("agent_plan_org_agent_idx").on(table.organizationId, table.agentName),
+  ],
+);
+
+export const agentPlanRelations = relations(agentPlan, ({ one }) => ({
+  organization: one(organization, {
+    fields: [agentPlan.organizationId],
+    references: [organization.id],
+  }),
+}));

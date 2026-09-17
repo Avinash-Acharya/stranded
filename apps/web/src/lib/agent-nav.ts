@@ -4,6 +4,7 @@ import {
   CalendarClock,
   MessageSquare,
   Plug,
+  Receipt,
   SlidersHorizontal,
   Store,
   Zap,
@@ -50,6 +51,7 @@ export const AGENT_TABS: AgentTab[] = [
   { segment: "triggers", label: "Triggers", icon: Zap },
   { segment: "connections", label: "Connections", icon: Plug },
   { segment: "listing", label: "Listing", icon: Store },
+  { segment: "pricing", label: "Pricing", icon: Receipt },
   { segment: "analytics", label: "Analytics", icon: Activity },
 ];
 

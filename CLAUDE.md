@@ -131,6 +131,28 @@ rules below — both closed, not up for reinterpretation.
   purpose: customer schedules are a grant the operator may not have given, and a nav row
   leading to "not offered" is the disabled-control-as-upsell `end-user-schedules.tsx` refuses
   to draw.
+- **Money never flows through Stranded, and `agent_plan` is a declaration rather
+  than an integration** (17 Sep 2026). The builder keeps their own processor; we
+  hold no API key for it, initiate no charge, take no cut - an India-based entity
+  cannot act as a payment aggregator, so there is no Connect, no platform account
+  and no payout anywhere in this design. A tier grants a number of RUNS and
+  optionally expires, which is the whole difference between a subscription
+  ("month"/"year"), a prepaid pack ("once") and a free tier (price 0) - there is
+  no `kind` column and must not become one. **Nothing resets on a schedule**: a
+  new period exists because a renewal arrived, so no cron can grant an unpaid
+  month. A customer is matched to their payment by `client_reference_id` =
+  `end_user.id` (verified against Stripe's payment-link docs: alphanumeric,
+  dashes, underscores, <=200 chars, echoed on `checkout.session.completed`),
+  never by billing email - an email match attaches a payment to the wrong person
+  the first time somebody pays from an address that is not their Google login.
+  Renewal events carry no reference, so the FIRST payment has to bind
+  `(provider, customer, subscription) -> end_user_id` or nothing later can be
+  matched. A plan is a capability grant like `enabled_vendors` and
+  `end_user_mcp`: human-written, owner/admin, and deliberately absent from
+  `applyConfigPatch`/`propose_config` so an agent can never edit the terms its
+  own runs are paid for under. **The price is the one listing field read LIVE**
+  rather than snapshotted - a stale description is a drift warning, a stale
+  number is something a customer acts on.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

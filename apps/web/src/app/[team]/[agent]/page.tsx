@@ -13,6 +13,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { getOwnListing, getPublishedListing, type PublicListing } from "@/lib/listings";
+import {
+  listPlansBySlug,
+  planAllowanceLabel,
+  planPriceLabel,
+  type AgentPlan,
+} from "@/lib/plans";
 
 // THE AGENT'S OWN PAGE (17 Sep 2026) - `stranded.page/<team>/<agent>`, the
 // shortest address in the product.
@@ -51,6 +57,11 @@ const loadListing = cache(
     return getPublishedListing(env.DB, { teamSlug: team, agentName: agent });
   },
 );
+
+const loadPlans = cache(async (team: string, agent: string): Promise<AgentPlan[]> => {
+  const { env } = await getCloudflareContext({ async: true });
+  return listPlansBySlug(env.DB, { teamSlug: team, agentName: agent }).catch(() => []);
+});
 
 /**
  * The DRAFT, for the one person allowed to see it: somebody on the team that
@@ -147,6 +158,15 @@ export default async function AgentListingPage({
   // builder previewing one sees what their readers see.
   const draft = wantsPreview && !published ? await loadDraft(team, agent) : null;
   const listing = published ?? draft;
+
+  // PRICING IS READ LIVE, unlike everything above it.
+  //
+  // The listing itself is a snapshot on purpose - a builder's words should not
+  // change under somebody mid-read. A price is not words. A stale one is a
+  // number a customer may act on, and the drift warning that suits a
+  // description does not suit a bill, so this one field joins at request time
+  // and a change is public the moment it is saved.
+  const plans = listing ? await loadPlans(team, agent) : [];
   const chatHref = `/dashboard/a/${encodeURIComponent(team)}/${encodeURIComponent(agent)}/chat`;
 
   return (
@@ -172,7 +192,7 @@ export default async function AgentListingPage({
           {!listing ? (
             <NotListed team={team} agent={agent} chatHref={chatHref} />
           ) : (
-            <Listing listing={listing} chatHref={chatHref} />
+            <Listing listing={listing} plans={plans} chatHref={chatHref} />
           )}
         </div>
       </main>
@@ -193,7 +213,19 @@ export default async function AgentListingPage({
   );
 }
 
-function Listing({ listing, chatHref }: { listing: PublicListing; chatHref: string }) {
+function Listing({
+  listing,
+  plans,
+  chatHref,
+}: {
+  listing: PublicListing;
+  plans: AgentPlan[];
+  chatHref: string;
+}) {
+  // "From $5/mo" beside the button, because the one thing somebody wants next
+  // to a call to action is the smallest number they could pay. The free tier
+  // wins that comparison when there is one, which is the honest answer.
+  const cheapest = plans.length > 0 ? [...plans].sort((a, b) => a.priceAmount - b.priceAmount)[0]! : null;
   return (
     <>
       <div className="mb-10">
@@ -221,12 +253,18 @@ function Listing({ listing, chatHref }: { listing: PublicListing; chatHref: stri
             <ArrowRight className="h-3.5 w-3.5" />
           </LinkButton>
           <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-            {listing.pricingNote ?? "Pricing not stated"}
+            {cheapest
+              ? plans.length > 1
+                ? `From ${planPriceLabel(cheapest)}`
+                : planPriceLabel(cheapest)
+              : (listing.pricingNote ?? "Pricing not stated")}
           </span>
         </div>
       </div>
 
       {listing.demo.length > 0 && <Demo listing={listing} />}
+
+      {plans.length > 0 && <Pricing listing={listing} plans={plans} chatHref={chatHref} />}
 
       <section className="mb-10">
         <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
@@ -356,6 +394,70 @@ function NotListed({
         <ArrowRight className="h-3.5 w-3.5" />
       </LinkButton>
     </Card>
+  );
+}
+
+/**
+ * The tiers, as their builder declared them.
+ *
+ * NO CHECKOUT BUTTON HERE, deliberately. A payment has to be attributable to
+ * somebody, and the reference that makes that possible is the reader's
+ * end-user id - which does not exist until they have signed in and this
+ * operator has a row for them. Putting a Pay link on a page a stranger can
+ * load would mean either sending them to checkout with no reference (a payment
+ * nobody can match) or inventing one (a payment matched to the wrong person).
+ * So the public page prices the thing and the button says "start", and the
+ * actual Subscribe link lives inside the customer's own dashboard, where we
+ * know who they are.
+ */
+function Pricing({
+  listing,
+  plans,
+  chatHref,
+}: {
+  listing: PublicListing;
+  plans: AgentPlan[];
+  chatHref: string;
+}) {
+  return (
+    <section className="mb-10">
+      <h2 className="mb-4 font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
+        What it costs
+      </h2>
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-2">
+        {plans.map((plan) => (
+          <div key={plan.id} className="bg-card p-5">
+            <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+              {plan.name}
+            </p>
+            <p className="mb-1 font-sans text-[22px] font-bold leading-none tracking-tight">
+              {planPriceLabel(plan)}
+            </p>
+            <p className="text-[13px] leading-relaxed text-foreground/80">
+              {planAllowanceLabel(plan)}
+            </p>
+            {plan.blurb && (
+              <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                {plan.blurb}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
+        Billed by {listing.operatorName} through their own payment provider — Stranded never
+        holds your card and takes no cut.{" "}
+        <Link href={chatHref} className="underline underline-offset-2 hover:text-foreground">
+          Start using it
+        </Link>{" "}
+        and you can pick a tier from your own dashboard.
+      </p>
+      {listing.pricingNote && (
+        <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+          {listing.pricingNote}
+        </p>
+      )}
+    </section>
   );
 }
 

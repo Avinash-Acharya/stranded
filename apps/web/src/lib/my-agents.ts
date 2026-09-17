@@ -43,6 +43,10 @@ export interface EndUserTeam {
   endUserId: string;
   /** When they first used anything from this team. */
   since: Date;
+  /** The owning `organization.id`. Carried because the callers that have a
+   *  slug almost always need the id next, and looking it up again is a second
+   *  read of a row this query has already joined. */
+  organizationId: string;
 }
 
 export async function listEndUserTeams(
@@ -56,6 +60,7 @@ export async function listEndUserTeams(
       name: schema.organization.name,
       endUserId: schema.endUser.id,
       since: schema.endUser.createdAt,
+      organizationId: schema.endUser.organizationId,
     })
     .from(schema.endUser)
     .innerJoin(schema.organization, eq(schema.organization.id, schema.endUser.organizationId))
@@ -93,6 +98,7 @@ export async function findEndUserTeamBySlug(
       name: schema.organization.name,
       endUserId: schema.endUser.id,
       since: schema.endUser.createdAt,
+      organizationId: schema.endUser.organizationId,
     })
     .from(schema.endUser)
     .innerJoin(schema.organization, eq(schema.organization.id, schema.endUser.organizationId))

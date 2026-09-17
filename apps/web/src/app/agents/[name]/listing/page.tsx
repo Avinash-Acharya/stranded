@@ -44,6 +44,9 @@ type ListingResponse = {
   listing: PublicListing | null;
   transcript: TranscriptTurn[];
   transcriptError: string | null;
+  /** How many live tiers the Pricing tab holds. A listing needs a price from
+   *  one place or the other, never both. */
+  planCount?: number;
   error?: string;
 };
 
@@ -179,7 +182,10 @@ function ListingTab({
     },
     { label: "A category", done: Boolean(category.trim()) },
     { label: "A description", done: Boolean(description.trim()) },
-    { label: "A note on what it costs", done: Boolean(pricingNote.trim()) },
+    {
+      label: "A price — a tier, or a note here",
+      done: Boolean(pricingNote.trim()) || (listingQuery.data?.planCount ?? 0) > 0,
+    },
     {
       label: "A recorded conversation to show",
       done: demoIds.length > 0,

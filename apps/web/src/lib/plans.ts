@@ -1,0 +1,354 @@
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "./db/schema";
+
+// WHAT AN AGENT COSTS - reads and writes of `agent_plan`. See the table's own
+// comment in schema.ts for why a subscription, a credit pack and a free tier
+// are one row shape rather than three.
+//
+// THE MONEY NEVER COMES THROUGH HERE. A plan carries the builder's own
+// checkout URL and this module's job at the end of the flow is to append one
+// query parameter to it before the customer leaves. Stranded holds no API key
+// for anybody's processor, initiates no charge, and takes no cut.
+
+export const PLAN_PERIODS = ["month", "year", "once"] as const;
+export type PlanPeriod = (typeof PLAN_PERIODS)[number];
+
+/** At most this many tiers per agent. A pricing page with more than a handful
+ *  of columns is a pricing page nobody reads, and the cap is also what stops
+ *  this table being a free-form store. */
+export const MAX_PLANS_PER_AGENT = 4;
+export const MAX_PLAN_NAME = 32;
+export const MAX_PLAN_BLURB = 80;
+/** Currencies are three letters by definition; anything else is a typo or an
+ *  attempt to put something else in the column. */
+const CURRENCY_RE = /^[a-z]{3}$/;
+
+export type AgentPlan = {
+  id: string;
+  agentName: string;
+  name: string;
+  blurb: string | null;
+  priceAmount: number;
+  currency: string;
+  grantRuns: number;
+  period: PlanPeriod;
+  checkoutUrl: string | null;
+  sort: number;
+  archivedAt: string | null;
+};
+
+type Row = {
+  id: string;
+  agentName: string;
+  name: string;
+  blurb: string | null;
+  priceAmount: number;
+  currency: string;
+  grantRuns: number;
+  period: string;
+  checkoutUrl: string | null;
+  sort: number;
+  archivedAt: Date | null;
+};
+
+const SELECTION = {
+  id: schema.agentPlan.id,
+  agentName: schema.agentPlan.agentName,
+  name: schema.agentPlan.name,
+  blurb: schema.agentPlan.blurb,
+  priceAmount: schema.agentPlan.priceAmount,
+  currency: schema.agentPlan.currency,
+  grantRuns: schema.agentPlan.grantRuns,
+  period: schema.agentPlan.period,
+  checkoutUrl: schema.agentPlan.checkoutUrl,
+  sort: schema.agentPlan.sort,
+  archivedAt: schema.agentPlan.archivedAt,
+} as const;
+
+function toPlan(row: Row): AgentPlan {
+  return {
+    id: row.id,
+    agentName: row.agentName,
+    name: row.name,
+    blurb: row.blurb,
+    priceAmount: row.priceAmount,
+    currency: row.currency,
+    grantRuns: row.grantRuns,
+    period: (PLAN_PERIODS as readonly string[]).includes(row.period)
+      ? (row.period as PlanPeriod)
+      : "month",
+    checkoutUrl: row.checkoutUrl,
+    sort: row.sort,
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+  };
+}
+
+/** Live tiers for one agent, in display order. Archived rows are left out -
+ *  they exist so a ledger entry can still name what granted it, not to be
+ *  sold. */
+export async function listPlans(
+  d1: D1Database,
+  params: { organizationId: string; agentName: string; includeArchived?: boolean },
+): Promise<AgentPlan[]> {
+  const db = drizzle(d1, { schema });
+  const where = params.includeArchived
+    ? and(
+        eq(schema.agentPlan.organizationId, params.organizationId),
+        eq(schema.agentPlan.agentName, params.agentName),
+      )
+    : and(
+        eq(schema.agentPlan.organizationId, params.organizationId),
+        eq(schema.agentPlan.agentName, params.agentName),
+        isNull(schema.agentPlan.archivedAt),
+      );
+  const rows = await db
+    .select(SELECTION)
+    .from(schema.agentPlan)
+    .where(where)
+    .orderBy(asc(schema.agentPlan.sort), asc(schema.agentPlan.createdAt));
+  return rows.map(toPlan);
+}
+
+/** The same list, addressed the way a public URL is: by slug. One joined read
+ *  rather than a slug lookup followed by a plan lookup. */
+export async function listPlansBySlug(
+  d1: D1Database,
+  params: { teamSlug: string; agentName: string },
+): Promise<AgentPlan[]> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select(SELECTION)
+    .from(schema.agentPlan)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentPlan.organizationId))
+    .where(
+      and(
+        eq(schema.organization.slug, params.teamSlug),
+        eq(schema.agentPlan.agentName, params.agentName),
+        isNull(schema.agentPlan.archivedAt),
+      ),
+    )
+    .orderBy(asc(schema.agentPlan.sort), asc(schema.agentPlan.createdAt));
+  return rows.map(toPlan);
+}
+
+// WRITES ----------------------------------------------------------------
+
+export type PlanInput = {
+  id?: string;
+  name: string;
+  blurb?: string | null;
+  priceAmount: number;
+  currency: string;
+  grantRuns: number;
+  period: PlanPeriod;
+  checkoutUrl?: string | null;
+};
+
+/**
+ * Validate one tier as it arrived from the form.
+ *
+ * THE CHECKOUT URL IS THE PART THAT MATTERS. It is builder-supplied text that
+ * ends up as an anchor on a page strangers read, so it is checked for a scheme
+ * rather than trusted: https only, parsed by the URL constructor instead of a
+ * regex, which is what keeps `javascript:` and every other scheme out by
+ * construction. The host is deliberately NOT restricted to known processors -
+ * the whole premise is that the builder brings their own, and an allowlist
+ * here would be us deciding who they may take money with.
+ */
+export function validatePlan(input: PlanInput): { ok: true } | { ok: false; error: string } {
+  const name = input.name?.trim() ?? "";
+  if (!name) return { ok: false, error: "A tier needs a name." };
+  if (name.length > MAX_PLAN_NAME) {
+    return { ok: false, error: `Tier names are ${MAX_PLAN_NAME} characters or fewer.` };
+  }
+  if ((input.blurb?.length ?? 0) > MAX_PLAN_BLURB) {
+    return { ok: false, error: `That one-liner is longer than ${MAX_PLAN_BLURB} characters.` };
+  }
+  if (!Number.isInteger(input.priceAmount) || input.priceAmount < 0) {
+    return { ok: false, error: "A price is a whole number of cents, or zero." };
+  }
+  if (!CURRENCY_RE.test(input.currency ?? "")) {
+    return { ok: false, error: "Currency should be a three-letter code, like usd or inr." };
+  }
+  if (!Number.isInteger(input.grantRuns) || input.grantRuns < 1) {
+    return { ok: false, error: "A tier has to include at least one run." };
+  }
+  if (!(PLAN_PERIODS as readonly string[]).includes(input.period)) {
+    return { ok: false, error: "Pick monthly, yearly, or a one-off pack." };
+  }
+  // A paid tier with nowhere to pay is a button that goes nowhere; a free tier
+  // with a checkout link is a contradiction. Both are caught here rather than
+  // discovered by a customer.
+  const url = input.checkoutUrl?.trim();
+  if (input.priceAmount > 0 && !url) {
+    return { ok: false, error: "A paid tier needs the checkout link from your payment processor." };
+  }
+  if (input.priceAmount === 0 && url) {
+    return { ok: false, error: "A free tier should not have a checkout link." };
+  }
+  if (url) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return { ok: false, error: "That checkout link is not a valid URL." };
+    }
+    if (parsed.protocol !== "https:") {
+      return { ok: false, error: "A checkout link has to be https." };
+    }
+  }
+  return { ok: true };
+}
+
+/** Replace an agent's whole pricing table in one write.
+ *
+ *  WHOLE-LIST RATHER THAN PER-ROW because that is what the form edits: a
+ *  builder rearranges tiers, renames one and drops another in a single pass,
+ *  and reconciling that as a stream of individual edits is how order and
+ *  identity get lost. Rows the new list no longer mentions are ARCHIVED, never
+ *  deleted - see schema.ts. */
+export async function replacePlans(
+  d1: D1Database,
+  params: { organizationId: string; agentName: string; plans: PlanInput[] },
+): Promise<AgentPlan[]> {
+  const db = drizzle(d1, { schema });
+  const now = new Date();
+  const existing = await listPlans(d1, {
+    organizationId: params.organizationId,
+    agentName: params.agentName,
+  });
+  const keep = new Set(params.plans.map((p) => p.id).filter(Boolean) as string[]);
+
+  const statements = [
+    ...existing
+      .filter((row) => !keep.has(row.id))
+      .map((row) =>
+        db
+          .update(schema.agentPlan)
+          .set({ archivedAt: now, updatedAt: now })
+          .where(eq(schema.agentPlan.id, row.id)),
+      ),
+    ...params.plans.map((plan, index) => {
+      const values = {
+        id: plan.id ?? crypto.randomUUID(),
+        organizationId: params.organizationId,
+        agentName: params.agentName,
+        name: plan.name.trim(),
+        blurb: plan.blurb?.trim() || null,
+        priceAmount: plan.priceAmount,
+        currency: plan.currency.toLowerCase(),
+        grantRuns: plan.grantRuns,
+        period: plan.period,
+        checkoutUrl: plan.checkoutUrl?.trim() || null,
+        sort: index,
+        // An edit un-archives: re-adding a tier you removed should bring the
+        // same row back rather than strand the old one and mint a twin.
+        archivedAt: null,
+        updatedAt: now,
+      };
+      return db
+        .insert(schema.agentPlan)
+        .values(values)
+        .onConflictDoUpdate({ target: schema.agentPlan.id, set: values });
+    }),
+  ];
+
+  if (statements.length > 0) {
+    const [first, ...rest] = statements;
+    await db.batch([first!, ...rest]);
+  }
+  return listPlans(d1, params);
+}
+
+// DISPLAY ---------------------------------------------------------------
+
+/** Currencies whose smallest unit IS the unit - no cents to divide by. Storing
+ *  every price in minor units is right, but "minor" is not always a hundredth,
+ *  and dividing a yen price by a hundred would show a price a hundred times
+ *  too small. */
+const ZERO_DECIMAL = new Set(["jpy", "krw", "vnd", "clp", "isk", "xaf", "xof", "xpf"]);
+
+export function formatPrice(amount: number, currency: string): string {
+  const code = currency.toLowerCase();
+  const zero = ZERO_DECIMAL.has(code);
+  const value = zero ? amount : amount / 100;
+  try {
+    return new Intl.NumberFormat("en", {
+      style: "currency",
+      currency: code.toUpperCase(),
+      minimumFractionDigits: zero || value % 1 === 0 ? 0 : 2,
+    }).format(value);
+  } catch {
+    // An unknown-but-well-formed code should still render a number rather than
+    // throw the whole page away.
+    return `${value} ${code.toUpperCase()}`;
+  }
+}
+
+/** What the form types, in the unit the column stores. Returns null for text
+ *  that is not a price at all, so a typo is a refusal rather than a zero. */
+export function toMinorUnits(text: string, currency: string): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return null;
+  // Round rather than truncate: 19.99 is 1998.9999... in binary floating point,
+  // and truncating it would quietly charge a cent less than the builder typed.
+  return ZERO_DECIMAL.has(currency.toLowerCase()) ? Math.round(value) : Math.round(value * 100);
+}
+
+/** The inverse, for putting a stored price back into the form. */
+export function fromMinorUnits(amount: number, currency: string): string {
+  if (ZERO_DECIMAL.has(currency.toLowerCase())) return String(amount);
+  return (amount / 100).toFixed(2).replace(/\.00$/, "");
+}
+
+/** "$5/mo", "$49/yr", "$20 once", "Free". */
+export function planPriceLabel(plan: AgentPlan): string {
+  if (plan.priceAmount === 0) return "Free";
+  const price = formatPrice(plan.priceAmount, plan.currency);
+  if (plan.period === "month") return `${price}/mo`;
+  if (plan.period === "year") return `${price}/yr`;
+  return `${price} once`;
+}
+
+/** "100 runs a month", "500 runs, no expiry". */
+export function planAllowanceLabel(plan: AgentPlan): string {
+  const runs = `${plan.grantRuns.toLocaleString("en")} ${plan.grantRuns === 1 ? "run" : "runs"}`;
+  if (plan.period === "month") return `${runs} a month`;
+  if (plan.period === "year") return `${runs} a year`;
+  return `${runs}, no expiry`;
+}
+
+/**
+ * The builder's checkout link with THE ONE THING STRANDED ADDS: a reference
+ * that says which customer is paying.
+ *
+ * WHY `client_reference_id` AND NOT AN EMAIL. Verified against Stripe's own
+ * documentation for payment-link URL parameters: the value may be alphanumeric
+ * with dashes or underscores, up to 200 characters, and it comes back on the
+ * `checkout.session.completed` event. `end_user.id` is a UUID that fits that
+ * charset exactly, carries no personal information, and is already scoped per
+ * organization - so it identifies the payer to the one builder who needs to
+ * know and is meaningless to anyone else. Matching a payment by billing email
+ * would attach it to the wrong person the first time somebody paid with an
+ * address that is not their Google login, silently, with nothing in the data
+ * to show it had happened.
+ *
+ * Stripe drops values it considers invalid without saying so, so this refuses
+ * to guess: an id that would not survive the trip is left off entirely and the
+ * payment lands unmatched, which is visible, rather than arriving mislabelled.
+ */
+export function checkoutHref(plan: AgentPlan, endUserId: string): string | null {
+  if (!plan.checkoutUrl) return null;
+  if (!/^[A-Za-z0-9_-]{1,200}$/.test(endUserId)) return plan.checkoutUrl;
+  try {
+    const url = new URL(plan.checkoutUrl);
+    url.searchParams.set("client_reference_id", endUserId);
+    return url.toString();
+  } catch {
+    return plan.checkoutUrl;
+  }
+}
