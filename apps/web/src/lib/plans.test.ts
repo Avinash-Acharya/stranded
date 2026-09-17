@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   checkoutHref,
+  isLowBalance,
+  lowBalanceThreshold,
+  topUpLabel,
+  topUpOffer,
   formatPrice,
   fromMinorUnits,
   planAllowanceLabel,
@@ -183,5 +187,75 @@ describe("checkoutHref", () => {
   it("omits a reference that would not survive the trip", () => {
     const href = checkoutHref(plan(), "not a valid id!")!;
     expect(new URL(href).searchParams.get("client_reference_id")).toBeNull();
+  });
+});
+
+describe("the top-up offer", () => {
+  const monthly = plan({ id: "m", name: "Starter", priceAmount: 500, period: "month" });
+  const pack = plan({
+    id: "p",
+    name: "Top-up 500",
+    priceAmount: 900,
+    period: "once",
+    grantRuns: 500,
+  });
+
+  // A pack never expires, so buying one stacks on top of the month already
+  // running instead of replacing it - which is the thing somebody who is out
+  // of runs actually wants.
+  it("prefers a one-off pack over a subscription", () => {
+    const offer = topUpOffer([monthly, pack])!;
+    expect(offer.kind).toBe("pack");
+    expect(offer.plan.id).toBe("p");
+  });
+
+  it("falls back to the cheapest paid tier when there is no pack", () => {
+    const pricier = plan({ id: "x", name: "Pro", priceAmount: 2000, period: "month" });
+    const offer = topUpOffer([pricier, monthly])!;
+    expect(offer.kind).toBe("subscription");
+    expect(offer.plan.id).toBe("m");
+  });
+
+  it("picks the cheapest pack, not the biggest", () => {
+    const big = plan({ id: "big", priceAmount: 4000, period: "once", grantRuns: 5000 });
+    expect(topUpOffer([big, pack])!.plan.id).toBe("p");
+  });
+
+  // A free tier is not something to offer somebody who has run out of it,
+  // and a paid tier with no link is a button that goes nowhere.
+  it("ignores free tiers and tiers with nowhere to pay", () => {
+    const free = plan({ id: "f", priceAmount: 0, checkoutUrl: null });
+    const linkless = plan({ id: "l", priceAmount: 500, checkoutUrl: null, period: "once" });
+    expect(topUpOffer([free, linkless])).toBeNull();
+  });
+
+  it("has nothing to offer when there are no tiers", () => {
+    expect(topUpOffer([])).toBeNull();
+  });
+
+  // A pack says what it buys, because that is why somebody presses it. A
+  // subscription must not, or "500 runs" on a recurring charge reads as a
+  // one-off purchase.
+  it("says what a pack buys and what a subscription starts at", () => {
+    expect(topUpLabel(topUpOffer([pack])!)).toBe("Add 500 runs - $9");
+    expect(topUpLabel(topUpOffer([monthly])!)).toBe("See plans from $5");
+  });
+});
+
+describe("when a balance counts as low", () => {
+  // This app's copy of the agent's rule, used only before the first live
+  // balance frame arrives. If the two drift, a banner appears one run early
+  // or late - so they are checked against the same numbers here.
+  it("warns at a fifth, floored at five, capped at the grant", () => {
+    expect(lowBalanceThreshold(100)).toBe(20);
+    expect(lowBalanceThreshold(20)).toBe(5);
+    expect(lowBalanceThreshold(3)).toBe(3);
+    expect(lowBalanceThreshold(0)).toBe(0);
+  });
+
+  it("is false at zero, which is a refusal rather than a warning", () => {
+    expect(isLowBalance(0, 100)).toBe(false);
+    expect(isLowBalance(20, 100)).toBe(true);
+    expect(isLowBalance(21, 100)).toBe(false);
   });
 });

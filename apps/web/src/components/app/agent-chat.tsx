@@ -31,6 +31,20 @@ type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
 
 type ConnStatus = "connecting" | "reconnecting" | "open" | "closed" | "error";
 
+/** What the agent says is left, at the start of a metered turn. Absent
+ *  entirely on an agent that does not charge. */
+export type BalanceFrame = {
+  remaining: number;
+  granted: number;
+  /** Computed agent-side so one threshold governs the refusal, the dashboard
+   *  and this banner - three places that must not be able to disagree about
+   *  the word "low". */
+  low: boolean;
+  out: boolean;
+  everGranted: boolean;
+  resetsAt: number | null;
+};
+
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 15_000];
 const MAX_RECONNECT_ATTEMPTS = RECONNECT_DELAYS_MS.length;
 
@@ -41,11 +55,22 @@ export function AgentChat({
   /** Called once the mint route answers, so the shell can show the agent's
    *  real display name without waiting on the dashboard's own registry read. */
   onAgentInfo,
+  /** THE METER's live number (slice 4). The agent broadcasts what is left at
+   *  the start of every metered turn, and this hands it to whoever is drawing
+   *  the billing UI.
+   *
+   *  A CALLBACK RATHER THAN A BANNER DRAWN IN HERE, deliberately: this
+   *  component's job is the socket and the transcript, and the offer that
+   *  goes with a low balance needs the operator's live pricing, which is a
+   *  different request to a different route. Keeping the two apart is also
+   *  what stops a chat transport growing a dependency on the pricing table. */
+  onBalance,
 }: {
   teamSlug: string;
   agentName: string;
   title: string;
   onAgentInfo?: (info: { displayName: string; purpose: string | null }) => void;
+  onBalance?: (balance: BalanceFrame) => void;
 }) {
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [mintError, setMintError] = useState<string | null>(null);
@@ -71,6 +96,10 @@ export function AgentChat({
   // re-renders with a new callback identity.
   const onAgentInfoRef = useRef(onAgentInfo);
   onAgentInfoRef.current = onAgentInfo;
+  // Same ref treatment and the same reason: a new callback identity on every
+  // parent render must not tear the WebSocket down and build it again.
+  const onBalanceRef = useRef(onBalance);
+  onBalanceRef.current = onBalance;
 
   function wireSocket(ws: WebSocket) {
     ws.addEventListener("open", () => {
@@ -93,10 +122,36 @@ export function AgentChat({
         body?: string;
         done?: boolean;
         error?: string | boolean;
+        remaining?: number;
+        granted?: number;
+        low?: boolean;
+        out?: boolean;
+        everGranted?: boolean;
+        resetsAt?: number | null;
       };
       try {
         msg = JSON.parse(event.data);
       } catch {
+        return;
+      }
+      // THE METER (slice 4). Sent at the start of a metered turn, on agents
+      // that charge and to nobody else - an unmetered agent never emits this
+      // and the banner it drives therefore never exists.
+      //
+      // Narrowed before it is passed on: this arrives over a socket, and
+      // "the numbers came from the server" is not the same as "the numbers
+      // are numbers".
+      if (msg.type === "stranded_balance") {
+        if (typeof msg.remaining === "number" && typeof msg.granted === "number") {
+          onBalanceRef.current?.({
+            remaining: msg.remaining,
+            granted: msg.granted,
+            low: msg.low === true,
+            out: msg.out === true,
+            everGranted: msg.everGranted === true,
+            resetsAt: typeof msg.resetsAt === "number" ? msg.resetsAt : null,
+          });
+        }
         return;
       }
       if (msg.type === "cf_agent_chat_messages") {

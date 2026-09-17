@@ -45,6 +45,17 @@ import type { SqlTaggedTemplate } from "./team-agents";
  * customers get their runs back, which is the right way round for that to
  * fail.
  *
+ * THERE IS NO AUTOMATIC CHARGE AND THERE CANNOT BE ONE. "Auto top-up" in this
+ * product means the offer finds the customer, not that the product finds their
+ * card: Stranded holds no API key for any processor and initiates no payment
+ * (CLAUDE.md - inbound webhooks only). What is automatic is the fall-through -
+ * a `once` tier never expires, so the meter spends the perishable monthly
+ * grant first and lands on the pack by itself, with no configuration and no
+ * special case in `consumeRun`. What stays manual is one click through to the
+ * operator's own checkout, because the alternative is a product that moves
+ * money without being licensed to. See apps/web's `top-up.tsx` for the full
+ * version of this, next to the UI it governs.
+ *
  * Same DDL-in-team.ts / logic-here split as run-outcomes.ts and
  * activity-log.ts, for the same reason: this repo's vitest has no
  * @cloudflare/vitest-pool-workers, so the arithmetic that decides whether
@@ -167,12 +178,49 @@ export function readBalance(
   };
 }
 
+/**
+ * WHEN TO WARN SOMEBODY (17 Sep 2026, slice 4).
+ *
+ * A fifth of the allowance, with a floor of five runs, capped at what they
+ * were granted. The floor is the part that matters: a tenth of a twenty-run
+ * plan is two, and two runs is not enough notice to do anything about it.
+ *
+ * NOT CONFIGURABLE, and that is a decision rather than an omission. A
+ * per-agent threshold is a number no builder would ever return to tune, sitting
+ * in a form and in a migration and in this function's signature forever. If
+ * real usage shows one figure is wrong for everybody, the fix is to change it
+ * here once.
+ *
+ * "Low" is deliberately a separate idea from "out". Somebody at zero is told
+ * by the refusal itself, in the conversation; this is for the person who still
+ * has runs and a few minutes to act, which is the only moment a top-up is a
+ * convenience rather than an interruption.
+ */
+export const LOW_BALANCE_FLOOR = 5;
+export const LOW_BALANCE_FRACTION = 0.2;
+
+export function lowBalanceThreshold(granted: number): number {
+  if (granted <= 0) return 0;
+  return Math.min(granted, Math.max(LOW_BALANCE_FLOOR, Math.ceil(granted * LOW_BALANCE_FRACTION)));
+}
+
+/** True when a customer should be shown the top-up offer. False at zero: that
+ *  is not a warning any more, it is the refusal, and it has its own words. */
+export function isLowBalance(remaining: number, granted: number): boolean {
+  if (remaining <= 0) return false;
+  return remaining <= lowBalanceThreshold(granted);
+}
+
 export interface ConsumeResult {
   allowed: boolean;
   /** Which grant the run came out of, so a turn that fails can put it back
    *  into the same one rather than into whichever is cheapest to find later. */
   grantKey: string | null;
   remaining: number;
+  /** Carried alongside `remaining` (slice 4) so the caller can decide whether
+   *  this is LOW without a second read. "Five left" means nothing on its own:
+   *  it is most of a ten-run plan and almost none of a thousand-run one. */
+  granted: number;
   everGranted: boolean;
   resetsAt: number | null;
 }
@@ -202,6 +250,7 @@ export function consumeRun(
       allowed: false,
       grantKey: null,
       remaining: 0,
+      granted: balance.granted,
       everGranted: balance.everGranted,
       resetsAt: balance.resetsAt,
     };
@@ -215,6 +264,7 @@ export function consumeRun(
     allowed: true,
     grantKey: target.grant_key,
     remaining: Math.max(0, balance.remaining - 1),
+    granted: balance.granted,
     everGranted: true,
     resetsAt: balance.resetsAt,
   };

@@ -11,7 +11,13 @@ import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { agentListingHref } from "@/lib/customer-nav";
-import { planAllowanceLabel, planPriceLabel, type AgentPlan } from "@/lib/plans";
+import {
+  isLowBalance,
+  planAllowanceLabel,
+  planPriceLabel,
+  type AgentPlan,
+} from "@/lib/plans";
+import { TopUpButton, useTopUp, type TopUpView } from "@/components/app/top-up";
 
 // WHO YOU ARE BUYING FROM, AND WHAT THEY SAID IT WOULD DO.
 //
@@ -100,12 +106,26 @@ export default function CustomerAgentAboutPage() {
       if (!res.ok || body.error) throw new Error(body.error ?? "Could not read your balance.");
       return body;
     },
+    // Only for an agent that charges - the roster read above already says
+    // whether it does, so a free agent costs nothing here.
+    enabled: agent?.metered === true,
     staleTime: 0,
     refetchOnWindowFocus: true,
     // Same reasoning as the pricing read above: this card disappearing is a
     // better failure than the page not rendering.
     retry: false,
   });
+
+  // Offered on this page whenever the balance is low OR gone - unlike the
+  // chat strip, which stays out of the way at zero because the agent's own
+  // refusal already says it. This is the page somebody lands on to fix it, so
+  // here the out-of-runs case is exactly when the button matters most.
+  const lowOrOut =
+    allowance?.metered === true &&
+    typeof allowance.remaining === "number" &&
+    typeof allowance.granted === "number" &&
+    (allowance.remaining === 0 || isLowBalance(allowance.remaining, allowance.granted));
+  const topUp = useTopUp(team, agentName, lowOrOut);
 
   return (
     <CustomerAgentShell team={team} agent={agentName}>
@@ -147,7 +167,7 @@ export default function CustomerAgentAboutPage() {
               )}
             </Card>
 
-            {allowance && <Balance allowance={allowance} />}
+            {allowance && <Balance allowance={allowance} topUp={topUp} />}
 
             <Card className="space-y-4 p-6">
               <SectionHeader label="What it costs" />
@@ -239,15 +259,15 @@ export default function CustomerAgentAboutPage() {
  *  NO PRICE AND NO BUTTON HERE. The tiers and the link that buys one are the
  *  next card down, read live from the operator's own declaration - repeating
  *  a number here would be a second place for it to go stale. */
-function Balance({ allowance }: { allowance: AllowanceView }) {
+function Balance({ allowance, topUp }: { allowance: AllowanceView; topUp: TopUpView | null }) {
   if (!allowance.metered) return null;
 
   const granted = allowance.granted ?? 0;
   const used = allowance.used ?? 0;
   const remaining = allowance.remaining ?? 0;
   const pct = granted > 0 ? Math.round((remaining / granted) * 100) : 0;
-  const low = granted > 0 && remaining / granted <= 0.2;
   const out = remaining === 0;
+  const low = isLowBalance(remaining, granted);
 
   return (
     <Card className="space-y-4 p-6">
@@ -309,6 +329,24 @@ function Balance({ allowance }: { allowance: AllowanceView }) {
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           From {allowance.planNames.join(" + ")}.
         </p>
+      )}
+
+      {/* SLICE 4. The button appears when it is useful and not before: a
+          customer at 90% does not need an upsell on the page they came to
+          read the operator's description on. A one-off pack stacks on top of
+          the month already running rather than replacing it - the meter
+          spends whichever grant expires first, so buying one never wastes
+          what is already paid for. */}
+      {(low || out) && topUp && (
+        <div className="pt-1">
+          <TopUpButton topUp={topUp} />
+          {topUp.kind === "pack" && (
+            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+              A pack adds to what you have now and never expires. Your monthly runs are
+              always spent first, so nothing you have already paid for goes to waste.
+            </p>
+          )}
+        </div>
       )}
     </Card>
   );

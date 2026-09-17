@@ -31,15 +31,22 @@ export type MyAgent = {
    *  does not offer editor access instead of handing out a snippet that
    *  connects to a server with nothing in it. */
   mcpEnabled: boolean;
+  /** Does this agent charge (17 Sep 2026)? Carried on the roster read so the
+   *  surfaces that draw a balance can decide whether to ask for one at all -
+   *  on an agent that does not charge there is nothing to ask about, and the
+   *  read would be two subrequests per page load for an answer that is
+   *  always "not metered". */
+  metered: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;
   /** SQLite datetime string, UTC. */
   lastRunAt: string | null;
   /** Latest entitlement event for this pair: "granted" | "renewed" |
-   *  "revoked" | "none". NOTHING IS ENFORCED ON IT YET, anywhere - the
-   *  dashboard says so in those words rather than drawing a badge that
-   *  implies a subscription exists. */
+   *  "revoked" | "payment_failed" | "none". The RECORD of what happened to
+   *  this customer's billing. What they have LEFT is a different question
+   *  with a different answer - see `metered` above and /api/me/allowance,
+   *  because only the agent Worker knows what has been spent. */
   entitlement: string;
 };
 

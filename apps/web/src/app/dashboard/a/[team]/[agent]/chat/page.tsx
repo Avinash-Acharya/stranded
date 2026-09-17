@@ -1,10 +1,12 @@
 "use client";
 
+import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
-import { AgentChat } from "@/components/app/agent-chat";
+import { AgentChat, type BalanceFrame } from "@/components/app/agent-chat";
+import { LowBalanceStrip, useTopUp } from "@/components/app/top-up";
 import { PageBody } from "@/components/app/app-shell";
 import { LinkButton } from "@/components/ui/button";
 import {
@@ -14,6 +16,7 @@ import {
   myConnectionsKey,
 } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
+import { isLowBalance } from "@/lib/plans";
 
 // THE CONVERSATION, WHICH IS THE PRODUCT (17 Sep 2026).
 //
@@ -48,6 +51,60 @@ export default function CustomerAgentChatPage() {
     queryFn: () => fetchMyConnections(team, agentName),
   });
   const pending = connectionsQuery.data?.pending ?? 0;
+
+  // THE METER (slice 4). Two sources, deliberately, because they answer two
+  // different questions:
+  //
+  //   - The QUERY answers "what do I have right now", on arrival, before a
+  //     single message is sent. Somebody with three runs left should see that
+  //     when they open the page, not after they have spent one finding out.
+  //   - The FRAME answers "what did that last turn leave me", live over the
+  //     socket the conversation is already using, with no polling.
+  //
+  // The frame wins when both exist: it is newer by construction, since it is
+  // emitted by the turn that changed the number.
+  const balanceQuery = useQuery({
+    queryKey: ["my-agent-allowance", team, agentName],
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/me/allowance?team=${encodeURIComponent(team)}&agent=${encodeURIComponent(agentName)}`,
+      );
+      const body = (await res.json().catch(() => ({}))) as {
+        metered?: boolean;
+        remaining?: number;
+        granted?: number;
+        error?: string;
+      };
+      if (!res.ok || body.error) throw new Error(body.error ?? "Could not read your balance.");
+      return body;
+    },
+    // Skipped entirely on an agent that does not charge, which is most of
+    // them: the roster read this page already does carries the flag, so
+    // there is no page-load cost at all for a free agent.
+    enabled: agent?.metered === true,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    // A billing read failing must never be what stops somebody talking to an
+    // agent they have already paid for. The strip simply does not appear.
+    retry: false,
+  });
+  const [live, setLive] = useState<BalanceFrame | null>(null);
+
+  const metered = agent?.metered === true && balanceQuery.data?.metered !== false;
+  const remaining = live?.remaining ?? balanceQuery.data?.remaining;
+  const granted = live?.granted ?? balanceQuery.data?.granted;
+  // "Low" is computed agent-side and carried on the frame, so the refusal,
+  // the dashboard and this strip cannot disagree about the word. `isLowBalance`
+  // is this app's copy of the same rule, used only for the moment before the
+  // first frame arrives - see its own note on why the two are separate.
+  const low =
+    live?.low ??
+    (metered && typeof remaining === "number" && typeof granted === "number"
+      ? isLowBalance(remaining, granted)
+      : false);
+
+  // Only fetched for somebody who is actually running low - see useTopUp.
+  const topUp = useTopUp(team, agentName, low);
 
   return (
     <CustomerAgentShell team={team} agent={agentName} pendingConnections={pending}>
@@ -86,10 +143,18 @@ export default function CustomerAgentChatPage() {
           </div>
         )}
 
+        {/* Below the setup prompt and above the transcript. A customer with
+            both problems has to solve the accounts one first - an agent with
+            no data to work on is not worth buying runs for. */}
+        {low && typeof remaining === "number" && !agent?.suspended && (
+          <LowBalanceStrip remaining={remaining} team={team} agent={agentName} topUp={topUp} />
+        )}
+
         <AgentChat
           teamSlug={team}
           agentName={agentName}
           title={agent?.displayName ?? agentName}
+          onBalance={setLive}
         />
       </PageBody>
     </CustomerAgentShell>

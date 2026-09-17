@@ -202,7 +202,18 @@ rules below — both closed, not up for reinterpretation.
   payment** (`claimFreeTier`), and it is still not a cron - a calendar-period
   key is computed when a customer actually turns up, so a customer who never
   returns is granted nothing. Without it, declaring a first paid plan locks
-  out every existing customer.
+  out every existing customer. **"Auto top-up" is the OFFER finding the
+  customer, never the product finding their card** (17 Sep 2026) - we hold no
+  processor key, so an automatic charge is not a missing feature but the
+  constraint the design rests on. What is automatic: a `once` tier never
+  expires, so `consumeRun`'s expiry ordering falls through from the monthly
+  grant to the pack with no configuration and no special case; the agent
+  broadcasts `stranded_balance` at the start of every metered turn so the
+  warning lands while there are still runs left; and the price on the button
+  is read live. The gate is the builder creating a pack at all. The threshold
+  (a fifth, floored at five runs, capped at the grant) is a constant in both
+  Workers, not a setting - the agent's copy is authoritative and ships `low`
+  on the frame; `web`'s exists only for the moment before the first frame.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

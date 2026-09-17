@@ -323,6 +323,85 @@ export function planAllowanceLabel(plan: AgentPlan): string {
 }
 
 /**
+ * WHICH TIER TO OFFER SOMEBODY WHO IS RUNNING OUT (17 Sep 2026, slice 4).
+ *
+ * THE FIRST CHOICE IS A ONE-OFF PACK, and the reason is what the customer is
+ * actually asking for at that moment: more runs, now, without changing what
+ * they pay every month. A `once` tier never expires, so buying one stacks on
+ * top of the month already running rather than replacing it - the meter
+ * spends the perishable grant first and falls through to the pack on its own,
+ * with nothing to configure and no special case anywhere in the code.
+ *
+ * THE FALLBACK IS THE CHEAPEST PAID TIER, and it is labelled differently by
+ * the caller, because offering a monthly subscription to somebody who wants
+ * ten more runs today is the wrong button - but offering nothing is worse
+ * than offering the wrong thing when the alternative is a dead end.
+ *
+ * `kind` is what lets the caller say which of those two happened. It is
+ * returned rather than re-derived so the decision is made once, here, where
+ * the reasoning lives.
+ *
+ * Cheapest rather than largest, deliberately: this is an unplanned purchase
+ * somebody makes to get unstuck, and the smallest one that does the job is
+ * the honest default. A builder who wants the bigger pack offered can price
+ * it lower per run, which is what they would do anyway.
+ */
+/**
+ * WHEN A BALANCE COUNTS AS LOW - a fifth of the allowance, floored at five
+ * runs, capped at what was granted.
+ *
+ * DUPLICATED FROM apps/agent's `allowance.ts` AS LITERALS, not shared. The
+ * two Workers deliberately share no code (CLAUDE.md, same rule as
+ * PRIMARY_AGENT_NAME and the token issuer strings), so this is the same trade
+ * those already make. The agent's copy is authoritative: it computes `low`
+ * and sends it on the balance frame, and every surface prefers that flag when
+ * it has one. This exists for the moment BEFORE the first frame arrives -
+ * somebody opening a chat page with three runs left, who has not sent
+ * anything yet and so has nothing but the REST read to go on.
+ *
+ * If these two ever need to differ, they are already separate. If they drift
+ * by accident, the symptom is a banner that appears one run early or late,
+ * which is why the agent's copy - the one that also drives the refusal - is
+ * the one to trust.
+ */
+export const LOW_BALANCE_FLOOR = 5;
+export const LOW_BALANCE_FRACTION = 0.2;
+
+export function lowBalanceThreshold(granted: number): number {
+  if (granted <= 0) return 0;
+  return Math.min(granted, Math.max(LOW_BALANCE_FLOOR, Math.ceil(granted * LOW_BALANCE_FRACTION)));
+}
+
+/** True when there are runs left but not many. False at zero, which is not a
+ *  warning any more - the agent refuses in its own words there. */
+export function isLowBalance(remaining: number, granted: number): boolean {
+  if (remaining <= 0) return false;
+  return remaining <= lowBalanceThreshold(granted);
+}
+
+export type TopUpOffer = { plan: AgentPlan; kind: "pack" | "subscription" };
+
+export function topUpOffer(plans: AgentPlan[]): TopUpOffer | null {
+  const buyable = plans.filter((plan) => plan.priceAmount > 0 && plan.checkoutUrl);
+  const byPrice = (a: AgentPlan, b: AgentPlan) => a.priceAmount - b.priceAmount;
+  const pack = buyable.filter((plan) => plan.period === "once").sort(byPrice)[0];
+  if (pack) return { plan: pack, kind: "pack" };
+  const sub = buyable.slice().sort(byPrice)[0];
+  return sub ? { plan: sub, kind: "subscription" } : null;
+}
+
+/** The words on the button. A pack says what it buys, because that is the
+ *  whole reason somebody is pressing it; a subscription does not, because
+ *  "500 runs" on a recurring charge reads as a one-off and is the kind of
+ *  misunderstanding that ends in a chargeback the builder has to handle. */
+export function topUpLabel(offer: TopUpOffer): string {
+  if (offer.kind === "pack") {
+    return `Add ${offer.plan.grantRuns.toLocaleString("en")} runs - ${formatPrice(offer.plan.priceAmount, offer.plan.currency)}`;
+  }
+  return `See plans from ${formatPrice(offer.plan.priceAmount, offer.plan.currency)}`;
+}
+
+/**
  * The builder's checkout link with THE ONE THING STRANDED ADDS: a reference
  * that says which customer is paying.
  *

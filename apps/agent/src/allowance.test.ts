@@ -4,6 +4,8 @@ import type { SqlTaggedTemplate } from "./team-agents";
 import {
   consumeRun,
   dropAgentAllowances,
+  isLowBalance,
+  lowBalanceThreshold,
   pruneAllowances,
   readBalance,
   recordGrant,
@@ -298,5 +300,80 @@ describe("deleting an agent", () => {
     dropAgentAllowances(sql, "triage");
     expect(readBalance(sql, WHO, NOW).everGranted).toBe(false);
     expect(readBalance(sql, { endUserId: "u1", agentName: "billing" }, NOW).remaining).toBe(100);
+  });
+});
+
+describe("when a balance counts as low", () => {
+  it("warns at a fifth of a large allowance", () => {
+    expect(lowBalanceThreshold(100)).toBe(20);
+    expect(isLowBalance(21, 100)).toBe(false);
+    expect(isLowBalance(20, 100)).toBe(true);
+  });
+
+  // A fifth of twenty is four, and four runs is not enough notice to do
+  // anything about it. The floor is the part of this rule that earns its keep.
+  it("floors the warning at five runs on a small allowance", () => {
+    expect(lowBalanceThreshold(20)).toBe(5);
+    expect(lowBalanceThreshold(10)).toBe(5);
+    expect(isLowBalance(5, 10)).toBe(true);
+    expect(isLowBalance(6, 10)).toBe(false);
+  });
+
+  // A three-run plan cannot warn at five, or it is "low" from the moment it
+  // is bought and the warning means nothing.
+  it("never warns above what was granted", () => {
+    expect(lowBalanceThreshold(3)).toBe(3);
+    expect(isLowBalance(3, 3)).toBe(true);
+  });
+
+  // Zero is not a warning, it is the refusal, and it has its own words in the
+  // conversation. A banner repeating them would be the same sentence twice.
+  it("is false at zero", () => {
+    expect(isLowBalance(0, 100)).toBe(false);
+    expect(isLowBalance(0, 0)).toBe(false);
+  });
+
+  it("is false for somebody who was granted nothing", () => {
+    expect(lowBalanceThreshold(0)).toBe(0);
+    expect(isLowBalance(5, 0)).toBe(false);
+  });
+});
+
+describe("what a consumed run reports back", () => {
+  // The frame that drives the top-up banner carries both numbers, because
+  // "five left" is most of a ten-run plan and almost none of a thousand-run
+  // one.
+  it("carries the granted total alongside what is left", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 10 }), NOW);
+    const taken = consumeRun(sql, WHO, NOW);
+    expect(taken.granted).toBe(10);
+    expect(taken.remaining).toBe(9);
+    expect(isLowBalance(taken.remaining, taken.granted)).toBe(false);
+  });
+
+  it("reports the granted total even on a refusal", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 1 }), NOW);
+    consumeRun(sql, WHO, NOW);
+    const refused = consumeRun(sql, WHO, NOW);
+    expect(refused.allowed).toBe(false);
+    expect(refused.granted).toBe(1);
+    expect(refused.remaining).toBe(0);
+  });
+
+  // The whole point of the warning: it has to fire while there is still time
+  // to act on it, not on the turn that runs out.
+  it("crosses into low before it hits zero", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ runs: 8 }), NOW);
+    const seen: boolean[] = [];
+    for (let i = 0; i < 8; i++) {
+      const taken = consumeRun(sql, WHO, NOW);
+      seen.push(isLowBalance(taken.remaining, taken.granted));
+    }
+    // Threshold on 8 runs is 5, so the warning starts once 5 are left (the
+    // third turn) and stops at zero (the eighth).
+    expect(seen).toEqual([false, false, true, true, true, true, true, false]);
   });
 });

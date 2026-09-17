@@ -68,6 +68,7 @@ import {
   type EndUserTaskInput,
   MAX_END_USER_TASKS,
 } from "./end-user-schedules";
+import { isLowBalance } from "./allowance";
 import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
   MAX_TRANSCRIPT_TURNS,
@@ -1671,6 +1672,13 @@ async function handleEndUserApiRequest(
             // it. Says what is on offer, never anything about the builder's
             // own workspace.
             mcpEnabled: row.end_user_mcp === 1,
+            // THE METER (17 Sep 2026): does this agent charge? Carried on
+            // the roster so a customer's dashboard knows whether a balance
+            // is even a question for this agent, and can skip the read
+            // entirely when it is not. Says what is on offer, nothing about
+            // this customer's own balance - that needs the allowance route,
+            // which is scoped to them.
+            metered: row.metered === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -4995,6 +5003,35 @@ export class StrandedAgent extends Think<Env> {
           endUserId: this.instanceRef.endUserId,
           agentName: this.instanceRef.definitionName,
         });
+        // SLICE 4: say so on the way past, over the same socket the chat is
+        // already holding open.
+        //
+        // A FRAME, NOT A MESSAGE. It is deliberately not appended to the
+        // transcript: a billing notice is about this moment rather than a
+        // durable part of the conversation, persisting it would feed the
+        // model its own dunning text as context on the next turn, and the
+        // number in it goes stale the instant the next run is taken. Exactly
+        // the reasoning `stranded_turn_error` already uses.
+        //
+        // Broadcast BEFORE the reply rather than after it, so somebody reads
+        // "9 runs left" while they wait rather than after they have already
+        // sent the next message.
+        //
+        // No price and no link travels in this frame. The client fetches the
+        // tier and its checkout URL from `web`, which reads the price live -
+        // putting a number in here would bake a figure into a Durable Object
+        // that no pricing edit could ever reach.
+        this.broadcast(
+          JSON.stringify({
+            type: "stranded_balance",
+            remaining: taken.remaining,
+            granted: taken.granted,
+            low: isLowBalance(taken.remaining, taken.granted),
+            out: !taken.allowed,
+            everGranted: taken.everGranted,
+            resetsAt: taken.resetsAt,
+          }),
+        );
         if (!taken.allowed) {
           return { model: outOfRunsModel(taken.everGranted), stopWhen: loopPolicyStopWhen() };
         }
