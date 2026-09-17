@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
+import { EndUserUploadsToggle } from "@/components/app/end-user-uploads-toggle";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -192,6 +193,20 @@ function SettingsForm({
 
         <AgentSaveBar canManage={canManage} saving={saving} saved={saved} error={saveError} />
       </form>
+
+      {/* OUTSIDE THE FORM ABOVE, deliberately. This is a capability grant and
+          it writes immediately on its own PATCH, so it can never ride along
+          on a save somebody made to change their instructions - the same
+          separation `EndUserMcpToggle` keeps on the Connections tab, and the
+          same reason `end_user_uploads` is absent from `AgentProfileWrite`
+          agent-side. Placed here rather than further down because it is a
+          claim about the model picker two cards up. */}
+      <EndUserUploadsToggle
+        agentName={name}
+        enabled={config.endUserUploads}
+        canManage={canManage}
+        onSaved={invalidate}
+      />
 
       <Card className="p-6">
         <SectionHeader label="Prompt footprint" />

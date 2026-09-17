@@ -130,6 +130,23 @@ export interface AgentProfileRow {
   // could propose this could widen its own customers' powers, which is the
   // KB §16 line exactly.
   end_user_schedules: number;
+  // SQLite boolean (0/1): may a CUSTOMER of this agent attach an image to a
+  // message?
+  //
+  // A GRANT AND NOT A PREFERENCE, for a reason the other two do not have.
+  // Spend is part of it - an image is worth a few hundred to a couple of
+  // thousand tokens on the builder's key, every turn it stays in context -
+  // but the load-bearing half is CAPABILITY: the model this agent thinks
+  // with is the builder's choice, only the builder knows whether it can see
+  // an image at all, and a text-only model handed one answers with a
+  // provider error rather than a polite refusal. So the person who picked
+  // the model is the person who says whether the composer offers a paperclip.
+  //
+  // Same security posture as `end_user_schedules`: absent from
+  // `AgentProfileWrite`, never patchable through applyConfigPatch or
+  // propose_config, written only by the dedicated setEndUserUploads RPC that
+  // a human's toggle calls.
+  end_user_uploads: number;
 }
 
 /**
@@ -141,7 +158,8 @@ export interface AgentProfileRow {
  * owns and dangerous for the ones it does not: `end_user_schedules` is a
  * permission a human granted on the builder's Schedule tab, and a save that
  * carried a stale copy of it would silently revoke (or re-grant) a customer's
- * ability to schedule work. Leaving the column out of the INSERT entirely -
+ * ability to schedule work. `end_user_uploads` is the same, granted on
+ * Settings. Leaving the column out of the INSERT entirely -
  * the same thing `chat_retention_days` already does - means SQLite preserves
  * it across every ordinary write by construction, and no future writer can
  * forget to carry it through, because there is nothing to carry.
@@ -149,13 +167,24 @@ export interface AgentProfileRow {
  * So: read `AgentProfileRow` (what the row IS, including the grant, which is
  * what crosses the RPC to an end-user instance), write `AgentProfileWrite`.
  */
-export type AgentProfileWrite = Omit<AgentProfileRow, "end_user_schedules">;
+export type AgentProfileWrite = Omit<
+  AgentProfileRow,
+  "end_user_schedules" | "end_user_uploads"
+>;
 
 /** Whether this agent's customers may manage their own schedules. Defaults
  *  closed for a row that predates the column, which is the same answer the
  *  column's own DEFAULT gives. */
 export function endUserSchedulesFromRow(row: Pick<AgentProfileRow, "end_user_schedules"> | null) {
   return row?.end_user_schedules === 1;
+}
+
+/** Whether this agent's customers may attach an image to a message. Defaults
+ *  closed for a row that predates the column, which is the same answer the
+ *  column's own DEFAULT gives - and the right default regardless, since a
+ *  builder on a text-only model has not said their agent can see. */
+export function endUserUploadsFromRow(row: Pick<AgentProfileRow, "end_user_uploads"> | null) {
+  return row?.end_user_uploads === 1;
 }
 
 /** One connection the onboarding chat decided the agent needs. Advisory

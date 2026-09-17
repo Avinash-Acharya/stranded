@@ -163,13 +163,30 @@ export interface TeamAgentRow {
    * its URL.
    */
   end_user_schedules: number; // SQLite boolean: 0 or 1
+  /**
+   * MIRROR of `agent_profile.end_user_uploads` (18 Sep 2026): may a customer
+   * of this agent attach an image?
+   *
+   * Everything the paragraphs above say about `end_user_schedules` applies
+   * here word for word - a display hint, never a permission, re-read from the
+   * profile in `beforeTurn` where it is actually enforced
+   * (`stripEndUserMedia`). It is on this table for the same one reason: the
+   * customer's chat has to decide whether to draw a paperclip, and asking the
+   * agent's own Durable Object would be a wake per agent per page load.
+   *
+   * A stale 1 draws a paperclip whose upload the next turn then strips; a
+   * stale 0 hides a control for a capability that would have worked. Both are
+   * cosmetic, which is the property that makes a mirror safe.
+   */
+  end_user_uploads: number; // SQLite boolean: 0 or 1
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
-           suspended_at, suspended_reason, end_user_mcp, metered, end_user_schedules
+           suspended_at, suspended_reason, end_user_mcp, metered, end_user_schedules,
+           end_user_uploads
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -359,6 +376,24 @@ export function setAgentEndUserSchedules(
   sql`
     UPDATE team_agents
     SET end_user_schedules = ${enabled ? 1 : 0},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * Mirror the builder's `end_user_uploads` grant onto the registry - see
+ * TeamAgentRow.end_user_uploads. Same shape and same rules as
+ * `setAgentEndUserSchedules` above.
+ */
+export function setAgentEndUserUploads(
+  sql: SqlTaggedTemplate,
+  name: string,
+  enabled: boolean,
+): void {
+  sql`
+    UPDATE team_agents
+    SET end_user_uploads = ${enabled ? 1 : 0},
         updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;

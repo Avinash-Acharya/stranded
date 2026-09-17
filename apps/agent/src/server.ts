@@ -45,6 +45,7 @@ import {
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   endUserSchedulesFromRow,
+  endUserUploadsFromRow,
   estimateTokens,
   extractSearchKeywords,
   llmCredentialIdFromRow,
@@ -155,6 +156,7 @@ import {
   parseInstanceKey,
 } from "./agent-instance";
 import { stageLabelForTool } from "./agent-stage";
+import { stripEndUserMedia } from "./end-user-uploads";
 import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
 import { envelopeEvent } from "./mcp-analytics";
 import { describeToolFailure } from "./agent-tool-failure";
@@ -1691,6 +1693,7 @@ async function handleEndUserApiRequest(
             // re-read the real one at save and at fire time, so the worst a
             // wrong value here can do is draw or hide a tab.
             schedulesEnabled: row.end_user_schedules === 1,
+            uploadsEnabled: row.end_user_uploads === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -2989,6 +2992,14 @@ export class StrandedAgent extends Think<Env> {
         -- applyConfigPatch/propose_config, or an agent could widen its own
         -- customers' powers by proposing it.
         end_user_schedules INTEGER NOT NULL DEFAULT 0,
+        -- Whether a CUSTOMER of this agent may attach an image to a message
+        -- (18 Sep 2026). Off by default, and the default is the decision
+        -- twice over: an image is tokens on the BUILDER's model key every
+        -- turn it stays in context, and only the builder knows whether the
+        -- model their key points at can see one at all - a text-only model
+        -- handed an image answers with a provider error. Same posture as
+        -- end_user_schedules above: human-written, never patchable.
+        end_user_uploads INTEGER NOT NULL DEFAULT 0,
         -- Vestigial (14 Sep 2026). Held the clone/resync propagation counter
         -- for the day and a half that scheme existed; nothing reads or
         -- writes it now that end-user instances share the definition's
@@ -3027,6 +3038,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_schedules INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_uploads INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -5056,6 +5072,36 @@ export class StrandedAgent extends Think<Env> {
       }
     }
 
+    // THE UPLOAD GRANT, ENFORCED (18 Sep 2026). See end-user-uploads.ts for
+    // why a hidden paperclip is not a permission and why this strips rather
+    // than refuses.
+    //
+    // AFTER `refreshDefinitionProfile` above, which is the call that pulls
+    // the BUILDER's current grant onto this instance - reading it before
+    // that would test a copy from whenever this Durable Object last woke,
+    // which is exactly the staleness class that froze every agent's
+    // instructions once already.
+    //
+    // End-user instances only. A builder attaching an image in their own
+    // chat is spending their own key on their own agent, which is not a
+    // grant anybody needs to make.
+    //
+    // `undefined` on the common path, so Think's own message assembly is
+    // left untouched on every turn that has nothing to strip - the same
+    // discipline `refreshedSystem` and `activeTools` follow, and what keeps
+    // this off the hot path of a conversation with no images in it.
+    let strippedMessages: typeof ctx.messages | undefined;
+    if (this.instanceRef.endUserId !== null && !this.endUserUploadsAllowed()) {
+      const stripped = stripEndUserMedia(ctx.messages);
+      if (stripped.removed > 0) {
+        console.warn(
+          `[stranded] dropped ${stripped.removed} non-text part(s) from an end-user turn on ` +
+            `${this.instanceRef.definitionName}: uploads are not enabled for this agent`,
+        );
+        strippedMessages = stripped.messages as typeof ctx.messages;
+      }
+    }
+
     // Both instance kinds, deliberately. The end-user case is the one that
     // was reported (an edit never reaching a public chat), but an owner
     // instance has exactly the same staleness: a builder with their chat
@@ -5114,6 +5160,8 @@ export class StrandedAgent extends Think<Env> {
       providerOptions: resolvedLlm.providerOptions,
       stopWhen: loopPolicyStopWhen(),
       activeTools,
+      // Present only when the upload grant actually removed something.
+      ...(strippedMessages ? { messages: strippedMessages } : {}),
       // Only present on the turn an instructions edit is first noticed -
       // every other turn leaves Think's own assembly untouched, so the
       // cached prompt prefix this agent depends on (withCachedPrompt) is
@@ -5729,6 +5777,56 @@ export class StrandedAgent extends Think<Env> {
   }
 
   /**
+   * Grant or revoke this agent's customers the right to attach an image.
+   *
+   * A NARROW UPDATE for the same reason `setEndUserSchedules` is one:
+   * `end_user_uploads` is deliberately absent from `AgentProfileWrite`, so no
+   * ordinary config save can carry a stale copy of the grant and silently
+   * flip it.
+   *
+   * Human-only, never reachable from a tool or a propose_config patch. An
+   * agent able to propose this could talk its own builder's model into a
+   * modality their key may not even support, on their bill (KB §16).
+   *
+   * Revoking is immediate and retroactive in the only sense that matters:
+   * `beforeTurn` re-reads the grant on every turn, so an image already in a
+   * transcript stops being sent to the model on the next message rather than
+   * only stopping new uploads.
+   */
+  async setEndUserUploads(enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    // The row may not exist yet on an agent nobody has configured. INSERT the
+    // minimum rather than no-oping: a builder who grants this before writing
+    // any instructions has still granted it.
+    const current = this.getAgentProfileRow();
+    if (!current) {
+      writeAgentProfile(this.sql.bind(this), {
+        id: 1,
+        name: this.instanceRef.definitionName,
+        instructions: "",
+        tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+        enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+        model_override: null,
+        updated_at: new Date().toISOString(),
+        disabled_mcp_tools: "{}",
+        recommended_connections: "[]",
+        // Not configuring the agent - see configured_at's own comment.
+        configured_at: null,
+      });
+    }
+    this.sql`
+      UPDATE agent_profile SET end_user_uploads = ${enabled ? 1 : 0} WHERE id = 1
+    `;
+  }
+
+  /** Whether this instance's customers may attach an image. Resolves against
+   *  the DEFINITION's profile on an end-user instance, the same way the
+   *  schedules grant does - it is never a property of the customer's own DO. */
+  private endUserUploadsAllowed(): boolean {
+    return endUserUploadsFromRow(this.getAgentProfileRow());
+  }
+
+  /**
    * This instance's own conversation, flattened to publishable turns.
    *
    * WHOSE CONVERSATION: this DO's. On an end-user instance that is that one
@@ -6260,10 +6358,15 @@ export class StrandedAgent extends Think<Env> {
      *  instances. A capability the builder grants, off by default - see
      *  `end_user_schedules` on AgentProfileRow. */
     endUserSchedules: boolean;
+    /** Whether this agent's CUSTOMERS may attach an image to a message. A
+     *  capability the builder grants, off by default - see
+     *  `end_user_uploads` on AgentProfileRow. */
+    endUserUploads: boolean;
   }> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
+      endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -8292,6 +8395,14 @@ export default {
         if (mirrorRow && (mirrorRow.end_user_schedules === 1) !== config.endUserSchedules) {
           await team.setAgentEndUserSchedules(name, config.endUserSchedules).catch(() => {});
         }
+        // And the uploads grant, the same way and for the same reason
+        // (18 Sep 2026): the column defaults to 0 on every agent that
+        // predates it, so opening the tab that owns the toggle is what
+        // repairs the mirror, rather than a migration walking every agent
+        // Durable Object in the product.
+        if (mirrorRow && (mirrorRow.end_user_uploads === 1) !== config.endUserUploads) {
+          await team.setAgentEndUserUploads(name, config.endUserUploads).catch(() => {});
+        }
         // Build order item 4's listing metadata - lives on the registry
         // (team_agents), not this agent's own DO, so it comes from the
         // listAgents() row already fetched above rather than a second RPC.
@@ -8345,6 +8456,12 @@ export default {
           // ask for - and written through its own TeamDO RPC because it lives
           // on the registry rather than in this agent's profile.
           endUserMcp?: boolean;
+          // The third (18 Sep 2026): may this agent's CUSTOMERS attach an
+          // image? Its own field for the same reason the two above are -
+          // a permission inside `profile` is a permission `propose_config`
+          // can ask for, and an agent talking its builder's key into a
+          // modality it may not support is exactly the KB §16 line.
+          endUserUploads?: boolean;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -8431,6 +8548,18 @@ export default {
         // ability to schedule work on their key, and who did it.
         changeParts.push(
           body.endUserSchedules ? "customer schedules enabled" : "customer schedules disabled",
+        );
+      }
+      if (typeof body.endUserUploads === "boolean") {
+        await agent.setEndUserUploads(body.endUserUploads);
+        // The mirror second, never first - same ordering and the same
+        // reasoning as the schedules pair above: a failed profile write must
+        // not leave the registry claiming a grant nobody made, and the
+        // survivable direction (a real grant with a stale mirror) is what the
+        // GET above repairs.
+        await team.setAgentEndUserUploads(name, body.endUserUploads);
+        changeParts.push(
+          body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
         );
       }
       // Brief item 4's "your call, keep it simple": folded into this same

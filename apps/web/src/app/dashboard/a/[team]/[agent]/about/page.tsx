@@ -186,6 +186,28 @@ export default function CustomerAgentAboutPage() {
               )}
             </Card>
 
+            {/* Both halves said here for the same reason the card above says
+                them: this page explains the arrangement, and a paperclip
+                that is simply absent from the composer leaves somebody
+                wondering whether they are missing a button. No link - unlike
+                schedules there is nowhere to go, the control is the
+                composer. */}
+            <Card className="space-y-3 p-6">
+              <SectionHeader
+                label="Sending pictures"
+                action={
+                  <Badge tone={agent.uploadsEnabled ? "ok" : "neutral"} dot={agent.uploadsEnabled}>
+                    {agent.uploadsEnabled ? "Offered" : "Not offered"}
+                  </Badge>
+                }
+              />
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
+                {agent.uploadsEnabled
+                  ? "You can attach an image to a message — a screenshot, a photo of a document, a chart. Pictures are shrunk in your own browser before they are sent, and they live in this conversation only."
+                  : "This agent takes words, not pictures. Whether it can read an image depends on the model its operator chose, so it is theirs to switch on."}
+              </p>
+            </Card>
+
             <Card className="space-y-3 p-6">
               <SectionHeader label="Who runs it" />
               <p className="text-sm leading-relaxed text-foreground/80">

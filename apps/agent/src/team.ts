@@ -671,6 +671,16 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // May this agent's customers attach an image (18 Sep 2026)? The same
+    // mirror, of `agent_profile.end_user_uploads`, for the same reason and
+    // with the same self-healing read in `getAgentConfig` instead of a
+    // migration that would have to wake every agent Durable Object in the
+    // product to set a column nothing is permitted on the strength of.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN end_user_uploads INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Build order item 4's other half: agent metadata (category,
     // description, pricing note) for the eventual listing page (stage 2).
     // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
@@ -2016,6 +2026,20 @@ export class TeamDO extends Agent<Env> {
   async setAgentEndUserSchedules(name: string, enabled: boolean): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentEndUserSchedules(this.sql.bind(this), name, enabled);
+  }
+
+  /**
+   * Mirror the builder's customer-uploads grant onto the registry.
+   *
+   * NOT A SECOND SOURCE OF TRUTH, exactly as above:
+   * `agent_profile.end_user_uploads` is what `beforeTurn` re-reads on every
+   * turn to decide whether an attached image reaches the model. This copy
+   * exists so a customer's chat can decide whether to draw a paperclip
+   * without waking the agent's Durable Object to ask.
+   */
+  async setAgentEndUserUploads(name: string, enabled: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentEndUserUploads(this.sql.bind(this), name, enabled);
   }
 
   /**

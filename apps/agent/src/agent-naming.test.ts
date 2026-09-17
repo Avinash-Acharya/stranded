@@ -49,7 +49,8 @@ function makeDb(): DatabaseSync {
       suspended_reason TEXT,
       end_user_mcp     INTEGER NOT NULL DEFAULT 0,
       metered          INTEGER NOT NULL DEFAULT 0,
-      end_user_schedules INTEGER NOT NULL DEFAULT 0
+      end_user_schedules INTEGER NOT NULL DEFAULT 0,
+      end_user_uploads INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;

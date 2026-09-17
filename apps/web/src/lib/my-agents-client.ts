@@ -47,6 +47,16 @@ export type MyAgent = {
    *  grant on the agent's own profile, which `/api/me/schedules` re-reads at
    *  save time - so this decides whether a tab is drawn and nothing else. */
   schedulesEnabled: boolean;
+  /** May this person attach an image to a message on this agent (18 Sep
+   *  2026)? The operator's grant, off by default, and off for a reason the
+   *  other two do not have: only the builder knows whether the model their
+   *  key points at can see an image, and a text-only model handed one
+   *  answers with a provider error.
+   *
+   *  A HINT, NEVER A PERMISSION, like its two siblings. It decides whether
+   *  the composer draws a paperclip; `beforeTurn` re-reads the real grant and
+   *  strips anything that arrives without it. */
+  uploadsEnabled: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;

@@ -40,6 +40,10 @@ type AgentRow = {
    *  is ever treated as a permission. */
   metered: boolean;
   schedulesEnabled: boolean;
+  /** Whether this operator lets customers attach an image on this agent.
+   *  Same posture as the two above: a display hint, re-checked agent-side on
+   *  every turn (`stripEndUserMedia`), never a permission. */
+  uploadsEnabled: boolean;
   runCount: number;
   errorCount: number;
   lastRunAt: string | null;

@@ -48,6 +48,12 @@ export type AgentConfigResponse = {
    *  inbound MCP endpoint. The builder's other capability grant, off by
    *  default - see `end_user_mcp` on the team registry. */
   endUserMcp: boolean;
+  /** Whether this agent's CUSTOMERS may attach an image to a message (18 Sep
+   *  2026). The builder's third capability grant, off by default - see
+   *  `end_user_uploads` in the agent Worker, and note that the honest reason
+   *  it is a grant is not only spend: only the builder knows whether the
+   *  model their key points at can see an image at all. */
+  endUserUploads: boolean;
   /** Listing metadata. Lives on the team registry rather than this agent's own
    *  DO, but bundled into this same GET so no tab needs a second round-trip. */
   category: string | null;

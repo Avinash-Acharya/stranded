@@ -173,6 +173,10 @@ export default function CustomerAgentChatPage() {
             agentName={agentName}
             title={agent?.displayName ?? agentName}
             onBalance={setLive}
+            // The operator's upload grant, off the roster read this page
+            // already makes. A hint only - the agent re-reads the real grant
+            // on every turn and strips anything that arrives without it.
+            allowAttachments={agent?.uploadsEnabled === true}
           />
         </div>
       </div>

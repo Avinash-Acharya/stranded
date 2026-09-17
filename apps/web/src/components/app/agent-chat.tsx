@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Paperclip, X } from "lucide-react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  UPLOAD_ACCEPT,
+  UPLOAD_MAX_PER_MESSAGE,
+  formatBytes,
+  prepareUpload,
+  type PreparedUpload,
+} from "@/lib/uploads";
 import { cn } from "@/lib/utils";
 
 // A CUSTOMER TALKING TO AN AGENT (17 Sep 2026, rebuilt 18 Sep 2026).
@@ -53,7 +61,17 @@ import { cn } from "@/lib/utils";
 // is the part that is not builder-specific: the readUIMessageStream chunk
 // reducer and ChatMarkdown.
 
-type ChatMessagePart = { type: string; text?: string };
+/** A text part, or the AI SDK's `file` part shape - `{ type: "file",
+ *  mediaType, url, filename? }`, where `url` is the data URL the composer
+ *  built. Structural rather than imported: this reads what comes back over
+ *  the socket, and what comes back is whatever Think stored. */
+type ChatMessagePart = {
+  type: string;
+  text?: string;
+  mediaType?: string;
+  url?: string;
+  filename?: string;
+};
 type ChatMessage = {
   id: string;
   role: string;
@@ -137,12 +155,23 @@ export function AgentChat({
    *  different request to a different route. Keeping the two apart is also
    *  what stops a chat transport growing a dependency on the pricing table. */
   onBalance,
+  /** THE OPERATOR'S UPLOAD GRANT (`end_user_uploads`, 18 Sep 2026). False
+   *  draws no paperclip at all, which is the nav rule this product follows
+   *  everywhere: never a control leading to "your operator does not offer
+   *  this".
+   *
+   *  A HINT AND NOT A GATE. It comes off the roster read, which is a mirror
+   *  of the real grant; `beforeTurn` re-reads the authoritative copy and
+   *  strips anything that arrives without it (`stripEndUserMedia`). Nothing
+   *  here is what keeps an image off somebody else's model key. */
+  allowAttachments = false,
 }: {
   teamSlug: string;
   agentName: string;
   title: string;
   onAgentInfo?: (info: { displayName: string; purpose: string | null }) => void;
   onBalance?: (balance: BalanceFrame) => void;
+  allowAttachments?: boolean;
 }) {
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [gaveUp, setGaveUp] = useState(false);
@@ -154,6 +183,9 @@ export function AgentChat({
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [turnError, setTurnError] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MESSAGE_WINDOW);
+  const [attachments, setAttachments] = useState<PreparedUpload[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
 
   // WHAT THE AGENT IS DOING RIGHT NOW. `stage` is the agent's own label for
   // the tool it is inside (`stageLabelForTool`, agent-side, so the wording is
@@ -169,6 +201,7 @@ export function AgentChat({
   const stickToBottomRef = useRef(true);
   const prevScrollHeightRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const connectingRef = useRef<Promise<WebSocket> | null>(null);
@@ -479,8 +512,12 @@ export function AgentChat({
 
   async function send() {
     const text = input.trim();
-    if (!text) return;
+    // An image with no words is a real message - "what is this?" is implied,
+    // and making somebody type it to satisfy a guard is a guard that exists
+    // for the code's convenience.
+    if (!text && attachments.length === 0) return;
     setTurnError(null);
+    setAttachError(null);
     // Reconnect first rather than refusing. The composer is no longer
     // disabled on a closed socket, because an idle drop is the common case
     // and "type it again after a reload" is not an answer.
@@ -495,8 +532,23 @@ export function AgentChat({
     }
     if (ws.readyState !== WebSocket.OPEN) return;
     setInput("");
+    const sending = attachments;
+    setAttachments([]);
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
+    // IMAGES FIRST, THEN THE WORDS. Providers read a content list in order,
+    // and a question that comes after the thing it is about is the order a
+    // person would have used anyway. A text part is included even when empty
+    // only if there is text - an empty string part is noise in a transcript.
+    const parts: ChatMessagePart[] = [
+      ...sending.map((a) => ({
+        type: "file",
+        mediaType: a.mediaType,
+        url: a.url,
+        filename: a.filename,
+      })),
+      ...(text ? [{ type: "text", text }] : []),
+    ];
     const stream = new ReadableStream<UIMessageChunk>({
       start(controller) {
         activeStreamRef.current = { requestId, controller };
@@ -522,18 +574,75 @@ export function AgentChat({
         init: {
           method: "POST",
           body: JSON.stringify({
-            messages: [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
+            messages: [{ id: messageId, role: "user", parts }],
           }),
         },
       }),
     );
-    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    setPending({ id: messageId, role: "user", parts });
     setAwaitingReply(true);
     setTurnStartedAt(Date.now());
     setStage(null);
     // A send is always an intent to watch the answer, whatever the person was
     // reading a moment ago.
     stickToBottomRef.current = true;
+  }
+
+  /**
+   * Take whatever was picked (or pasted, or dropped), resize it in this
+   * browser and hold it until Send.
+   *
+   * ONE FILE AT A TIME THROUGH `prepareUpload`, sequentially rather than in
+   * parallel: each one decodes a full-resolution bitmap into memory, and four
+   * phone photos at once is where a mid-range phone's tab gets killed.
+   *
+   * A rejected file does not take the others down with it. Somebody dropping
+   * four images, one of which is a PDF, gets three attached and one sentence
+   * about the fourth.
+   */
+  async function addFiles(files: FileList | File[]) {
+    if (!allowAttachments) return;
+    const picked = Array.from(files);
+    if (picked.length === 0) return;
+    setPreparing(true);
+    setAttachError(null);
+    const problems: string[] = [];
+    let room = UPLOAD_MAX_PER_MESSAGE - attachments.length;
+    const added: PreparedUpload[] = [];
+    for (const file of picked) {
+      if (room <= 0) {
+        problems.push(
+          `Only ${UPLOAD_MAX_PER_MESSAGE} images can go on one message — send these, then attach the rest.`,
+        );
+        break;
+      }
+      const result = await prepareUpload(file);
+      if (!result.ok) {
+        problems.push(result.error);
+        continue;
+      }
+      added.push(result.upload);
+      room -= 1;
+    }
+    if (added.length > 0) setAttachments((current) => [...current, ...added]);
+    setAttachError(problems[0] ?? null);
+    setPreparing(false);
+  }
+
+  function removeAttachment(index: number) {
+    setAttachments((current) => current.filter((_, i) => i !== index));
+    setAttachError(null);
+  }
+
+  /** A screenshot goes to the clipboard, not to a folder, so pasting one is
+   *  the path most people will actually take. Only intercepted when there is
+   *  an image on the clipboard - a plain text paste is left entirely alone. */
+  function onComposerPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (!allowAttachments) return;
+    const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+    e.preventDefault();
+    void addFiles(files);
   }
 
   function onComposerKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
@@ -675,6 +784,31 @@ export function AgentChat({
                 <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                   {m.role === "user" ? "You" : title}
                 </p>
+                {/* WHAT THEY ATTACHED, shown back to them. Without this a
+                    conversation about a screenshot reads as a question about
+                    nothing the moment it scrolls past - the image is in the
+                    transcript the model sees and was invisible in the one the
+                    person sees. Rendered from the same data URL that was
+                    sent, so it needs no network and no storage. */}
+                {(() => {
+                  const files = m.parts.filter(
+                    (p) => p.type === "file" && typeof p.url === "string",
+                  );
+                  if (files.length === 0) return null;
+                  return (
+                    <div className="mb-2 flex flex-wrap gap-2">
+                      {files.map((p, i) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={`${m.id}-file-${i}`}
+                          src={p.url}
+                          alt={p.filename ?? "Attached image"}
+                          className="max-h-48 w-auto rounded-md border border-border object-contain"
+                        />
+                      ))}
+                    </div>
+                  );
+                })()}
                 {/* Prose keeps a measure even though the row does not: the
                     row is deliberately full-width so a code fence or a table
                     has room, and an unbounded paragraph at that width is
@@ -755,6 +889,53 @@ export function AgentChat({
         </div>
       </Card>
 
+      {/* WHAT IS ABOUT TO BE SENT, above the box rather than inside it. A
+          thumbnail strip in the composer fights the textarea for height on a
+          phone; this sits on its own line and disappears the moment the
+          message goes. */}
+      {attachments.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {attachments.map((a, i) => (
+            <div
+              key={`${a.filename}-${i}`}
+              className="relative flex items-center gap-2 rounded-md border border-border bg-card py-1 pl-1 pr-2"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={a.url}
+                alt=""
+                className="h-9 w-9 rounded-xs object-cover"
+              />
+              <span className="min-w-0">
+                <span className="block max-w-[10rem] truncate font-sans text-[12px] text-foreground">
+                  {a.filename}
+                </span>
+                <span className="block font-mono text-[10px] text-muted-foreground">
+                  {a.width}×{a.height} · {formatBytes(a.bytes)}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => removeAttachment(i)}
+                aria-label={`Remove ${a.filename}`}
+                className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {attachError && (
+        <p
+          role="alert"
+          className="mb-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn"
+        >
+          {attachError}
+        </p>
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -762,11 +943,48 @@ export function AgentChat({
         }}
         className="flex items-end gap-2"
       >
+        {/* THE PAPERCLIP EXISTS ONLY WHEN THE OPERATOR GRANTED IT. Not
+            disabled-with-a-tooltip: a disabled control leading to "your
+            operator does not offer this" is an upsell for somebody else's
+            product decision, which this product refuses to draw anywhere. */}
+        {allowAttachments && (
+          <>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={UPLOAD_ACCEPT}
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void addFiles(e.target.files);
+                // Cleared so picking the SAME file twice in a row still
+                // fires a change event - otherwise removing an image and
+                // re-adding it silently does nothing.
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={preparing || attachments.length >= UPLOAD_MAX_PER_MESSAGE}
+              aria-label="Attach an image"
+              title="Attach an image"
+              className={cn(
+                "flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-md border border-border-strong bg-card",
+                "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+                "disabled:cursor-not-allowed disabled:opacity-50",
+              )}
+            >
+              <Paperclip className="h-4 w-4" aria-hidden />
+            </button>
+          </>
+        )}
         <textarea
           ref={textareaRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={onComposerKeyDown}
+          onPaste={onComposerPaste}
           rows={1}
           placeholder={`Message ${title}…`}
           aria-label={`Message ${title}`}
@@ -777,10 +995,15 @@ export function AgentChat({
           )}
         />
         {/* Never disabled on a closed socket: `send` reconnects first, so
-            disabling here would be a dead end that needs a page reload. Only
-            an empty box disables it. */}
-        <Button type="submit" disabled={!input.trim()} className="h-[42px] shrink-0">
-          Send
+            disabling here would be a dead end that needs a page reload. An
+            image on its own is a message, so an empty box is only empty when
+            nothing is attached either. */}
+        <Button
+          type="submit"
+          disabled={(!input.trim() && attachments.length === 0) || preparing}
+          className="h-[42px] shrink-0"
+        >
+          {preparing ? "Reading…" : "Send"}
         </Button>
       </form>
 
