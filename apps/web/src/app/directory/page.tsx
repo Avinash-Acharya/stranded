@@ -192,7 +192,7 @@ export default async function DirectoryPage() {
               /* The honest first sentence. A visitor who came here to browse
                  finds out in one line rather than after scrolling a page that
                  reads like a storefront. */
-              <div className="mx-auto max-w-2xl border-l-2 border-ink/15 pl-5">
+              <div className="max-w-2xl border-l-2 border-ink/15 pl-5">
                 <p className="mb-3 text-base leading-relaxed text-foreground/80">
                   There is nothing to browse yet. The directory opens when there are enough
                   agents in it to be worth opening &mdash; a near-empty list is worse than an
