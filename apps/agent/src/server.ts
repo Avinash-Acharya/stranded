@@ -1679,6 +1679,18 @@ async function handleEndUserApiRequest(
             // this customer's own balance - that needs the allowance route,
             // which is scoped to them.
             metered: row.metered === 1,
+            // MAY THIS CUSTOMER ARM THEIR OWN SCHEDULES (17 Sep 2026)?
+            // Carried here so their dashboard can offer the feature at all.
+            // Before this the grant reached no customer-visible surface
+            // except one section at the foot of Setup, which fetched it
+            // per agent - so a builder who turned it on saw nothing change
+            // anywhere a customer would look.
+            //
+            // A HINT, NOT A PERMISSION. The mirror on the registry can lag
+            // its source on the agent's own profile; the schedules routes
+            // re-read the real one at save and at fire time, so the worst a
+            // wrong value here can do is draw or hide a tab.
+            schedulesEnabled: row.end_user_schedules === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -8262,6 +8274,24 @@ export default {
 
       if (request.method === "GET") {
         const config = await agent.getAgentEditConfig();
+        // THE MIRROR REPAIRS ITSELF HERE (17 Sep 2026).
+        //
+        // `team_agents.end_user_schedules` is a copy of the grant that lives
+        // on `agent_profile`, kept so a customer's dashboard can ask about
+        // every agent of an operator in one read. It defaults to 0, which
+        // means every agent that granted customer schedules BEFORE the column
+        // existed has a mirror saying the opposite - and a mirror saying the
+        // opposite is a customer whose Schedule tab silently disappeared.
+        //
+        // Rather than a migration that walks every agent Durable Object in
+        // the product, the repair happens on the one read that already holds
+        // both answers: this GET, which the builder's own Schedule tab makes.
+        // Fire-and-forget on purpose - it is a display hint, and a config
+        // page must not fail to load because a hint could not be corrected.
+        const mirrorRow = (await team.listAgents()).find((r) => r.name === name);
+        if (mirrorRow && (mirrorRow.end_user_schedules === 1) !== config.endUserSchedules) {
+          await team.setAgentEndUserSchedules(name, config.endUserSchedules).catch(() => {});
+        }
         // Build order item 4's listing metadata - lives on the registry
         // (team_agents), not this agent's own DO, so it comes from the
         // listAgents() row already fetched above rather than a second RPC.
@@ -8385,6 +8415,17 @@ export default {
       }
       if (typeof body.endUserSchedules === "boolean") {
         await agent.setEndUserSchedules(body.endUserSchedules);
+        // AND THE REGISTRY MIRROR, in the same request (17 Sep 2026). The
+        // line above is the grant; this one is what lets a customer's
+        // dashboard know the grant exists without waking every agent DO the
+        // operator owns. See TeamAgentRow.end_user_schedules for why the two
+        // copies exist and why only the first is ever permitted on.
+        //
+        // Second, not first, and deliberately: if the profile write fails
+        // the mirror must not be left claiming a grant that was never made.
+        // The reverse - a profile grant with a stale mirror - is the
+        // survivable direction, and the builder's own GET below repairs it.
+        await team.setAgentEndUserSchedules(name, body.endUserSchedules);
         // Logged like every other capability change: a builder should be able
         // to find out from Activity when their customers gained or lost the
         // ability to schedule work on their key, and who did it.

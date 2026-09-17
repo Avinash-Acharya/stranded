@@ -33,6 +33,13 @@ type AgentRow = {
   suspended: boolean;
   /** Whether this operator offers this agent over MCP - see MyAgent. */
   mcpEnabled: boolean;
+  /** Whether this agent charges, and whether this operator lets customers
+   *  arm their own schedules on it. Both are the operator's declarations,
+   *  both come straight off the agent Worker's registry, and both are here
+   *  so the dashboard can decide what to OFFER - see MyAgent for why neither
+   *  is ever treated as a permission. */
+  metered: boolean;
+  schedulesEnabled: boolean;
   runCount: number;
   errorCount: number;
   lastRunAt: string | null;

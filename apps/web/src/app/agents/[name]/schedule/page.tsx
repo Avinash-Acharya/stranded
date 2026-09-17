@@ -224,6 +224,17 @@ function ScheduleForm({
               Turning this off stops their schedules firing but doesn&apos;t delete them, so
               turning it back on restores what they had.
             </span>
+            {/* WHERE IT SHOWS UP, said here because it did not used to show
+                up anywhere (17 Sep 2026). This grant spent a day as a toggle
+                whose only visible effect was a section at the foot of a
+                customer's Setup page, which meant a builder could switch it
+                on and reasonably conclude nothing had happened. A permission
+                nobody can see the result of is one that gets switched on to
+                find out. */}
+            <span className="mt-1 block text-[13px] leading-relaxed text-muted-foreground">
+              Once saved, a Schedule tab appears in each customer&apos;s own dashboard for this
+              agent, and their About tab says you offer it. With this off, neither exists.
+            </span>
           </span>
         </label>
       </Card>

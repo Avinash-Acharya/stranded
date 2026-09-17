@@ -187,6 +187,55 @@ describe("the cheapest tier, as a directory card says it", () => {
       ]),
     ).toBe("From $5/mo");
   });
+
+  // The bug this describe block exists to hold shut. `period: "once"` is the
+  // shape of a top-up as well as of a standalone pack, and `topUpOffer`
+  // already reads a `once` tier alongside a subscription as the top-up - so
+  // a pack is by design the smallest number on the table and is not a way in.
+  // Quoting it printed "From $9 once" on the card of an agent whose real
+  // entry price is $19 a month.
+  it("ignores a one-off pack when there is a subscription to start on", () => {
+    expect(
+      planFromLabel([
+        plan({ id: "starter", priceAmount: 1900, period: "month" }),
+        plan({ id: "team", priceAmount: 4900, period: "month" }),
+        plan({ id: "pack", priceAmount: 900, period: "once" }),
+      ]),
+    ).toBe("From $19/mo");
+  });
+
+  it("quotes a pack when packs are the whole product", () => {
+    // Nothing recurring on offer, so the cheapest one-off IS the entry
+    // price - there is no plan being added to.
+    expect(
+      planFromLabel([
+        plan({ id: "small", priceAmount: 900, period: "once" }),
+        plan({ id: "big", priceAmount: 2900, period: "once" }),
+      ]),
+    ).toBe("From $9 once");
+  });
+
+  it("still leads with free even when a cheaper pack exists", () => {
+    // A free tier is a real way in whatever the packs cost, and it is the
+    // one number a reader can act on without paying anything.
+    expect(
+      planFromLabel([
+        plan({ id: "free", priceAmount: 0, period: "month" }),
+        plan({ id: "pack", priceAmount: 500, period: "once" }),
+      ]),
+    ).toBe("Free");
+  });
+
+  it("quotes a lone subscription as a price even beside a pack", () => {
+    // One way in is a price, not a floor - but the pack means there IS more
+    // to pay, so "From" is right here where it was not for a lone tier.
+    expect(
+      planFromLabel([
+        plan({ id: "only", priceAmount: 1900, period: "month" }),
+        plan({ id: "pack", priceAmount: 900, period: "once" }),
+      ]),
+    ).toBe("From $19/mo");
+  });
 });
 
 describe("how a directory row is keyed", () => {

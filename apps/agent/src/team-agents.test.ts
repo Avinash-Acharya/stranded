@@ -9,6 +9,7 @@ import {
   removeAgent,
   setAgentDisplayName,
   setAgentEndUserMcp,
+  setAgentEndUserSchedules,
   setAgentMetered,
   setAgentSuspension,
   type SqlTaggedTemplate,
@@ -73,7 +74,8 @@ function makeDb(): DatabaseSync {
       suspended_at     TEXT,
       suspended_reason TEXT,
       end_user_mcp     INTEGER NOT NULL DEFAULT 0,
-      metered          INTEGER NOT NULL DEFAULT 0
+      metered          INTEGER NOT NULL DEFAULT 0,
+      end_user_schedules INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;
@@ -312,5 +314,55 @@ describe("the inbound-MCP grant (end_user_mcp)", () => {
   it("no-ops on a nonexistent name rather than throwing", () => {
     const sql = fakeSql(makeDb());
     expect(() => setAgentEndUserMcp(sql, "ghost", true)).not.toThrow();
+  });
+});
+
+// The MIRROR of the grant that lives on `agent_profile`, kept here so a
+// customer's dashboard can ask "which of this operator's agents offer
+// schedules" in one read rather than one per agent. These tests are about
+// the copy behaving like every other registry column; whether a schedule may
+// actually be armed is decided on the agent's own DO and tested there.
+describe("the customer-schedules mirror (end_user_schedules)", () => {
+  it("is off on a newly registered agent", () => {
+    // The default has to be off even though the source of truth might be on:
+    // an ALTER cannot know, and a mirror that defaulted to 1 would offer
+    // every customer in the product a feature their operator never granted.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    expect(listAgents(sql)[0].end_user_schedules).toBe(0);
+  });
+
+  it("round-trips on and off again", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    setAgentEndUserSchedules(sql, "triage", true);
+    expect(listAgents(sql)[0].end_user_schedules).toBe(1);
+    setAgentEndUserSchedules(sql, "triage", false);
+    expect(listAgents(sql)[0].end_user_schedules).toBe(0);
+  });
+
+  it("names one agent and leaves the rest alone", () => {
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    registerAgent(sql, "billing", "Billing", false, "u_dev");
+    setAgentEndUserSchedules(sql, "triage", true);
+    expect(listAgents(sql).find((a) => a.name === "billing")!.end_user_schedules).toBe(0);
+  });
+
+  it("is independent of the other two grants on this row", () => {
+    // Three booleans on one table, each written by its own function. A save
+    // that replayed a whole row would flip the two it was not about.
+    const sql = fakeSql(makeDb());
+    registerAgent(sql, "triage", "Triage", true, "u_dev");
+    setAgentEndUserSchedules(sql, "triage", true);
+    const row = listAgents(sql)[0]!;
+    expect(row.end_user_schedules).toBe(1);
+    expect(row.end_user_mcp).toBe(0);
+    expect(row.metered).toBe(0);
+  });
+
+  it("no-ops on a nonexistent name rather than throwing", () => {
+    const sql = fakeSql(makeDb());
+    expect(() => setAgentEndUserSchedules(sql, "ghost", true)).not.toThrow();
   });
 });

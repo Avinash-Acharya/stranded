@@ -190,18 +190,40 @@ export async function listPlansForListings(
 }
 
 /**
- * The smallest number somebody could pay, as a label - "Free", "From $5/mo",
- * "$20 once" - or null when the builder has declared no tiers at all.
+ * What it costs to START, as a label - "Free", "From $19/mo", "$20 once" -
+ * or null when the builder has declared no tiers at all.
  *
- * A free tier wins the comparison when there is one, which is the honest
- * answer rather than a flattering one: it is genuinely the least a reader can
- * pay, and burying it to show a bigger number on the card would be the first
- * lie on the first screen.
+ * A FREE TIER WINS when there is one, which is the honest answer rather than
+ * a flattering one: it is genuinely the least a reader can pay, and burying
+ * it to show a bigger number on the card would be the first lie on the first
+ * screen.
+ *
+ * A ONE-OFF PACK DOES NOT WIN AGAINST A SUBSCRIPTION, and finding out why is
+ * what this function is for (17 Sep 2026). `period: "once"` is the shape of
+ * two different products: a prepaid pack sold on its own, and a TOP-UP sold
+ * alongside a monthly plan - `topUpOffer` below already reads it the second
+ * way, and picks the cheapest `once` tier as the thing to offer somebody
+ * running low. A top-up is by design the smallest number on the pricing
+ * table, because it is an add-on to a plan you already hold.
+ *
+ * So the naive "cheapest of everything" answered "From $9 once" for an agent
+ * whose real entry price is $19 a month - a number nobody can actually start
+ * at, on the card that decides whether they click. Caught by rendering a
+ * seeded agent's social card and reading it.
+ *
+ * The rule: when an agent has any recurring tier, the entry price is the
+ * cheapest of THOSE, because a subscription is a way in and an add-on is
+ * not. When every tier is one-off, packs are the whole product and the
+ * cheapest of them is exactly right.
  */
 export function planFromLabel(plans: AgentPlan[]): string | null {
   if (plans.length === 0) return null;
-  const cheapest = [...plans].sort((a, b) => a.priceAmount - b.priceAmount)[0]!;
+  const recurring = plans.filter((plan) => plan.period !== "once");
+  const entries = recurring.length > 0 ? recurring : plans;
+  const cheapest = [...entries].sort((a, b) => a.priceAmount - b.priceAmount)[0]!;
   const label = planPriceLabel(cheapest);
+  // "From" against the WHOLE set, not just the entry tiers: an agent with one
+  // plan and one top-up does have more to pay than the plan alone.
   return plans.length > 1 && cheapest.priceAmount > 0 ? `From ${label}` : label;
 }
 

@@ -135,13 +135,41 @@ export interface TeamAgentRow {
    * terms.
    */
   metered: number; // SQLite boolean: 0 or 1
+  /**
+   * May this agent's CUSTOMERS arm their own schedules (17 Sep 2026)? 0 or 1,
+   * off by default.
+   *
+   * A MIRROR, NOT THE SOURCE OF TRUTH, and the distinction is the whole
+   * reason this column needs a comment. The authoritative copy is
+   * `agent_profile.end_user_schedules` on the agent's own Durable Object,
+   * which is where `replaceEndUserTasks` and `runEndUserTask` re-read it at
+   * write and fire time so a revocation lands immediately. Nothing is ever
+   * permitted on the strength of this column.
+   *
+   * What it is for is the one question the profile cannot answer cheaply:
+   * "which of this operator's agents offer schedules?", asked by a
+   * customer's dashboard on every load. In the profile that is a fan-out
+   * across every agent DO per request - exactly the cost `purpose`,
+   * `end_user_mcp` and `metered` are all on this table to avoid. So this is
+   * a display hint, in the same family as `current_stage`, and the surfaces
+   * that read it are the ones deciding whether to DRAW a control, never the
+   * ones deciding whether to honour it.
+   *
+   * Written in the same request that writes the profile (see the config
+   * PATCH in server.ts), so the two can only disagree if one half of that
+   * request failed. The consequence of a disagreement is bounded by the
+   * paragraph above: a stale 1 draws a tab whose own read then says the
+   * grant is off, and a stale 0 hides a tab whose feature still works from
+   * its URL.
+   */
+  end_user_schedules: number; // SQLite boolean: 0 or 1
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
   return sql<TeamAgentRow>`
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
-           suspended_at, suspended_reason, end_user_mcp, metered
+           suspended_at, suspended_reason, end_user_mcp, metered, end_user_schedules
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -313,6 +341,27 @@ export function isAgentMetered(sql: SqlTaggedTemplate, name: string): boolean {
     SELECT metered FROM team_agents WHERE name = ${name}
   `[0];
   return (row?.metered ?? 0) === 1;
+}
+
+/**
+ * Mirror the builder's `end_user_schedules` grant onto the registry - see
+ * TeamAgentRow.end_user_schedules for why a mirror exists at all, and why
+ * nothing may be permitted on the strength of it.
+ *
+ * `updated_at` moves, like `setAgentMetered` and unlike the kill switch: this
+ * IS the builder's own change to their own agent.
+ */
+export function setAgentEndUserSchedules(
+  sql: SqlTaggedTemplate,
+  name: string,
+  enabled: boolean,
+): void {
+  sql`
+    UPDATE team_agents
+    SET end_user_schedules = ${enabled ? 1 : 0},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
 }
 
 export function setAgentEndUserMcp(sql: SqlTaggedTemplate, name: string, enabled: boolean): void {

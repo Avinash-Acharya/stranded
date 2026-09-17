@@ -1,4 +1,12 @@
-import { Activity, MessageSquare, Plug, Store, type LucideIcon } from "lucide-react";
+import {
+  Activity,
+  CalendarClock,
+  MessageSquare,
+  Plug,
+  Receipt,
+  Store,
+  type LucideIcon,
+} from "lucide-react";
 
 // THE CUSTOMER'S NAVIGATION IS AGENT-SCOPED TOO (17 Sep 2026) - the mirror of
 // `agent-nav.ts`, and it exists for the same reason that file does.
@@ -27,26 +35,71 @@ export type CustomerAgentTab = {
 };
 
 /**
+ * What this operator has granted this customer on this agent - the input to
+ * `customerAgentTabs` below.
+ *
+ * Both fields come off the roster read (`/api/me/agents`), which already runs
+ * on every dashboard page, so deciding the navigation costs no extra request.
+ * Both are HINTS: the registry copies behind them can lag the real grants,
+ * and every route they gate re-checks the real one. See `MyAgent`.
+ */
+export type CustomerAgentGrants = {
+  /** The operator lets customers arm their own schedules (`end_user_schedules`). */
+  schedules: boolean;
+  /** The operator has declared at least one price tier (`metered`). */
+  metered: boolean;
+};
+
+/**
  * Chat is first and therefore the default (see `customerAgentHref`), because
- * it is the only row here a customer came for. Everything else on this list is
- * something they have to do BEFORE or read AFTER - and a dashboard that opens
- * on the setup for a thing rather than the thing is how the setup becomes the
+ * it is the only row here a customer came for. Everything else is something
+ * they have to do BEFORE or read AFTER - and a dashboard that opens on the
+ * setup for a thing rather than the thing is how the setup becomes the
  * product.
  *
- * NO "SCHEDULE" ROW, deliberately. A customer's own schedules are a grant the
- * operator may not have given (`end_user_schedules`), and a nav row leading to
- * "your operator does not offer this" is exactly the disabled-control-as-
- * upsell that `end-user-schedules.tsx` refuses to draw. They live on Setup,
- * under the accounts they need in order to be worth anything.
+ * THREE ROWS ARE UNCONDITIONAL AND TWO ARE NOT (17 Sep 2026), which is the
+ * change this type exists for.
+ *
+ * The rule has not moved: a nav row leading to "your operator does not offer
+ * this" is a disabled control worn as an upsell, and `end-user-schedules.tsx`
+ * still refuses to draw one. What was wrong was the conclusion drawn from it.
+ * Schedules lived in a section at the foot of Setup that rendered nothing
+ * when the grant was off - correct - and rendered a form with no signpost
+ * when it was on. So a builder who granted customer schedules saw NOTHING
+ * change on the customer's side: no row, no badge, nothing above the fold on
+ * any page. The feature shipped and stayed invisible.
+ *
+ * The honest version of the rule is that a row appears when the thing behind
+ * it exists and is absent when it does not - which needs the grant at the
+ * time the navigation is built, and is exactly what this function takes. A
+ * customer whose operator offers neither sees the same four rows as before.
+ *
+ * Billing is conditional on the same principle. An agent with no declared
+ * price has no balance, no tier to buy and nothing to renew, and a "Billing"
+ * row on it is a bill nobody is sending.
  */
-export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = [
-  { segment: "chat", label: "Chat", icon: MessageSquare },
-  { segment: "setup", label: "Setup", icon: Plug },
-  { segment: "activity", label: "Activity", icon: Activity },
-  { segment: "about", label: "About", icon: Store },
-];
+export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab[] {
+  return [
+    { segment: "chat", label: "Chat", icon: MessageSquare },
+    { segment: "setup", label: "Setup", icon: Plug },
+    ...(grants.schedules
+      ? [{ segment: "schedule", label: "Schedule", icon: CalendarClock }]
+      : []),
+    { segment: "activity", label: "Activity", icon: Activity },
+    ...(grants.metered ? [{ segment: "billing", label: "Billing", icon: Receipt }] : []),
+    { segment: "about", label: "About", icon: Store },
+  ];
+}
 
-export const DEFAULT_CUSTOMER_TAB = CUSTOMER_AGENT_TABS[0]!.segment;
+/** The rows every customer gets, whatever their operator granted. Used where
+ *  the grants are not known yet - the shell's first paint, before the roster
+ *  read lands - so the sidebar never appears and then re-orders itself. */
+export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = customerAgentTabs({
+  schedules: false,
+  metered: false,
+});
+
+export const DEFAULT_CUSTOMER_TAB = "chat";
 
 export function customerAgentHref(
   teamSlug: string,

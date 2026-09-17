@@ -1,0 +1,57 @@
+import type { MetadataRoute } from "next";
+import { LEGAL_CONFIG } from "@/lib/legal-config";
+
+// WHAT A CRAWLER MAY FETCH (17 Sep 2026), and the sitemap that tells it where
+// to start. Before this there was neither, which does not mean "crawl
+// everything" so much as "spend the budget on whatever you stumble into" -
+// and most of what a crawler stumbles into here is a login page.
+//
+// THE DISALLOW LIST IS EVERY AUTHENTICATED PREFIX, and it is written out one
+// by one rather than expressed as "everything except the public pages",
+// because robots.txt has no such rule and faking one with `Allow:` overrides
+// is how a public page ends up excluded by a pattern nobody re-read. The cost
+// of this shape is that a route added later is crawlable by default. That is
+// the right default for a product whose public surface is the one that
+// matters and whose private surface answers 401 anyway - robots.txt is a
+// crawl-budget instrument, never a security boundary, and nothing here is
+// relied on to keep anybody out. The gate is the session check on the route.
+//
+// `/<team>/<agent>` IS DELIBERATELY NOT LISTED and must never be. It is a
+// two-segment path at the root of the site, so any prefix added here is one
+// character away from silently hiding every listing belonging to a team whose
+// slug starts the same way. Every entry below therefore names a first segment
+// that is already taken by a real route and so cannot be a team slug.
+
+export default function robots(): MetadataRoute.Robots {
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: "/",
+        disallow: [
+          // The API, including every `/api/me/*` and `/api/team/*` proxy.
+          // None of it renders, all of it needs a session.
+          "/api/",
+          // The builder's app.
+          "/agents",
+          "/overview",
+          "/activity",
+          "/approvals",
+          "/connections",
+          "/memory",
+          "/chat",
+          "/org",
+          "/onboarding",
+          // The customer's dashboard, including every agent's chat under it.
+          "/dashboard",
+          // Sign-in surfaces. They resolve for a stranger, but arriving at
+          // one from a search result is never what somebody was looking for.
+          "/login",
+          "/accept-invite",
+        ],
+      },
+    ],
+    sitemap: `${LEGAL_CONFIG.siteUrl}/sitemap.xml`,
+    host: LEGAL_CONFIG.siteUrl,
+  };
+}

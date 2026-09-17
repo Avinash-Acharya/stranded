@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Bot, CalendarClock, Store, Users } from "lucide-react";
+import { Bot, CalendarClock, Receipt, Store, Terminal, Users } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -190,6 +190,20 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
         {agent.purpose ?? agent.description ?? "No description yet."}
       </p>
 
+      {/* WHAT THIS OPERATOR OFFERS ON THIS AGENT (17 Sep 2026), before you
+          open it. Only what IS on offer, never what is not: a roster is a
+          list, and "not offered" three times on every card is an inventory of
+          somebody else's product decisions. The About tab inside an agent is
+          where both halves get said, because that is a page explaining a
+          relationship rather than a row in a list. */}
+      {(agent.schedulesEnabled || agent.mcpEnabled || agent.metered) && (
+        <div className="mb-4 flex flex-wrap gap-1.5">
+          {agent.schedulesEnabled && <Offer icon={CalendarClock}>Schedules</Offer>}
+          {agent.mcpEnabled && <Offer icon={Terminal}>Editor access</Offer>}
+          {agent.metered && <Offer icon={Receipt}>Paid plan</Offer>}
+        </div>
+      )}
+
       <dl className="mb-4 grid grid-cols-2 gap-3 border-t border-border pt-3">
         <div>
           <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
@@ -224,6 +238,19 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
         </LinkButton>
       </div>
     </Card>
+  );
+}
+
+/** One thing this operator offers on this agent. Deliberately quieter than a
+ *  `Badge`: these are facts about what is available, not states needing
+ *  attention, and a row of coloured badges on every card would compete with
+ *  the one badge that does mean something - "Unavailable". */
+function Offer({ icon: Icon, children }: { icon: typeof Bot; children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-sunken px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+      <Icon className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden />
+      {children}
+    </span>
   );
 }
 

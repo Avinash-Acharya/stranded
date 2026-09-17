@@ -132,6 +132,65 @@ export async function listPublishedListings(
   return (rows as Row[]).map(toPublic).filter((listing) => listing.teamSlug !== "");
 }
 
+/** One row of the sitemap: an address and when it last changed. */
+export type ListingSitemapEntry = {
+  teamSlug: string;
+  agentName: string;
+  lastModified: Date;
+};
+
+/**
+ * Every published listing, as addresses for `app/sitemap.ts`.
+ *
+ * A SEPARATE QUERY RATHER THAN A REUSE OF `listPublishedListings`, for two
+ * reasons that both come down to shape. That one selects the demo transcript
+ * - a JSON blob per row, sometimes several kilobytes - which a sitemap has no
+ * use for and which would be the bulk of the bytes read. And it is capped at
+ * sixty, because the directory renders a grid somebody has to scroll; a
+ * sitemap is not read by a person and wants the whole set, so the cap here is
+ * a protocol limit rather than a design one.
+ *
+ * `lastModified` is `updated_at`, not `published_at`: a builder who rewrites
+ * their summary without unpublishing has changed the page, and a crawler that
+ * was told otherwise has no reason to come back for it.
+ *
+ * FIFTY THOUSAND is the sitemap protocol's own per-file limit. Passing it
+ * means an index file and paging, which is a real thing to build and not one
+ * worth building for a directory that currently holds none - so the cap is
+ * here, named, and the day it binds is the day the index file is written.
+ */
+export const SITEMAP_MAX_URLS = 50_000;
+
+export async function listListingSitemapEntries(
+  d1: D1Database,
+  limit = SITEMAP_MAX_URLS,
+): Promise<ListingSitemapEntry[]> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select({
+      agentName: schema.agentListing.agentName,
+      teamSlug: schema.organization.slug,
+      updatedAt: schema.agentListing.updatedAt,
+      publishedAt: schema.agentListing.publishedAt,
+    })
+    .from(schema.agentListing)
+    .innerJoin(schema.organization, eq(schema.organization.id, schema.agentListing.organizationId))
+    .where(isNotNull(schema.agentListing.publishedAt))
+    .orderBy(desc(schema.agentListing.publishedAt))
+    .limit(limit);
+  return rows
+    .filter((row): row is typeof row & { teamSlug: string } => Boolean(row.teamSlug))
+    .map((row) => ({
+      teamSlug: row.teamSlug,
+      agentName: row.agentName,
+      // Both columns are nullable in the schema; `published_at` is not null
+      // here by the WHERE above, and `updated_at` has a default. The epoch
+      // fallback exists so a malformed row is a bad date rather than a thrown
+      // sitemap - one page missing its lastmod is invisible, a 500 is not.
+      lastModified: row.updatedAt ?? row.publishedAt ?? new Date(0),
+    }));
+}
+
 /** One builder's own row, published or not - what their Listing tab renders. */
 export async function getOwnListing(
   d1: D1Database,

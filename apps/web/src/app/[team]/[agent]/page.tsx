@@ -20,16 +20,12 @@ import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
+import { ListingJsonLd } from "@/components/directory/listing-jsonld";
+import { loadListing, loadPlans } from "./load-listing";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
+import { getOwnListing, listPublishedListings, type PublicListing } from "@/lib/listings";
 import {
-  getOwnListing,
-  getPublishedListing,
-  listPublishedListings,
-  type PublicListing,
-} from "@/lib/listings";
-import {
-  listPlansBySlug,
   listPlansForListings,
   planAllowanceLabel,
   planFromLabel,
@@ -77,22 +73,8 @@ export const dynamic = "force-dynamic";
  *  row, few enough that the page still ends with the agent it is about. */
 const RELATED_LIMIT = 4;
 
-// ONE READ PER REQUEST, NOT TWO. `generateMetadata` and the page body both
-// need the listing, and Next calls them separately - without `cache()` every
-// visit was two identical D1 queries, because React only dedupes `fetch`, not
-// an arbitrary async function. Request-scoped, so nothing is ever shared
-// between two visitors.
-const loadListing = cache(
-  async (team: string, agent: string): Promise<PublicListing | null> => {
-    const { env } = await getCloudflareContext({ async: true });
-    return getPublishedListing(env.DB, { teamSlug: team, agentName: agent });
-  },
-);
-
-const loadPlans = cache(async (team: string, agent: string): Promise<AgentPlan[]> => {
-  const { env } = await getCloudflareContext({ async: true });
-  return listPlansBySlug(env.DB, { teamSlug: team, agentName: agent }).catch(() => []);
-});
+// `loadListing` and `loadPlans` live in `./load-listing` so the social-card
+// route can share their request cache - see that file.
 
 /**
  * The other agents in the directory, for the row at the bottom.
@@ -268,6 +250,10 @@ export default async function AgentListingPage({
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--page-bg)] text-foreground">
+      {/* Only under a PUBLISHED listing. A draft preview is a page one person
+          can see, and telling a crawler it is a product for sale would be
+          submitting somebody's unfinished work to the index. */}
+      {published && <ListingJsonLd listing={published} plans={plans} />}
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-5 py-4">
           <Link href="/directory" className="flex items-center gap-2 text-muted-foreground">

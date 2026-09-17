@@ -10,7 +10,7 @@ import {
   Timer,
   UserRoundCheck,
 } from "lucide-react";
-import { Navbar } from "@/components/landing/Navbar";
+import { DirectoryHeader } from "@/components/directory/directory-header";
 import { Footer } from "@/components/landing/Footer";
 import { Mark } from "@/components/landing/HarmonyComponents";
 import {
@@ -89,6 +89,19 @@ export const metadata: Metadata = {
   title: "Directory — Stranded",
   description:
     "A directory of agents that run on a schedule, work for days, and pause for approval. Not open yet — here is what it will be, and how an agent gets into it.",
+  // Absolute via the root layout's `metadataBase`, same as a listing's. This
+  // page is reachable at one address only, but the canonical is what stops a
+  // crawler treating `?utm_source=...` on a shared link as a second copy of
+  // it - which is the ordinary way a page ends up competing with itself.
+  alternates: { canonical: "/directory" },
+  openGraph: {
+    type: "website",
+    siteName: "Stranded",
+    url: "/directory",
+    title: "The Stranded directory",
+    description:
+      "Agents that run on a schedule, work for days, and pause for approval - each one run by the person who built it.",
+  },
 };
 
 // The four differentiators, in the doc's own order (§4's verified-gaps table).
@@ -147,11 +160,16 @@ export default async function DirectoryPage() {
 
   return (
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
-      <Navbar />
+      <DirectoryHeader />
 
       <main className="flex-grow bg-[var(--page-bg)]">
         {/* HERO ---------------------------------------------------------- */}
-        <section className="px-6 pb-16 pt-32 md:px-12 md:pb-20 md:pt-44">
+        {/* The top padding here used to be `pt-32 md:pt-44`, clearing a
+            navbar that was `position: fixed` over the page. The header is in
+            the document flow now, so that space is just space - and a hero
+            that starts a third of the way down the first screen pushes the
+            one button on it below the fold. */}
+        <section className="px-6 pb-16 pt-16 md:px-12 md:pb-20 md:pt-24">
           <div className="mx-auto max-w-2xl text-center">
             <p className="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
               {/* The eyebrow tells the truth about which of this page's two
@@ -184,7 +202,12 @@ export default async function DirectoryPage() {
         </section>
 
         {/* BROWSE -------------------------------------------------------- */}
-        <section id="browse" className="border-t border-border px-6 py-14 md:px-12 md:py-20">
+        {/* `scroll-mt` because the header above is sticky: without it the
+            "Browse N agents" jump puts the first row of cards underneath it. */}
+        <section
+          id="browse"
+          className="scroll-mt-16 border-t border-border px-6 py-14 md:px-12 md:py-20"
+        >
           <div className="mx-auto max-w-6xl">
             {open ? (
               <DirectoryBrowser listings={entries} />

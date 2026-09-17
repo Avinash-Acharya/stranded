@@ -1,0 +1,284 @@
+import { ImageResponse } from "next/og";
+import { headers } from "next/headers";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { getPublishedListing } from "@/lib/listings";
+import { listPlansBySlug, planFromLabel } from "@/lib/plans";
+import { loadListing } from "./load-listing";
+
+// THE CARD A SHARED LISTING LINK UNFURLS INTO (17 Sep 2026).
+//
+// Until this existed, every agent on the product shared one image - the
+// site-wide `/og.png`, which says what Stranded is. Pasting a link to
+// somebody's agent into Slack therefore advertised the substrate rather than
+// the thing being recommended, and two different agents were visually the
+// same link. This card names the agent, says who runs it, and what it costs.
+//
+// WHY THIS ONE IS GENERATED PER REQUEST WHEN `/og.png` IS NOT. The static one
+// is byte-identical every time, so rendering it per request would put satori
+// and a resvg WASM blob on the Worker to produce a file that could have been
+// committed - see `scripts/generate-og.mjs`. That argument does not transfer:
+// this image differs for every listing and changes whenever a builder edits
+// their summary or their price. The alternative is rendering at publish time
+// and storing the PNG, which needs a bucket, an invalidation story and a
+// backfill for every listing that already exists. This is the same picture
+// for one D1 read.
+//
+// `runtime = "nodejs"` IS LOAD-BEARING, AND WAS FOUND BY TRYING IT. Under
+// `runtime = "edge"` this route builds cleanly and then answers 500 at run
+// time - `TypeError: Cannot read properties of undefined (reading 'default')`
+// from inside @vercel/og, which is its WASM module import failing to resolve
+// on workerd. Verified against a real `opennextjs-cloudflare preview` server
+// rather than reasoned about. Do not "simplify" it back to edge.
+//
+// THE FONTS ARE OUR OWN ASSETS, FETCHED FROM OUR OWN ORIGIN. satori reads
+// woff and not woff2, and a Worker has no filesystem, so the two faces this
+// card uses are committed under `public/og-fonts/` and fetched over whatever
+// host served the request. Same-origin on purpose: a crawler waiting on this
+// image must never be waiting on Google Fonts. If a face cannot be fetched
+// the card still renders in satori's fallback - a plainer picture beats no
+// picture, and a crawler that gets nothing caches the nothing.
+
+export const runtime = "nodejs";
+// AND IT MUST BE DYNAMIC, for the same reason the page is: every field on
+// this card comes out of D1 and changes when a builder edits their listing.
+// Next will otherwise try to render it at build time the moment
+// `generateImageMetadata` exists below - which fails outright, because the
+// font fetch reads `headers()` to find its own origin. Observed as a 500 on
+// every card ("couldn't be rendered statically because it used `headers`"),
+// not deduced.
+export const dynamic = "force-dynamic";
+export const size = { width: 1200, height: 630 };
+export const contentType = "image/png";
+
+/**
+ * ONE IMAGE, WITH AN ALT THAT NAMES THE AGENT.
+ *
+ * `generateImageMetadata` rather than a static `alt` export, and the whole
+ * point of it is that one string. The alt is what a screen reader announces
+ * on X and what Slack puts under the card, so a constant "An agent on
+ * Stranded" describes every agent in the product equally badly. This is the
+ * documented way to make it depend on the route.
+ *
+ * It costs no extra query: it runs in the same request as the page's own
+ * `generateMetadata`, and both go through the request-scoped cache in
+ * `./load-listing`. A failed read falls back to the generic string rather
+ * than throwing - an alt is not worth a 500.
+ */
+export async function generateImageMetadata({
+  params,
+}: {
+  params: Promise<{ team: string; agent: string }>;
+}) {
+  const raw = await params;
+  const listing = await loadListing(
+    decodeURIComponent(raw.team),
+    decodeURIComponent(raw.agent),
+  ).catch(() => null);
+  return [
+    {
+      id: "card",
+      size,
+      contentType,
+      alt: listing
+        ? `${listing.displayName}, an agent run by ${listing.operatorName} on Stranded`
+        : "An agent on Stranded",
+    },
+  ];
+}
+
+/** Where this Worker is answering from, so the font fetch below is same-host
+ *  in production, on preview and against a local dev server without any of
+ *  the three being configured. `x-forwarded-proto` is what a Cloudflare edge
+ *  sets; the http fallback is for `wrangler dev`. */
+async function origin(): Promise<string> {
+  const h = await headers();
+  const host = h.get("host") ?? "stranded.page";
+  const local = host.startsWith("localhost") || host.startsWith("127.");
+  const proto = h.get("x-forwarded-proto") ?? (local ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+async function loadFont(base: string, file: string): Promise<ArrayBuffer | null> {
+  try {
+    const res = await fetch(`${base}/og-fonts/${file}`);
+    if (!res.ok) return null;
+    return await res.arrayBuffer();
+  } catch {
+    return null;
+  }
+}
+
+/** Cut to a whole word at or under `max` characters, with an ellipsis only
+ *  when something was actually removed. Satori has no line-clamp, so the
+ *  clamp has to be on the string. */
+function clamp(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lastSpace = cut.lastIndexOf(" ");
+  const kept = lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut;
+  return `${kept.trimEnd()}…`;
+}
+
+export default async function Image({
+  params,
+}: {
+  params: Promise<{ team: string; agent: string }>;
+  /** `generateImageMetadata` declares exactly one id, so nothing here
+   *  branches on it. */
+  id: string;
+}) {
+  const raw = await params;
+  const team = decodeURIComponent(raw.team);
+  const agent = decodeURIComponent(raw.agent);
+
+  // Unpublished reads as absent here exactly as it does on the page itself.
+  // A draft has no card, and a crawler asking for one learns nothing about
+  // whether the agent exists.
+  const listing = await (async () => {
+    try {
+      const { env } = await getCloudflareContext({ async: true });
+      return await getPublishedListing(env.DB, { teamSlug: team, agentName: agent });
+    } catch {
+      return null;
+    }
+  })();
+
+  // The price is read live, the same rule the page and the directory follow:
+  // a stale number in a link preview is still a number somebody acts on.
+  const priceLabel = listing
+    ? await (async () => {
+        try {
+          const { env } = await getCloudflareContext({ async: true });
+          const plans = await listPlansBySlug(env.DB, { teamSlug: team, agentName: agent });
+          return planFromLabel(plans);
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+
+  const base = await origin();
+  const [sans, mono] = await Promise.all([
+    loadFont(base, "inter-400.woff"),
+    loadFont(base, "mono-700.woff"),
+  ]);
+  const fonts = [
+    sans && { name: "Inter", data: sans, weight: 400 as const, style: "normal" as const },
+    mono && {
+      name: "JetBrains Mono",
+      data: mono,
+      weight: 700 as const,
+      style: "normal" as const,
+    },
+  ].filter((font): font is Exclude<typeof font, null | false | undefined> => Boolean(font));
+
+  const title = listing?.displayName ?? agent;
+  const operator = listing?.operatorName ?? null;
+  const blurb = listing?.summary ?? listing?.purpose ?? null;
+  const footer = [listing?.category, priceLabel].filter((x): x is string => Boolean(x));
+
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          // The product's own light tokens, written out because there is no
+          // stylesheet here to read them from: --page-bg and --ink.
+          backgroundColor: "#f4f4f4",
+          color: "#000000",
+          fontFamily: "Inter",
+          padding: "60px 72px",
+        }}
+      >
+        {/* The publisher's mark, small and at the top - exactly where the
+            listing page itself puts it. The agent's name is this card's
+            title; ours is the line saying who is holding the coats. */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            fontFamily: "JetBrains Mono",
+            fontSize: 19,
+            letterSpacing: 4,
+            color: "#525252",
+          }}
+        >
+          <div style={{ display: "flex" }}>STRANDED</div>
+          <div style={{ display: "flex" }}>DIRECTORY</div>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <div
+            style={{
+              display: "flex",
+              fontSize: title.length > 26 ? 66 : 86,
+              lineHeight: 1.04,
+              letterSpacing: -2,
+            }}
+          >
+            {clamp(title, 60)}
+          </div>
+          {operator && (
+            <div style={{ display: "flex", marginTop: 16, fontSize: 30, color: "#525252" }}>
+              by {clamp(operator, 48)}
+            </div>
+          )}
+          {blurb && (
+            <div
+              style={{
+                display: "flex",
+                marginTop: 26,
+                maxWidth: 950,
+                fontSize: 27,
+                lineHeight: 1.45,
+                color: "#3d3d3d",
+              }}
+            >
+              {clamp(blurb, 150)}
+            </div>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 14,
+            borderTop: "2px solid #000000",
+            paddingTop: 20,
+            fontFamily: "JetBrains Mono",
+            fontSize: 21,
+            letterSpacing: 2,
+          }}
+        >
+          {footer.length > 0 ? (
+            footer.map((item, i) => (
+              <div key={item} style={{ display: "flex", gap: 14 }}>
+                {i > 0 && <div style={{ display: "flex", color: "#a3a3a3" }}>/</div>}
+                <div style={{ display: "flex" }}>{item.toUpperCase()}</div>
+              </div>
+            ))
+          ) : (
+            <div style={{ display: "flex" }}>STRANDED.PAGE</div>
+          )}
+        </div>
+      </div>
+    ),
+    {
+      ...size,
+      fonts: fonts.length > 0 ? fonts : undefined,
+      headers: {
+        // Crawlers re-fetch this on every unfurl and several give up on a
+        // slow answer. A day at the edge turns all but the first into a cache
+        // hit, and a builder editing their listing still sees the new card
+        // within that day rather than never.
+        "cache-control": "public, max-age=3600, s-maxage=86400",
+      },
+    },
+  );
+}

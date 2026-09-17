@@ -6,26 +6,29 @@ import { Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { ConnectionRows } from "@/components/app/end-user-connections";
-import { EndUserSchedules } from "@/components/app/end-user-schedules";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchMyConnections, myConnectionsKey } from "@/lib/my-agents-client";
 
-// WHAT THIS AGENT NEEDS FROM YOU, AND WHAT YOU CAN MAKE IT DO UNASKED.
+// THE ACCOUNTS THIS AGENT NEEDS FROM YOU.
 //
 // Split out of the single scrolling `/dashboard/a/<team>/<agent>` page
 // (17 Sep 2026) that used to stack connections, schedules and history under
-// the conversation's absence. Two of those three belong together and the third
-// does not: connecting an account and arming a schedule are both things you
-// DO, and the schedule is worth nothing until the accounts it runs on are
-// connected - so they share a page, in that order. History is reading, and it
-// has its own tab.
+// the conversation's absence.
 //
-// The schedules section renders nothing at all unless this agent's operator
-// granted `end_user_schedules` - see that component for why a greyed-out
-// control would be worse than no control. That is also why there is no
-// "Schedule" row in the sidebar: a nav row that leads to "your operator does
-// not offer this" is the same upsell wearing a different hat.
+// SCHEDULES LEFT THIS PAGE LATER THE SAME DAY, and the reason is worth
+// keeping. They were put here on the argument that a schedule is worth
+// nothing until the accounts it runs on are connected - which is true, and is
+// still why the Schedule tab sits next to this one. What the argument missed
+// is that the section rendered nothing when the operator had not granted it
+// and rendered a form below an unbounded connections list when they had, so
+// the whole feature was invisible from every surface a customer or a builder
+// would think to look at. A grant that changes nothing anybody can see is a
+// grant nobody knows they made.
+//
+// The tab it moved to is drawn only when the grant exists, which keeps the
+// original rule intact: never a control that leads to "your operator does
+// not offer this".
 
 export default function CustomerAgentSetupPage() {
   const params = useParams<{ team: string; agent: string }>();
@@ -70,7 +73,7 @@ export default function CustomerAgentSetupPage() {
       <PageHeader
         eyebrow="This agent"
         title="Setup"
-        description="The accounts this agent signs in as, and the work you can have it do without asking."
+        description="The accounts this agent signs in as on your behalf."
       />
 
       <PageBody>
@@ -118,8 +121,6 @@ export default function CustomerAgentSetupPage() {
             />
           )}
         </section>
-
-        <EndUserSchedules team={team} agent={agentName} />
       </PageBody>
     </CustomerAgentShell>
   );

@@ -653,6 +653,24 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // May this agent's customers arm their own schedules (17 Sep 2026)? A
+    // MIRROR of `agent_profile.end_user_schedules`, which stays the one thing
+    // the write path and the fire path re-read - see the column's own comment
+    // in team-agents.ts. It is here for the same reason `purpose` and
+    // `end_user_mcp` are: a customer's dashboard asks the question for every
+    // agent of an operator at once, and answering it from the profile is a
+    // fan-out across every agent Durable Object per page load.
+    //
+    // Defaults to 0, including for every agent that already granted it. The
+    // builder's own Schedule tab reconciles the two on read (see
+    // `getAgentConfig`), so an existing grant repairs itself the first time
+    // anybody opens the tab rather than needing a migration that walks every
+    // agent DO in the product.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN end_user_schedules INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Build order item 4's other half: agent metadata (category,
     // description, pricing note) for the eventual listing page (stage 2).
     // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
@@ -1984,6 +2002,20 @@ export class TeamDO extends Agent<Env> {
   async setAgentMetered(name: string, metered: boolean): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentMetered(this.sql.bind(this), name, metered);
+  }
+
+  /**
+   * Mirror the builder's customer-schedules grant onto the registry.
+   *
+   * NOT A SECOND SOURCE OF TRUTH. `agent_profile.end_user_schedules` on the
+   * agent's own DO remains the only thing any write or any firing schedule is
+   * checked against; this copy exists so a customer's dashboard can ask
+   * "which of this operator's agents offer schedules" in one read instead of
+   * one per agent. See TeamAgentRow.end_user_schedules.
+   */
+  async setAgentEndUserSchedules(name: string, enabled: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentEndUserSchedules(this.sql.bind(this), name, enabled);
   }
 
   /**

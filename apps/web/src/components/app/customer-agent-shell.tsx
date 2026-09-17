@@ -8,7 +8,7 @@ import { ArrowLeft, ExternalLink } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
-import { CUSTOMER_AGENT_TABS, agentListingHref, customerAgentHref } from "@/lib/customer-nav";
+import { agentListingHref, customerAgentHref, customerAgentTabs } from "@/lib/customer-nav";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 
 // ONE AGENT, FROM THE CUSTOMER'S SIDE, WITH ITS OWN NAVIGATION (17 Sep 2026).
@@ -82,10 +82,21 @@ export function CustomerAgentShell({
   // redirect lands - same reasoning as the other two shells.
   if (sessionPending || signedOut) return null;
 
+  // WHICH ROWS EXIST DEPENDS ON WHAT THE OPERATOR GRANTED (17 Sep 2026).
+  //
+  // Read off the roster query already mounted above, so a grant costs no
+  // extra request. While that query is in flight `agentRow` is undefined and
+  // both grants read false, which draws the four unconditional rows - the
+  // conservative direction on purpose: a row that appears a moment late is a
+  // sidebar settling, a row that appears and then vanishes is a feature
+  // being taken away in front of somebody.
   const groups: NavGroup[] = [
     {
       label: null,
-      items: CUSTOMER_AGENT_TABS.map((tab) => ({
+      items: customerAgentTabs({
+        schedules: agentRow?.schedulesEnabled === true,
+        metered: agentRow?.metered === true,
+      }).map((tab) => ({
         href: customerAgentHref(team, agent, tab.segment),
         label: tab.label,
         icon: tab.icon,

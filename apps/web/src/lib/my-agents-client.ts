@@ -37,6 +37,16 @@ export type MyAgent = {
    *  read would be two subrequests per page load for an answer that is
    *  always "not metered". */
   metered: boolean;
+  /** May this person arm their own schedules on this agent (17 Sep 2026)?
+   *  The operator's grant, off by default, and carried on the roster for the
+   *  same reason `mcpEnabled` is: the surfaces that decide whether to OFFER a
+   *  feature need the answer for every agent at once, and asking per agent
+   *  would wake one Durable Object per row of this dashboard.
+   *
+   *  A HINT, NEVER A PERMISSION. The registry copy behind it can lag the
+   *  grant on the agent's own profile, which `/api/me/schedules` re-reads at
+   *  save time - so this decides whether a tab is drawn and nothing else. */
+  schedulesEnabled: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;
