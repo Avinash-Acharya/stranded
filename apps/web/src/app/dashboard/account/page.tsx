@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
+import { LocalTime } from "@/components/app/local-time";
 
 // THE CUSTOMER'S ACCOUNT PAGE (15 Sep 2026) - who they are on Stranded, who
 // they have relationships with, and what each side actually holds.
@@ -72,7 +73,7 @@ export default function DashboardAccountPage() {
                 <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                   <h3 className="text-sm font-semibold text-foreground">{team.name}</h3>
                   <span className="font-mono text-[11px] text-muted-foreground">
-                    since {new Date(team.since).toLocaleDateString()}
+                    since <LocalTime value={team.since} style="date" />
                   </span>
                 </div>
                 <ul className="divide-y divide-border">

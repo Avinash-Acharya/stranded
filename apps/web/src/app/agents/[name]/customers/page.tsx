@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentTabHref } from "@/lib/agent-nav";
 import type { CustomerRow, CustomerState, CustomerTotals } from "@/lib/customers";
+import { LocalTime } from "@/components/app/local-time";
 
 // WHO IS PAYING FOR THIS AGENT.
 //
@@ -226,11 +227,17 @@ function CustomerLine({ row }: { row: CustomerRow }) {
             : "no live runs"}
         </p>
         <p className="mt-1 text-[12px] text-muted-foreground">
-          {row.state === "active" && row.resetsAt
-            ? `Renews ${new Date(row.resetsAt).toLocaleDateString()}`
-            : row.state === "active"
-              ? "Never expires"
-              : `Last payment ${new Date(row.lastEventAt).toLocaleDateString()}`}
+          {row.state === "active" && row.resetsAt ? (
+            <>
+              Renews <LocalTime value={row.resetsAt} style="date" />
+            </>
+          ) : row.state === "active" ? (
+            "Never expires"
+          ) : (
+            <>
+              Last payment <LocalTime value={row.lastEventAt} style="date" />
+            </>
+          )}
         </p>
       </div>
     </div>

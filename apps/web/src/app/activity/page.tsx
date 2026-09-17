@@ -11,7 +11,9 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Field, Input, Select } from "@/components/ui/input";
 import { SkeletonEntries } from "@/components/ui/skeleton";
+import { LocalTime } from "@/components/app/local-time";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
+import { localDayBoundsUtc, localDayInputValue, viewerTimeZone } from "@/lib/time";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 
 // Mirrors `ActivityRow` in the agent Worker's activity-log.ts. NOTE WHAT IS
@@ -86,9 +88,10 @@ function statusTone(status: string): "ok" | "wait" | "err" | "neutral" {
   return "neutral";
 }
 
-function toDateInputValue(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
+// `toISOString().slice(0, 10)` used to build these bounds, which is the UTC
+// day - so on the evening of the 17th in Bengaluru the picker's own maximum
+// was already the 18th, and before 05:30 it was still the 16th. The calendar
+// a date picker offers has to be the calendar the person is living in.
 
 async function fetchActivityPage(
   filters: Filters,
@@ -99,8 +102,17 @@ async function fetchActivityPage(
   if (filters.status) params.set("status", filters.status);
   if (filters.agent) params.set("agent", filters.agent);
   if (filters.actor) params.set("actor", filters.actor);
-  if (filters.since) params.set("since", filters.since);
-  if (filters.until) params.set("until", filters.until);
+  // THE DAY IN THE PICKER IS THE VIEWER'S DAY, and the column it filters is
+  // UTC. Sending the bare "2026-09-17" filters a UTC day, which in Bengaluru
+  // starts at 05:30 and drags five and a half hours of the previous evening
+  // in with it - a run somebody remembers making at 09:00 would be missing
+  // from "today", with the row's own timestamp sitting inside the range the
+  // filter claims to cover. Expanded against local midnight instead; the
+  // agent Worker takes a bare day or a full datetime.
+  const sinceBounds = filters.since ? localDayBoundsUtc(filters.since) : null;
+  const untilBounds = filters.until ? localDayBoundsUtc(filters.until) : null;
+  if (sinceBounds) params.set("since", sinceBounds.start);
+  if (untilBounds) params.set("until", untilBounds.end);
   if (cursor) {
     params.set("cursorCreatedAt", cursor.createdAt);
     params.set("cursorId", cursor.id);
@@ -198,10 +210,16 @@ export default function ActivityPage() {
     }));
   }, [facets, members]);
 
+  // Read after mount for the same reason `LocalTime` swaps after mount: the
+  // Worker that renders this first is in UTC, and a zone name baked into the
+  // server HTML is a hydration mismatch for everybody not in it.
+  const [zone, setZone] = useState<string | null>(null);
+  useEffect(() => setZone(viewerTimeZone()), []);
+
   const today = useMemo(() => new Date(), []);
-  const maxDate = toDateInputValue(today);
+  const maxDate = localDayInputValue(today);
   const minDate = facets
-    ? toDateInputValue(new Date(today.getTime() - facets.retentionDays * 86_400_000))
+    ? localDayInputValue(new Date(today.getTime() - facets.retentionDays * 86_400_000))
     : undefined;
 
   const hasActiveFilters =
@@ -322,6 +340,14 @@ export default function ActivityPage() {
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
           <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
             {facets ? `Kept for ${facets.retentionDays} days, then deleted automatically.` : ""}
+            {/* Named rather than assumed. Every time on this page is now the
+                reader's own, and a log people compare against other systems
+                should say which clock it is on - after mount only, because
+                the Worker rendering this first is in UTC and would otherwise
+                print somebody else's zone for one frame. */}
+            {zone && (
+              <span className="ml-2 normal-case tracking-normal">Times shown in {zone}.</span>
+            )}
           </p>
           {hasActiveFilters && (
             <Button variant="ghost" size="sm" onClick={clearFilters}>
@@ -367,7 +393,13 @@ export default function ActivityPage() {
               <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 [{e.kind}
                 {e.task_name ? `:${e.task_name}` : ""}] {e.agent_name} triggered by{" "}
-                <ActorLabel actorId={e.triggered_by} members={members} /> at {e.created_at}
+                <ActorLabel actorId={e.triggered_by} members={members} /> at{" "}
+                {/* WAS `{e.created_at}` - the database column, printed raw.
+                    `activity_log.created_at` is SQLite `datetime('now')`, so
+                    every row on this page was stamped UTC and labelled
+                    nothing, which for a builder outside Greenwich is a
+                    timestamp that looks right and is hours out. */}
+                <LocalTime value={e.created_at} className="normal-case tracking-normal" />
               </span>
             </div>
             {/* Only ever an operator-authored log line - see ActivityRow.

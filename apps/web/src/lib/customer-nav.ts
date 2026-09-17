@@ -51,6 +51,10 @@ export type CustomerAgentGrants = {
   schedules: boolean;
   /** The operator has declared at least one price tier (`metered`). */
   metered: boolean;
+  /** The operator offers THIS agent over MCP (`end_user_mcp`), so there is a
+   *  coding-agent setup worth showing. Per agent, not per operator: a builder
+   *  can perfectly well offer one of five agents from the editor. */
+  editor: boolean;
 };
 
 /**
@@ -84,12 +88,25 @@ export type CustomerAgentGrants = {
 export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab[] {
   return [
     { segment: "chat", label: "Chat", icon: MessageSquare },
-    { segment: "setup", label: "Setup", icon: Plug },
+    // LABELLED "CONNECTIONS", ROUTED AT `setup` (18 Sep 2026). The page has
+    // only ever been the list of accounts this agent signs in as you on -
+    // "Setup" was a name for the job it did on day one, and it stopped being
+    // the name of the thing the day schedules moved off it. The segment
+    // stays: it is in every link already handed out, and a URL is a promise
+    // in a way a label is not.
+    { segment: "setup", label: "Connections", icon: Plug },
     ...(grants.schedules
       ? [{ segment: "schedule", label: "Schedule", icon: CalendarClock }]
       : []),
     { segment: "activity", label: "Activity", icon: Activity },
     ...(grants.metered ? [{ segment: "billing", label: "Billing", icon: Receipt }] : []),
+    // EDITOR ACCESS IS PER AGENT, so its page is too (18 Sep 2026). It used
+    // to be one account-level page listing every operator, which is the same
+    // mistake the account group as a whole was making: a customer asking
+    // "how do I use THIS from Claude Code" was sent to a page about all of
+    // them. Gated on the same grant that decides whether the endpoint would
+    // return anything - see `CustomerAgentGrants.editor`.
+    ...(grants.editor ? [{ segment: "developer", label: "Developer", icon: Terminal }] : []),
     { segment: "about", label: "About", icon: Store },
   ];
 }
@@ -100,6 +117,7 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
 export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = customerAgentTabs({
   schedules: false,
   metered: false,
+  editor: false,
 });
 
 export const DEFAULT_CUSTOMER_TAB = "chat";
@@ -146,49 +164,106 @@ export function customerAgentFromPathname(
 }
 
 // ------------------------------------------------------------------
-// THE ACCOUNT ROWS, AND WHY THEY SIT UNDER THE AGENT'S (18 Sep 2026)
+// WHAT IS LEFT OF THE ACCOUNT ROWS, AND WHY (18 Sep 2026, revised same day)
 // ------------------------------------------------------------------
 //
-// Reported as "do we even need /dashboard? it feels redundant - the only good
-// thing is we can choose the agents". That reading was right about the
-// symptom and would have been wrong about the cure, so both halves are worth
-// writing down.
+// FIRST ATTEMPT, and it was half right. The customer side had TWO sidebars
+// that swapped each other out: `EndUserShell` drew the account rows and no
+// agent, and opening an agent replaced the whole navigation with that
+// agent's tabs and no way back except one "All your agents" link. So
+// `/dashboard` was not a page anybody wanted, it was a TURNSTILE - the only
+// route from one agent to another, or from an agent back to your own
+// connected accounts, went through it. A page you are forced through on the
+// way somewhere else feels redundant because it is: it is doing
+// navigation's job.
 //
-// What was actually wrong: the customer side had TWO sidebars that swapped
-// each other out. `EndUserShell` drew the account rows and no agent; opening
-// an agent replaced the whole navigation with that agent's tabs and no way
-// back except one "All your agents" link. So `/dashboard` was not a page
-// anybody wanted, it was a TURNSTILE - the only route from one agent to
-// another, or from an agent back to your own connected accounts, was through
-// it. A page you are forced through on the way somewhere else feels
-// redundant because it is: it is doing navigation's job.
+// The fix was the builder's shape - `builderNavGroups` keeps the selected
+// agent's tabs above the org-wide rows at all times - so the two groups were
+// put on screen together: the agent's tabs, then All agents / All
+// connections / All activity / Developer / Account.
 //
-// The builder side never had this. `builderNavGroups` puts the selected
-// agent's tabs ABOVE the org-wide rows and keeps both on screen at all times,
-// with the selection sticky (`resolveActiveAgent`) so a trip to Activity does
-// not cost you your place. `/overview` is therefore a page a builder visits
-// because they want the overview, never because it is the only door.
+// WHAT THAT GOT WRONG. The builder's org group works because its rows are
+// DIFFERENT THINGS from the agent's: "Keys" is the model keys a whole org
+// thinks with, "Org settings" is people and billing, "Approvals" is a queue.
+// None of them is the agent row with a wider WHERE clause. The customer's
+// were exactly that. "All activity" is the Activity tab summed over every
+// agent; "All connections" is the Connections tab summed the same way. Two
+// rows one word apart, one of them a superset of the other, seven rows into
+// a nine-row sidebar - reported, correctly, as still redundant.
 //
-// This is that shape, for a customer. The agent group first, the account
-// group under it, one sidebar everywhere. `/dashboard` stays - it is the only
-// surface that answers "everything I use and who runs it", which for somebody
-// buying from three operators is a real question - but nothing depends on it
-// any more.
+// A word of disambiguation fixes an AMBIGUITY. It does not fix a
+// DUPLICATION, and this was the second.
 //
-// THE LABELS ARE DELIBERATELY NOT THE SAME WORDS as the agent tabs above
-// them. Two rows called "Activity" in one sidebar, one meaning this agent and
-// one meaning all of them, is the exact ambiguity that made the builder's old
-// team-wide "Connections" silently address the primary agent and nothing
-// else. "All ..." is the whole disambiguation and it costs one word.
+// SO: one back-out row, at the top, above the agent's name, where it reads
+// as the level above rather than as a sibling of the tabs. Everything else
+// cross-agent moved onto the page that row leads to, which is what makes
+// `/dashboard` a destination at last - "everything I use, everything I have
+// connected, everything that has run, and who runs it" is a real question
+// and a real page, and it is now the only thing standing at that level.
+// Account goes to the FOOT of the sidebar, next to the email address and
+// the sign-out button it belongs with.
+//
+// The routes did not move. `/dashboard/connections` in particular cannot:
+// it is where the agent Worker's own OAuth callback lands a customer, and
+// the Durable Object that configures that redirect does not know the team
+// slug and so cannot build a per-agent URL.
 
 export type CustomerAccountItem = { href: string; label: string; icon: LucideIcon };
 
-export const CUSTOMER_ACCOUNT_ITEMS: CustomerAccountItem[] = [
-  { href: "/dashboard", label: "All agents", icon: LayoutGrid },
-  { href: "/dashboard/connections", label: "All connections", icon: Plug },
-  { href: "/dashboard/activity", label: "All activity", icon: Activity },
-  { href: "/dashboard/developer", label: "Developer", icon: Terminal },
+/**
+ * The one cross-agent row in the sidebar, drawn ABOVE the agent switcher.
+ *
+ * Reads as a breadcrumb rather than a peer: all agents, then this agent,
+ * then this agent's tabs. That position is load-bearing - the same row
+ * underneath the tabs is what made it look like a seventh tab.
+ */
+export const CUSTOMER_ALL_AGENTS: CustomerAccountItem = {
+  href: "/dashboard",
+  label: "All agents",
+  icon: LayoutGrid,
+};
+
+/**
+ * Pinned to the bottom of the sidebar, above the email address.
+ *
+ * One row, and it is the one that is genuinely not about any agent: who you
+ * are signed in as, which operators hold a relationship with you, and how to
+ * leave. Everything else that used to sit in this group was a per-agent page
+ * with a wider scope and now lives on `/dashboard`.
+ */
+export const CUSTOMER_FOOTER_ITEMS: CustomerAccountItem[] = [
   { href: "/dashboard/account", label: "Account", icon: UserCircle },
+];
+
+/**
+ * The cross-agent pages, for the body of `/dashboard` rather than the
+ * sidebar.
+ *
+ * Each one answers a question that genuinely spans operators and that no
+ * per-agent tab can: what does Stranded hold on my behalf in total, what has
+ * run for me this week across all of them, which editors am I connected
+ * from. Worth keeping, not worth a permanent row - somebody asks these
+ * monthly, and they ask "what did this agent just do" constantly.
+ */
+export const CUSTOMER_EVERYTHING_LINKS: Array<CustomerAccountItem & { blurb: string }> = [
+  {
+    href: "/dashboard/connections",
+    label: "All connections",
+    icon: Plug,
+    blurb: "Every account you have connected, across every agent — and how to take one back.",
+  },
+  {
+    href: "/dashboard/activity",
+    label: "All activity",
+    icon: Activity,
+    blurb: "Every run any of your agents has made for you, newest first, with what it cost.",
+  },
+  {
+    href: "/dashboard/developer",
+    label: "Editor access",
+    icon: Terminal,
+    blurb: "Every operator you can reach from Claude Code, Cursor or anything else that speaks MCP.",
+  },
 ];
 
 /** One agent a customer actually uses, as the sidebar needs to name it. */

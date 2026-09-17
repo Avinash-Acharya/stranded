@@ -149,20 +149,13 @@ export async function fetchMyRuns(team: string, agent?: string): Promise<MyRun[]
   return data.runs ?? [];
 }
 
-/** "2 days ago" from a SQLite `YYYY-MM-DD HH:MM:SS` string, which is UTC but
- *  carries no timezone marker - so it is spelled out for `Date`, which would
- *  otherwise read it as local time and be wrong by the viewer's offset. */
-export function relativeTime(sqliteUtc: string | null): string {
-  if (!sqliteUtc) return "never";
-  const at = new Date(sqliteUtc.replace(" ", "T") + "Z").getTime();
-  if (Number.isNaN(at)) return "unknown";
-  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(at).toLocaleDateString();
-}
+// `relativeTime` MOVED to `lib/time.ts` (18 Sep 2026) and is re-exported here
+// so the dozen callers that import it from this module keep working.
+//
+// It was the only correct timestamp parser in the app and it was private to
+// the customer dashboard: it knew that a SQLite datetime is UTC with no
+// marker and spelled that out for `Date`, while the builder's Activity page
+// printed the raw string and three trigger cards handed `Date` whatever they
+// had. One parser, in one place, is the fix - see time.ts's header for the
+// two string shapes and why guessing between them fails silently.
+export { relativeTime } from "@/lib/time";

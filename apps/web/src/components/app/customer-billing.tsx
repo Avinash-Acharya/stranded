@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { TopUpButton, type TopUpView } from "@/components/app/top-up";
 import { isLowBalance, planAllowanceLabel, planPriceLabel, type AgentPlan } from "@/lib/plans";
+import { LocalTime } from "@/components/app/local-time";
 
 // THE MONEY, AS ONE CUSTOMER SEES IT (17 Sep 2026).
 //
@@ -187,13 +188,14 @@ export function BalanceCard({
           ? allowance.everGranted
             ? "This agent will not take a turn until your allowance renews or you add more. Your next payment renews it — nothing renews on its own."
             : "Pick a plan below to start using this agent."
-          : allowance.resetsAt
-            ? `Renews ${new Date(allowance.resetsAt).toLocaleDateString(undefined, {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })}, when your next payment goes through.`
-            : "These runs do not expire."}
+          : allowance.resetsAt ? (
+              <>
+                Renews <LocalTime value={allowance.resetsAt} style="date" />, when your next
+                payment goes through.
+              </>
+            ) : (
+              "These runs do not expire."
+            )}
       </p>
 
       {allowance.planNames && allowance.planNames.length > 0 && (

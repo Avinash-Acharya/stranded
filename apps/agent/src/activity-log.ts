@@ -103,7 +103,11 @@ export interface ActivityQueryInput {
    * and search have to be removed together or neither is real.
    */
   q?: string | null;
-  // "YYYY-MM-DD", inclusive on both ends - matches an <input type="date">.
+  /** "YYYY-MM-DD", inclusive on both ends - matches an <input type="date">
+   *  and expanded to that UTC day's bounds below. A full
+   *  "YYYY-MM-DD HH:MM:SS" is also accepted and used as-is, which is how the
+   *  browser sends a bound it worked out against the viewer's own midnight
+   *  rather than Greenwich's. */
   sinceDay?: string | null;
   untilDay?: string | null;
   cursor?: ActivityCursor | null;
@@ -125,11 +129,22 @@ const MAX_LIMIT = 100;
 // of "2026-08-20" against "2026-08-20 14:03:11" would exclude every row on
 // the boundary day (the stored value only shares a prefix, it isn't
 // less-than the filter string).
+//
+// A BOUND MAY ALSO ARRIVE ALREADY EXPANDED (18 Sep 2026), and then it is used
+// verbatim. A calendar day is a LOCAL thing: the date picker in the builder's
+// browser means the day they are living in, and expanding it here can only
+// ever produce a UTC day, which for a builder in Bengaluru begins at 05:30
+// and quietly includes five and a half hours of the previous evening. The
+// browser is the only side that knows the offset, so it now sends the bounds
+// it computed against its own midnight. The bare-day form stays supported
+// rather than being replaced - it is the documented shape of this parameter,
+// the MCP `get_activity` tool still sends one, and a filter is not worth
+// breaking an API over.
 function startOfDay(day: string): string {
-  return `${day} 00:00:00`;
+  return day.includes(" ") ? day : `${day} 00:00:00`;
 }
 function endOfDay(day: string): string {
-  return `${day} 23:59:59`;
+  return day.includes(" ") ? day : `${day} 23:59:59`;
 }
 
 // Escapes SQL LIKE wildcards in free-text search input so a literal "%" or

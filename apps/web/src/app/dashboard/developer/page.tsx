@@ -33,6 +33,22 @@ import { endUserMcpUrl } from "@/lib/mcp-end-user";
 // line does not care who is running the server at the other end, and keeping
 // one copy means a new client (or a fixed snippet) lands on both surfaces at
 // once.
+//
+// DEMOTED OUT OF THE SIDEBAR (18 Sep 2026), and the per-agent Developer tab
+// is the primary surface now. Reported as: a customer standing inside one
+// agent, wanting it in their editor, was sent to a page about every operator
+// they had ever used - and the command they were handed named the operator,
+// not the agent, which read as a bug rather than as the design. The per-agent
+// page (`/dashboard/a/<team>/<agent>/developer`) answers the question from
+// where it is asked, exists only when that agent's grant is on, and says the
+// "one server per operator" sentence in the one place somebody is about to
+// need it.
+//
+// THIS PAGE STILL EARNS ITS ROUTE, as the cross-operator summary: three
+// operators means three servers, and nothing per-agent can tell you how many
+// you are supposed to have added or which of them you already did. It is
+// linked from `/dashboard`, which is where every cross-agent question now
+// lives.
 
 export default function DashboardDeveloperPage() {
   const { data: teams, isPending } = useQuery({
@@ -50,9 +66,9 @@ export default function DashboardDeveloperPage() {
   return (
     <EndUserShell>
       <PageHeader
-        eyebrow="Your account"
-        title="Use your agents from your editor"
-        description="Connect Stranded to Claude Code, Cursor, Codex or anything else that speaks MCP, and talk to the agents you use without leaving what you are doing."
+        eyebrow="Everything"
+        title="Editor access"
+        description="Every operator you can reach from Claude Code, Cursor, Codex or anything else that speaks MCP — one server each. Each agent's own Developer tab has the same command with a note about that agent."
       />
 
       <PageBody width="narrow">

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  CUSTOMER_ACCOUNT_ITEMS,
   CUSTOMER_AGENT_TABS,
+  CUSTOMER_ALL_AGENTS,
+  CUSTOMER_EVERYTHING_LINKS,
+  CUSTOMER_FOOTER_ITEMS,
   DEFAULT_CUSTOMER_TAB,
   agentListingHref,
   customerAgentFromPathname,
@@ -11,7 +13,7 @@ import {
 } from "./customer-nav";
 
 /** Every segment a customer's dashboard can route to, whatever was granted. */
-const EVERY_SEGMENT = customerAgentTabs({ schedules: true, metered: true }).map(
+const EVERY_SEGMENT = customerAgentTabs({ schedules: true, metered: true, editor: true }).map(
   (tab) => tab.segment,
 );
 
@@ -30,7 +32,7 @@ describe("customerAgentHref", () => {
     // A grant must never change where somebody lands. Chat is the only row
     // here anybody came for, and an operator switching on schedules must not
     // move the front door.
-    expect(customerAgentTabs({ schedules: true, metered: true })[0]!.segment).toBe("chat");
+    expect(customerAgentTabs({ schedules: true, metered: true, editor: true })[0]!.segment).toBe("chat");
   });
 });
 
@@ -41,43 +43,58 @@ describe("which rows a customer gets", () => {
   // who cannot act on it, and it is what the schedules section refused to
   // draw long before there was a tab.
   it("draws neither optional row when the operator granted nothing", () => {
-    const segments = customerAgentTabs({ schedules: false, metered: false }).map(
+    const segments = customerAgentTabs({ schedules: false, metered: false, editor: false }).map(
       (t) => t.segment,
     );
     expect(segments).toEqual(["chat", "setup", "activity", "about"]);
   });
 
   it("draws Schedule only when the operator granted customer schedules", () => {
-    expect(customerAgentTabs({ schedules: true, metered: false }).map((t) => t.segment)).toContain(
+    expect(customerAgentTabs({ schedules: true, metered: false, editor: false }).map((t) => t.segment)).toContain(
       "schedule",
     );
     expect(
-      customerAgentTabs({ schedules: false, metered: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, metered: false, editor: false }).map((t) => t.segment),
     ).not.toContain("schedule");
   });
 
   it("draws Billing only on an agent that charges", () => {
     // An agent with no declared tier has no balance, nothing to buy and
     // nothing to renew. A Billing row on it is a bill nobody is sending.
-    expect(customerAgentTabs({ schedules: false, metered: true }).map((t) => t.segment)).toContain(
+    expect(customerAgentTabs({ schedules: false, metered: true, editor: false }).map((t) => t.segment)).toContain(
       "billing",
     );
     expect(
-      customerAgentTabs({ schedules: false, metered: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, metered: false, editor: false }).map((t) => t.segment),
     ).not.toContain("billing");
+  });
+
+  it("draws Developer only on an agent the operator offers over MCP", () => {
+    // Per agent, not per operator: a builder can offer one of five agents
+    // from the editor, and a Developer tab on the other four leads to a
+    // command whose server cannot reach the agent whose page it was on.
+    expect(
+      customerAgentTabs({ schedules: false, metered: false, editor: true }).map((t) => t.segment),
+    ).toContain("developer");
+    expect(
+      customerAgentTabs({ schedules: false, metered: false, editor: false }).map((t) => t.segment),
+    ).not.toContain("developer");
+  });
+
+  it("calls the accounts tab Connections while still routing it at setup", () => {
+    // The label moved and the URL did not (18 Sep 2026): the segment is in
+    // every link already handed out, and a URL is a promise in a way a label
+    // is not.
+    const tab = CUSTOMER_AGENT_TABS.find((t) => t.segment === "setup");
+    expect(tab?.label).toBe("Connections");
   });
 
   it("keeps the same order however many rows there are", () => {
     // The optional rows slot in rather than append, so turning one on does
     // not reshuffle the four a customer already knew the position of.
-    expect(customerAgentTabs({ schedules: true, metered: true }).map((t) => t.segment)).toEqual([
-      "chat",
-      "setup",
-      "schedule",
-      "activity",
-      "billing",
-      "about",
-    ]);
+    expect(
+      customerAgentTabs({ schedules: true, metered: true, editor: true }).map((t) => t.segment),
+    ).toEqual(["chat", "setup", "schedule", "activity", "billing", "developer", "about"]);
   });
 
   it("exports the ungranted set as the default, for the first paint", () => {
@@ -86,7 +103,7 @@ describe("which rows a customer gets", () => {
     // sidebar settling, a row that appears and then vanishes is a feature
     // being taken away in front of somebody.
     expect(CUSTOMER_AGENT_TABS.map((t) => t.segment)).toEqual(
-      customerAgentTabs({ schedules: false, metered: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, metered: false, editor: false }).map((t) => t.segment),
     );
   });
 });
@@ -146,30 +163,57 @@ describe("customerAgentFromPathname", () => {
   });
 });
 
-describe("CUSTOMER_ACCOUNT_ITEMS", () => {
+describe("what is left outside the agent's own tabs", () => {
+  // THE SECOND PASS AT THIS (18 Sep 2026). The first put "All agents", "All
+  // connections", "All activity", "Developer" and "Account" in a group below
+  // the tabs, disambiguated by the word "All" - and it was still reported as
+  // redundant, correctly. A word fixes an AMBIGUITY. It does not fix a
+  // DUPLICATION, and each of those rows was the agent row above it with a
+  // wider WHERE clause.
+  it("leaves exactly one cross-agent row in the sidebar", () => {
+    expect(CUSTOMER_ALL_AGENTS.href).toBe("/dashboard");
+    expect(CUSTOMER_FOOTER_ITEMS).toHaveLength(1);
+    expect(CUSTOMER_FOOTER_ITEMS[0]!.href).toBe("/dashboard/account");
+  });
+
   it("never reuses a label the agent tabs already use", () => {
-    // The sidebar draws both groups at once since 18 Sep 2026. Two rows
-    // reading "Activity", one meaning this agent and one meaning all of
-    // them, is the ambiguity that made the builder's old team-wide
+    // Two rows reading "Connections", one meaning this agent and one meaning
+    // all of them, is the ambiguity that made the builder's old team-wide
     // "Connections" silently address the primary agent and nothing else.
     const tabLabels = new Set(
-      customerAgentTabs({ schedules: true, metered: true }).map((t) => t.label.toLowerCase()),
+      customerAgentTabs({ schedules: true, metered: true, editor: true }).map((t) =>
+        t.label.toLowerCase(),
+      ),
     );
-    for (const item of CUSTOMER_ACCOUNT_ITEMS) {
+    for (const item of [CUSTOMER_ALL_AGENTS, ...CUSTOMER_FOOTER_ITEMS]) {
       expect(tabLabels.has(item.label.toLowerCase())).toBe(false);
     }
   });
 
-  it("keeps every row inside the customer dashboard", () => {
-    // A row here that pointed at a builder route would hand a customer a
-    // page that redirects them into an org they do not have.
-    for (const item of CUSTOMER_ACCOUNT_ITEMS) {
+  it("keeps every row and link inside the customer dashboard", () => {
+    // One that pointed at a builder route would hand a customer a page that
+    // redirects them into an org they do not have.
+    for (const item of [CUSTOMER_ALL_AGENTS, ...CUSTOMER_FOOTER_ITEMS, ...CUSTOMER_EVERYTHING_LINKS]) {
       expect(item.href.startsWith("/dashboard")).toBe(true);
     }
   });
 
-  it("leads with the roster, which is the page the group is named after", () => {
-    expect(CUSTOMER_ACCOUNT_ITEMS[0]!.href).toBe("/dashboard");
+  it("moves the cross-agent pages off the sidebar without deleting them", () => {
+    // `/dashboard/connections` in particular cannot go anywhere: it is where
+    // the agent Worker's OAuth callback lands, because the Durable Object
+    // that configures that redirect does not know the team slug.
+    const hrefs = CUSTOMER_EVERYTHING_LINKS.map((l) => l.href);
+    expect(hrefs).toContain("/dashboard/connections");
+    expect(hrefs).toContain("/dashboard/activity");
+    expect(hrefs).toContain("/dashboard/developer");
+  });
+
+  it("gives every cross-agent link a sentence saying what it spans", () => {
+    // It is a card on `/dashboard`, not a nav row, and a card with only a
+    // label is a nav row that takes more space.
+    for (const link of CUSTOMER_EVERYTHING_LINKS) {
+      expect(link.blurb.length).toBeGreaterThan(20);
+    }
   });
 });
 

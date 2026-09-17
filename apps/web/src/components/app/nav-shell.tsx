@@ -147,6 +147,18 @@ export function NavShell({
    *  one level down. */
   topRight,
   navAfter,
+  /**
+   * Rows pinned to the BOTTOM of the navigation, directly above the email
+   * address and the sign-out button (18 Sep 2026).
+   *
+   * Separate from `navAfter`, which follows the last group wherever that
+   * happens to fall - with six or seven rows above it, "after the list" is
+   * still the top third of a tall sidebar. This is for the one kind of row
+   * that belongs with the account furniture rather than with the
+   * destinations: the customer dashboard's own "Account", which sits beside
+   * the address it is about.
+   */
+  navFooter,
   /** Drives the dot on the closed mobile menu button, so a badge inside the
    *  sheet is not invisible until it is opened. */
   hasAlert = false,
@@ -161,6 +173,7 @@ export function NavShell({
   brand?: ReactNode;
   topRight?: ReactNode;
   navAfter?: ReactNode;
+  navFooter?: ReactNode;
   hasAlert?: boolean;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -188,6 +201,8 @@ export function NavShell({
         <nav className="flex-1 overflow-y-auto py-4">
           <NavLinks groups={groups} pathname={pathname} after={navAfter} />
         </nav>
+
+        {navFooter && <div className="border-t border-border py-2">{navFooter}</div>}
 
         <div className="border-t border-border p-4">
           {email && (
@@ -250,6 +265,7 @@ export function NavShell({
               after={navAfter}
             />
           </nav>
+          {navFooter && <div className="border-t border-border py-2">{navFooter}</div>}
           <div className="border-t border-border p-4">
             <ThemeToggle className="mb-2" />
             <button

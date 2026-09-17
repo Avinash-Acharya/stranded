@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LocalTime } from "@/components/app/local-time";
 
 // Live-caught bloat investigation (Aug 2026): a brand-new chat with no
 // memory and no history still blew a BYOK provider's 8,000 TPM cap on "hi".
@@ -93,7 +94,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <p className="font-mono text-[11px] text-muted-foreground">
-                  Captured {new Date(data.capturedAt).toLocaleString()} · {data.messageCount} message
+                  Captured <LocalTime value={data.capturedAt} /> · {data.messageCount} message
                   {data.messageCount === 1 ? "" : "s"} in history (content not shown)
                 </p>
                 <Button variant="outline" size="sm" onClick={load} disabled={loading}>

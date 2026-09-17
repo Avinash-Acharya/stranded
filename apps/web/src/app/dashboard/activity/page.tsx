@@ -4,6 +4,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Activity, Check } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
+import { LocalTime } from "@/components/app/local-time";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,7 +12,6 @@ import {
   MY_AGENTS_QUERY_KEY,
   fetchMyAgents,
   fetchMyRuns,
-  relativeTime,
   type MyRun,
 } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
@@ -104,8 +104,13 @@ export default function DashboardActivityPage() {
               <tbody>
                 {rows.slice(0, 100).map((run, i) => (
                   <tr key={i} className="border-b border-border last:border-0">
+                    {/* Relative reads faster in a feed, and the exact local
+                        time is one hover away rather than nowhere - which is
+                        what it was. `run_outcomes.created_at` is UTC with no
+                        marker on it, so this is also the row that would have
+                        been hours wrong had it simply been printed. */}
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">
-                      {relativeTime(run.createdAt)}
+                      <LocalTime value={run.createdAt} relative />
                     </td>
                     <td className="px-4 py-3 text-[13px]">
                       <a

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { LocalTime } from "@/components/app/local-time";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -88,7 +89,9 @@ export default function CustomerAgentActivityPage() {
                 <tbody>
                   {runsQuery.data.slice(0, 25).map((run, i) => (
                     <tr key={i} className="border-b border-border last:border-0">
-                      <td className="py-2 font-mono text-xs">{relativeTime(run.createdAt)}</td>
+                      <td className="py-2 font-mono text-xs">
+                        <LocalTime value={run.createdAt} relative />
+                      </td>
                       <td className="py-2 font-mono text-xs text-muted-foreground">
                         {TRIGGER_LABELS[run.kind] ?? run.kind}
                       </td>

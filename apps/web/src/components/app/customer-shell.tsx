@@ -8,10 +8,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ExternalLink, Store } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
-import { NavShell, type NavGroup } from "@/components/app/nav-shell";
+import { NavLinks, NavShell, type NavGroup } from "@/components/app/nav-shell";
 import {
   ACTIVE_CUSTOMER_AGENT_STORAGE_KEY,
-  CUSTOMER_ACCOUNT_ITEMS,
+  CUSTOMER_ALL_AGENTS,
+  CUSTOMER_FOOTER_ITEMS,
   agentListingHref,
   customerAgentFromPathname,
   customerAgentHref,
@@ -39,8 +40,23 @@ import { cn } from "@/lib/utils";
 // was describing.
 //
 // So this is `builderNavGroups`' shape, for a customer: the selected agent's
-// tabs first, the account rows under them, both always present, and the
-// selection sticky so a trip to the Developer page does not clear it.
+// tabs, always present, and the selection sticky so a trip to another page
+// does not clear it.
+//
+// REVISED THE SAME DAY, after the first version put "All agents", "All
+// connections", "All activity", "Developer" and "Account" in a group BELOW
+// the tabs and got the same report back: still redundant. It was. The
+// builder's org group survives next to the agent group because its rows are
+// different things - keys, people, an approvals queue. The customer's were
+// the agent's own rows with a wider WHERE clause, so a nine-row sidebar was
+// carrying three pairs one word apart. `lib/customer-nav.ts` has the full
+// account.
+//
+// What is left: ONE back-out row above the agent name ("All agents", which
+// reads as the level above rather than as a seventh tab), the tabs, and
+// Account pinned to the foot of the sidebar next to the email address. The
+// cross-agent pages moved into the body of `/dashboard`, which is what
+// finally makes that page a destination rather than the turnstile it was.
 //
 // The two old component names still exist (`EndUserShell`,
 // `CustomerAgentShell`) and are thin wrappers over this - eleven pages import
@@ -194,6 +210,7 @@ export function CustomerShell({
           items: customerAgentTabs({
             schedules: agentRow?.schedulesEnabled === true,
             metered: agentRow?.metered === true,
+            editor: agentRow?.mcpEnabled === true,
           }).map((tab) => ({
             href: customerAgentHref(active.team, active.agent, tab.segment),
             label: tab.label,
@@ -209,10 +226,10 @@ export function CustomerShell({
       ]
     : [];
 
-  const groups: NavGroup[] = [
-    ...agentGroup,
-    { label: "Your account", items: CUSTOMER_ACCOUNT_ITEMS.map((item) => ({ ...item })) },
-  ];
+  // Just the agent's own rows now. "All agents" is drawn above the switcher
+  // in `aside` and "Account" at the foot of the sidebar in `navFooter`,
+  // because neither is a sibling of these.
+  const groups: NavGroup[] = agentGroup;
 
   return (
     <>
@@ -235,16 +252,7 @@ export function CustomerShell({
         // row two lines below, and a logo that means different things on
         // different pages is a logo nobody clicks.
         homeHref="/dashboard"
-        brand={
-          <span className="min-w-0">
-            <span className="block truncate font-sans text-sm font-bold leading-tight text-foreground">
-              Your agents
-            </span>
-            <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
-              across every operator
-            </span>
-          </span>
-        }
+        brand={<CustomerAllAgentsBrand teams={teams} here={pathname === "/dashboard"} />}
         aside={(close) => (
           <CustomerAgentSwitcher active={active} teams={teams} onNavigate={close} />
         )}
@@ -282,6 +290,15 @@ export function CustomerShell({
             </a>
           ) : null
         }
+        navFooter={
+          // Next to the email address it is about, rather than a row in a
+          // list of destinations. Who you are signed in as, which operators
+          // hold a relationship with you, and how to close it.
+          <NavLinks
+            groups={[{ label: null, items: CUSTOMER_FOOTER_ITEMS.map((item) => ({ ...item })) }]}
+            pathname={pathname}
+          />
+        }
         email={session?.user?.email}
         onSignOut={onSignOut}
         hasAlert={pendingConnections > 0}
@@ -293,6 +310,77 @@ export function CustomerShell({
         {children}
       </NavShell>
     </>
+  );
+}
+
+/**
+ * THE ONE THING ABOVE THE AGENT'S NAME, and the only cross-agent destination
+ * left in this sidebar (18 Sep 2026).
+ *
+ * WHY IT IS THE BRAND SLOT RATHER THAN A ROW. It was drafted as a nav row
+ * directly above the switcher, which is where it belongs - and that put TWO
+ * controls pointing at `/dashboard` one on top of the other, because the
+ * top-left slot is already a link to `homeHref` and `homeHref` is
+ * `/dashboard`. Adding a row to fix a duplication while creating a
+ * duplication is not a fix. So the slot that already goes there is labelled
+ * with what is on the other side of it, and there is one control.
+ *
+ * Position is the whole meaning of it. Below the tabs - where the account
+ * group used to be - it is a peer of them and reads as "another thing about
+ * this agent". Above the agent's own name it reads as the level the agent
+ * sits inside, which is what it is. That is not cosmetic: it is the
+ * difference between this sidebar having one scope and having two that
+ * compete.
+ *
+ * IT ALSO KEEPS THE WORDMARK RULE (17 Sep 2026) intact, and more plainly
+ * than the line it replaces. The top-left slot must never carry OUR mark
+ * over somebody else's agent, because the Terms disclaim exactly that
+ * relationship. "All agents", with this person's own counts, is a statement
+ * about their account and not a Stranded byline. Our mark stays where it was
+ * put: `topRight` on the account pages, and one line under the composer
+ * inside an agent.
+ *
+ * The second line carries the counts because they are the reason to press
+ * it. One agent from one operator and there is nothing on the other side;
+ * four from two and this is how you reach the other three without going
+ * through a page first, which is the whole complaint `/dashboard` collected.
+ */
+function CustomerAllAgentsBrand({
+  teams,
+  here,
+}: {
+  teams: MyTeam[] | undefined;
+  /** Standing on `/dashboard` already. The brand slot has no active state of
+   *  its own in `NavShell`, so the one signal it can give is the label. */
+  here: boolean;
+}) {
+  const Icon = CUSTOMER_ALL_AGENTS.icon;
+  const operators = (teams ?? []).filter((t) => t.agents.length > 0);
+  const agents = operators.reduce((n, t) => n + t.agents.length, 0);
+  return (
+    <span className="flex min-w-0 items-center gap-3">
+      <Icon
+        className={cn("h-4 w-4 shrink-0", here ? "text-foreground" : "text-muted-foreground")}
+        aria-hidden
+      />
+      <span className="min-w-0">
+        <span className="block truncate font-sans text-sm font-bold leading-tight text-foreground">
+          {CUSTOMER_ALL_AGENTS.label}
+        </span>
+        {/* Nothing rather than "0 agents" while the roster loads - a count
+            that starts wrong and corrects itself is worse than a line that
+            arrives a moment late. */}
+        <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+          {teams === undefined
+            ? "your dashboard"
+            : agents === 0
+              ? "nothing yet"
+              : `${agents} agent${agents === 1 ? "" : "s"} · ${operators.length} operator${
+                  operators.length === 1 ? "" : "s"
+                }`}
+        </span>
+      </span>
+    </span>
   );
 }
 

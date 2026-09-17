@@ -150,6 +150,38 @@ describe("listActivity", () => {
     expect(page.entries.map((e) => e.id).sort()).toEqual(["2", "3"]);
   });
 
+  it("uses an already-expanded bound verbatim, for a local calendar day", () => {
+    // A calendar day is LOCAL and this column is UTC, so only the browser
+    // knows where the boundary falls. It sends the bounds it worked out
+    // against the viewer's own midnight - in IST, "20 August" starts at
+    // 18:30 UTC on the 19th - and they are used as given rather than
+    // re-expanded around Greenwich.
+    const db = makeDb();
+    insert(db, { id: "1", created_at: "2026-08-19 18:29:59" });
+    insert(db, { id: "2", created_at: "2026-08-19 18:30:00" });
+    insert(db, { id: "3", created_at: "2026-08-20 18:29:59" });
+    insert(db, { id: "4", created_at: "2026-08-20 18:30:00" });
+    const page = listActivity(fakeSql(db), {
+      sinceDay: "2026-08-19 18:30:00",
+      untilDay: "2026-08-20 18:29:59",
+    });
+    expect(page.entries.map((e) => e.id).sort()).toEqual(["2", "3"]);
+  });
+
+  it("still expands a bare day, because the MCP tool sends one", () => {
+    // The bare-day form is the documented shape of this parameter and
+    // `get_activity` has no browser to ask. Both shapes have to work or the
+    // fix for one surface is a break on another.
+    const db = makeDb();
+    insert(db, { id: "1", created_at: "2026-08-20 00:00:00" });
+    insert(db, { id: "2", created_at: "2026-08-21 00:00:00" });
+    expect(
+      listActivity(fakeSql(db), { sinceDay: "2026-08-20", untilDay: "2026-08-20" }).entries.map(
+        (e) => e.id,
+      ),
+    ).toEqual(["1"]);
+  });
+
   it("free-text search matches task_name and agent_name", () => {
     const db = makeDb();
     insert(db, { id: "3", task_name: "nightly-deploy", created_at: "2026-08-22 10:00:00" });

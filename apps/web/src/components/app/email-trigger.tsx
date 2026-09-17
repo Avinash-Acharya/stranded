@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LocalTime } from "@/components/app/local-time";
 
 // The inbound email trigger's control panel: the address people write to, who
 // is allowed to write to it, and the on/off switch.
@@ -181,13 +182,19 @@ export function EmailTrigger({
               {settings.enabled ? "Live" : "Off"}
             </Badge>
             <span className="font-mono text-[11px] text-muted-foreground">
-              {settings.fireCount === 0
-                ? "Nothing received yet"
-                : `Received ${settings.fireCount}×${
-                    settings.lastFiredAt
-                      ? ` · last ${new Date(settings.lastFiredAt).toLocaleString()}`
-                      : ""
-                  }`}
+              {settings.fireCount === 0 ? (
+                "Nothing received yet"
+              ) : (
+                <>
+                  {`Received ${settings.fireCount}×`}
+                  {settings.lastFiredAt && (
+                    <>
+                      {" · last "}
+                      <LocalTime value={settings.lastFiredAt} />
+                    </>
+                  )}
+                </>
+              )}
             </span>
           </div>
 
@@ -250,7 +257,7 @@ export function EmailTrigger({
                 Turned off automatically
               </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-                {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The
+                {settings.tripReason} — on <LocalTime value={settings.trippedAt} />. The
                 cap is {settings.hourlyLimit} messages an hour and exists so a mailing list or a
                 bounce loop can&apos;t run up your usage. Fix whatever is sending, then turn it
                 back on.
@@ -288,7 +295,7 @@ export function EmailTrigger({
                       {d.source ? ` · ${d.source}` : ""}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
-                      {new Date(d.receivedAt).toLocaleTimeString()}
+                      <LocalTime value={d.receivedAt} style="time" />
                     </span>
                   </div>
                 ))}

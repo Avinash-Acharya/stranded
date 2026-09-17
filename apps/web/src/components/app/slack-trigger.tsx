@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/ui/brand-mark";
+import { LocalTime } from "@/components/app/local-time";
 
 // The Slack connection's control panel: install into a workspace, see what has
 // come through, turn it off, disconnect.
@@ -167,9 +168,12 @@ export function SlackTrigger({
               {settings.fireCount > 0
                 ? ` · ${settings.fireCount} message${settings.fireCount === 1 ? "" : "s"}`
                 : " · nothing yet"}
-              {settings.lastFiredAt
-                ? ` · last ${new Date(settings.lastFiredAt).toLocaleString()}`
-                : ""}
+              {settings.lastFiredAt && (
+                <>
+                  {" · last "}
+                  <LocalTime value={settings.lastFiredAt} />
+                </>
+              )}
             </span>
           </div>
 
@@ -184,7 +188,7 @@ export function SlackTrigger({
                 Turned off automatically
               </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-                {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The
+                {settings.tripReason} — on <LocalTime value={settings.trippedAt} />. The
                 cap is {settings.hourlyLimit} messages an hour and exists so a busy channel
                 can&apos;t run up your usage. Turn it back on when you&apos;re ready.
               </p>
@@ -221,7 +225,7 @@ export function SlackTrigger({
                       {d.source ? ` · ${d.source}` : ""}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
-                      {new Date(d.receivedAt).toLocaleTimeString()}
+                      <LocalTime value={d.receivedAt} style="time" />
                     </span>
                   </div>
                 ))}

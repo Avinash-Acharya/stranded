@@ -70,9 +70,14 @@ export default function CustomerAgentSetupPage() {
 
   return (
     <CustomerAgentShell team={team} agent={agentName} pendingConnections={pending}>
+      {/* "Connections", not "Setup" (18 Sep 2026). The page has only ever
+          been the accounts this agent signs in as you on - "Setup" named the
+          job it did on day one, when schedules and history were stacked on
+          it too, and stopped naming the thing when they left. The route
+          segment stays `setup`: it is in every link already handed out. */}
       <PageHeader
         eyebrow="This agent"
-        title="Setup"
+        title="Connections"
         description="The accounts this agent signs in as on your behalf."
       />
 

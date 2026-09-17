@@ -35,7 +35,7 @@ export function CustomerAgentShell({
   team,
   agent,
   children,
-  /** Accounts still waiting to be connected, badged on the Setup row. Passed
+  /** Accounts still waiting to be connected, badged on the Connections row. Passed
    *  in rather than fetched here: only the pages that already load connection
    *  state know it, and a shell that fetched it on every tab would wake this
    *  customer's instance Durable Object on every navigation - including the

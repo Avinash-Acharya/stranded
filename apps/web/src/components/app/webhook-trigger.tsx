@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { LocalTime } from "@/components/app/local-time";
 
 // The inbound webhook trigger's control panel: the URL an external system
 // posts to, the secret that authorizes it, and the on/off switch.
@@ -167,13 +168,19 @@ export function WebhookTrigger({
               {settings.enabled ? "Live" : "Off"}
             </Badge>
             <span className="font-mono text-[11px] text-muted-foreground">
-              {settings.fireCount === 0
-                ? "Never fired"
-                : `Fired ${settings.fireCount}×${
-                    settings.lastFiredAt
-                      ? ` · last ${new Date(settings.lastFiredAt).toLocaleString()}`
-                      : ""
-                  }`}
+              {settings.fireCount === 0 ? (
+                "Never fired"
+              ) : (
+                <>
+                  {`Fired ${settings.fireCount}×`}
+                  {settings.lastFiredAt && (
+                    <>
+                      {" · last "}
+                      <LocalTime value={settings.lastFiredAt} />
+                    </>
+                  )}
+                </>
+              )}
             </span>
           </div>
 
@@ -207,7 +214,7 @@ export function WebhookTrigger({
                 Turned off automatically
               </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-                {settings.tripReason} — on {new Date(settings.trippedAt).toLocaleString()}. The cap
+                {settings.tripReason} — on <LocalTime value={settings.trippedAt} />. The cap
                 is {settings.hourlyLimit} deliveries an hour and exists so a stuck integration
                 can&apos;t run up your usage. Fix whatever is firing, then turn it back on.
               </p>
@@ -244,7 +251,7 @@ export function WebhookTrigger({
                       {d.source ? ` · ${d.source}` : ""}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
-                      {new Date(d.receivedAt).toLocaleTimeString()}
+                      <LocalTime value={d.receivedAt} style="time" />
                     </span>
                   </div>
                 ))}

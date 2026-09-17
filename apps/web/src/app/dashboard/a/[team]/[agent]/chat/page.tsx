@@ -31,7 +31,7 @@ import { isLowBalance } from "@/lib/plans";
 // left, on the one page in the product that wants vertical room more than any
 // other.
 //
-// The connections read is the same cached query the Setup tab uses, so landing
+// The connections read is the same cached query the Connections tab uses, so landing
 // here and going there costs one request between them. It is what lets this
 // page say "connect your accounts first" at the moment it is true rather than
 // leaving somebody to discover it from an agent that answers every question
@@ -151,8 +151,11 @@ export default function CustomerAgentChatPage() {
                 It will work without them, but not on your own data.
               </span>
             </p>
+            {/* Named after the tab it opens - which is "Connections" since
+                18 Sep 2026 - so the button and the row a customer lands on
+                agree with each other. */}
             <LinkButton href={customerAgentHref(team, agentName, "setup")} size="sm">
-              Finish setup
+              Connect accounts
             </LinkButton>
           </div>
         )}

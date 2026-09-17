@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, CalendarClock, Receipt, Store, Terminal, Users } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
@@ -15,7 +16,7 @@ import {
   type MyAgent,
   type MyTeam,
 } from "@/lib/my-agents-client";
-import { customerAgentHref } from "@/lib/customer-nav";
+import { CUSTOMER_EVERYTHING_LINKS, customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
 
 // THE PER-CUSTOMER DASHBOARD'S HOME (pivot doc §1/§3, 15 Sep 2026): every
@@ -35,6 +36,16 @@ import { cn } from "@/lib/utils";
 // agents, runs, people and what is running now; a customer has no "people" and
 // no fleet, so theirs counts what they use, what they have run, and who they
 // are buying from.
+//
+// AND IT IS WHERE EVERY CROSS-AGENT QUESTION LIVES NOW (18 Sep 2026). The
+// sidebar used to carry "All connections", "All activity" and "Developer"
+// alongside each agent's own Connections, Activity and Developer tabs -
+// three pairs one word apart, where each account row was simply the agent
+// row with a wider WHERE clause. They came out of the navigation and landed
+// here, under the roster, which is the first thing that has ever made this
+// page a destination rather than the turnstile it was: "everything I use,
+// everything I have connected, everything that has run, and who runs it" is
+// one question and this is now the one page that answers it.
 
 export default function DashboardPage() {
   const {
@@ -107,10 +118,62 @@ export default function DashboardPage() {
                 <TeamSection key={team.slug} team={team} />
               ))}
             </div>
+
+            <EverythingRail />
           </>
         )}
       </PageBody>
     </EndUserShell>
+  );
+}
+
+/**
+ * The three pages that genuinely span operators, at the foot of the roster.
+ *
+ * WHY HERE AND NOT IN THE SIDEBAR. Each of these is a per-agent tab with the
+ * scope widened, and a permanent row for each put two versions of the same
+ * noun in one list - which is what "it feels redundant" was pointing at. The
+ * questions are real but they are asked monthly ("what does Stranded hold on
+ * my behalf in total?"), where "what did this agent just do" is asked
+ * constantly. A page that is one click from the roster and named in a
+ * sentence is the right weight for the first; a permanent row is the right
+ * weight for the second.
+ *
+ * Under the agents rather than above them: somebody who opened this page came
+ * for an agent, and a cross-cutting rail at the top would be furniture in
+ * front of the thing.
+ */
+function EverythingRail() {
+  return (
+    <section className="mt-12 border-t-2 border-foreground pt-6 dark:border-t">
+      <SectionHeader label="Across everything" />
+      <div className="grid gap-3 sm:grid-cols-3">
+        {CUSTOMER_EVERYTHING_LINKS.map((link) => {
+          const Icon = link.icon;
+          return (
+            <Link
+              key={link.href}
+              href={link.href}
+              className="group flex flex-col gap-2 rounded-md border border-border bg-card p-4 transition-colors hover:border-border-strong hover:bg-muted"
+            >
+              <span className="flex items-center gap-2">
+                <Icon
+                  className="h-4 w-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.5}
+                  aria-hidden
+                />
+                <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-foreground">
+                  {link.label}
+                </span>
+              </span>
+              <span className="text-[13px] leading-relaxed text-muted-foreground">
+                {link.blurb}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

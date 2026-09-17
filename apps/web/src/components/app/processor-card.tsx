@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LocalTime } from "@/components/app/local-time";
 
 // CONNECTING A PAYMENT PROCESSOR, WHICH IS TWO STRINGS SWAPPED ONCE.
 //
@@ -190,7 +191,7 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
 
           {endpoint.lastEventAt && (
             <p className="text-[13px] text-muted-foreground">
-              Last event {new Date(endpoint.lastEventAt).toLocaleString()}.
+              Last event <LocalTime value={endpoint.lastEventAt} />.
             </p>
           )}
 
@@ -281,7 +282,7 @@ function Unresolved({ rows }: { rows: Unmatched[] }) {
               </span>
             )}
             <span className="opacity-70">{row.eventType}</span>
-            <span className="opacity-70">{new Date(row.receivedAt).toLocaleDateString()}</span>
+            <LocalTime value={row.receivedAt} style="date" className="opacity-70" />
           </li>
         ))}
       </ul>
