@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  CUSTOMER_ACCOUNT_ITEMS,
   CUSTOMER_AGENT_TABS,
   DEFAULT_CUSTOMER_TAB,
   agentListingHref,
   customerAgentFromPathname,
   customerAgentHref,
   customerAgentTabs,
+  resolveActiveCustomerAgent,
 } from "./customer-nav";
 
 /** Every segment a customer's dashboard can route to, whatever was granted. */
@@ -141,5 +143,117 @@ describe("customerAgentFromPathname", () => {
     // `decodeURIComponent("%E0%A4%A")` throws. The sidebar must not.
     expect(() => customerAgentFromPathname("/dashboard/a/%E0%A4%A/x/chat")).not.toThrow();
     expect(customerAgentFromPathname("/dashboard/a/%E0%A4%A/x/chat")).toBeNull();
+  });
+});
+
+describe("CUSTOMER_ACCOUNT_ITEMS", () => {
+  it("never reuses a label the agent tabs already use", () => {
+    // The sidebar draws both groups at once since 18 Sep 2026. Two rows
+    // reading "Activity", one meaning this agent and one meaning all of
+    // them, is the ambiguity that made the builder's old team-wide
+    // "Connections" silently address the primary agent and nothing else.
+    const tabLabels = new Set(
+      customerAgentTabs({ schedules: true, metered: true }).map((t) => t.label.toLowerCase()),
+    );
+    for (const item of CUSTOMER_ACCOUNT_ITEMS) {
+      expect(tabLabels.has(item.label.toLowerCase())).toBe(false);
+    }
+  });
+
+  it("keeps every row inside the customer dashboard", () => {
+    // A row here that pointed at a builder route would hand a customer a
+    // page that redirects them into an org they do not have.
+    for (const item of CUSTOMER_ACCOUNT_ITEMS) {
+      expect(item.href.startsWith("/dashboard")).toBe(true);
+    }
+  });
+
+  it("leads with the roster, which is the page the group is named after", () => {
+    expect(CUSTOMER_ACCOUNT_ITEMS[0]!.href).toBe("/dashboard");
+  });
+});
+
+describe("resolveActiveCustomerAgent", () => {
+  const acme = { team: "acme", agent: "triage" };
+  const globex = { team: "globex", agent: "triage" };
+  const live = [acme, globex];
+
+  it("lets the path win over anything remembered", () => {
+    expect(
+      resolveActiveCustomerAgent({
+        pathAgent: globex,
+        remembered: acme,
+        live,
+        fallback: acme,
+      }),
+    ).toEqual(globex);
+  });
+
+  it("keeps a remembered selection on a page that is not about an agent", () => {
+    expect(
+      resolveActiveCustomerAgent({ pathAgent: null, remembered: globex, live, fallback: acme }),
+    ).toEqual(globex);
+  });
+
+  it("distinguishes two agents of the same name from different operators", () => {
+    // The whole reason a customer's remembered value carries the operator
+    // and the builder's does not: `triage` is not a unique key here.
+    expect(
+      resolveActiveCustomerAgent({
+        pathAgent: null,
+        remembered: { team: "globex", agent: "triage" },
+        live: [acme],
+        fallback: acme,
+      }),
+    ).toEqual(acme);
+  });
+
+  it("drops a remembered agent the roster no longer has", () => {
+    expect(
+      resolveActiveCustomerAgent({
+        pathAgent: null,
+        remembered: { team: "acme", agent: "gone" },
+        live,
+        fallback: globex,
+      }),
+    ).toEqual(globex);
+  });
+
+  it("trusts the hint provisionally while the roster is still loading", () => {
+    // The alternative is a sidebar that rebuilds itself half a second after
+    // every navigation.
+    expect(
+      resolveActiveCustomerAgent({
+        pathAgent: null,
+        remembered: acme,
+        live: null,
+        fallback: null,
+      }),
+    ).toEqual(acme);
+  });
+
+  it("commits to nothing while the roster is loading and nothing is remembered", () => {
+    expect(
+      resolveActiveCustomerAgent({
+        pathAgent: null,
+        remembered: null,
+        live: null,
+        fallback: acme,
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to the most recently used agent", () => {
+    expect(
+      resolveActiveCustomerAgent({ pathAgent: null, remembered: null, live, fallback: globex }),
+    ).toEqual(globex);
+  });
+
+  it("returns null for somebody with no agents at all", () => {
+    // A real answer, not a failure: the account rows alone are the correct
+    // sidebar for a dashboard with nothing in it.
+    expect(
+      resolveActiveCustomerAgent({ pathAgent: null, remembered: null, live: [], fallback: null }),
+    ).toBeNull();
   });
 });

@@ -1,35 +1,88 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 
-// A CUSTOMER TALKING TO AN AGENT (17 Sep 2026).
+// A CUSTOMER TALKING TO AN AGENT (17 Sep 2026, rebuilt 18 Sep 2026).
 //
-// This is the state machine that used to BE the public `/<team>/<agent>` page,
-// lifted out of it and moved inside the customer's dashboard, where the
-// conversation now lives. That URL is the agent's LISTING now - the page a
-// stranger meets it on - and a listing that opens a socket to a Durable Object
-// for every passer-by is both the wrong first impression and a free way to
-// wake somebody else's agent.
+// This is the state machine that used to BE the public `/<team>/<agent>`
+// page, lifted out of it and moved inside the customer's dashboard, where
+// the conversation now lives. That URL is the agent's LISTING now - the page
+// a stranger meets it on - and a listing that opens a socket to a Durable
+// Object for every passer-by is both the wrong first impression and a free
+// way to wake somebody else's agent.
 //
-// Deliberately still NOT a reuse of `/chat`'s ChatClient, for the reasons that
-// page has always given: that component is coupled to `AppShell`, to the
-// builder's multi-agent picker, and to `ProposeConfigCard` - a config-mutation
-// surface that must never be reachable from a customer's transcript. What is
-// shared is the part that isn't builder-specific: the readUIMessageStream
-// chunk reducer and ChatMarkdown.
+// WHAT THE REBUILD FIXED, reported as "the chat interface looks mad ugly,
+// not professional, does not display the status of the agent when queried":
 //
-// Chrome-free on purpose. The shell around it already says which agent this is
-// and who runs it; this renders the transcript, the composer, and the one line
-// of ours at the bottom.
+//   - **It said nothing while the agent worked.** The socket has carried
+//     `stranded_agent_stage` and `stranded_turn_state` frames since the
+//     stage-visibility work, and the builder's own chat has shown them for
+//     as long - this component ignored both and rendered a static
+//     "Thinking…" with no elapsed time, no tool name and no recovery after a
+//     reconnect. A customer watching a multi-minute agentic turn had the
+//     same three dots at second one and at minute three, which is
+//     indistinguishable from broken. This handles both frames, names the
+//     tool, counts the seconds, and says so out loud past thirty.
+//   - **A dropped socket was invisible and terminal.** `status` went to
+//     "closed", the composer disabled itself with the placeholder
+//     "Connecting…", and the only way back was a page reload nobody was told
+//     to do. There is a status badge and a Retry now button.
+//   - **A failed turn left the transcript looking untouched**, so a turn
+//     that errored read as one the agent had ignored.
+//   - **The transcript itself.** Two 85%-width bubbles at 13px in a page
+//     that scrolls forever: the whole page moved under the composer, a long
+//     answer with a code fence wrapped inside a bubble, and there was no way
+//     to reach the top of a long conversation but to scroll it. This is the
+//     builder chat's grammar - a contained scroll pane, full-width rows, a
+//     windowed tail with "Load earlier" - with the nouns changed, because a
+//     customer's counterpart is a named product and not "assistant".
+//   - **The composer was a single-line `<input>`.** Enter sent, and there
+//     was no way to type a second paragraph at all. It is a textarea that
+//     grows to a cap, Enter sends, Shift+Enter is a newline.
+//
+// Deliberately still NOT a reuse of `/chat`'s ChatClient, for the reasons
+// that page has always given: it is coupled to `AppShell`, to the builder's
+// multi-agent picker, and to `ProposeConfigCard` - a config-mutation surface
+// that must never be reachable from a customer's transcript. What is shared
+// is the part that is not builder-specific: the readUIMessageStream chunk
+// reducer and ChatMarkdown.
 
 type ChatMessagePart = { type: string; text?: string };
-type ChatMessage = { id: string; role: string; parts: ChatMessagePart[] };
+type ChatMessage = {
+  id: string;
+  role: string;
+  parts: ChatMessagePart[];
+  /** Think's own reserved metadata key, stamped on every `submitMessages()`
+   *  call that is not a chat box - webhook, email, slack, schedule, mcp. Used
+   *  to hide that synthetic prompt from the transcript, the same way the
+   *  builder's chat does: only the trigger's real OUTPUT belongs here, and
+   *  its input row would read as though somebody had typed it. */
+  metadata?: { channel?: string };
+};
 
 type ConnStatus = "connecting" | "reconnecting" | "open" | "closed" | "error";
+
+const STATUS_LABEL: Record<ConnStatus, string> = {
+  connecting: "Connecting",
+  reconnecting: "Reconnecting",
+  open: "Connected",
+  closed: "Offline",
+  error: "Offline",
+};
+
+const STATUS_TONE: Record<ConnStatus, "ok" | "wait" | "neutral" | "err"> = {
+  connecting: "wait",
+  reconnecting: "wait",
+  open: "ok",
+  closed: "neutral",
+  error: "err",
+};
 
 /** What the agent says is left, at the start of a metered turn. Absent
  *  entirely on an agent that does not charge. */
@@ -47,6 +100,25 @@ export type BalanceFrame = {
 
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 15_000];
 const MAX_RECONNECT_ATTEMPTS = RECONNECT_DELAYS_MS.length;
+
+// Only the tail of an already-received transcript is in the DOM. Think always
+// sends the FULL stored history over the socket - that payload is not
+// something this repo controls - so this bounds render cost, not bandwidth.
+// Same window the builder's chat uses, for the same reason.
+const VISIBLE_MESSAGE_WINDOW = 40;
+
+/** A turn this long without finishing is worth saying something about: long
+ *  tool calls and cold Durable Object starts are real, and silence past this
+ *  point reads as a hang. */
+const LONG_TURN_MS = 30_000;
+
+function formatElapsed(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
 
 export function AgentChat({
   teamSlug,
@@ -73,14 +145,30 @@ export function AgentChat({
   onBalance?: (balance: BalanceFrame) => void;
 }) {
   const [status, setStatus] = useState<ConnStatus>("connecting");
+  const [gaveUp, setGaveUp] = useState(false);
   const [mintError, setMintError] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<ChatMessage | null>(null);
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
   const [input, setInput] = useState("");
   const [awaitingReply, setAwaitingReply] = useState(false);
+  const [turnError, setTurnError] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(VISIBLE_MESSAGE_WINDOW);
 
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+  // WHAT THE AGENT IS DOING RIGHT NOW. `stage` is the agent's own label for
+  // the tool it is inside (`stageLabelForTool`, agent-side, so the wording is
+  // decided in one place rather than guessed at by each client);
+  // `turnStartedAt` is when the turn began, which for a reconnecting tab
+  // comes off the replayed `stranded_turn_state` frame rather than from when
+  // this tab happened to arrive.
+  const [stage, setStage] = useState<string | null>(null);
+  const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const prevScrollHeightRef = useRef<number | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const connectingRef = useRef<Promise<WebSocket> | null>(null);
@@ -96,14 +184,25 @@ export function AgentChat({
   // re-renders with a new callback identity.
   const onAgentInfoRef = useRef(onAgentInfo);
   onAgentInfoRef.current = onAgentInfo;
-  // Same ref treatment and the same reason: a new callback identity on every
-  // parent render must not tear the WebSocket down and build it again.
+  // Same ref treatment and the same reason.
   const onBalanceRef = useRef(onBalance);
   onBalanceRef.current = onBalance;
+
+  /** Closes out a turn, wherever it ended. One function so the three exits -
+   *  a finished transcript, a stream error, a give-up - cannot leave the
+   *  timer running under a finished answer. */
+  function endTurn() {
+    setAwaitingReply(false);
+    setStreamingMessage(null);
+    setStage(null);
+    setTurnStartedAt(null);
+    activeStreamRef.current = null;
+  }
 
   function wireSocket(ws: WebSocket) {
     ws.addEventListener("open", () => {
       setStatus("open");
+      setGaveUp(false);
       reconnectAttemptsRef.current = 0;
     });
     ws.addEventListener("close", () => {
@@ -122,6 +221,9 @@ export function AgentChat({
         body?: string;
         done?: boolean;
         error?: string | boolean;
+        stage?: string | null;
+        running?: boolean;
+        startedAt?: number | null;
         remaining?: number;
         granted?: number;
         low?: boolean;
@@ -134,6 +236,38 @@ export function AgentChat({
       } catch {
         return;
       }
+
+      // WHAT THE AGENT IS DOING, LIVE. Broadcast by the agent's
+      // beforeToolCall/afterToolCall hooks - see `pushStage` and
+      // `stageLabelForTool` agent-side. This is the frame the whole "no
+      // status when queried" complaint was about: it has been on the wire
+      // the entire time and this client threw it away.
+      if (msg.type === "stranded_agent_stage") {
+        setStage(typeof msg.stage === "string" ? msg.stage : null);
+        return;
+      }
+
+      // THE ONE FRAME SENT UNPROMPTED TO A SINGLE CONNECTION, replayed by the
+      // agent's `onConnect`. Without it a tab that reconnects mid-turn - an
+      // idle drop, a hibernation gap, a phone waking up - shows an idle,
+      // finished-looking chat while the agent is very much still working, and
+      // the answer lands minutes later with no warning.
+      if (msg.type === "stranded_turn_state") {
+        if (msg.running) {
+          setAwaitingReply(true);
+          setTurnStartedAt(typeof msg.startedAt === "number" ? msg.startedAt : Date.now());
+          setStage(typeof msg.stage === "string" ? msg.stage : null);
+        } else {
+          // Not a call to `endTurn`: this frame arrives on every connect,
+          // including one that lands a millisecond after a send, and
+          // clearing state there would blank the indicator for the turn that
+          // is starting. It only ever reports; `cf_agent_chat_messages` ends
+          // a turn.
+          setStage(null);
+        }
+        return;
+      }
+
       // THE METER (slice 4). Sent at the start of a metered turn, on agents
       // that charge and to nobody else - an unmetered agent never emits this
       // and the banner it drives therefore never exists.
@@ -157,21 +291,23 @@ export function AgentChat({
       if (msg.type === "cf_agent_chat_messages") {
         setMessages(msg.messages ?? []);
         setPending(null);
-        setAwaitingReply(false);
-        setStreamingMessage(null);
-        activeStreamRef.current = null;
+        endTurn();
         return;
       }
       if (msg.type === "cf_agent_use_chat_response") {
         const active = activeStreamRef.current;
         if (!active || msg.id !== active.requestId) return;
         if (msg.error) {
+          const text = typeof msg.body === "string" && msg.body.trim() ? msg.body : null;
           try {
-            active.controller.error(
-              new Error(typeof msg.body === "string" ? msg.body : "Stream error"),
-            );
+            active.controller.error(new Error(text ?? "Stream error"));
           } catch {}
-          activeStreamRef.current = null;
+          // Surfaced in the transcript rather than swallowed: a turn that
+          // failed silently reads as one the agent ignored, and the person
+          // retypes it.
+          setTurnError(text ?? "That message did not go through. Try sending it again.");
+          setPending(null);
+          endTurn();
           return;
         }
         if (typeof msg.body === "string" && msg.body.trim()) {
@@ -193,7 +329,8 @@ export function AgentChat({
     if (reconnectTimerRef.current !== null) return;
     if (reconnectAttemptsRef.current >= MAX_RECONNECT_ATTEMPTS) {
       setStatus("closed");
-      setAwaitingReply(false);
+      setGaveUp(true);
+      endTurn();
       return;
     }
     const delay = RECONNECT_DELAYS_MS[reconnectAttemptsRef.current];
@@ -226,8 +363,10 @@ export function AgentChat({
         // precisely so this can stop rather than spend its whole backoff
         // schedule re-asking a question that already has a final answer.
         reconnectAttemptsRef.current = MAX_RECONNECT_ATTEMPTS;
+        setGaveUp(true);
         throw new Error("mint failed");
       }
+      setMintError(null);
       const { token, agentUrl, displayName, purpose } = (await res.json()) as {
         token: string;
         agentUrl: string;
@@ -260,6 +399,21 @@ export function AgentChat({
     return attempt;
   }
 
+  /** The one thing that always helps, offered wherever the connection is not
+   *  open. Resets the backoff budget first, or a "Retry now" pressed after
+   *  the schedule is exhausted does nothing at all - which is worse than no
+   *  button. */
+  function reconnectNow() {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    reconnectAttemptsRef.current = 0;
+    setGaveUp(false);
+    setMintError(null);
+    connect().catch(() => {});
+  }
+
   useEffect(() => {
     intentionalCloseRef.current = false;
     connect().catch(() => {});
@@ -273,15 +427,73 @@ export function AgentChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teamSlug, agentName]);
 
-  // Follow the conversation. Without this the newest message renders below the
-  // fold and the person has to scroll to find the answer they just asked for.
+  // The elapsed clock, running only while a turn is. A always-on interval on
+  // an idle chat is a wake-up a second for nothing.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, streamingMessage, pending, awaitingReply]);
+    if (!awaitingReply || turnStartedAt === null) return;
+    const id = setInterval(() => setNowTick(Date.now()), 1000);
+    setNowTick(Date.now());
+    return () => clearInterval(id);
+  }, [awaitingReply, turnStartedAt]);
+
+  const displayMessages = [
+    ...messages,
+    ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
+    ...(streamingMessage ? [streamingMessage] : []),
+  ].filter((m) => !(m.role === "user" && m.metadata?.channel));
+
+  const hasEarlierMessages = displayMessages.length > visibleCount;
+  const windowedMessages = displayMessages.slice(
+    Math.max(0, displayMessages.length - visibleCount),
+  );
+
+  function loadEarlier() {
+    if (scrollRef.current) prevScrollHeightRef.current = scrollRef.current.scrollHeight;
+    setVisibleCount((c) => c + VISIBLE_MESSAGE_WINDOW);
+  }
+
+  // Holds the viewport on the same messages after "Load earlier" grows the
+  // scroll area from the top, instead of visually jumping - before paint, so
+  // there is no flash of the wrong scroll position.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el && prevScrollHeightRef.current !== null) {
+      el.scrollTop += el.scrollHeight - prevScrollHeightRef.current;
+      prevScrollHeightRef.current = null;
+    }
+  }, [visibleCount]);
+
+  // Follow the transcript down as it grows, but only while the viewport was
+  // already at the bottom - somebody who scrolled up to re-read something
+  // must not be yanked back by an incoming reply.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [displayMessages.length, streamingMessage, awaitingReply]);
+
+  function onTranscriptScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
 
   async function send() {
     const text = input.trim();
-    if (!text || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    if (!text) return;
+    setTurnError(null);
+    // Reconnect first rather than refusing. The composer is no longer
+    // disabled on a closed socket, because an idle drop is the common case
+    // and "type it again after a reload" is not an answer.
+    let ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      try {
+        ws = await connect();
+      } catch {
+        setTurnError("Could not reach this agent. Check your connection and try again.");
+        return;
+      }
+    }
+    if (ws.readyState !== WebSocket.OPEN) return;
     setInput("");
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
@@ -303,7 +515,7 @@ export function AgentChat({
         // the source of truth for the final transcript either way.
       }
     })();
-    wsRef.current.send(
+    ws.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
         id: requestId,
@@ -317,114 +529,275 @@ export function AgentChat({
     );
     setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
     setAwaitingReply(true);
+    setTurnStartedAt(Date.now());
+    setStage(null);
+    // A send is always an intent to watch the answer, whatever the person was
+    // reading a moment ago.
+    stickToBottomRef.current = true;
   }
 
-  const allMessages = [
-    ...messages,
-    ...(pending ? [pending] : []),
-    ...(streamingMessage ? [streamingMessage] : []),
-  ];
+  function onComposerKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    // Enter sends and Shift+Enter is a newline - the convention every chat
+    // client shares. `isComposing` is the IME guard: without it, pressing
+    // Enter to accept a Japanese or Chinese candidate sends a half-typed
+    // message.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send();
+    }
+  }
 
-  // The connection state, in words, and only when it is a problem. A working
-  // connection needs no commentary; the two states worth interrupting somebody
-  // for are the retry and the give-up, and both say what to do about it.
-  const connectionNotice =
-    status === "reconnecting"
-      ? "Connection lost — reconnecting…"
-      : status === "closed"
-        ? "Disconnected. Reload the page to try again."
-        : null;
+  // Grows with the text to a cap, then scrolls. Reset to `auto` first or the
+  // box can only ever get taller, never shorter, as somebody deletes.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [input]);
+
+  const elapsed = turnStartedAt !== null ? Math.max(0, nowTick - turnStartedAt) : 0;
+  const working = awaitingReply;
+  // What the header says the agent is doing. `stage` is the agent's own
+  // wording when it is inside a tool; the fallback covers the model call
+  // itself, which has no tool to name.
+  const liveLabel = working ? (stage ?? "Thinking…") : null;
+  const connected = status === "open";
 
   return (
-    <div className="flex min-h-[calc(100vh-15rem)] flex-col">
-      <div className="flex-1 space-y-4">
-        {mintError && (
-          <p
-            role="alert"
-            className="rounded-md border border-err-line bg-err-soft px-4 py-3 text-[13px] leading-relaxed text-err"
-          >
-            {mintError}
-          </p>
-        )}
-        {connectionNotice && (
-          <p
-            role="status"
-            className="rounded-md border border-warn-line bg-warn-soft px-4 py-3 text-[13px] leading-relaxed text-warn"
-          >
-            {connectionNotice}
-          </p>
-        )}
-
-        {allMessages.length === 0 && !mintError && (
-          <div className="py-12 text-center">
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              Send a message to start talking to {title}.
-            </p>
-          </div>
-        )}
-
-        {allMessages.map((m) => (
-          <div key={m.id} className={m.role === "user" ? "text-right" : "text-left"}>
-            <div
-              className={
-                m.role === "user"
-                  ? "inline-block max-w-[85%] rounded-md bg-foreground px-3.5 py-2.5 text-left text-[13px] leading-relaxed text-background"
-                  : "inline-block max-w-[85%] rounded-md border border-border bg-card px-3.5 py-2.5 text-[13px] leading-relaxed"
-              }
-            >
-              {m.parts
-                .filter((p) => p.type === "text")
-                .map((p, i) => (
-                  <ChatMarkdown key={i} text={p.text ?? ""} />
-                ))}
-            </div>
-          </div>
-        ))}
-        {awaitingReply && !streamingMessage && (
-          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-            <span
-              aria-hidden
-              className="inline-block h-2 w-2 animate-pulse rounded-full bg-muted-foreground"
-            />
-            Thinking…
-          </p>
-        )}
-        <div ref={bottomRef} />
-      </div>
-
-      <div className="sticky bottom-0 mt-6 border-t border-border bg-[var(--page-bg)] pb-2 pt-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
-          }}
-          className="flex gap-2"
+    // FILLS WHATEVER HEIGHT THE PAGE GIVES IT, rather than naming one. The
+    // page above can carry a suspension notice, a "finish setup" strip and a
+    // low-balance offer, and a chat pane that picked its own viewport-relative
+    // height would push the composer off the bottom of the screen exactly
+    // when one of those appeared. `min-h-0` is the part that makes the inner
+    // `overflow-y-auto` actually scroll instead of stretching its parent.
+    <div className="flex h-full min-h-0 flex-col">
+      {mintError && (
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-err-line bg-err-soft px-4 py-3 text-[13px] leading-relaxed text-err"
         >
-          <Input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder={status === "open" ? "Message this agent…" : "Connecting…"}
-            disabled={status !== "open"}
-            aria-label={`Message ${title}`}
-          />
-          <Button type="submit" size="sm" disabled={status !== "open" || !input.trim()}>
-            Send
-          </Button>
-        </form>
-        {/* THE WHOLE OF OUR BRANDING ON THIS SURFACE (17 Sep 2026). One line,
-            at the bottom of the conversation, where it answers a question a
-            person might actually have - whose software is this, and who do I
-            go to when it misbehaves - rather than a wordmark over an operator's
-            agent claiming a relationship with their customer that the Terms
-            explicitly disclaim. */}
-        <p className="mt-3 text-center text-[11px] leading-relaxed text-muted-foreground">
-          Hosted on{" "}
-          <a href="/" className="underline underline-offset-2 hover:text-foreground">
-            Stranded
-          </a>
-          . Run by its own operator.
+          {mintError}
         </p>
-      </div>
+      )}
+
+      <Card className="mb-3 flex flex-1 flex-col overflow-hidden">
+        {/* THE STATUS BAR. One row, always present, answering the two
+            questions this component could not previously answer: is it
+            connected, and is it doing anything. Present even when idle - a
+            strip that appears only on trouble trains people to read its
+            absence as "fine", which is exactly wrong on a surface where
+            "fine" and "silently disconnected" looked identical. */}
+        <div className="flex items-center justify-between gap-3 border-b border-border bg-sunken px-4 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            {working ? (
+              <>
+                <span
+                  aria-hidden
+                  className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
+                />
+                <span className="truncate font-mono text-[11px] uppercase tracking-widest text-foreground">
+                  {liveLabel}
+                </span>
+                {turnStartedAt !== null && (
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                    {formatElapsed(elapsed)}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="truncate font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                {connected ? `${title} is ready` : STATUS_LABEL[status]}
+              </span>
+            )}
+          </div>
+          <Badge tone={STATUS_TONE[status]} dot={connected}>
+            {STATUS_LABEL[status]}
+          </Badge>
+        </div>
+
+        {/* Says which not-open state it is, and always offers the one thing
+            that helps. Covers a plain `closed` too, which is what an
+            idle-dropped socket actually produces and what used to show
+            nothing at all. */}
+        {!connected && status !== "connecting" && !mintError && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-line bg-warn-soft px-4 py-2.5">
+            <p className="text-[13px] leading-relaxed text-warn">
+              {status === "reconnecting"
+                ? "Connection dropped — reconnecting…"
+                : gaveUp
+                  ? "Still cannot reach this agent. It may be offline, or no longer available."
+                  : "Not connected."}
+            </p>
+            <Button size="sm" variant="outline" onClick={reconnectNow}>
+              Retry now
+            </Button>
+          </div>
+        )}
+
+        {/* The pane scrolls, not the page. A fixed-height viewport is what
+            makes both the load-earlier scroll maths and the stick-to-bottom
+            follow well-defined - and it is what keeps the composer on screen
+            instead of at the far end of a conversation. */}
+        <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
+          {hasEarlierMessages && (
+            <div className="border-b border-border p-3 text-center">
+              <button
+                type="button"
+                onClick={loadEarlier}
+                className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Load earlier messages
+              </button>
+            </div>
+          )}
+
+          {displayMessages.length === 0 && !mintError && (
+            <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
+              <p className="mb-1 font-sans text-base font-semibold text-foreground">
+                Start a conversation with {title}
+              </p>
+              <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+                Ask it something in your own words. It keeps this conversation, and everything it
+                learns from you, separately from every other customer.
+              </p>
+            </div>
+          )}
+
+          <div className="divide-y divide-border">
+            {windowedMessages.map((m) => (
+              <div key={m.id} className={cn("px-5 py-4", m.role !== "user" && "bg-sunken")}>
+                {/* THE AGENT'S OWN NAME, not "assistant". The builder's chat
+                    can afford the role word because a builder is debugging a
+                    model; a customer is talking to a product somebody sold
+                    them, and the label over its answers is that product's
+                    name. */}
+                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                  {m.role === "user" ? "You" : title}
+                </p>
+                {/* Prose keeps a measure even though the row does not: the
+                    row is deliberately full-width so a code fence or a table
+                    has room, and an unbounded paragraph at that width is
+                    unreadable. A <pre> inside scrolls on its own. */}
+                <div className="max-w-[80ch] text-sm leading-relaxed">
+                  <ChatMarkdown
+                    text={m.parts
+                      .filter((p) => p.type === "text")
+                      .map((p) => p.text ?? "")
+                      .join("")}
+                  />
+                </div>
+                {/* A turn that streams a little text and then goes quiet for
+                    a multi-step tool call used to leave this row sitting
+                    motionless with no sign anything was still happening. Only
+                    the live streaming message gets this, and only while the
+                    turn is open. */}
+                {m === streamingMessage && working && (
+                  <p className="mt-2 flex items-center gap-2 font-mono text-[11px] text-muted-foreground/70">
+                    <span
+                      aria-hidden
+                      className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/60"
+                    />
+                    {stage ?? "Still working…"}
+                    {turnStartedAt !== null && (
+                      <span className="tabular-nums">{formatElapsed(elapsed)}</span>
+                    )}
+                  </p>
+                )}
+              </div>
+            ))}
+
+            {working && !streamingMessage && (
+              <div className="bg-sunken px-5 py-4">
+                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                  {title}
+                </p>
+                <p className="flex items-center gap-2 font-mono text-[13px] text-muted-foreground">
+                  <span
+                    aria-hidden
+                    className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+                  />
+                  {liveLabel}
+                  {turnStartedAt !== null && (
+                    <span className="tabular-nums text-muted-foreground/70">
+                      {formatElapsed(elapsed)}
+                    </span>
+                  )}
+                </p>
+                {/* Long turns are real - a cold Durable Object, a slow
+                    provider, a tool round-trip - and the honest thing is to
+                    say so rather than let somebody conclude it has hung. */}
+                {elapsed > LONG_TURN_MS && (
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                    Still working. This agent can take a while on jobs that involve other
+                    services — you can leave this page and come back.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {turnError && (
+              <div className="px-5 py-4">
+                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-err">
+                  Did not send
+                </p>
+                <p className="text-sm leading-relaxed text-err">{turnError}</p>
+                <button
+                  type="button"
+                  onClick={() => setTurnError(null)}
+                  className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+        className="flex items-end gap-2"
+      >
+        <textarea
+          ref={textareaRef}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={onComposerKeyDown}
+          rows={1}
+          placeholder={`Message ${title}…`}
+          aria-label={`Message ${title}`}
+          className={cn(
+            "min-h-[42px] flex-1 resize-none rounded-md border border-border-strong bg-card px-3.5 py-2.5",
+            "font-sans text-sm leading-relaxed text-foreground placeholder:text-muted-foreground",
+            "outline-none transition-colors focus:border-foreground",
+          )}
+        />
+        {/* Never disabled on a closed socket: `send` reconnects first, so
+            disabling here would be a dead end that needs a page reload. Only
+            an empty box disables it. */}
+        <Button type="submit" disabled={!input.trim()} className="h-[42px] shrink-0">
+          Send
+        </Button>
+      </form>
+
+      {/* THE WHOLE OF OUR BRANDING ON THIS SURFACE (17 Sep 2026). One line, at
+          the bottom of the conversation, where it answers a question a person
+          might actually have - whose software is this, and who do I go to when
+          it misbehaves - rather than a wordmark over an operator's agent
+          claiming a relationship with their customer that the Terms explicitly
+          disclaim. */}
+      <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted-foreground">
+        <span className="hidden sm:inline">Enter to send, Shift + Enter for a new line · </span>
+        Hosted on{" "}
+        <a href="/" className="underline underline-offset-2 hover:text-foreground">
+          Stranded
+        </a>
+        . Run by its own operator.
+      </p>
     </div>
   );
 }

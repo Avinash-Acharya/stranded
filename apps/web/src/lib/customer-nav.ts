@@ -1,10 +1,13 @@
 import {
   Activity,
   CalendarClock,
+  LayoutGrid,
   MessageSquare,
   Plug,
   Receipt,
   Store,
+  Terminal,
+  UserCircle,
   type LucideIcon,
 } from "lucide-react";
 
@@ -140,4 +143,99 @@ export function customerAgentFromPathname(
     // fail-soft `agentFromPathname` makes, for the same reason.
     return null;
   }
+}
+
+// ------------------------------------------------------------------
+// THE ACCOUNT ROWS, AND WHY THEY SIT UNDER THE AGENT'S (18 Sep 2026)
+// ------------------------------------------------------------------
+//
+// Reported as "do we even need /dashboard? it feels redundant - the only good
+// thing is we can choose the agents". That reading was right about the
+// symptom and would have been wrong about the cure, so both halves are worth
+// writing down.
+//
+// What was actually wrong: the customer side had TWO sidebars that swapped
+// each other out. `EndUserShell` drew the account rows and no agent; opening
+// an agent replaced the whole navigation with that agent's tabs and no way
+// back except one "All your agents" link. So `/dashboard` was not a page
+// anybody wanted, it was a TURNSTILE - the only route from one agent to
+// another, or from an agent back to your own connected accounts, was through
+// it. A page you are forced through on the way somewhere else feels
+// redundant because it is: it is doing navigation's job.
+//
+// The builder side never had this. `builderNavGroups` puts the selected
+// agent's tabs ABOVE the org-wide rows and keeps both on screen at all times,
+// with the selection sticky (`resolveActiveAgent`) so a trip to Activity does
+// not cost you your place. `/overview` is therefore a page a builder visits
+// because they want the overview, never because it is the only door.
+//
+// This is that shape, for a customer. The agent group first, the account
+// group under it, one sidebar everywhere. `/dashboard` stays - it is the only
+// surface that answers "everything I use and who runs it", which for somebody
+// buying from three operators is a real question - but nothing depends on it
+// any more.
+//
+// THE LABELS ARE DELIBERATELY NOT THE SAME WORDS as the agent tabs above
+// them. Two rows called "Activity" in one sidebar, one meaning this agent and
+// one meaning all of them, is the exact ambiguity that made the builder's old
+// team-wide "Connections" silently address the primary agent and nothing
+// else. "All ..." is the whole disambiguation and it costs one word.
+
+export type CustomerAccountItem = { href: string; label: string; icon: LucideIcon };
+
+export const CUSTOMER_ACCOUNT_ITEMS: CustomerAccountItem[] = [
+  { href: "/dashboard", label: "All agents", icon: LayoutGrid },
+  { href: "/dashboard/connections", label: "All connections", icon: Plug },
+  { href: "/dashboard/activity", label: "All activity", icon: Activity },
+  { href: "/dashboard/developer", label: "Developer", icon: Terminal },
+  { href: "/dashboard/account", label: "Account", icon: UserCircle },
+];
+
+/** One agent a customer actually uses, as the sidebar needs to name it. */
+export type CustomerAgentRef = { team: string; agent: string };
+
+/** Where the sticky selection is kept. Same mechanism and the same reasoning
+ *  as the builder's `ACTIVE_AGENT_STORAGE_KEY`, under its own key because the
+ *  two namespaces are different: a builder's value is a bare agent name
+ *  inside their active org, a customer's has to carry the operator too. */
+export const ACTIVE_CUSTOMER_AGENT_STORAGE_KEY = "stranded:customer-agent";
+
+function sameRef(a: CustomerAgentRef, b: CustomerAgentRef): boolean {
+  return a.team === b.team && a.agent === b.agent;
+}
+
+/**
+ * Which agent the customer sidebar is about, INCLUDING on a page that is not
+ * about an agent at all - the mirror of `resolveActiveAgent`, with one extra
+ * rule the builder side does not need.
+ *
+ * The path always wins: a deep link, a refresh and the back button have to
+ * agree with the page being rendered. Failing that, the last selection is
+ * used, validated against the roster first - a remembered agent can have been
+ * deleted, unpublished, or belong to somebody else entirely on a shared
+ * machine, and `live` is null while that roster is still loading, where the
+ * hint is trusted provisionally rather than letting the sidebar rebuild
+ * itself half a second after every navigation.
+ *
+ * THE EXTRA RULE IS THE FALLBACK. A builder's is their primary agent, which
+ * always exists. A customer has no primary and may have no agents at all, so
+ * theirs is "the one you used most recently", and null is a real answer -
+ * somebody who has never opened an agent gets the account rows alone, which
+ * is the correct sidebar for a dashboard with nothing in it.
+ */
+export function resolveActiveCustomerAgent(input: {
+  pathAgent: CustomerAgentRef | null;
+  remembered: CustomerAgentRef | null;
+  /** Every agent this customer can reach, or null while the roster loads. */
+  live: readonly CustomerAgentRef[] | null;
+  /** Used when nothing is remembered: the most recently used agent. */
+  fallback: CustomerAgentRef | null;
+}): CustomerAgentRef | null {
+  if (input.pathAgent) return input.pathAgent;
+  if (input.remembered) {
+    if (input.live === null) return input.remembered;
+    if (input.live.some((ref) => sameRef(ref, input.remembered!))) return input.remembered;
+  }
+  if (input.live === null) return null;
+  return input.fallback;
 }

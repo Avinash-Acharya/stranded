@@ -7,7 +7,6 @@ import { AlertTriangle, Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { AgentChat, type BalanceFrame } from "@/components/app/agent-chat";
 import { LowBalanceStrip, useTopUp } from "@/components/app/top-up";
-import { PageBody } from "@/components/app/app-shell";
 import { LinkButton } from "@/components/ui/button";
 import {
   MY_AGENTS_QUERY_KEY,
@@ -108,7 +107,22 @@ export default function CustomerAgentChatPage() {
 
   return (
     <CustomerAgentShell team={team} agent={agentName} pendingConnections={pending}>
-      <PageBody width="narrow">
+      {/* A COLUMN THE HEIGHT OF THE VIEWPORT, with the notices at fixed size
+          and the conversation taking whatever is left (18 Sep 2026).
+
+          It used to be an ordinary `PageBody` and the chat named its own
+          `h-[calc(100vh-13rem)]`, which is only right when nothing is above
+          it. A suspended agent, an unfinished setup and a low balance are
+          three notices that can all be on screen at once, and each one pushed
+          the composer further below the fold - on the page where the composer
+          is the entire point.
+
+          `dvh` rather than `vh` because a phone's address bar is part of the
+          viewport by the `vh` definition and not by the visible one, which is
+          the difference between the Send button being on screen and under
+          Safari's toolbar. The subtraction is `main`'s own padding:
+          pt-20/pb-16 on a phone, pt-10/pb-16 from md up. */}
+      <div className="mx-auto flex h-[calc(100dvh-9rem)] min-h-[30rem] w-full max-w-4xl flex-col md:h-[calc(100dvh-6.5rem)]">
         {agent?.suspended && (
           <p
             role="alert"
@@ -150,13 +164,18 @@ export default function CustomerAgentChatPage() {
           <LowBalanceStrip remaining={remaining} team={team} agent={agentName} topUp={topUp} />
         )}
 
-        <AgentChat
-          teamSlug={team}
-          agentName={agentName}
-          title={agent?.displayName ?? agentName}
-          onBalance={setLive}
-        />
-      </PageBody>
+        {/* `min-h-0` is what lets this shrink below its content and hand the
+            overflow to the transcript's own scroll pane, instead of growing
+            the column past the height set above. */}
+        <div className="min-h-0 flex-1">
+          <AgentChat
+            teamSlug={team}
+            agentName={agentName}
+            title={agent?.displayName ?? agentName}
+            onBalance={setLive}
+          />
+        </div>
+      </div>
     </CustomerAgentShell>
   );
 }
