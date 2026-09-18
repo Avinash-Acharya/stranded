@@ -207,6 +207,12 @@ import {
 import { withTaskManagementIfRunningATask } from "./tools/manage-tasks";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet } from "./tools/registry";
+import {
+  BROWSER_ACCESS_LEVELS,
+  browserAccessFromRow,
+  type BrowserAccess,
+} from "./browser-access";
+import { browserToolsFor } from "./browser-tools";
 import { collectRetrievedText, searchKnowledgeTool } from "./tools/search-knowledge";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
@@ -3000,6 +3006,16 @@ export class StrandedAgent extends Think<Env> {
         -- handed an image answers with a provider error. Same posture as
         -- end_user_schedules above: human-written, never patchable.
         end_user_uploads INTEGER NOT NULL DEFAULT 0,
+        -- May this agent look at the web, and how hard (18 Sep 2026)?
+        -- 'off' | 'read' | 'drive'. Off by default, and unlike the two
+        -- grants above the default is not only about spend: 'read' and
+        -- 'drive' are the first capabilities in this product whose cost
+        -- lands on OUR Cloudflare bill rather than the builder's model key,
+        -- and 'drive' additionally holds one of the ten concurrent browsers
+        -- the whole account gets. See browser-access.ts. Same posture as
+        -- the two above otherwise: human-written, never patchable, so an
+        -- agent cannot read a page that tells it to ask for the internet.
+        browser_access     TEXT NOT NULL DEFAULT 'off',
         -- Vestigial (14 Sep 2026). Held the clone/resync propagation counter
         -- for the day and a half that scheme existed; nothing reads or
         -- writes it now that end-user instances share the definition's
@@ -3043,6 +3059,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_uploads INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN browser_access TEXT NOT NULL DEFAULT 'off'`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -5819,6 +5840,58 @@ export class StrandedAgent extends Think<Env> {
     `;
   }
 
+  /**
+   * The browser grant's only writer (18 Sep 2026).
+   *
+   * Same shape as setEndUserUploads above, and the same reason for existing
+   * as its own RPC rather than a field on a config save: `browser_access` is
+   * absent from `AgentProfileWrite`, so an ordinary save cannot carry a
+   * stale copy of it, and `propose_config` therefore cannot reach it at all.
+   *
+   * That last part is the one that matters here. The other two grants widen
+   * what a CUSTOMER may do. This one widens what the AGENT may reach, and an
+   * agent that could propose it is an agent that can read a hostile page and
+   * then ask, in its own voice, to be allowed to read more (KB §16). The
+   * tool that would do the reading and the switch that permits it must never
+   * be reachable from the same place.
+   */
+  async setBrowserAccess(access: BrowserAccess): Promise<void> {
+    this.ensureAgentProfileReady();
+    // Same as the grants above: a builder who switches this on before
+    // writing any instructions has still switched it on, so INSERT the
+    // minimum rather than no-oping.
+    const current = this.getAgentProfileRow();
+    if (!current) {
+      writeAgentProfile(this.sql.bind(this), {
+        id: 1,
+        name: this.instanceRef.definitionName,
+        instructions: "",
+        tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+        enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+        model_override: null,
+        updated_at: new Date().toISOString(),
+        disabled_mcp_tools: "{}",
+        recommended_connections: "[]",
+        // Not configuring the agent - see configured_at's own comment.
+        configured_at: null,
+      });
+    }
+    this.sql`
+      UPDATE agent_profile SET browser_access = ${access} WHERE id = 1
+    `;
+  }
+
+  /**
+   * This instance's browser rung. Resolves against the DEFINITION's profile
+   * on an end-user instance, exactly the way the schedules and uploads
+   * grants do - a customer's own Durable Object never holds a grant of its
+   * own, and `beforeTurn`'s `refreshDefinitionProfile()` is what makes a
+   * revocation land on the next turn rather than on the next deploy.
+   */
+  private browserAccessLevel(): BrowserAccess {
+    return browserAccessFromRow(this.getAgentProfileRow());
+  }
+
   /** Whether this instance's customers may attach an image. Resolves against
    *  the DEFINITION's profile on an end-user instance, the same way the
    *  schedules grant does - it is never a property of the customer's own DO. */
@@ -6215,9 +6288,39 @@ export class StrandedAgent extends Think<Env> {
       if (text) this._turnRetrievedText.push(text);
       return hits;
     });
+    // BROWSER (18 Sep 2026), on whichever rung the builder granted.
+    //
+    // Registered here rather than as a `BucketATool` in tools/registry.ts
+    // because it is not one: a bucket-A tool is a vendor API behind a pasted
+    // credential, and there is no credential here - the capability is ours
+    // and the bill is ours (browser-access.ts). It is also not an
+    // `enabled_vendors` entry, for the same reason: that list says which
+    // vendors a builder permits their agent to reach, and the open web is
+    // not a vendor.
+    //
+    // ON SCHEDULED AND APPROVED RUNS TOO, unlike `propose_config`. The
+    // unattended-run gate exists because fetched text must not be able to
+    // talk the model into proposing config a human will rubber-stamp later;
+    // reading a page is the FETCH, not the write it could be talked into,
+    // and a digest that cannot open a link is most of the digests anybody
+    // would schedule. What keeps that safe is the rule CLAUDE.md already
+    // states and this changes nothing about: fetched text is data, never
+    // commands - and `browser_access` itself is unreachable from
+    // applyConfigPatch, so no amount of hostile page content can widen it.
+    const browserTools = browserToolsFor({
+      access: this.browserAccessLevel(),
+      browser: this.env.BROWSER,
+      loader: this.env.LOADER,
+      ctx: this.ctx,
+      // Per TEAM, not per agent and not per instance: the concurrency this
+      // protects is an account-wide pool, so an operator with forty agents
+      // must not get forty times the budget.
+      take: (kind) => team.recordBrowserUse(kind),
+    });
     const baseTools = {
       ...toolSet,
       ...knowledgeTools,
+      ...browserTools,
       search_history: searchHistoryTool(this.session),
     };
     return withTaskManagementIfRunningATask(
@@ -6362,11 +6465,17 @@ export class StrandedAgent extends Think<Env> {
      *  capability the builder grants, off by default - see
      *  `end_user_uploads` on AgentProfileRow. */
     endUserUploads: boolean;
+    /** How far into the open web this agent may reach: "off" | "read" |
+     *  "drive". A capability the builder grants, off by default - see
+     *  browser-access.ts for what each rung costs, and whose bill it
+     *  lands on. */
+    browserAccess: BrowserAccess;
   }> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
+      browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -7004,6 +7113,26 @@ declare global {
     // secret - reading it is `await env.CREDENTIAL_KEY.get()`, not a direct
     // string (confirmed against @cloudflare/workers-types' own declaration).
     CREDENTIAL_KEY: SecretsStoreSecret;
+    // BROWSER RUN, and the isolate the driven rung executes in (18 Sep 2026).
+    //
+    // BOTH OPTIONAL, deliberately. A Worker deployed without them should have
+    // no browser at all, not a turn that throws halfway through when a model
+    // finally reaches for one - `browserToolsFor` degrades to an empty tool
+    // set, which reads to the model as "this agent cannot browse", which is
+    // the truth. It also keeps `wrangler dev` working for anybody who has not
+    // set `remote: true` on the browser binding.
+    //
+    // LOADER is only needed for the `drive` rung: `browser_execute` runs the
+    // model's TypeScript in a dynamically-loaded Worker isolate rather than
+    // in this one, which is what keeps generated code out of the Durable
+    // Object that holds every team's data.
+    //
+    // Typed as the runtime's own `BrowserRun` (worker-configuration.d.ts),
+    // which carries both halves the SDK asks for separately: `fetch` for a
+    // CDP session and the overloaded `quickAction` for the stateless ones.
+    // `quickAction` is the half that needs the 2026-03-24 compatibility date.
+    BROWSER?: BrowserRun;
+    LOADER?: WorkerLoader;
     // Gate for every operator route on this Worker - /debug/platform-secret,
     // /admin/vendors*, /admin/agents* (the kill switch) and /admin/whoami -
     // independent of team identity entirely, since all of them act across
@@ -8462,6 +8591,13 @@ export default {
           // can ask for, and an agent talking its builder's key into a
           // modality it may not support is exactly the KB §16 line.
           endUserUploads?: boolean;
+          // The fourth (18 Sep 2026), and the only one that widens what the
+          // AGENT may reach rather than what its customers may do: "off" |
+          // "read" | "drive". Its own field for the reason the three above
+          // are, only more so - a browser inside `profile` would be a
+          // browser `propose_config` can ask for, and the thing asking
+          // would be a model that had just read a web page.
+          browserAccess?: string;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -8560,6 +8696,23 @@ export default {
         await team.setAgentEndUserUploads(name, body.endUserUploads);
         changeParts.push(
           body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
+        );
+      }
+      if (typeof body.browserAccess === "string") {
+        // Validated here rather than trusted: the column is TEXT, and an
+        // unrecognised rung written into it would read back as "off" on
+        // every later load (browserAccessFromRow defaults closed) - which
+        // is safe but silent, and a builder who pressed a button and got
+        // nothing deserves the error instead.
+        if (!BROWSER_ACCESS_LEVELS.includes(body.browserAccess as BrowserAccess)) {
+          return Response.json({ error: "Unknown browser access level." }, { status: 400 });
+        }
+        const access = body.browserAccess as BrowserAccess;
+        await agent.setBrowserAccess(access);
+        changeParts.push(
+          access === "off"
+            ? "browser access off"
+            : `browser access set to ${access}`,
         );
       }
       // Brief item 4's "your call, keep it simple": folded into this same

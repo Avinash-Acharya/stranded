@@ -84,6 +84,40 @@
   "ai": {
     "binding": "AI"
   },
+  // BROWSER RUN + the isolate the driven rung executes in (18 Sep 2026).
+  //
+  // Tier 2 of the pivot doc's roadmap (§9). Two bindings, because the two
+  // rungs of `agent_profile.browser_access` need different things:
+  //
+  //   read  -> BROWSER alone. Quick Actions (markdown/extract/links/scrape)
+  //            are one request each and leave nothing running. They need a
+  //            compatibility_date of 2026-03-24+, which is why the date at
+  //            the top of this file moved; see there for the flag audit.
+  //   drive -> BROWSER + LOADER. `browser_execute` runs the MODEL'S OWN
+  //            TypeScript against a real Chrome over CDP, and LOADER is what
+  //            gives that code a dynamically-loaded Worker isolate to run in
+  //            rather than this one. Generated code must never execute
+  //            inside the Durable Object that holds every team's data.
+  //
+  // COST NOTE, because it is unlike everything else bound here: browser time
+  // is billed to OUR Cloudflare account, not to the builder's model key.
+  // 10 browser-hours and 10 concurrent browsers are included per month, then
+  // $0.09/hour and $2.00 per extra concurrent browser. Quick Actions are
+  // exempt from the concurrency charge; sessions are not. The real ceiling is
+  // TeamDO's `recordBrowserUse`, not this binding - an edge limit could never
+  // be, per CLAUDE.md.
+  //
+  // Both are declared optional in the Env interface, so a deploy missing
+  // either degrades to "this agent cannot browse" instead of throwing
+  // mid-turn.
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
   // Tier 1 of the pivot doc's roadmap (§9): retrieval over a builder's
   // ingested knowledge base. ONE index per environment, shared by every team,
   // partitioned by a `scope` metadata filter - see knowledge-ingest.ts's
@@ -306,6 +340,17 @@
       "ai": {
         "binding": "AI"
       },
+      // Not inherited - see the header. Same two bindings as the top level,
+      // and the same reasoning; preview is a real internet-reachable Worker
+      // spending the same account's browser hours.
+      "browser": {
+        "binding": "BROWSER"
+      },
+      "worker_loaders": [
+        {
+          "binding": "LOADER"
+        }
+      ],
       // A SEPARATE index from production's, not a shared one. The scope key
       // is a hash of (teamId, agentName) and both environments have teams
       // with real ids, so one index would put preview's test documents in the

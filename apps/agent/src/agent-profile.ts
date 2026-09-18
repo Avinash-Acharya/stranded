@@ -147,6 +147,26 @@ export interface AgentProfileRow {
   // propose_config, written only by the dedicated setEndUserUploads RPC that
   // a human's toggle calls.
   end_user_uploads: number;
+  /**
+   * May this agent look at the web, and how hard (18 Sep 2026)?
+   * `"off" | "read" | "drive"` - see browser-access.ts for why it is one
+   * ladder rather than two switches, and for what each rung costs US rather
+   * than the builder.
+   *
+   * Same security posture as `end_user_schedules` and `end_user_uploads`:
+   * absent from `AgentProfileWrite`, never patchable through
+   * applyConfigPatch or propose_config, written only by the dedicated
+   * setBrowserAccess RPC a human's control calls. The reason is sharper here
+   * than for either of those: this grant is the agent's own reach into the
+   * open internet, and an agent able to propose it is an agent that can ask
+   * to be allowed to read anything, having just read something that told it
+   * to (KB §16).
+   *
+   * TEXT, not an INTEGER pair, and nullable-tolerant on read: a row written
+   * by a future version that adds a fourth rung must degrade to "off" on an
+   * older deploy rather than to the most powerful value it recognises.
+   */
+  browser_access: string;
 }
 
 /**
@@ -159,7 +179,10 @@ export interface AgentProfileRow {
  * permission a human granted on the builder's Schedule tab, and a save that
  * carried a stale copy of it would silently revoke (or re-grant) a customer's
  * ability to schedule work. `end_user_uploads` is the same, granted on
- * Settings. Leaving the column out of the INSERT entirely -
+ * Settings, and so is `browser_access`, granted on Connections - a config
+ * save carrying a stale copy of that one would hand an agent the open
+ * internet, or take it away mid-job. Leaving the column out of the INSERT
+ * entirely -
  * the same thing `chat_retention_days` already does - means SQLite preserves
  * it across every ordinary write by construction, and no future writer can
  * forget to carry it through, because there is nothing to carry.
@@ -169,7 +192,7 @@ export interface AgentProfileRow {
  */
 export type AgentProfileWrite = Omit<
   AgentProfileRow,
-  "end_user_schedules" | "end_user_uploads"
+  "end_user_schedules" | "end_user_uploads" | "browser_access"
 >;
 
 /** Whether this agent's customers may manage their own schedules. Defaults

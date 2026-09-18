@@ -6,6 +6,7 @@ import {
   KNOWLEDGE_INGESTS_PER_HOUR,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
 } from "./agent-webhook";
+import { browserDailyCeiling } from "./browser-access";
 import type { ExportKnowledgeDoc } from "./agent-export";
 import {
   chunkText,
@@ -1361,6 +1362,53 @@ export class TeamDO extends Agent<Env> {
       INSERT INTO instance_creation_rate (id, window_started_at, count)
       VALUES (1, ${next.windowStartedAt}, ${next.count})
       ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  /**
+   * The per-team, per-day browsing window (18 Sep 2026).
+   *
+   * A SEPARATE COUNTER FROM `recordTriggerFire`, and the same reason
+   * `recordKnowledgeIngest` gives just below applies here twice over: that
+   * one bounds the CUSTOMER's model spend, this one bounds OURS. A browser
+   * hour is billed to Stranded's Cloudflare account, not to the builder's
+   * model key - so a runaway browsing loop is not a support conversation
+   * with a builder, it is a line on our own invoice.
+   *
+   * TWO WINDOWS, NOT ONE, because the two rungs are scarce in different
+   * ways (see browser-access.ts). A page read spends browser-hours, which
+   * are cheap and plentiful. A driven session holds one of the ten
+   * concurrent browsers the whole ACCOUNT gets, which is the resource that
+   * runs out first and is charged per extra browser per month.
+   *
+   * Counts a refused attempt too, the same as every other window here: the
+   * ceiling is on attempts, so hammering it cannot reset it.
+   */
+  async recordBrowserUse(kind: "read" | "drive"): Promise<boolean> {
+    this.ensureReady();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS browser_use_rate (
+        kind              TEXT PRIMARY KEY,
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM browser_use_rate WHERE kind = ${kind}
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      browserDailyCeiling(kind),
+      DAY_MS,
+    );
+    this.sql`
+      INSERT INTO browser_use_rate (kind, window_started_at, count)
+      VALUES (${kind}, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(kind) DO UPDATE SET
         window_started_at = ${next.windowStartedAt}, count = ${next.count}
     `;
     return allowed;

@@ -54,6 +54,15 @@ export type AgentConfigResponse = {
    *  it is a grant is not only spend: only the builder knows whether the
    *  model their key points at can see an image at all. */
   endUserUploads: boolean;
+  /** How far into the open web this agent may reach: "off" | "read" |
+   *  "drive" (18 Sep 2026). The builder's fourth capability grant, and the
+   *  first that widens what the AGENT may do rather than what its customers
+   *  may do - see `browser_access` in the agent Worker.
+   *
+   *  Typed as the union rather than `string` so a new rung cannot be
+   *  rendered without the UI being updated to say what it costs. Read
+   *  defensively anyway: an older Worker answers without the field. */
+  browserAccess: "off" | "read" | "drive";
   /** Listing metadata. Lives on the team registry rather than this agent's own
    *  DO, but bundled into this same GET so no tab needs a second round-trip. */
   category: string | null;

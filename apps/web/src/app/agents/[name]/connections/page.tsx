@@ -2,6 +2,7 @@
 
 import { AgentTabShell } from "@/components/app/agent-tab";
 import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
+import { BrowserAccessCard } from "@/components/app/browser-access-card";
 import { EndUserMcpToggle } from "@/components/app/end-user-mcp-toggle";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { Card } from "@/components/ui/card";
@@ -37,6 +38,22 @@ export default function AgentConnectionsPage() {
           <EndUserMcpToggle
             agentName={ctx.name}
             enabled={ctx.config.endUserMcp}
+            canManage={ctx.canManage}
+            onSaved={ctx.invalidate}
+          />
+          {/* ABOVE the named vendors, below inbound access (18 Sep 2026).
+              The order on this tab is the order the questions get asked:
+              who may reach this agent, how far it may reach on its own, then
+              which specific services it may sign in to. Web access is the
+              unnamed one and the one with no credential to connect, so it
+              reads wrong sitting inside a list of Connect buttons.
+
+              `?? "off"` because an older agent Worker answers this GET
+              without the field at all, and an undefined rung must render as
+              no access rather than as a blank radio group. */}
+          <BrowserAccessCard
+            agentName={ctx.name}
+            access={ctx.config.browserAccess ?? "off"}
             canManage={ctx.canManage}
             onSaved={ctx.invalidate}
           />
