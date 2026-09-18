@@ -7,6 +7,32 @@ import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
+// SWITCHED OFF IN THE PRODUCT, AND KEPT (18 Sep 2026). A person creates
+// exactly one team (auth.ts's beforeCreateOrganization enforces it) and in
+// practice is invited into none, so the dropdown's list is always one row
+// long - a control whose only outcome is teaching you it does nothing. It is
+// gone from the sidebar rather than from the repository: the day a builder is
+// genuinely in two teams this is already the right answer, and turning it
+// back on is this one line.
+//
+// Typed `boolean` rather than left as the literal `false` deliberately. As a
+// literal, the live branch at its call site narrows to `never` and everything
+// inside it - props, names, types - stops being checked, which is exactly how
+// a component kept for later rots into one that no longer compiles when the
+// day comes.
+export const MULTI_TEAM_UI: boolean = false;
+
+// The sidebar's team line when there is nothing to switch to, which is now
+// every sidebar. Lifted out of TeamSwitcher's own single-team branch so the
+// two cannot drift apart while one of them is switched off.
+export function TeamLabel({ name }: { name: string }) {
+  return (
+    <p className="border-b border-border px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+      {name}
+    </p>
+  );
+}
+
 // One account can belong to several teams (it can only *create* one - see
 // auth.ts's beforeCreateOrganization - but any number of owners can invite
 // it into theirs). Until now the only place that fact surfaced was
@@ -70,11 +96,7 @@ export function TeamSwitcher({
   // Nothing to switch between and nothing to create: keep the plain label
   // the sidebar had before rather than a control that does nothing.
   if (orgs && orgs.length < 2 && canCreate === false) {
-    return (
-      <p className="border-b border-border px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
-        {activeOrgName}
-      </p>
-    );
+    return <TeamLabel name={activeOrgName} />;
   }
 
   async function onSwitch(organizationId: string) {

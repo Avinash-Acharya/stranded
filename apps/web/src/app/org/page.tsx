@@ -262,6 +262,11 @@ export default function OrgPage() {
     // "Create one" is a dead end - so any membership at all gets the
     // picker, and only a user with zero teams sees the create screen.
     if (orgs && orgs.length > 0) {
+      // THE LAST WAY BETWEEN TEAMS, and since 18 Sep 2026 the only one: the
+      // sidebar switcher is switched off (team-switcher.tsx's MULTI_TEAM_UI),
+      // because one person has one team. This screen stays regardless - it is
+      // not builder chrome, it renders only when a session has no active
+      // organization at all, and without it that session has no way in.
       return (
         <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
@@ -274,7 +279,7 @@ export default function OrgPage() {
               AppShell, with no idea why they were moved. Say it. */}
           <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
             {orgs.length > 1
-              ? "You're in more than one team, so Stranded won't guess which one to open. Pick one — the switcher in the sidebar changes it later."
+              ? "You're in more than one team, so Stranded won't guess which one to open. Pick one — you can come back here to change it."
               : "Open your team to carry on."}
           </p>
           <div className="space-y-3">

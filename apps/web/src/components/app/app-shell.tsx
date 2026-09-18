@@ -8,7 +8,7 @@ import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users } from "lucide-
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { UsernameGate } from "@/components/app/username-gate";
-import { TeamSwitcher } from "@/components/app/team-switcher";
+import { MULTI_TEAM_UI, TeamLabel, TeamSwitcher } from "@/components/app/team-switcher";
 import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
 import {
@@ -47,6 +47,12 @@ import { cn } from "@/lib/utils";
 // agent (AgentSwitcher), then what about that agent - the first group below,
 // which is the former eleven-card `/agents/[name]` page split into real
 // routes (lib/agent-nav.ts). Everything after it is org-wide.
+//
+// THE FIRST OF THOSE THREE QUESTIONS IS NO LONGER ASKED (18 Sep 2026). A
+// person creates exactly one team and is invited into none, so the top slot
+// states the team rather than offering to change it (`TeamLabel`). The
+// switcher is still here, behind `MULTI_TEAM_UI` - see team-switcher.tsx for
+// why it is kept rather than deleted.
 //
 // WHAT WENT: `/agents` (the list - the picker in the sidebar is the list now)
 // and `/memory` (team memory is not what this product does any more; the
@@ -474,11 +480,15 @@ export function AppShell({
           org
             ? (close) => (
                 <>
-                  <TeamSwitcher
-                    activeOrgId={org.id}
-                    activeOrgName={org.name}
-                    onNavigate={close}
-                  />
+                  {MULTI_TEAM_UI ? (
+                    <TeamSwitcher
+                      activeOrgId={org.id}
+                      activeOrgName={org.name}
+                      onNavigate={close}
+                    />
+                  ) : (
+                    <TeamLabel name={org.name} />
+                  )}
                   <AgentSwitcher activeAgent={activeAgent} onNavigate={close} />
                   {/* Directly under the picker, so the address of the agent
                       being edited is true on every tab rather than on one card
