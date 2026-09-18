@@ -19,8 +19,14 @@ import {
   parseModelList,
   type EffortProviderOptions,
 } from "./llm-effort";
+import {
+  describeProviderError,
+  providerErrorLog,
+  turnErrorText,
+  withReadableMessage,
+} from "./llm-error";
 import { createWorkersAI } from "workers-ai-provider";
-import { asSchema, generateText, tool, type LanguageModel } from "ai";
+import { asSchema, generateText, tool, wrapLanguageModel, type LanguageModel } from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
 import { getAgentByName, routeAgentEmail } from "agents";
@@ -1107,6 +1113,54 @@ function isLlmProvider(value: unknown): value is LlmProvider {
 // substitutes the stub; the compaction closure in configureSession skips
 // compacting entirely rather than ever handing MockLanguageModelV4 a real
 // message range to "summarize" (gotcha 2, memory build-out row 15).
+// Puts the facts back on a provider refusal before anything else sees it -
+// see llm-error.ts for the production case that made this necessary (a
+// blank error bubble and a stack with no message, because the AI SDK falls
+// back to `response.statusText` and that is "" over HTTP/2).
+//
+// A MIDDLEWARE RATHER THAN A HAND-ROLLED PROXY, because the SDK ships one
+// (`wrapLanguageModel`) and a hand-rolled wrapper would have to be kept in
+// step with every field a LanguageModel is expected to expose. Both halves
+// are wrapped: `doGenerate` is what the compaction closure calls.
+function withProviderErrorDetail(
+  // Exclude<..., string> because the `ai` package's LanguageModel union also
+  // admits a bare model-id string, which is the registry form and not
+  // something wrapLanguageModel can take. Every caller here builds a real
+  // model object.
+  model: Exclude<LanguageModel, string>,
+  provider: LlmProvider,
+  modelId: string,
+): LanguageModel {
+  const explain = (error: unknown): unknown => {
+    // Logged even when the message was fine, because the status code and the
+    // URL are the two things a "it just stopped working" report never has
+    // and neither the chat bubble nor the runtime's stack trace carries.
+    const log = providerErrorLog(error, { provider, modelId });
+    if (log) console.error("[byok] provider call failed", log);
+    const described = describeProviderError(error);
+    return described ? withReadableMessage(error, described) : error;
+  };
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      wrapGenerate: async ({ doGenerate }) => {
+        try {
+          return await doGenerate();
+        } catch (error) {
+          throw explain(error);
+        }
+      },
+      wrapStream: async ({ doStream }) => {
+        try {
+          return await doStream();
+        } catch (error) {
+          throw explain(error);
+        }
+      },
+    },
+  });
+}
+
 function resolveBYOK(credential: string | null): {
   model: LanguageModel;
   providerOptions: EffortProviderOptions | undefined;
@@ -1158,7 +1212,10 @@ function resolveBYOK(credential: string | null): {
   // compaction closure) therefore have to spread this, and a third one that
   // forgets would silently run the team's turns at the provider's default
   // effort while the UI claimed otherwise.
-  return { model: resolved, providerOptions: effortProviderOptions(provider, effort) };
+  return {
+    model: withProviderErrorDetail(resolved, provider, resolvedModel),
+    providerOptions: effortProviderOptions(provider, effort),
+  };
 }
 
 // http(s) only (a Worker can't usefully reach anything else anyway) and
@@ -6895,7 +6952,11 @@ export class StrandedAgent extends Think<Env> {
           // the real text ("insufficient quota", a provider's rate-limit
           // message) is the actionable part, and this is a private, signed-in
           // surface, not a public one.
-          error: result.error ?? "The agent could not complete that turn.",
+          // turnErrorText, not `?? fallback`: a provider that refuses with an
+          // empty body produces the EMPTY STRING here, which is not nullish,
+          // so the fallback never fired and this bubble rendered blank - the
+          // same silent failure it was added to fix. See llm-error.ts.
+          error: turnErrorText(result.error),
         }),
       );
     }
