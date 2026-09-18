@@ -62,6 +62,7 @@ import {
   getUsageByAgent as getUsageByAgentRows,
   getUsageSummary as getUsageSummaryRow,
   listEndUserRuns as listEndUserRunRows,
+  rateRun as rateRunRow,
   recordRunOutcome as recordRunOutcomeRow,
   type AgentUsageBrief,
   type EndUserAgentBrief,
@@ -600,9 +601,34 @@ export class TeamDO extends Agent<Env> {
         input_tokens  INTEGER,
         output_tokens INTEGER,
         total_tokens  INTEGER,
+        -- WAS THIS RUN ANY GOOD (18 Sep 2026)? 1 for yes, -1 for no, NULL
+        -- for unrated, which is and will remain the overwhelming majority.
+        --
+        -- The column this table was missing. Everything else here says what
+        -- HAPPENED - it finished, it took 4 seconds, it cost 900 tokens -
+        -- and none of that says whether the answer was any use. A run can
+        -- complete perfectly and be worthless, and pivot doc §13's asset is
+        -- "which agents succeed, for which requests", not which agents
+        -- avoid throwing. Only the person who asked knows.
+        --
+        -- An INTEGER rather than a 5-star scale on purpose: a crude signal
+        -- people actually give beats a precise one they skip, and §13 asks
+        -- for exactly this ("even crudely").
+        rating        INTEGER,
+        rated_at      TEXT,
         created_at    TEXT NOT NULL DEFAULT (datetime('now'))
       )
     `;
+    try {
+      this.sql`ALTER TABLE run_outcomes ADD COLUMN rating INTEGER`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE run_outcomes ADD COLUMN rated_at TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Backs getUsageSummary's agent_name + created_at-range filter - same
     // shape as activity_log's own index, same reason.
     this.sql`
@@ -1833,6 +1859,18 @@ export class TeamDO extends Agent<Env> {
   async getEndUserAgentBriefs(endUserId: string): Promise<EndUserAgentBrief[]> {
     this.ensureReady();
     return getEndUserAgentBriefRows(this.sql.bind(this), { endUserId });
+  }
+
+  /**
+   * One customer rating one of their OWN runs (18 Sep 2026).
+   *
+   * `endUserId` is not a filter for tidiness, it is the tenant boundary -
+   * see run-outcomes.ts's `rateRun` for why the update is scoped by it in
+   * the WHERE clause rather than checked before the write.
+   */
+  async rateRun(endUserId: string, runId: string, rating: 1 | -1 | null): Promise<boolean> {
+    this.ensureReady();
+    return rateRunRow(this.sql.bind(this), { endUserId, runId, rating });
   }
 
   /** One customer's own recent runs, newest first. Content-free by

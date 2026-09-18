@@ -6,6 +6,7 @@ import { Check } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { LocalTime } from "@/components/app/local-time";
+import { RunRating } from "@/components/app/run-rating";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -76,7 +77,7 @@ export default function CustomerAgentActivityPage() {
               <table className="w-full min-w-[420px] text-left">
                 <thead>
                   <tr className="border-b border-border">
-                    {["When", "Started by", "Result", "Tokens"].map((h) => (
+                    {["When", "Started by", "Result", "Tokens", "Any good?"].map((h) => (
                       <th
                         key={h}
                         className="pb-2 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
@@ -87,8 +88,8 @@ export default function CustomerAgentActivityPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {runsQuery.data.slice(0, 25).map((run, i) => (
-                    <tr key={i} className="border-b border-border last:border-0">
+                  {runsQuery.data.slice(0, 25).map((run) => (
+                    <tr key={run.runId} className="border-b border-border last:border-0">
                       <td className="py-2 font-mono text-xs">
                         <LocalTime value={run.createdAt} relative />
                       </td>
@@ -110,6 +111,18 @@ export default function CustomerAgentActivityPage() {
                       <td className="py-2 font-mono text-xs tabular-nums text-muted-foreground">
                         {run.totalTokens?.toLocaleString() ?? "—"}
                       </td>
+                      {/* Offered only on a run that produced something to
+                          judge. Asking whether a crashed run was any good
+                          is asking the wrong question of the wrong person -
+                          the failure is already recorded, and a thumbs-down
+                          on it would double-count the same fact. */}
+                      <td className="py-2">
+                        {run.status === "completed" ? (
+                          <RunRating team={team} runId={run.runId} rating={run.rating} />
+                        ) : (
+                          <span className="font-mono text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -117,6 +130,11 @@ export default function CustomerAgentActivityPage() {
             </div>
           )}
           <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
+            Rating a run tells its operator whether their agent is doing the job — they see the
+            totals across everyone, never which run was yours or what you asked. Press the same
+            thumb again to take it back.
+          </p>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
             Token counts, not a price. This agent runs on its operator&rsquo;s own model key, and
             what they charge you — if anything — is between you and them.
           </p>

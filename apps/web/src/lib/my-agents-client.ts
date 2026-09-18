@@ -132,13 +132,42 @@ export async function fetchMyConnections(team: string, agent: string): Promise<M
 }
 
 export type MyRun = {
+  /** Opaque, and scoped on the server: the rating write matches on
+   *  (run_id, end_user_id), so holding an id that is not yours gets the
+   *  same answer as holding one that does not exist. */
+  runId: string;
   agentName: string;
   kind: string;
   status: string;
   durationMs: number | null;
   totalTokens: number | null;
+  /** 1 good, -1 bad, null unrated - which is what almost every run is. */
+  rating: number | null;
   createdAt: string;
 };
+
+/**
+ * Rate one of your own runs, or clear a rating by passing null.
+ *
+ * WHY A CUSTOMER AND NOT A BUILDER. This is the only signal in the product
+ * that cannot be measured - whether the answer was worth having - and the
+ * builder is not in a position to know. A builder rating their own agent is
+ * a marketing claim, not an outcome. What reaches them is an aggregate over
+ * the whole agent, never a thumb beside a person.
+ */
+export async function rateMyRun(
+  team: string,
+  runId: string,
+  rating: 1 | -1 | null,
+): Promise<void> {
+  const res = await fetch("/api/me/runs", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ team, runId, rating }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { error?: string };
+  if (!res.ok || data.error) throw new Error(data.error ?? "Could not save that.");
+}
 
 export async function fetchMyRuns(team: string, agent?: string): Promise<MyRun[]> {
   const params = new URLSearchParams({ team });

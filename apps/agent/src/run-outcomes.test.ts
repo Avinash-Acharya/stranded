@@ -6,6 +6,7 @@ import {
   getUsageByAgent,
   getUsageSummary,
   listEndUserRuns,
+  rateRun,
   recordRunOutcome,
   type RunOutcomeEntry,
 } from "./run-outcomes";
@@ -49,6 +50,8 @@ function makeDb(): DatabaseSync {
       input_tokens  INTEGER,
       output_tokens INTEGER,
       total_tokens  INTEGER,
+      rating        INTEGER,
+      rated_at      TEXT,
       created_at    TEXT NOT NULL DEFAULT (datetime('now'))
     )
   `);
@@ -83,6 +86,10 @@ describe("run_outcomes", () => {
       distinctEndUsers: 0,
       totalTokens: 700,
       avgDurationMs: 1200,
+      // An unrated run is the normal case and has to read as zero of
+      // zero, never as zero out of one - nobody disliked it.
+      ratedCount: 0,
+      positiveCount: 0,
     });
   });
 
@@ -265,5 +272,109 @@ describe("listEndUserRuns", () => {
     expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 5 })).toHaveLength(5);
     expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 10_000 })).toHaveLength(12);
     expect(listEndUserRuns(sql, { endUserId: "eu1", limit: 0 })).toHaveLength(1);
+  });
+});
+
+describe("rateRun", () => {
+  it("records a customer's verdict on their own run", () => {
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "run-1", endUserId: "eu-1" }));
+
+    expect(rateRun(sql, { endUserId: "eu-1", runId: "run-1", rating: 1 })).toBe(true);
+
+    const [row] = sql<{ rating: number | null; rated_at: string | null }>`
+      SELECT rating, rated_at FROM run_outcomes WHERE run_id = ${"run-1"}
+    `;
+    expect(row.rating).toBe(1);
+    expect(row.rated_at).not.toBeNull();
+  });
+
+  it("refuses to rate somebody else's run, and says nothing about it", () => {
+    // THE TENANT BOUNDARY. The scope is the UPDATE's own WHERE clause, so a
+    // run id belonging to another customer cannot be written however it was
+    // obtained - and the answer is the same `false` an id that does not
+    // exist gets, so the endpoint cannot be used to discover which run ids
+    // are real.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "run-1", endUserId: "eu-1" }));
+
+    expect(rateRun(sql, { endUserId: "eu-2", runId: "run-1", rating: -1 })).toBe(false);
+    expect(rateRun(sql, { endUserId: "eu-2", runId: "does-not-exist", rating: -1 })).toBe(false);
+
+    const [row] = sql<{ rating: number | null }>`
+      SELECT rating FROM run_outcomes WHERE run_id = ${"run-1"}
+    `;
+    expect(row.rating).toBeNull();
+  });
+
+  it("lets somebody change their mind, and take it back entirely", () => {
+    // An opinion nobody can retract is one they hesitate to give, and
+    // hesitation is fatal to the only signal here that cannot be measured.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "run-1", endUserId: "eu-1" }));
+
+    rateRun(sql, { endUserId: "eu-1", runId: "run-1", rating: 1 });
+    rateRun(sql, { endUserId: "eu-1", runId: "run-1", rating: -1 });
+    let [row] = sql<{ rating: number | null; rated_at: string | null }>`
+      SELECT rating, rated_at FROM run_outcomes WHERE run_id = ${"run-1"}
+    `;
+    expect(row.rating).toBe(-1);
+
+    expect(rateRun(sql, { endUserId: "eu-1", runId: "run-1", rating: null })).toBe(true);
+    [row] = sql<{ rating: number | null; rated_at: string | null }>`
+      SELECT rating, rated_at FROM run_outcomes WHERE run_id = ${"run-1"}
+    `;
+    expect(row.rating).toBeNull();
+    // Cleared, not left pointing at when the retracted opinion was given.
+    expect(row.rated_at).toBeNull();
+  });
+
+  it("never rates a builder's own run, which has no end user to be", () => {
+    // `end_user_id` is NULL for the builder's own instance, and SQL's NULL
+    // never equals anything - so the owner's runs are structurally
+    // unrateable through this path rather than by a guard someone could
+    // forget. That is the right answer twice over: a builder rating their
+    // own agent is a marketing claim, not an outcome.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "run-owner", endUserId: null }));
+    expect(rateRun(sql, { endUserId: "eu-1", runId: "run-owner", rating: 1 })).toBe(false);
+  });
+});
+
+describe("getUsageSummary's rating counts", () => {
+  it("reports the denominator, not only the ratio", () => {
+    // "100% positive" over two runs is not a fact about an agent. Any
+    // surface showing the ratio without ratedCount is a surface that says
+    // it is, so the summary refuses to make that easy.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "r1", endUserId: "eu-1" }));
+    recordRunOutcome(sql, entry({ runId: "r2", endUserId: "eu-1" }));
+    recordRunOutcome(sql, entry({ runId: "r3", endUserId: "eu-2" }));
+    rateRun(sql, { endUserId: "eu-1", runId: "r1", rating: 1 });
+    rateRun(sql, { endUserId: "eu-2", runId: "r3", rating: -1 });
+
+    const summary = getUsageSummary(sql, { agentName: "agent_default" });
+    expect(summary.runCount).toBe(3);
+    expect(summary.ratedCount).toBe(2);
+    expect(summary.positiveCount).toBe(1);
+  });
+
+  it("counts a thumbs-down as rated, not as unrated", () => {
+    // `-1` is falsy-adjacent enough that a truthiness check would quietly
+    // drop every negative rating - which would turn the ratio into a
+    // measure of how many people liked it out of how many people liked it.
+    const db = makeDb();
+    const sql = fakeSql(db);
+    recordRunOutcome(sql, entry({ runId: "r1", endUserId: "eu-1" }));
+    rateRun(sql, { endUserId: "eu-1", runId: "r1", rating: -1 });
+
+    const summary = getUsageSummary(sql, { agentName: "agent_default" });
+    expect(summary.ratedCount).toBe(1);
+    expect(summary.positiveCount).toBe(0);
   });
 });

@@ -1723,14 +1723,56 @@ async function handleEndUserApiRequest(
     });
     return Response.json({
       runs: runs.map((run) => ({
+        // The run id crosses now (18 Sep 2026), because a customer cannot
+        // rate a run they cannot name. It is opaque and scoped - the rating
+        // write below matches on (run_id, end_user_id), so holding one that
+        // is not yours gets the same answer as holding one that does not
+        // exist.
+        runId: run.run_id,
         agentName: run.agent_name,
         kind: run.kind,
         status: run.status,
         durationMs: run.duration_ms,
         totalTokens: run.total_tokens,
+        rating: run.rating,
         createdAt: run.created_at,
       })),
     });
+  }
+
+  // WAS IT ANY GOOD? The only signal in this product that nobody can be made
+  // to produce, and the one pivot doc §13 calls the compounding asset.
+  //
+  // The CUSTOMER rates, not the builder, because the customer is the only
+  // one who knows whether the answer was worth having - and because the
+  // builder rating their own agent is not an outcome, it is a marketing
+  // claim. What crosses back to the builder is an aggregate over their whole
+  // agent (see getUsageSummary's ratedCount/positiveCount), never a rating
+  // attached to a person: /privacy promises they see usage shape and "never
+  // which person did what", and one thumb on one run beside an opaque id is
+  // still which-person-did-what if the agent has two customers.
+  if (route === "runs" && request.method === "POST") {
+    const body = await request
+      .json<{ runId?: string; rating?: number | null }>()
+      .catch(() => ({}) as { runId?: string; rating?: number | null });
+    if (typeof body.runId !== "string" || !body.runId) {
+      return Response.json({ error: "runId is required" }, { status: 400 });
+    }
+    // null clears, which is what makes a misclick undoable - an opinion
+    // somebody cannot take back is one they hesitate to give.
+    const rating =
+      body.rating === null || body.rating === undefined
+        ? null
+        : body.rating > 0
+          ? 1
+          : body.rating < 0
+            ? -1
+            : null;
+    const matched = await team.rateRun(identity.endUserId, body.runId, rating);
+    if (!matched) {
+      return Response.json({ error: "unknown run" }, { status: 404 });
+    }
+    return Response.json({ ok: true, rating });
   }
 
   // Everything below is about ONE agent, so resolve and validate it once.

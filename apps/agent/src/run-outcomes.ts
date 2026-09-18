@@ -53,7 +53,72 @@ export interface RunOutcomeRow {
   input_tokens: number | null;
   output_tokens: number | null;
   total_tokens: number | null;
+  /** 1 good, -1 bad, null unrated. See `rateRun`. */
+  rating: number | null;
+  rated_at: string | null;
   created_at: string;
+}
+
+/**
+ * WAS IT ANY GOOD? The half of an outcome a machine cannot see (18 Sep 2026).
+ *
+ * Everything else in this table is what HAPPENED - it finished, it took four
+ * seconds, it cost nine hundred tokens. None of it is whether the answer was
+ * worth having. `status: "completed"` on a confidently wrong answer looks
+ * exactly like `status: "completed"` on a perfect one, and pivot doc §13's
+ * compounding asset is "which agents succeed, at what cost, FOR WHICH
+ * REQUESTS" - which needs the first half, not just the third.
+ *
+ * SCOPED BY endUserId IN THE WHERE CLAUSE, not checked before the write, and
+ * that is the whole tenant boundary. A read-then-write would be two
+ * statements with a gap between them; one UPDATE that can only ever match
+ * this person's own row cannot rate somebody else's run however the id was
+ * obtained. The boolean it returns is "did a row of yours match", which is
+ * also the 404: a run id that is not yours is indistinguishable from one
+ * that does not exist, which is the correct thing for it to be.
+ *
+ * NULL CLEARS IT, so a misclick is undoable. An opinion someone cannot take
+ * back is one they hesitate to give, and hesitation is the enemy of the only
+ * signal here nobody can be made to produce.
+ *
+ * NO FREE TEXT, AND THERE MUST NOT BE ONE. A comment box on a customer's run
+ * would put the customer's own words into a team-scoped table - the exact
+ * thing activity-log.ts had to be surgically emptied of (15 Sep 2026), and
+ * the same promise on /privacy would break the same way. A thumb carries no
+ * transcript. If a reason is ever wanted, it belongs in a fixed list of
+ * categories, never a textarea.
+ */
+export interface RateRunInput {
+  endUserId: string;
+  runId: string;
+  rating: 1 | -1 | null;
+}
+
+export function rateRun(sql: SqlTaggedTemplate, input: RateRunInput): boolean {
+  // SELECT-then-UPDATE rather than `UPDATE ... RETURNING`, and not because
+  // RETURNING would be wrong: it is used nowhere else in this Worker, so
+  // whether the Durable Object's tagged template hands back its rows is
+  // unverified here, and CLAUDE.md is explicit that assuming a platform
+  // behaviour is how this repo has built the wrong thing twice.
+  //
+  // The extra read costs nothing that matters and changes no safety
+  // property: the tenant boundary is the UPDATE's own WHERE clause, which
+  // can only ever match this person's row. The SELECT decides the RESPONSE
+  // (found or not), never the permission, so a race between the two can at
+  // worst report "unknown run" for a row that arrived in between.
+  const existing = sql<{ id: string }>`
+    SELECT id FROM run_outcomes
+    WHERE run_id = ${input.runId} AND end_user_id = ${input.endUserId}
+  `;
+  if (existing.length === 0) return false;
+
+  const ratedAt = input.rating === null ? null : new Date().toISOString();
+  sql`
+    UPDATE run_outcomes
+    SET rating = ${input.rating}, rated_at = ${ratedAt}
+    WHERE run_id = ${input.runId} AND end_user_id = ${input.endUserId}
+  `;
+  return true;
 }
 
 export function recordRunOutcome(sql: SqlTaggedTemplate, entry: RunOutcomeEntry): void {
@@ -87,6 +152,13 @@ export interface UsageSummary {
   distinctEndUsers: number;
   totalTokens: number;
   avgDurationMs: number | null;
+  /** How many of these runs anybody rated at all. The denominator, and it
+   *  matters more than the ratio: "100% positive" over two runs is not a
+   *  fact about an agent, and a surface showing the ratio without this
+   *  number is a surface that says it is. */
+  ratedCount: number;
+  /** How many of the rated ones were rated good. */
+  positiveCount: number;
 }
 
 // Rows are pulled into JS and aggregated there rather than with SQL
@@ -104,8 +176,9 @@ export function getUsageSummary(sql: SqlTaggedTemplate, input: UsageQueryInput):
     end_user_id: string | null;
     duration_ms: number | null;
     total_tokens: number | null;
+    rating: number | null;
   }>`
-    SELECT status, end_user_id, duration_ms, total_tokens
+    SELECT status, end_user_id, duration_ms, total_tokens, rating
     FROM run_outcomes
     WHERE agent_name = ${input.agentName}
       AND created_at >= datetime('now', ${cutoffModifier})
@@ -130,6 +203,10 @@ export function getUsageSummary(sql: SqlTaggedTemplate, input: UsageQueryInput):
     distinctEndUsers,
     totalTokens,
     avgDurationMs,
+    // `!= null` rather than a truthiness check: -1 is a rating and 0 would
+    // be too if the scale ever grew one. Only NULL means unrated.
+    ratedCount: rows.filter((r) => r.rating != null).length,
+    positiveCount: rows.filter((r) => (r.rating ?? 0) > 0).length,
   };
 }
 

@@ -20,3 +20,28 @@ export async function GET(request: Request) {
     search: { agent: url.searchParams.get("agent"), limit: url.searchParams.get("limit") },
   });
 }
+
+// WAS IT ANY GOOD? A customer's verdict on one of their own runs (18 Sep
+// 2026) - 1, -1, or null to take it back.
+//
+// A THUMB, NOT A COMMENT BOX, and that is a privacy decision rather than a
+// design one. Free text here would put a customer's own words into a
+// team-scoped table, which is exactly what `activity_log` had to be emptied
+// of, and it would break the same promise on /privacy the same way. What
+// reaches the builder is an aggregate over their whole agent; a thumb beside
+// one person's run is still which-person-did-what once an agent has two
+// customers.
+export async function POST(request: Request) {
+  const body = (await request.json().catch(() => ({}))) as {
+    team?: string;
+    runId?: string;
+    rating?: number | null;
+  };
+  if (!body.team) return Response.json({ error: "team is required" }, { status: 400 });
+  if (!body.runId) return Response.json({ error: "runId is required" }, { status: 400 });
+  return proxyToEndUserApi(request, {
+    team: body.team,
+    path: "/api/end-user/runs",
+    body: { runId: body.runId, rating: body.rating ?? null },
+  });
+}

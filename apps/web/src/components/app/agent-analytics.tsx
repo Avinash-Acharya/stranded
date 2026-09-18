@@ -24,6 +24,11 @@ type UsageSummary = {
   distinctEndUsers: number;
   totalTokens: number;
   avgDurationMs: number | null;
+  /** How many of these runs anybody rated at all (18 Sep 2026). The
+   *  denominator, and it is shown rather than hidden behind the ratio for
+   *  the reason written on the Stat below. */
+  ratedCount: number;
+  positiveCount: number;
   error?: string;
 };
 
@@ -54,8 +59,8 @@ export function AgentAnalytics({ agentName }: { agentName: string }) {
 
   if (isPending) {
     return (
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {Array.from({ length: 4 }).map((_, i) => (
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+        {Array.from({ length: 5 }).map((_, i) => (
           <div key={i}>
             <Skeleton className="mb-2 h-2 w-16" />
             <Skeleton className="h-7 w-12" />
@@ -75,15 +80,36 @@ export function AgentAnalytics({ agentName }: { agentName: string }) {
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
         <Stat label="Runs" value={String(data.runCount)} />
         <Stat label="Errors" value={String(data.errorCount)} />
         <Stat label="End users" value={String(data.distinctEndUsers)} />
         <Stat label="Tokens" value={data.totalTokens.toLocaleString()} />
+        {/* RATED, NOT "RATING", AND THE COUNT IS PART OF THE VALUE.
+            "100% useful" over two runs is not a fact about an agent, and a
+            tile showing a bare percentage is a tile that claims it is. So
+            the denominator is in the number itself and the panel says
+            nothing at all until somebody has actually rated something -
+            an empty ratio would read as a bad score rather than as no
+            score. Everything else here is measured; this is the only
+            figure that is somebody's opinion. */}
+        <Stat
+          label="Rated useful"
+          value={
+            (data.ratedCount ?? 0) === 0
+              ? "—"
+              : `${data.positiveCount}/${data.ratedCount}`
+          }
+        />
       </div>
       <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
         Last 7 days. Avg turn time {formatDuration(data.avgDurationMs)}. Token counts, not a
         dollar cost — this agent runs on your own key, and pricing varies by provider and model.
+      </p>
+      <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+        {(data.ratedCount ?? 0) === 0
+          ? "Nobody has rated a run yet. Customers can mark a run useful or not from their own history — it is the only measure here of whether the answers were any good, rather than whether they arrived."
+          : "Ratings come from the customers who ran them, and arrive as totals only — never which run, never whose, never what was asked."}
       </p>
     </div>
   );
