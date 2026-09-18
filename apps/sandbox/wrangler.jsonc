@@ -85,7 +85,15 @@
         {
           "class_name": "Sandbox",
           "image": "docker.io/cloudflare/sandbox:0.13.0-next.751.1-python",
-          "max_instances": 5,
+          // Two, not five. Checked after the first deploy: the platform
+          // reports `healthy: N` schedulable slots matching max_instances
+          // while `active` and `assigned` sit at 0, and Cloudflare bills a
+          // container only while it is awake - so idle capacity is not a
+          // charge. This is a hedge rather than a fix: preview has no
+          // concurrent users to need five, and the smallest number that
+          // cannot surprise anybody is the right default for the
+          // environment nobody is watching.
+          "max_instances": 2,
           "instance_type": "basic"
         }
       ],
