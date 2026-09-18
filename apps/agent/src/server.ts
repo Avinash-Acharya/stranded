@@ -226,6 +226,26 @@ import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
 import { extractKnowledgeSource } from "./knowledge-source";
 
+// THE FULL-BROWSER RUNG DOES NOT WORK WITHOUT THIS LINE (18 Sep 2026).
+//
+// `browser_execute` - the "drive" rung of browser-access.ts - is backed by a
+// codemode runtime that lives in a FACET of this agent's own Durable Object.
+// A facet needs no binding and no migration, but it is created with
+// `ctx.exports.CodemodeRuntime`, read off the Worker's own export list at
+// call time, and @cloudflare/codemode throws
+//
+//   "CodemodeRuntime is not exported from this Worker entry."
+//
+// when it is missing. Verified in node_modules rather than inferred: see
+// `getRuntime` in @cloudflare/codemode/dist/index.js, and the same
+// requirement stated in CreateBrowserToolsOptions' own doc comment.
+//
+// It is resolved LAZILY, which is why nothing caught this earlier: building
+// the tool succeeds, typecheck succeeds, deploy succeeds, and the failure
+// arrives only when a model actually calls the tool. Quick Actions (the
+// "read" rung) never touch it, so the half we could plausibly have tested by
+// hand is the half that was already fine.
+export { CodemodeRuntime } from "@cloudflare/codemode";
 export { TeamDO } from "./team";
 export { PlatformDO } from "./platform";
 export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
