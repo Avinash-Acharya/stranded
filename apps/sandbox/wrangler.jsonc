@@ -1,0 +1,102 @@
+/**
+ * STRANDED-SANDBOX: code execution for agents, in its own Worker.
+ *
+ *   top level   = PRODUCTION -> Worker `stranded-sandbox`
+ *   env.preview = PREVIEW    -> Worker `stranded-sandbox-preview`
+ *
+ * WHY THIS IS NOT PART OF `stranded-agent`. A container image is provisioned
+ * during `wrangler deploy` and the first one takes several minutes. Folding
+ * that into the agent Worker would put an image build in the deploy path of
+ * the one Worker that can never be renamed and whose Durable Objects hold
+ * every team's agents, credentials and transcripts. Here, a broken image
+ * costs agents the ability to run code; there, it would cost the ability to
+ * deploy at all.
+ *
+ * NO `workers_dev`, NO ROUTES. The only way in is the service binding from
+ * `stranded-agent`. A sandbox reachable from the open internet would be free
+ * compute for anybody who found the hostname.
+ *
+ * THE IMAGE IS A PINNED REGISTRY REFERENCE, NOT A DOCKERFILE, and that is
+ * two decisions:
+ *
+ *   - A registry reference needs no Docker at deploy time (Cloudflare's own
+ *     deploy guide: "Start Docker if `image` is a Dockerfile path. Registry
+ *     image references do not need Docker at deploy time."). A Dockerfile
+ *     would mean every machine that deploys this needs a Docker daemon.
+ *   - PINNED to the exact version rather than the floating `next` tag. The
+ *     package and the image have to be on the same release line, and a
+ *     floating tag can move underneath a deployed Worker without anybody
+ *     deploying anything. The version here and the `@cloudflare/sandbox`
+ *     version in package.json are one fact written twice; change them
+ *     together or the container and the client disagree about the protocol.
+ *
+ * THE `-python` VARIANT, deliberately. The default image ships Node and Bun
+ * and explicitly NO Python (its own Dockerfile sets PYTHON_POOL_MIN_SIZE=0
+ * and says so). Python plus pandas, numpy and matplotlib is most of why a
+ * vertical agent wants code execution at all - read the spreadsheet, do the
+ * arithmetic, draw the chart. Runtime cost is identical: memory and disk
+ * bill on the instance type, not the image size. What a bigger image costs
+ * is cold-start seconds.
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stranded-sandbox",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-03-24",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "Sandbox",
+      "image": "docker.io/cloudflare/sandbox:0.13.0-next.751.1-python",
+      // The account-wide ceiling on how many of these can exist at once,
+      // under the per-team daily ceiling the agent Worker enforces. Two
+      // different limits doing two different jobs: that one stops a single
+      // team spending everybody's budget, this one stops the platform as a
+      // whole outrunning what we are willing to pay for in a burst.
+      "max_instances": 10,
+      "instance_type": "basic"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "class_name": "Sandbox",
+        "name": "Sandbox"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Sandbox"]
+    }
+  ],
+  "env": {
+    "preview": {
+      "name": "stranded-sandbox-preview",
+      "workers_dev": false,
+      "observability": { "enabled": true },
+      // Not inherited - containers, durable_objects and migrations all have
+      // to be repeated in full inside an environment, the same trap
+      // apps/agent's own config documents at the top.
+      "containers": [
+        {
+          "class_name": "Sandbox",
+          "image": "docker.io/cloudflare/sandbox:0.13.0-next.751.1-python",
+          "max_instances": 5,
+          "instance_type": "basic"
+        }
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "class_name": "Sandbox",
+            "name": "Sandbox"
+          }
+        ]
+      }
+    }
+  }
+}

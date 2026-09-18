@@ -17,7 +17,7 @@
 //   node scripts/deploy.mjs preview
 //   node scripts/deploy.mjs production
 //
-//   --only <app>     just one app; repeatable (agent, web, admin)
+//   --only <app>     just one app; repeatable (sandbox, agent, web, admin)
 //   --with-admin     include the shared admin console - see SHARED below
 //   --skip-checks    deploy without typecheck/tests (you will be asked why)
 //   --plan           print what would happen and exit
@@ -43,7 +43,25 @@ const C = {
 // Deploy order is dependency order: `web` holds a service binding to `agent`,
 // so the agent goes first and a broken agent deploy stops the web deploy from
 // happening at all. `admin` is last because nothing depends on it.
+//
+// `sandbox` goes FIRST, ahead of the agent that binds to it, for the same
+// dependency reason - but it is the one app here whose deploy provisions a
+// CONTAINER IMAGE, so the first deploy of it takes minutes rather than
+// seconds and a registry problem fails it in a way the others cannot fail.
+// That is exactly why it is its own Worker: a broken image stops agents
+// running code and stops nothing else. If a run is in a hurry and the
+// sandbox has not changed, `--only agent --only web` skips it.
 const APPS = {
+  sandbox: {
+    dir: "apps/sandbox",
+    worker: { production: "stranded-sandbox", preview: "stranded-sandbox-preview" },
+    script: { production: "deploy", preview: "deploy:preview" },
+    // No health probe: this Worker has `workers_dev: false` and no routes,
+    // so there is deliberately no URL to probe. Reachability is proven by
+    // the agent's own calls, not by an endpoint that would have to exist
+    // only for checking.
+    checks: false,
+  },
   agent: {
     dir: "apps/agent",
     worker: { production: "stranded-agent", preview: "stranded-agent-preview" },
@@ -67,7 +85,7 @@ const APPS = {
     shared: true,
   },
 };
-const ORDER = ["agent", "web", "admin"];
+const ORDER = ["sandbox", "agent", "web", "admin"];
 
 // Checked after deploying. The agent Workers answering 401 is the pass
 // condition, not a failure: they reject any request without a capability
