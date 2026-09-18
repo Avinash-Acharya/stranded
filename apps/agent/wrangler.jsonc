@@ -40,7 +40,46 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "stranded-agent",
   "main": "src/server.ts",
-  "compatibility_date": "2026-01-28",
+  // BUMPED 2026-01-28 -> 2026-03-24 (18 Sep 2026), for Browser Run Quick
+  // Actions, which refuse to run below 2026-03-24 (the requirement is stated
+  // in the Agents SDK's own `CreateQuickActionToolsOptions`, not inferred).
+  //
+  // A compatibility date is the one setting that changes how ALREADY-WRITTEN
+  // code behaves, on a Worker whose Durable Objects hold everything this
+  // product owns. So every flag that turns on by default inside the window
+  // was read and checked against this codebase rather than waved through.
+  // The first summary of that window said "four additive Node module stubs
+  // and nothing else", which was wrong - there are eleven, and four of them
+  // change existing behaviour. Hence the list, so the next bump starts from
+  // facts rather than from that impression:
+  //
+  //   delete_all_deletes_alarm (02-24) - `storage.deleteAll()` now also
+  //     clears the alarm. The one caller is agent-destroy.ts, which already
+  //     deletes the alarm immediately BEFORE deleteAll() precisely because
+  //     it did not. Deleting a deleted alarm is a no-op, so this is strictly
+  //     more thorough in the direction that code was already going.
+  //   enable_nodejs_global_timers (02-10) - setTimeout/setInterval return
+  //     Node `Timeout` OBJECTS, not numbers. Both call sites here
+  //     (tools/imap-client.ts's withTimeout, tools/registry.ts's
+  //     withCallTimeout) hold the handle in an inferred `const` and pass it
+  //     straight back to clearTimeout. Nothing does arithmetic on one,
+  //     compares one, or serialises one, which is the only way this breaks.
+  //   websocket_close_reason_byte_limit (03-03) - close() throws if the
+  //     reason exceeds 123 bytes. There is no two-argument `.close(` call
+  //     anywhere in this Worker; every close is bare.
+  //   fetch_iterable_type_support (02-19) - an array body is now streamed
+  //     rather than stringified. Every body here is a string or JSON.
+  //
+  // The remaining seven are additive or unreachable: the Node module stubs
+  // (dgram, inspector, sqlite, _stream_wrap, and 03-17's batch), the global
+  // Performance classes, the UTF-16le lone-surrogate and CJK TextDecoder
+  // fixes, the WritableStream/TextEncoderStream spec fixes, and the deferred
+  // unhandled-rejection checkpoint (nothing here listens for that event).
+  //
+  // Stopping at 03-24 rather than today is deliberate: it is the exact date
+  // Quick Actions need, and it leaves containers_pid_namespace (2026-04-01)
+  // for whenever the Sandbox work actually wants it, as its own decision.
+  "compatibility_date": "2026-03-24",
   "compatibility_flags": ["nodejs_compat"],
   "ai": {
     "binding": "AI"
