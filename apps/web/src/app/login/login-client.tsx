@@ -41,7 +41,7 @@ export default function LoginClient() {
 
   return (
     <AuthShell crossLinkHref="/signup" crossLinkLabel="Sign up">
-      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">Welcome back</p>
+      <p className="mb-1 text-[13px] text-muted-foreground">Welcome back</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Log in</h1>
 
       {error && (

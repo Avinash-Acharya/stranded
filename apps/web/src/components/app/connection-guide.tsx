@@ -112,7 +112,7 @@ export function ConnectionGuide({ className }: { className?: string }) {
                 {/* Effort first, deliberately. The question someone is actually
                     holding is "how much work is this going to be", and
                     answering it up front is what gets them to start. */}
-                <p className="font-mono text-[10px] font-bold uppercase tracking-widest text-ok">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-ok">
                   {route.effort}
                 </p>
 

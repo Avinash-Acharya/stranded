@@ -162,7 +162,7 @@ function EverythingRail() {
                   strokeWidth={1.5}
                   aria-hidden
                 />
-                <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-foreground">
+                <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-foreground">
                   {link.label}
                 </span>
               </span>
@@ -269,13 +269,13 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
 
       <dl className="mb-4 grid grid-cols-2 gap-3 border-t border-border pt-3">
         <div>
-          <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <dt className="text-[12px] text-muted-foreground">
             Your runs
           </dt>
           <dd className="font-mono text-sm font-bold tabular-nums">{agent.runCount}</dd>
         </div>
         <div>
-          <dt className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+          <dt className="text-[12px] text-muted-foreground">
             Last used
           </dt>
           <dd className="font-mono text-sm font-bold">{relativeTime(agent.lastRunAt)}</dd>
@@ -310,7 +310,7 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
  *  the one badge that does mean something - "Unavailable". */
 function Offer({ icon: Icon, children }: { icon: typeof Bot; children: React.ReactNode }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-sunken px-2 py-0.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+    <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-sunken px-2 py-0.5 text-[12px] text-muted-foreground">
       <Icon className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden />
       {children}
     </span>
@@ -330,7 +330,7 @@ function StatTile({
     <div className="flex items-center gap-4 bg-card px-5 py-5">
       <Icon className={cn("h-5 w-5 shrink-0 text-muted-foreground")} aria-hidden />
       <div className="min-w-0">
-        <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
           {label}
         </p>
         <p className="font-sans text-3xl font-bold tabular-nums leading-none">{value}</p>

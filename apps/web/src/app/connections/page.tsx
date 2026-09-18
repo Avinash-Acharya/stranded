@@ -285,7 +285,7 @@ export default function ConnectionsPage() {
                       <button
                         type="button"
                         onClick={() => setEditingLlmKey(null)}
-                        className="mt-3 font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                        className="mt-3 text-[13px] text-muted-foreground underline-offset-4 hover:underline"
                       >
                         Cancel
                       </button>
@@ -294,7 +294,7 @@ export default function ConnectionsPage() {
                     <>
                       <p className="mb-3 font-sans text-base font-bold">{config.name}</p>
                       {modelChoiceLoading === config.id && (
-                        <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                        <p className="text-[13px] text-muted-foreground">
                           Loading models…
                         </p>
                       )}
@@ -341,7 +341,7 @@ export default function ConnectionsPage() {
                             <button
                               type="button"
                               onClick={() => setEditingLlmModelId(null)}
-                              className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                              className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
                             >
                               Cancel
                             </button>
@@ -382,7 +382,7 @@ export default function ConnectionsPage() {
                             type="button"
                             disabled={llmDeleting === config.id}
                             onClick={() => deleteLlmConfig(config.id)}
-                            className="font-mono text-xs uppercase tracking-widest text-err underline-offset-4 hover:underline"
+                            className="text-[13px] text-err underline-offset-4 hover:underline"
                           >
                             {llmDeleting === config.id ? "Removing…" : "Remove"}
                           </button>
@@ -410,7 +410,7 @@ export default function ConnectionsPage() {
                     <button
                       type="button"
                       onClick={() => setEditingLlmKey(null)}
-                      className="mt-3 font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                      className="mt-3 text-[13px] text-muted-foreground underline-offset-4 hover:underline"
                     >
                       Cancel
                     </button>

@@ -80,7 +80,7 @@ export default function CustomerAgentActivityPage() {
                     {["When", "Started by", "Result", "Tokens", "Any good?"].map((h) => (
                       <th
                         key={h}
-                        className="pb-2 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+                        className="pb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
                       >
                         {h}
                       </th>
@@ -160,7 +160,7 @@ const TRIGGER_LABELS: Record<string, string> = {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+      <p className="text-[12px] text-muted-foreground">
         {label}
       </p>
       <p className="font-mono text-xl font-bold text-foreground">{value}</p>

@@ -195,7 +195,7 @@ export function CodingAgentSetup({
 
       <div className="mt-4 rounded-lg border border-border-strong bg-sunken p-4">
         <div className="mb-2 flex items-center gap-2">
-          <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
             {agent.setup.kind === "cli" ? "Run this" : `Add to ${agent.setup.path}`}
           </span>
           {agent.hint && <InfoHint label={`More about ${agent.name}`}>{agent.hint}</InfoHint>}

@@ -51,7 +51,7 @@ export function PageToc({ items }: { items: TocItem[] }) {
           key={item.id}
           href={`#${item.id}`}
           className={cn(
-            "shrink-0 whitespace-nowrap rounded-xs px-2.5 py-1 font-mono text-[11px] font-bold uppercase tracking-widest transition-colors",
+            "shrink-0 whitespace-nowrap rounded-xs px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.05em] transition-colors",
             activeId === item.id
               ? "bg-foreground text-background"
               : "text-muted-foreground hover:text-foreground",

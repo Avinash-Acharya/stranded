@@ -100,7 +100,7 @@ function Stepper({ current }: { current: StepperKey }) {
             >
               {String(i + 1).padStart(2, "0")}
             </div>
-            <span className="hidden font-mono text-[11px] uppercase tracking-widest text-muted-foreground sm:block">
+            <span className="hidden text-[13px] text-muted-foreground sm:block">
               {s.label}
             </span>
           </div>
@@ -395,7 +395,7 @@ export default function OnboardingPage() {
             <div className="mt-4 text-center">
               <button
                 onClick={() => setStep("connect")}
-                className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
               >
                 Skip for now
               </button>
@@ -461,7 +461,7 @@ export default function OnboardingPage() {
             </h2>
 
             {meetLoading && (
-              <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Loading…
               </p>
             )}
@@ -473,7 +473,7 @@ export default function OnboardingPage() {
 
             {!meetLoading && !meetError && task && (
               <div className="rounded-lg mb-6 border border-border bg-foreground/[0.03] p-4 text-left">
-                <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 text-[13px] text-muted-foreground">
                   Scheduled
                 </p>
                 <p className="mb-4 font-sans text-lg">
@@ -496,7 +496,7 @@ export default function OnboardingPage() {
                 )}
                 {runState === "done" && (
                   <>
-                    <p className="mb-2 mt-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">
+                    <p className="mb-2 mt-4 text-[13px] text-muted-foreground">
                       It works. The agent replied:
                     </p>
                     <blockquote className="border-l-2 border-foreground bg-card px-4 py-3 font-serif text-lg italic leading-snug">
@@ -515,7 +515,7 @@ export default function OnboardingPage() {
             )}
 
             <div className="border-t border-border pt-6">
-              <p className="mb-3 font-mono text-xs uppercase tracking-widest text-muted-foreground">
+              <p className="mb-3 text-[13px] text-muted-foreground">
                 Want to change what it does, or add another job?
               </p>
               <div className="flex flex-wrap justify-center gap-3">

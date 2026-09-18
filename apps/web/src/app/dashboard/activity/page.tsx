@@ -94,7 +94,7 @@ export default function DashboardActivityPage() {
                   {["When", "Agent", "Operator", "Started by", "Result", "Tokens"].map((h) => (
                     <th
                       key={h}
-                      className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+                      className="px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
                     >
                       {h}
                     </th>

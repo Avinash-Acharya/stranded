@@ -338,7 +338,7 @@ export default function ActivityPage() {
         </div>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-          <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          <p className="text-[13px] text-muted-foreground">
             {facets ? `Kept for ${facets.retentionDays} days, then deleted automatically.` : ""}
             {/* Named rather than assumed. Every time on this page is now the
                 reader's own, and a log people compare against other systems
@@ -390,7 +390,7 @@ export default function ActivityPage() {
           <Card key={e.id} className="border-l-4 border-l-foreground p-5">
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <Badge tone={statusTone(e.status)}>{e.status}</Badge>
-              <span className="flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              <span className="flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                 [{e.kind}
                 {e.task_name ? `:${e.task_name}` : ""}] {e.agent_name} triggered by{" "}
                 <ActorLabel actorId={e.triggered_by} members={members} /> at{" "}
@@ -416,12 +416,12 @@ export default function ActivityPage() {
       {entries.length > 0 && (
         <div ref={sentinelRef} className="flex justify-center py-6">
           {activityQuery.isFetchingNextPage && (
-            <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               Loading more…
             </p>
           )}
           {!activityQuery.hasNextPage && !activityQuery.isFetchingNextPage && (
-            <p className="font-mono text-xs uppercase tracking-widest text-muted-foreground/70">
+            <p className="text-[13px] text-muted-foreground/70">
               End of activity
             </p>
           )}

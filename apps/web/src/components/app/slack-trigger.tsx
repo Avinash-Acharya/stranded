@@ -147,7 +147,7 @@ export function SlackTrigger({
             // callback trusts - so it is minted per page load, server-side.
             <a
               href={settings.installUrl}
-              className="rounded-lg inline-flex items-center border border-border-strong bg-foreground px-4 py-2 font-mono text-[11px] uppercase tracking-widest text-background transition-colors hover:bg-background hover:text-foreground"
+              className="rounded-lg inline-flex items-center border border-border-strong bg-foreground px-4 py-2 text-[13px] text-background transition-colors hover:bg-background hover:text-foreground"
             >
               <BrandMark brand="slack" className="mr-2 h-4 w-4" />
               Add to Slack
@@ -184,7 +184,7 @@ export function SlackTrigger({
 
           {settings.trippedAt && (
             <div className="rounded-lg border border-warn-line bg-warn-soft p-3.5">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-warn">
                 Turned off automatically
               </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
@@ -196,7 +196,7 @@ export function SlackTrigger({
           )}
 
           <div>
-            <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            <label className="text-[13px] text-muted-foreground">
               Recent messages
             </label>
             {settings.deliveries.length === 0 ? (

@@ -69,27 +69,80 @@
   --color-band-foreground: var(--band-foreground);
   --color-brut-shadow: var(--brut-shadow);
 
-  /* Softened, not rounded. See the note below. */
+  /* Softened, not rounded. See the note below.
+
+     WIDENED 19 Sep 2026, by two steps, for the signed-in app only: a control
+     (button/input/select, which take --radius-md from the base layer) went
+     4px -> 6px and a surface (card, table, panel - `rounded-lg`) went
+     6px -> 8px. That is the top of the range the note below already allowed
+     ("never past ~8px"), not a departure from it, and the landing page's own
+     radii are set at its call sites and did not move. */
   --radius-xs: 2px;
-  --radius-sm: 3px;
-  --radius-md: 4px;
-  --radius-lg: 6px;
-  --radius-xl: 8px;
-  --radius-2xl: 10px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
 
   --shadow-hard: var(--elev-hard);
   --shadow-hard-lg: var(--elev-hard-lg);
+
+  /* THE APP'S ELEVATION, AND IT IS NOT THE LANDING PAGE'S (19 Sep 2026).
+     --elev-hard above is the signature 3px offset slab and it has not moved;
+     it is still what a landing-page card and `.card-hover-effect` draw.
+
+     These two are what the signed-in surfaces use instead, and they exist
+     because the app had no way to say "this sits on top of the page" that was
+     not the offset slab. At dashboard density - a sidebar of rows, a table, a
+     stat strip - the slab is a black bar down two edges of everything, so the
+     app was drawing separation entirely with 2px rules and ended up looking
+     like a wireframe of itself.
+
+     `raise` is a 1px lift for something resting on the page (the active nav
+     pill, a card, the top bar's controls). `pop` is for something genuinely
+     floating over it (an open dropdown). There is no third step: a scale with
+     five values is one nobody can pick from. */
+  --shadow-raise: var(--elev-raise);
+  --shadow-pop: var(--elev-pop);
 }
 
 /* ---------------------------------------------------------------------------
-   MODERN-BRUTALIST, FIXED - NOT REPLACED (Sep 2026)
+   MODERN-BRUTALIST ON THE LANDING PAGE, QUIET IN THE APP (19 Sep 2026)
 
-   The system KB 14d closed is intact: the neutral palette, the near-black /
-   near-white inverted primary, the mono uppercase labels, and the hard
-   offset shadow. A first pass at this work swapped all four for a violet
-   brand hue, 14px corners and blurred elevation, and the owner rejected it
+   READ THIS BEFORE CHANGING ANYTHING BELOW. The file now describes two
+   surfaces that deliberately do not match, and most of the history here is
+   about only one of them.
+
+   THE LANDING PAGE IS UNTOUCHED and stays modern-brutalist: --ink/--paper/
+   --band, the 2px rules, the hard offset shadow (--elev-hard), the mono
+   uppercase labels. Everything in the Sep 2026 note below still governs it.
+
+   THE SIGNED-IN APP WAS RESTYLED on 19 Sep 2026, on the owner's pick from
+   four drawn variants. What moved is TYPE, DENSITY and EDGE WEIGHT, and
+   nothing else:
+
+     - Chrome type is sans, sentence case. The app's navigation, page titles,
+       section headings, stat labels, table headers and buttons were all
+       10-11px uppercase JetBrains Mono, which is eleven violations of this
+       system's own "mono is for tokens, ids, codes and numbers, never for
+       sentences" rule in the sidebar alone. It read as a terminal, and the
+       report was that the product looked like a prototype. Mono stayed
+       exactly where the rule always put it: run ids, slugs, URLs, keys,
+       counts, timestamps.
+     - Structure is drawn with hairlines and a 1px lift (--elev-raise), not
+       with 2px --foreground rules and the offset slab.
+     - Radius up one step, to the 8px ceiling this note already named.
+
+   WHAT DID NOT MOVE, and must not be "finished off" by a later pass: the
+   neutral palette, the four hues, the ultramarine accent, the near-black /
+   near-white inverted primary button, and the landing page. A first pass at
+   restyling (Sep 2026) swapped the palette for a violet brand hue, put 14px
+   corners on everything and blurred the elevation, and the owner rejected it
    on sight - correctly. It was a different product wearing this one's copy.
-   If you are here to "modernise" this file, that has been tried.
+   If you are here to add a brand colour, that has been tried.
+
+   ---------------------------------------------------------------------------
+   The Sep 2026 note, which is what the landing page still runs on:
 
    What was wrong was never the style. It was three things, all fixed here
    without changing the style:
@@ -206,6 +259,12 @@
      landing-page call sites agree on it. */
   --elev-hard: 3px 3px 0 0 var(--brut-shadow);
   --elev-hard-lg: 6px 6px 0 0 var(--brut-shadow);
+
+  /* Cast in --foreground rather than in black, so the shadow is the page's
+     own ink at low alpha and not a grey that belongs to no theme. */
+  --elev-raise: 0 1px 2px oklch(0.147 0.004 49.25 / 8%);
+  --elev-pop:
+    0 8px 24px oklch(0.147 0.004 49.25 / 10%), 0 2px 6px oklch(0.147 0.004 49.25 / 7%);
 }
 
 /* Dark is the default theme (see ThemeScript) - the same OKLCH scale walked
@@ -284,6 +343,15 @@
 
   --elev-hard: 3px 3px 0 0 var(--brut-shadow);
   --elev-hard-lg: 6px 6px 0 0 var(--brut-shadow);
+
+  /* A cast shadow cannot be darker than a #0a0a0a page, so in dark these do
+     the opposite job from the light ones: they are near-black at high alpha,
+     which reads as the surface above having its own edge rather than as light
+     falling on the surface below. Same reasoning as --brut-shadow's note
+     above, different answer, because a 1px lift can be a true shadow where a
+     3px offset slab cannot. */
+  --elev-raise: 0 1px 2px oklch(0 0 0 / 55%);
+  --elev-pop: 0 8px 24px oklch(0 0 0 / 60%), 0 2px 6px oklch(0 0 0 / 45%);
 }
 
 body {
@@ -361,39 +429,29 @@ body {
   scrollbar-color: color-mix(in oklab, var(--color-foreground) 28%, transparent) transparent;
 }
 
-/* Hard offset shadow that grows and lifts on hover - the signature
-   brutalist tell, kept. What changed is that it now sits on a card that is
-   a distinct *surface* from the page behind it, so the shadow is one of
-   three things separating a card from its background instead of the only
-   one. Corners follow the global radius. */
+/* A card that answers the pointer. Used only by the signed-in app (Card's
+   `hover`, and the fleet graph's two node buttons) - checked, not assumed, at
+   the time this changed: no landing-page component references it.
+
+   IT WAS THE HARD OFFSET SLAB until 19 Sep 2026, growing 3px -> 6px and
+   sliding the card diagonally on hover. Two problems at app density, and only
+   the second is taste: a 2px --ink border plus a black bar down two edges is
+   the heaviest object on a page whose content is a table; and the transform
+   moved the card out from under the pointer, so a grid of them shuffled as
+   the mouse crossed it. Now it lifts a step - --elev-raise to --elev-pop -
+   and stays where it is. */
 .card-hover-effect {
-  border-width: 2px;
-  border-color: var(--ink);
   border-radius: var(--radius-lg);
-  box-shadow: var(--elev-hard);
-  transition:
-    transform 0.18s ease,
-    box-shadow 0.18s ease;
+  box-shadow: var(--elev-raise);
+  transition: box-shadow 0.18s ease;
 }
 .card-hover-effect:hover {
-  box-shadow: var(--elev-hard-lg);
-  transform: translate(-3px, -3px);
-}
-/* Dark mode both uses the dimmed border token every other rule uses (rather
-   than a literal white) and drops a pixel, because full-strength white at
-   this size reads as glowing rather than crisp. */
-.dark .card-hover-effect {
-  border-width: 1px;
-  border-color: var(--color-border-strong);
+  box-shadow: var(--elev-pop);
 }
 
 /* The hover lift is decoration, and someone who has asked their OS for less
    movement should get none of it. */
 @media (prefers-reduced-motion: reduce) {
-  .card-hover-effect,
-  .card-hover-effect:hover {
-    transform: none;
-  }
   .animate-ripple {
     animation: none;
   }

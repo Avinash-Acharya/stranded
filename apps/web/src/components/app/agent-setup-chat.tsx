@@ -311,7 +311,7 @@ export function AgentSetupChat({
                 key={m.id}
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   {m.role}
                 </p>
                 <div className="text-sm leading-relaxed">
@@ -347,7 +347,7 @@ export function AgentSetupChat({
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   assistant
                 </p>
                 <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
@@ -375,7 +375,7 @@ export function AgentSetupChat({
             page reload. */}
         <button
           type="submit"
-          className="rounded-lg border border-border-strong bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-foreground bg-foreground px-5 text-[13px] font-medium text-background shadow-raise transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>

@@ -285,7 +285,7 @@ function ListingTab({
         {transcript.length > 0 && (
           <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 {picked.length === 0
                   ? reusingDemo
                     ? "keeping the recorded demo"
@@ -330,7 +330,7 @@ function ListingTab({
                       {on && <Check className="h-3 w-3" />}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="mb-1 block font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                      <span className="mb-1 block text-[12px] text-muted-foreground">
                         {turn.role === "user" ? "you asked" : "it answered"}
                       </span>
                       <span className="block text-[13px] leading-relaxed text-foreground/80">

@@ -220,7 +220,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
       <header className="border-b border-border-strong">
         <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-5 sm:px-6">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               Stranded
             </p>
             <h1 className="font-sans text-2xl font-thin uppercase tracking-tight">Feedback</h1>
@@ -232,7 +232,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
           <div className="flex items-center gap-4">
             <a
               href={backHref}
-              className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
+              className="text-[13px] underline-offset-4 hover:underline"
             >
               ← Back to app
             </a>
@@ -249,7 +249,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
             </p>
             <a
               href={`${appUrl}/login`}
-              className="inline-flex items-center justify-center gap-2 border border-primary bg-primary px-8 py-4 font-mono text-sm uppercase tracking-widest text-primary-foreground hover:opacity-85"
+              className="inline-flex items-center justify-center gap-2 border border-primary bg-primary px-8 py-4 text-[13px] text-primary-foreground hover:opacity-85"
             >
               Sign in
             </a>
@@ -433,7 +433,7 @@ export function FeedbackBoard({ appUrl }: { appUrl: string }) {
                         {post.body}
                       </p>
                     )}
-                    <p className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                    <p className="mt-2 text-[13px] text-muted-foreground">
                       {post.authorName ?? "someone"} · {timeAgo(post.createdAt)}
                     </p>
                   </div>

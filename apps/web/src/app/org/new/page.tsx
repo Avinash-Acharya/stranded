@@ -92,7 +92,7 @@ export default function NewOrgPage() {
   if (canCreate === false) {
     return (
       <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
-        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+        <p className="mb-1 text-[13px] text-muted-foreground">
           One team per person
         </p>
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -111,7 +111,7 @@ export default function NewOrgPage() {
 
   return (
     <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
-      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">One more thing</p>
+      <p className="mb-1 text-[13px] text-muted-foreground">One more thing</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Create a team</h1>
 
       <form onSubmit={onSubmit} className="space-y-5">

@@ -269,7 +269,7 @@ export default function OrgPage() {
       // session has no way in.
       return (
         <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
-          <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+          <p className="mb-1 text-[13px] text-muted-foreground">
             {orgs.length > 1 ? "Multiple teams" : "Your teams"}
           </p>
           <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -290,7 +290,7 @@ export default function OrgPage() {
                   await authClient.organization.setActive({ organizationId: o.id });
                   void refetch();
                 }}
-                className="rounded-lg block w-full border border-border-strong bg-card px-4 py-3 text-left font-mono text-sm uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+                className="rounded-lg block w-full border border-border-strong bg-card px-4 py-3 text-left text-[13px] transition-colors hover:bg-foreground hover:text-background"
               >
                 {o.name}
               </button>
@@ -314,7 +314,7 @@ export default function OrgPage() {
       // do. Sign out replaces the "Log in" cross-link (auth-shell.tsx) - the
       // only reason to leave this screen sideways is being the wrong person.
       <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
-        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+        <p className="mb-1 text-[13px] text-muted-foreground">
           You&rsquo;re signed in
         </p>
         <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -350,7 +350,7 @@ export default function OrgPage() {
           </p>
         )}
         {session?.user?.email && (
-          <p className="mt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          <p className="mt-6 text-[13px] text-muted-foreground">
             {session.user.email}
           </p>
         )}
@@ -412,7 +412,7 @@ export default function OrgPage() {
             Every agent you publish lives under this address. Anyone with the link can use
             that agent — they sign in through Stranded, not through you.
           </p>
-          <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          <p className="mb-2 text-[13px] text-muted-foreground">
             Your agents
           </p>
           <p className="mb-5 break-all font-mono text-sm">

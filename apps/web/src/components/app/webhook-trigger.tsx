@@ -185,7 +185,7 @@ export function WebhookTrigger({
           </div>
 
           <div className="space-y-2">
-            <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            <label className="text-[13px] text-muted-foreground">
               POST to
             </label>
             <div className="flex flex-wrap items-center gap-2">
@@ -210,7 +210,7 @@ export function WebhookTrigger({
 
           {settings.trippedAt && (
             <div className="rounded-lg border border-warn-line bg-warn-soft p-3.5">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-warn">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.05em] text-warn">
                 Turned off automatically
               </p>
               <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
@@ -222,7 +222,7 @@ export function WebhookTrigger({
           )}
 
           <div>
-            <label className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+            <label className="text-[13px] text-muted-foreground">
               Recent deliveries
             </label>
             {settings.deliveries.length === 0 ? (

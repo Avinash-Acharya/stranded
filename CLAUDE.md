@@ -90,10 +90,24 @@ rules below — both closed, not up for reinterpretation.
   `bg-white`/`text-black`/hex color — use the token system (`--page-bg`, `--ink`, `--paper`,
   shadcn's `bg-background`/`text-foreground`). Status color goes through `text-err`/
   `bg-ok-soft`/etc., never a `text-red-700 dark:text-red-400` literal.
-- Radius 2–6px (never 0, never past ~8px); primary button is the inverted near-black/white
-  slab, no brand fill; four hues total in the product (`--accent` + ok/warn/err). A prior
-  attempt to "add more colour" was rejected on sight — full rationale in the reference file.
-- Mono is for tokens/ids/codes/numbers, never for sentences. A `<p>` of prose is sans at 13px+.
+- **The landing page and the signed-in app are two voices on purpose** (19 Sep 2026, owner's
+  pick from four drawn variants). Landing is modern-brutalist and did not move: `--ink`/
+  `--paper`/`--band`, 2px rules, the hard offset shadow (`--elev-hard`), mono uppercase labels.
+  The app is quiet: sans sentence-case chrome, hairline separation, a 1px/8px lift
+  (`shadow-raise`/`shadow-pop`), a top bar carrying a breadcrumb, and an active nav row that is
+  a raised card rather than a full-bleed black slab. **Do not "unify" them.** The app was
+  wearing the landing page's costume until this date and the report was that it looked like a
+  prototype; the full account, including what deliberately did NOT change, is the header note
+  in `apps/web/src/app/globals.css`.
+- Radius 2–8px (never 0, never past 8): a control is `rounded-md` (6px), a surface is
+  `rounded-lg` (8px), and only a status pill or an avatar may be fully round. The primary
+  button is still the inverted near-black/white slab, no brand fill; four hues total in the
+  product (`--accent` + ok/warn/err). A prior attempt to "add more colour" was rejected on
+  sight — full rationale in the reference file.
+- Mono is for tokens/ids/codes/numbers, never for sentences — and a nav label, a button, a
+  field label, a page title and a table header are all sentences. Every one of those was 10–11px
+  uppercase JetBrains Mono until 19 Sep 2026, which is how a rule stated in this file for weeks
+  was being broken eleven times in the sidebar alone. A `<p>` of prose is sans at 13px+.
 - No tool-aggregation vendor (Composio etc.) — two buckets only: pasted API keys, or MCP/OAuth.
 - No vector/semantic memory for **team memory** (a four-rule write path, KB §9a.6). A
   builder's ingested-knowledge retrieval index (Vectorize, **shipped 15 Sep 2026** —

@@ -41,7 +41,7 @@ export function ThemeToggle({ className }: { className?: string }) {
       type="button"
       onClick={toggle}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background",
+        "flex w-full items-center justify-between gap-2 rounded-md border-2 border-foreground px-3 py-2 text-[13px] transition-colors hover:bg-foreground hover:text-background",
         className,
       )}
       aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}

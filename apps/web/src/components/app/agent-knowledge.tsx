@@ -187,7 +187,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-medium text-foreground">{doc.title}</p>
-                <p className="mt-0.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                <p className="mt-0.5 text-[12px] text-muted-foreground">
                   {SOURCE_LABEL[doc.source_kind] ?? doc.source_kind} · {formatChars(doc.char_count)}{" "}
                   · {doc.chunk_count} passages
                 </p>
@@ -230,7 +230,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
                   setMessage(null);
                 }}
                 className={
-                  "rounded-md px-3 py-1.5 font-mono text-[11px] uppercase tracking-widest transition-colors " +
+                  "rounded-md px-3 py-1.5 text-[13px] transition-colors" +
                   (tab === entry.id
                     ? "bg-foreground text-background"
                     : "text-muted-foreground hover:text-foreground")
@@ -267,7 +267,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
                 <input
                   ref={fileRef}
                   type="file"
-                  className="block w-full font-mono text-[12px] text-muted-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-muted file:px-3 file:py-1.5 file:font-mono file:text-[11px] file:uppercase file:tracking-widest file:text-foreground"
+                  className="block w-full text-[13px] text-muted-foreground file:mr-3 file:rounded-md file:border file:border-border file:bg-card file:px-3 file:py-1.5 file:text-[12px] file:font-medium file:text-foreground file:shadow-raise"
                 />
               </Field>
             )}

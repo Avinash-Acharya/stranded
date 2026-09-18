@@ -266,7 +266,7 @@ export function PlanTierGrid({
 function PlanTier({ plan, operator }: { plan: PurchasablePlan; operator: string }) {
   return (
     <div className="bg-card p-5">
-      <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
         {plan.name}
       </p>
       <p className="mb-1 font-sans text-[22px] font-bold leading-none tracking-tight">

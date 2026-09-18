@@ -202,7 +202,7 @@ function FeedbackLink({ pathname }: { pathname: string }) {
       href={feedbackUrl(typeof window === "undefined" ? "" : window.location.origin, {
         from: pathname,
       })}
-      className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      className="mt-4 flex items-center justify-between border-l-2 border-transparent px-4 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
       <span>Feedback</span>
       <span aria-hidden className="ml-2 text-[11px]">
@@ -454,11 +454,11 @@ export function AppShell({
         <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 sm:px-10 dark:border-b">
           <div className="flex items-center gap-2">
             <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
-            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+            <span className="text-[11px] font-semibold uppercase tracking-[0.05em]">Stranded</span>
           </div>
           <button
             onClick={onSignOut}
-            className="rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+            className="rounded-md border-2 border-foreground px-3 py-2 text-[13px] transition-colors hover:bg-foreground hover:text-background"
           >
             Sign out
           </button>
@@ -496,6 +496,10 @@ export function AppShell({
             : undefined
         }
         navAfter={<FeedbackLink pathname={pathname} />}
+        // The breadcrumb's first half. The display name rather than the
+        // registry name, because the registry name is the URL segment and is
+        // already on screen twice (the address line, the address bar).
+        contextLabel={agents?.find((a) => a.name === activeAgent)?.displayName ?? activeAgent}
         hasAlert={pendingApprovals > 0}
       >
         {children}
@@ -507,9 +511,14 @@ export function AppShell({
 // Denser than the old font-thin 4xl/5xl hero treatment: that size/weight
 // reads as a landing-page hero dropped into a tool, and eats the same
 // vertical space on every single page regardless of how data-dense the page
-// below it is. Weight (bold, not thin) plus a hairline rule carries the
-// hierarchy instead of raw size - same brutalist family (uppercase sans,
-// tight tracking), just scaled to "software chrome," not "marketing moment."
+// below it is.
+//
+// SCALED DOWN AGAIN 19 Sep 2026, and the shouting stopped. It was a 30px
+// UPPERCASE title over a mono uppercase eyebrow, under a 2px --foreground
+// rule - three separate ways of saying "this is a heading" stacked on a page
+// whose content is a table. One 20px semibold line in sentence case does the
+// job, and the rule is gone entirely because the top bar above it is now the
+// horizontal that separates chrome from page (nav-shell.tsx).
 export function PageHeader({
   eyebrow,
   title,
@@ -524,17 +533,20 @@ export function PageHeader({
   action?: ReactNode;
 }) {
   return (
-    <div className="mb-8 border-b-2 border-foreground pb-5 dark:border-b">
+    <div className="mb-7">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+          {/* The eyebrow is whatever the page is about - on an agent tab, the
+              agent. That is the first half of the top bar's breadcrumb now,
+              so on a wide screen this would be the same word twice, six
+              inches apart. There is no top bar on a phone, so it renders
+              there and only there. */}
+          <p className="mb-1 text-[12px] font-medium text-muted-foreground md:hidden">
             {eyebrow}
           </p>
-          <h1 className="font-sans text-[26px] font-bold uppercase leading-none tracking-tight sm:text-[30px]">
-            {title}
-          </h1>
+          <h1 className="text-[20px] font-semibold leading-tight tracking-tight">{title}</h1>
           {description && (
-            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
               {description}
             </p>
           )}
@@ -586,11 +598,11 @@ export function SectionHeader({
   count?: number;
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <h2 className="flex items-center gap-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-foreground">
+    <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
+      <h2 className="flex items-center gap-2 text-[14px] font-semibold tracking-tight text-foreground">
         {label}
         {count !== undefined && (
-          <span className="flex h-[18px] min-w-[18px] items-center justify-center bg-foreground px-1.5 font-mono text-[11px] font-bold tabular-nums text-background">
+          <span className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1.5 text-[12px] font-semibold tabular-nums text-muted-foreground">
             {count}
           </span>
         )}

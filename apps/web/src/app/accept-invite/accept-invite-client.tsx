@@ -26,7 +26,7 @@ export default function AcceptInviteClient() {
   if (!session) {
     return (
       <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-        <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
+        <p className="mb-1 text-[13px] text-muted-foreground">
           One step first
         </p>
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
@@ -73,7 +73,7 @@ export default function AcceptInviteClient() {
 
   return (
     <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
-      <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">Invitation</p>
+      <p className="mb-1 text-[13px] text-muted-foreground">Invitation</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
       {error && (
         <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">

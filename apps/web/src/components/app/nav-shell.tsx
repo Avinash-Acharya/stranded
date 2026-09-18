@@ -26,6 +26,22 @@ import { cn } from "@/lib/utils";
 // Deliberately NOT a design-system component: it is one layout used twice, not
 // a general-purpose shell. If a third caller ever appears, that is the moment
 // to ask whether it is really the same layout, not to add another prop.
+//
+// RESTYLED 19 Sep 2026 (globals.css's header note has the full account, and
+// the palette did not move). The chrome here was 11px uppercase JetBrains Mono
+// on every row, group heading, address line and button, separated by 2px
+// --foreground rules - which is the landing page's voice at dashboard density,
+// where it reads as a wireframe rather than as a product. What this file draws
+// now: sans at 13px in sentence case, a rail one surface below the page
+// (--sunken) behind cards that sit on it, hairline separation, and an active
+// row that is a raised pill rather than a full-bleed black slab. The slab was
+// the loudest thing on screen at all times and it marked the one row you were
+// already on.
+//
+// Mono did not leave the sidebar entirely - it is still what draws the public
+// address under the agent name, which is a URL. That is the rule this file was
+// breaking: mono is for tokens, ids, codes and numbers, never for sentences,
+// and a nav label is a sentence.
 
 export type NavItem = {
   href: string;
@@ -56,7 +72,7 @@ export function NavLinks({
       {groups.map((group) => (
         <div key={group.label ?? "primary"} className={group.label ? "mt-6" : undefined}>
           {group.label && (
-            <p className="mb-1 px-4 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground/60">
+            <p className="mb-1.5 px-5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
               {group.label}
             </p>
           )}
@@ -75,21 +91,28 @@ export function NavLinks({
                 onClick={onNavigate}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "group flex items-center gap-3 border-l-2 px-4 py-2.5",
-                  "font-mono text-[11px] uppercase tracking-widest transition-colors",
+                  "group mx-2.5 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5",
+                  "text-[13px] font-medium transition-colors",
+                  // The active row is the one thing on the rail that is a
+                  // CARD - the same surface every other card on the page is
+                  // drawn on, lifted a pixel off the rail behind it. A ring
+                  // rather than a border so turning it on does not move the
+                  // row by 1px.
                   active
-                    ? "border-foreground bg-foreground font-bold text-background"
-                    : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground",
+                    ? "bg-card text-foreground shadow-raise ring-1 ring-border"
+                    : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="flex-1 truncate">{item.label}</span>
                 {badge !== null && (
                   <span
+                    // Round, and the accent in both states now: the active
+                    // row stopped being a black slab, so a count no longer has
+                    // to invert to stay legible on it.
                     className={cn(
-                      "ml-1 flex h-[18px] min-w-[18px] items-center justify-center px-1.5",
-                      "font-sans text-[11px] font-bold normal-case tracking-normal",
-                      active ? "bg-background text-foreground" : "bg-accent text-white",
+                      "ml-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5",
+                      "bg-accent text-[11px] font-semibold tabular-nums text-white",
                     )}
                     aria-label={`${badge} item${badge === 1 ? "" : "s"} needing attention`}
                   >
@@ -159,6 +182,19 @@ export function NavShell({
    * the address it is about.
    */
   navFooter,
+  /**
+   * The first half of the top bar's breadcrumb - the thing every page in this
+   * shell is currently ABOUT (19 Sep 2026). The builder's app passes the
+   * selected agent's display name; the customer's dashboard passes the agent
+   * they are inside, and nothing on its account-level pages.
+   *
+   * The second half is not a prop, and deliberately: this component already
+   * holds every destination and knows which one is current, so it reads the
+   * label off the navigation itself. Asking each page to pass its own title
+   * would be a second source of truth for a string that already exists, and it
+   * would be the one that goes stale when a nav row is renamed.
+   */
+  contextLabel,
   /** Drives the dot on the closed mobile menu button, so a badge inside the
    *  sheet is not invisible until it is opened. */
   hasAlert = false,
@@ -174,31 +210,43 @@ export function NavShell({
   topRight?: ReactNode;
   navAfter?: ReactNode;
   navFooter?: ReactNode;
+  contextLabel?: ReactNode;
   hasAlert?: boolean;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  // Matched exactly the way NavLinks matches, query string dropped and
+  // prefixes counted, so the breadcrumb and the highlighted row can never
+  // disagree about which page this is. No match (a route with no nav row of
+  // its own, like /agents/new) leaves the crumb showing the context alone.
+  const hereLabel = groups
+    .flatMap((group) => group.items)
+    .find((item) => {
+      const itemPath = item.href.split("?")[0];
+      return pathname === itemPath || pathname.startsWith(`${itemPath}/`);
+    })?.label;
+
   const mark = brand ?? (
     <>
-      <Image src="/logo.svg" alt="Stranded" width={24} height={24} className="dark:invert" />
-      <span className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Stranded</span>
+      <Image src="/logo.svg" alt="Stranded" width={22} height={22} className="dark:invert" />
+      <span className="text-[14px] font-semibold tracking-tight">Stranded</span>
     </>
   );
 
   return (
     <div className="min-h-screen bg-[var(--page-bg)] text-foreground md:flex">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r-2 border-foreground bg-card md:flex dark:border-r">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-border bg-sunken md:flex">
         <Link
           href={homeHref}
-          className="flex min-w-0 items-center gap-3 border-b border-border px-5 py-5 transition-colors hover:bg-muted"
+          className="flex min-w-0 items-center gap-2.5 px-5 pb-3 pt-4 transition-opacity hover:opacity-70"
         >
           {mark}
         </Link>
         {/* Desktop has no sheet to close, so the callback is a no-op. */}
         {aside?.(() => {})}
 
-        <nav className="flex-1 overflow-y-auto py-4">
+        <nav className="flex-1 space-y-px overflow-y-auto py-2">
           <NavLinks groups={groups} pathname={pathname} after={navAfter} />
         </nav>
 
@@ -206,20 +254,20 @@ export function NavShell({
 
         <div className="border-t border-border p-4">
           {email && (
-            <p className="mb-3 truncate px-1 font-mono text-[11px] tracking-wide text-muted-foreground">
+            <p className="mb-2.5 truncate px-1 text-[12px] text-muted-foreground">
               {email}
             </p>
           )}
           <ThemeToggle className="mb-2" />
           <button
             onClick={onSignOut}
-            className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+            className="w-full rounded-md border border-border bg-card px-3 py-2 text-[12px] font-medium shadow-raise transition-colors hover:bg-muted"
           >
             Sign out
           </button>
         </div>
 
-        <div className="flex items-center justify-center gap-4 border-t border-border px-5 py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+        <div className="flex items-center justify-center gap-4 border-t border-border px-5 py-3 text-[12px] text-muted-foreground">
           <Link href="/contact" className="hover:text-foreground">
             Contact
           </Link>
@@ -233,7 +281,7 @@ export function NavShell({
       </aside>
 
       {/* Mobile top bar */}
-      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b-2 border-foreground bg-card px-4 py-3 md:hidden dark:border-b">
+      <div className="fixed inset-x-0 top-0 z-30 flex items-center justify-between border-b border-border bg-card px-4 py-3 md:hidden">
         <Link href={homeHref} className="flex min-w-0 items-center gap-2">
           {mark}
         </Link>
@@ -255,7 +303,7 @@ export function NavShell({
         </div>
       </div>
       {mobileOpen && (
-        <div className="fixed inset-x-0 top-[49px] z-30 border-b-2 border-foreground bg-card md:hidden dark:border-b">
+        <div className="fixed inset-x-0 top-[49px] z-30 border-b border-border bg-sunken shadow-pop md:hidden">
           {aside?.(() => setMobileOpen(false))}
           <nav className="py-2">
             <NavLinks
@@ -270,12 +318,12 @@ export function NavShell({
             <ThemeToggle className="mb-2" />
             <button
               onClick={onSignOut}
-              className="w-full rounded-md border-2 border-foreground px-3 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-foreground hover:text-background"
+              className="w-full rounded-md border border-border bg-card px-3 py-2 text-[12px] font-medium shadow-raise transition-colors hover:bg-muted"
             >
               Sign out
             </button>
           </div>
-          <div className="flex items-center justify-center gap-4 border-t border-border py-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+          <div className="flex items-center justify-center gap-4 border-t border-border py-3 text-[12px] text-muted-foreground">
             <Link href="/contact" onClick={() => setMobileOpen(false)} className="hover:text-foreground">
               Contact
             </Link>
@@ -289,12 +337,56 @@ export function NavShell({
         </div>
       )}
 
-      <main className="flex-1 px-5 pb-16 pt-20 md:ml-60 md:px-10 md:pb-16 md:pt-10">
-        {/* Desktop only: on a phone it already sits in the top bar, and
-            repeating it here would put the same mark on screen twice. */}
-        {topRight && <div className="mb-6 hidden justify-end md:flex">{topRight}</div>}
-        {children}
-      </main>
+      <div className="flex-1 md:ml-60">
+        {/* THE TOP BAR (19 Sep 2026), desktop only - on a phone the fixed bar
+            above is already this.
+
+            It exists for the breadcrumb. Until now nothing in the app said
+            where you were except which sidebar row was inverted, which is
+            unreadable at a glance and gone entirely once you scroll. It also
+            gives `topRight` somewhere to live that is a bar rather than a
+            right-aligned node floating above the page content, which is what
+            it was.
+
+            There is no search box in it, and that is deliberate rather than
+            unfinished: the product has no search, and a dead control that
+            answers a keystroke with nothing is worse chrome than an empty
+            space. The bar has the room for one the day search exists. */}
+        <header className="sticky top-0 z-20 hidden h-[52px] items-center gap-4 border-b border-border bg-card px-8 md:flex">
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-[13px]">
+            {contextLabel && (
+              <>
+                <span className="truncate text-muted-foreground">{contextLabel}</span>
+                {hereLabel && (
+                  <span aria-hidden className="text-muted-foreground/45">
+                    /
+                  </span>
+                )}
+              </>
+            )}
+            {hereLabel && (
+              <span aria-current="page" className="truncate font-medium text-foreground">
+                {hereLabel}
+              </span>
+            )}
+          </nav>
+          <span className="flex-1" />
+          {topRight}
+          {email && (
+            /* Decorative: the address itself is in the sidebar foot, two
+               inches away and readable. This is the "which account am I in"
+               glance, not the answer. */
+            <span
+              aria-hidden
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground text-[11px] font-semibold text-background"
+            >
+              {email.trim().slice(0, 2).toUpperCase()}
+            </span>
+          )}
+        </header>
+
+        <main className="px-5 pb-16 pt-20 md:px-8 md:pb-16 md:pt-7">{children}</main>
+      </div>
     </div>
   );
 }

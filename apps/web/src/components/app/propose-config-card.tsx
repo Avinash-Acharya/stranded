@@ -252,7 +252,7 @@ export function ProposeConfigCard({
   return (
     <Card className="my-2 border-2 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
           Proposed configuration
         </span>
         {state === "saved" && <Badge tone="ok">Saved</Badge>}
@@ -304,7 +304,7 @@ export function ProposeConfigCard({
       )}
 
       <details className="mb-3">
-        <summary className="cursor-pointer font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+        <summary className="cursor-pointer text-[13px] text-muted-foreground">
           Raw proposal
         </summary>
         <pre className="rounded-lg mt-2 max-h-64 overflow-auto border border-border bg-foreground/[0.03] p-2 text-[13px] leading-relaxed">

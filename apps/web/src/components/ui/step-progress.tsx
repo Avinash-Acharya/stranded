@@ -37,7 +37,7 @@ export function StepProgress({
   return (
     <div className={className}>
       <div className="mb-3 flex items-baseline justify-between gap-4">
-        <span className="font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
           Step {Math.min(currentIndex + 1, steps.length)} of {steps.length}
         </span>
         <span className="font-mono text-[11px] tabular-nums text-muted-foreground">{pct}%</span>

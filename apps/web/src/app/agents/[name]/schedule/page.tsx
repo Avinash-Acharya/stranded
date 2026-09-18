@@ -173,7 +173,7 @@ function ScheduleForm({
                 />
               </Field>
               <div className="flex items-center justify-between">
-                <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest">
+                <label className="flex items-center gap-2 text-[13px]">
                   <input
                     type="checkbox"
                     className="h-4 w-4 accent-black dark:accent-white"
@@ -187,7 +187,7 @@ function ScheduleForm({
                   <button
                     type="button"
                     onClick={() => setTasks((p) => p.filter((x) => x._key !== t._key))}
-                    className="font-mono text-xs uppercase tracking-widest text-err underline-offset-4 hover:underline"
+                    className="text-[13px] text-err underline-offset-4 hover:underline"
                   >
                     Remove
                   </button>

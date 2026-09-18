@@ -825,7 +825,7 @@ export default function ChatClient() {
                     <p className="font-sans text-sm font-bold">{a.displayName}</p>
                     {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                   </div>
-                  <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mb-2 text-[13px] text-muted-foreground">
                     {a.name}
                   </p>
                   <p className="font-mono text-xs text-foreground/70">
@@ -908,7 +908,7 @@ export default function ChatClient() {
               {gaveUpReconnecting && (
                 <Link
                   href="/overview"
-                  className="font-mono text-xs uppercase tracking-widest underline-offset-4 hover:underline"
+                  className="text-[13px] underline-offset-4 hover:underline"
                 >
                   Overview
                 </Link>
@@ -927,7 +927,7 @@ export default function ChatClient() {
               <button
                 type="button"
                 onClick={loadEarlier}
-                className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                className="text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
                 Load earlier messages
               </button>
@@ -939,7 +939,7 @@ export default function ChatClient() {
                 key={m.id}
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
                 {/* Prose keeps a measure even though the row does not: the
@@ -987,7 +987,7 @@ export default function ChatClient() {
                 {m.parts.some(
                   (p) => p.type === "tool-set_context" && p.state === "output-available",
                 ) && (
-                  <p className="rounded-lg mt-2 block w-fit border border-border bg-foreground/[0.03] px-2 py-1 font-mono text-[11px] uppercase tracking-widest text-foreground/70">
+                  <p className="rounded-lg mt-2 block w-fit border border-border bg-foreground/[0.03] px-2 py-1 text-[13px] text-foreground/70">
                     Updated memory
                   </p>
                 )}
@@ -1018,7 +1018,7 @@ export default function ChatClient() {
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   assistant
                 </p>
                 <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground/70">
@@ -1047,7 +1047,7 @@ export default function ChatClient() {
                 reads as the answer to what was just sent. */}
             {turnError && (
               <div className="px-5 py-4">
-                <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-widest text-err">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-err">
                   failed
                 </p>
                 <p className="text-sm leading-relaxed text-err">
@@ -1056,7 +1056,7 @@ export default function ChatClient() {
                 <button
                   type="button"
                   onClick={() => setTurnError(null)}
-                  className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  className="mt-2 text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 >
                   Dismiss
                 </button>
@@ -1088,7 +1088,7 @@ export default function ChatClient() {
             disabling here would just be a dead end requiring a page reload. */}
         <button
           type="submit"
-          className="rounded-lg border border-border-strong bg-foreground px-6 font-mono text-xs font-bold uppercase tracking-widest text-background transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-foreground bg-foreground px-5 text-[13px] font-medium text-background shadow-raise transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
         </button>

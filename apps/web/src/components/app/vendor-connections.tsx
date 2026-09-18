@@ -392,7 +392,7 @@ export function VendorConnections({
 
       {loaded && (recommended?.length ?? 0) > 0 && (
         <div>
-          <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+          <h3 className="mb-3 text-[13px] font-semibold text-foreground">
             What your agent asked for
           </h3>
           <div className="space-y-3">
@@ -475,7 +475,7 @@ export function VendorConnections({
       {loaded && (
         <>
           <div>
-            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 text-[13px] font-semibold text-foreground">
               Connected
             </h3>
             {connectedB.length === 0 && (
@@ -555,7 +555,7 @@ export function VendorConnections({
           </div>
 
           <div>
-            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 text-[13px] font-semibold text-foreground">
               Available vendors
             </h3>
             {/* The whole catalog used to be listed right here, underneath
@@ -598,7 +598,7 @@ export function VendorConnections({
       >
         <div className="space-y-8">
           <div>
-            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 text-[13px] font-semibold text-foreground">
               Available vendors
             </h3>
             {availableB.length === 0 && (
@@ -716,7 +716,7 @@ export function VendorConnections({
               it's dropped entirely rather than shown disabled. */}
           {canManage && (
           <div>
-            <h3 className="mb-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <h3 className="mb-3 text-[13px] font-semibold text-foreground">
               Custom MCP server
             </h3>
             {!customFormOpen && (
@@ -746,7 +746,7 @@ export function VendorConnections({
                 </Field>
 
                 <div>
-                  <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mb-1 text-[13px] text-muted-foreground">
                     auth
                   </p>
                   <div className="flex gap-2">
@@ -794,7 +794,7 @@ export function VendorConnections({
                   <div className="rounded-lg space-y-3 border border-border bg-sunken p-3">
                     {callbackUrl && (
                       <div>
-                        <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                        <p className="mb-1 text-[13px] text-muted-foreground">
                           redirect uri
                         </p>
                         <div className="flex items-center gap-2">
@@ -844,7 +844,7 @@ export function VendorConnections({
                       <p className="font-mono text-xs text-muted-foreground">Checking supported scopes…</p>
                     ) : probedScopes && probedScopes.length > 0 ? (
                       <div>
-                        <p className="mb-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                        <p className="mb-1 text-[13px] text-muted-foreground">
                           scopes (set by this server)
                         </p>
                         <p className="rounded-lg border border-border bg-card px-2 py-1.5 font-mono text-xs">
@@ -876,7 +876,7 @@ export function VendorConnections({
                     <button
                       type="button"
                       onClick={() => setCustomFormOpen(false)}
-                      className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                      className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
                     >
                       Cancel
                     </button>

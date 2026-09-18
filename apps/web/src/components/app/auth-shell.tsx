@@ -26,7 +26,7 @@ export function AuthShell({
   children: ReactNode;
 }) {
   const crossLinkClass =
-    "font-mono text-xs uppercase tracking-widest text-foreground transition-opacity hover:opacity-60";
+    "text-[13px] text-foreground transition-opacity hover:opacity-60";
   return (
     <main className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[var(--page-bg)] px-6 py-16 text-foreground">
       <div aria-hidden className="pointer-events-none fixed inset-0 z-0 m-3 border border-foreground" />
@@ -34,7 +34,7 @@ export function AuthShell({
       <div className="fixed left-6 top-6 z-10 flex items-center gap-3 md:left-10 md:top-10">
         <Link href="/" className="flex items-center gap-3">
           <Image src="/logo.svg" alt="Stranded" width={28} height={28} className="dark:invert" />
-          <span className="font-mono text-sm font-bold uppercase tracking-[0.2em]">Stranded</span>
+          <span className="text-[11px] font-semibold uppercase tracking-[0.05em]">Stranded</span>
         </Link>
       </div>
 
@@ -58,7 +58,7 @@ export function AuthShell({
         {children}
       </div>
 
-      <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+      <div className="fixed inset-x-0 bottom-6 z-10 flex items-center justify-center gap-6 text-[13px] text-muted-foreground">
         <Link href="/contact" className="transition-opacity hover:opacity-60">
           Contact
         </Link>

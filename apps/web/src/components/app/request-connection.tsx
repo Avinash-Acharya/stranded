@@ -51,7 +51,7 @@ export function RequestConnection({ className }: { className?: string }) {
       </div>
       <a
         href={href}
-        className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap border border-foreground bg-transparent px-4 py-2 font-mono text-xs uppercase tracking-widest text-foreground transition-colors duration-200 hover:bg-foreground hover:text-background"
+        className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap border border-foreground bg-transparent px-4 py-2 text-[13px] text-foreground transition-colors duration-200 hover:bg-foreground hover:text-background"
       >
         Request a connection
       </a>

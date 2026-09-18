@@ -173,7 +173,7 @@ export function MailboxTool({
 
   return (
     <div className="mt-6 border-t border-border pt-6">
-      <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
         Read an existing mailbox
       </p>
       <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">

@@ -171,7 +171,7 @@ export default function DashboardDeveloperPage() {
             })}
 
             <Card className="p-5">
-              <h2 className="mb-2 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-foreground">
+              <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-foreground">
                 What it can and cannot reach
               </h2>
               <p className="text-[13px] leading-relaxed text-muted-foreground">

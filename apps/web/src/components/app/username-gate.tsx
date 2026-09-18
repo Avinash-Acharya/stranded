@@ -49,7 +49,7 @@ export function UsernameGate({ onSet }: { onSet: (username: string) => void }) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--page-bg)] px-6">
       <Card className="w-full max-w-sm p-6">
-        <h1 className="mb-2 font-mono text-sm font-bold uppercase tracking-[0.2em]">Pick a username</h1>
+        <h1 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.05em]">Pick a username</h1>
         <p className="mb-6 text-sm text-muted-foreground">
           Unique within this team - shown wherever your actions are attributed (activity, memory, approvals).
         </p>

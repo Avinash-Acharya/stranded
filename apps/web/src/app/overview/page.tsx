@@ -186,7 +186,7 @@ function StatTile({
         aria-hidden
       />
       <div className="min-w-0">
-        <p className="mb-1 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
           {label}
         </p>
         <p className={cn("font-sans text-3xl font-bold tabular-nums leading-none", live && "text-ok")}>

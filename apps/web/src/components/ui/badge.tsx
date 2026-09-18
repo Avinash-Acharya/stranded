@@ -1,8 +1,12 @@
 import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-// Still the outlined mono-uppercase rectangle it always was - not a pill.
-// Two changes: the literal Tailwind colour pairs (`text-green-700
+// A pill since 19 Sep 2026, and no longer shouted. It was an outlined
+// mono-uppercase rectangle, which at 11px with 0.1em of tracking took twice
+// the width of the word it carried and read as a stamp rather than as a
+// status. The tone tokens below are unchanged - this is type and shape only.
+//
+// Earlier, and still true: the literal Tailwind colour pairs (`text-green-700
 // dark:text-green-400`) are gone in favour of the status tokens, so a tone
 // means the same thing everywhere and dark mode is tuned in one place; and
 // the tone now carries a faint fill behind it, which is what makes a badge
@@ -30,14 +34,14 @@ export function Badge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-xs border px-2 py-0.5",
-        "font-mono text-[11px] font-bold uppercase tracking-widest",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5",
+        "text-[11px] font-semibold",
         tones[tone],
         className,
       )}
       {...props}
     >
-      {dot && <span aria-hidden className="h-1.5 w-1.5 shrink-0 bg-current" />}
+      {dot && <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />}
       {children}
     </span>
   );

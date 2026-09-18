@@ -65,7 +65,7 @@ export function StuckAgents() {
         <Card key={a.name} className="border-warn-line p-5">
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <p className="font-sans text-base font-bold">{a.displayName}</p>
-            <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <span className="text-[13px] text-muted-foreground">
               {a.name}
             </span>
             <Badge tone="wait">Cleanup stuck</Badge>

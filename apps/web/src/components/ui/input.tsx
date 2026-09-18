@@ -12,16 +12,22 @@ import { cn } from "@/lib/utils";
 // input on the page - loud when idle and no louder when focused, so nothing
 // told you where the cursor was.
 //
-// Now: the same 2px rule, but drawn in --input (a dimmed foreground) rather
-// than at full strength, on --sunken - a surface a step *below* the card it
-// sits in, which is what makes a field read as something you type into
-// rather than as another panel. Focus takes the border to full foreground,
-// so the loud state is the one that means something.
+// Now: a hairline on --sunken, a surface a step *below* the card it sits in,
+// which is what makes a field read as something you type into rather than as
+// another panel. Focus takes the border to full foreground, so the loud state
+// is the one that means something.
+//
+// TWO CHANGES ON 19 Sep 2026. The rule went 2px -> 1px, for the reason every
+// other 2px rule in the app did (globals.css's header note). And the VALUE is
+// sans now: a field was rendering what people type in JetBrains Mono, so a
+// team name, an agent's instructions and a support email were all set in a
+// typeface this system reserves for ids and codes. Where the value genuinely
+// is a token - an API key, a webhook secret - the call site asks for mono.
 const field = [
-  "w-full rounded-md border-2 border-input bg-sunken px-3 py-2",
-  "font-mono text-[13px] text-foreground placeholder:text-muted-foreground/70",
+  "w-full rounded-md border border-border bg-sunken px-3 py-2",
+  "text-[13px] text-foreground placeholder:text-muted-foreground/70",
   "outline-none transition-colors duration-150",
-  "hover:border-foreground/70 focus:border-foreground",
+  "hover:border-input focus:border-foreground",
   "focus-visible:outline-none",
   "disabled:cursor-not-allowed disabled:opacity-50",
 ].join(" ");
@@ -55,7 +61,7 @@ export function Field({
 }) {
   return (
     <label className={cn("block", className)} {...props}>
-      <span className="mb-1.5 block font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+      <span className="mb-1.5 block text-[12px] font-medium text-foreground">
         {label}
       </span>
       {children}

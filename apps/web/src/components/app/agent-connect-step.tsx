@@ -169,7 +169,7 @@ export function AgentConnectStep({
       <div className="mt-8 flex items-center justify-between border-t border-border pt-4">
         <button
           onClick={onDone}
-          className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+          className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
         >
           {neededTools.length + neededConnections.length > 0 ? "Skip for now" : "Continue"}
         </button>

@@ -460,7 +460,7 @@ export function FleetGraph({
                           <p className="font-sans text-base font-bold leading-tight">{a.displayName}</p>
                           {a.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </div>
-                        <p className="truncate font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                        <p className="truncate text-[13px] text-muted-foreground">
                           {a.name}
                         </p>
                       </div>
@@ -517,7 +517,7 @@ export function FleetGraph({
             <div ref={registerNode(ADD_NODE)}>
               <button
                 onClick={onAddAgent}
-                className="flex w-full items-center justify-center gap-2 border-2 border-dashed border-border-strong bg-transparent p-4 font-mono text-xs uppercase tracking-widest text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
+                className="flex w-full items-center justify-center gap-2 border-2 border-dashed border-border-strong bg-transparent p-4 text-[13px] text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
               >
                 <Plus className="h-4 w-4" />
                 Add agent

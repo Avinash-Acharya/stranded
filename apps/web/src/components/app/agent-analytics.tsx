@@ -35,7 +35,7 @@ type UsageSummary = {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className="text-[12px] text-muted-foreground">{label}</p>
       <p className="font-mono text-2xl font-bold text-foreground">{value}</p>
     </div>
   );

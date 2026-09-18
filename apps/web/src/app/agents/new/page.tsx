@@ -223,7 +223,7 @@ export default function NewAgentPage() {
                     type="button"
                     onClick={() => setKeyMode("existing")}
                     className={cn(
-                      "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                      "rounded-lg border border-border-strong px-2 py-2 text-[13px] transition-colors",
                       keyMode === "existing"
                         ? "bg-foreground text-background"
                         : "bg-card text-foreground hover:bg-muted",
@@ -235,7 +235,7 @@ export default function NewAgentPage() {
                     type="button"
                     onClick={() => setKeyMode("new")}
                     className={cn(
-                      "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                      "rounded-lg border border-border-strong px-2 py-2 text-[13px] transition-colors",
                       keyMode === "new"
                         ? "bg-foreground text-background"
                         : "bg-card text-foreground hover:bg-muted",
@@ -397,7 +397,7 @@ export default function NewAgentPage() {
             <div className="mt-4 text-center">
               <button
                 onClick={() => setStep("tools")}
-                className="font-mono text-xs uppercase tracking-widest text-muted-foreground underline-offset-4 hover:underline"
+                className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
               >
                 Skip — I&rsquo;ll write its instructions myself
               </button>

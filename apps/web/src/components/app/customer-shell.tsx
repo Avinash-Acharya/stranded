@@ -256,6 +256,10 @@ export function CustomerShell({
         aside={(close) => (
           <CustomerAgentSwitcher active={active} teams={teams} onNavigate={close} />
         )}
+        // Only inside an agent. On the account-level pages the crumb would be
+        // an agent this page is not about - the selection is sticky, so there
+        // is almost always one resolved even on /dashboard/account.
+        contextLabel={insideAgent ? (agentRow?.displayName ?? active?.agent) : undefined}
         topRight={
           // OUR MARK, ON THE PAGES THAT ARE OURS. Absent inside an agent, on
           // purpose: those pages belong to an operator's product and our
@@ -267,9 +271,9 @@ export function CustomerShell({
               href="/"
               className="flex items-center gap-2 text-muted-foreground transition-colors hover:text-foreground"
             >
-              <span className="font-mono text-[10px] uppercase tracking-[0.2em]">Hosted on</span>
+              <span className="text-[12px]">Hosted on</span>
               <Image src="/logo.svg" alt="" width={16} height={16} className="dark:invert" />
-              <span className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.05em]">
                 Stranded
               </span>
             </Link>
@@ -283,7 +287,7 @@ export function CustomerShell({
             // it once you are a customer.
             <a
               href={agentListingHref(active.team, active.agent)}
-              className="mt-6 flex items-center gap-3 border-l-2 border-transparent px-4 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="mt-6 flex items-center gap-3 border-l-2 border-transparent px-4 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
               <span className="flex-1 truncate">Public page</span>
@@ -370,7 +374,7 @@ function CustomerAllAgentsBrand({
         {/* Nothing rather than "0 agents" while the roster loads - a count
             that starts wrong and corrects itself is worse than a line that
             arrives a moment late. */}
-        <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+        <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
           {teams === undefined
             ? "your dashboard"
             : agents === 0
@@ -441,7 +445,7 @@ function CustomerAgentSwitcher({
           {/* Who runs this, on every page rather than only in the Terms. Our
               domain and our certificate are otherwise the only signal a
               customer has about whose software is answering them. */}
-          <span className="mt-0.5 block truncate font-mono text-[10px] uppercase tracking-[0.15em] text-muted-foreground">
+          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
             by {activeTeam?.name ?? active.team}
           </span>
         </span>
@@ -466,7 +470,7 @@ function CustomerAgentSwitcher({
         >
           {populated.map((team) => (
             <div key={team.slug}>
-              <p className="border-b border-border bg-sunken px-5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+              <p className="border-b border-border bg-sunken px-5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                 {team.name}
               </p>
               {team.agents.map((a) => (
@@ -485,7 +489,7 @@ function CustomerAgentSwitcher({
               setOpen(false);
               onNavigate?.();
             }}
-            className="flex items-center gap-3 border-t border-border px-5 py-2.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="flex items-center gap-3 border-t border-border px-5 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Store className="h-3.5 w-3.5 shrink-0" aria-hidden />
             Find more agents
@@ -519,7 +523,7 @@ function AgentRow({
         {agent.suspended && (
           // Said plainly, with no reason attached - the operator's reason is
           // deliberately never carried to their customer.
-          <span className="mt-0.5 block font-mono text-[10px] uppercase tracking-widest text-err">
+          <span className="mt-0.5 block text-[12px] text-err">
             Unavailable
           </span>
         )}

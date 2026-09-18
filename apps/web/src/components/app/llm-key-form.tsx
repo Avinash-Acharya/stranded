@@ -97,7 +97,7 @@ export function EffortField({
   if (published && levels.length === 0) {
     return (
       <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
-        <span className="font-mono text-[11px] font-bold uppercase tracking-widest">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.05em]">
           No effort control.
         </span>{" "}
         This model doesn&apos;t expose a reasoning-effort setting, so there&apos;s nothing to
@@ -330,7 +330,7 @@ export function LlmKeyForm({
         </Field>
       )}
       <div>
-        <span className="mb-1 block font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+        <span className="mb-1 block text-[13px] text-muted-foreground">
           Provider
         </span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -347,7 +347,7 @@ export function LlmKeyForm({
               disabled={providerLocked}
               onClick={() => onProviderChange(p)}
               className={cn(
-                "rounded-lg border border-border-strong px-2 py-2 font-mono text-[11px] uppercase tracking-widest transition-colors",
+                "rounded-lg border border-border-strong px-2 py-2 text-[13px] transition-colors",
                 provider === p ? "bg-foreground text-background" : "bg-card text-foreground hover:bg-muted",
                 providerLocked && provider !== p && "cursor-not-allowed opacity-40",
               )}
@@ -445,7 +445,7 @@ export function LlmKeyForm({
                 </Select>
               </Field>
               {provider === "openrouter" && (
-                <label className="flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-foreground/70">
+                <label className="flex items-center gap-2 text-[13px] text-foreground/70">
                   <input
                     type="checkbox"
                     checked={showAllOpenRouterModels}

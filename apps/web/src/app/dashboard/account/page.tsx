@@ -173,7 +173,7 @@ export default function DashboardAccountPage() {
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1 sm:flex-row sm:gap-4">
-      <dt className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-muted-foreground sm:w-40 sm:pt-1">
+      <dt className="shrink-0 text-[12px] text-muted-foreground sm:w-40 sm:pt-1">
         {label}
       </dt>
       <dd className="min-w-0 flex-1 text-[13px] leading-relaxed text-muted-foreground">

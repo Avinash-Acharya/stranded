@@ -177,7 +177,7 @@ export default function ApprovalsPage() {
               const input = JSON.parse(a.input_json) as { text: string };
               return (
                 <Card key={a.workflow_id} hover className="p-6">
-                  <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  <p className="mb-3 flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                     {a.agent_name} · requested by{" "}
                     <ActorLabel actorId={a.requested_by} members={members} /> at {a.created_at}
                   </p>
@@ -219,20 +219,20 @@ export default function ApprovalsPage() {
           <div className="space-y-4">
             {memoryConflicts.map((c) => (
               <Card key={c.id} hover className="p-6">
-                <p className="mb-3 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                <p className="mb-3 flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                   <span className="font-bold text-foreground">{c.subject_key}</span> · an unattended
                   run wants to change a fact you wrote at {c.created_at}
                 </p>
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
                   <div className="border-l-2 border-foreground bg-foreground/[0.03] px-4 py-3">
-                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                    <p className="mb-1 flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                       Currently — written by{" "}
                       <ActorLabel actorId={c.existing_written_by} members={members} />
                     </p>
                     <p className="font-serif italic leading-snug">{c.existing_content}</p>
                   </div>
                   <div className="border-l-2 border-warn-line bg-warn-soft px-4 py-3">
-                    <p className="mb-1 flex flex-wrap items-center gap-1 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                    <p className="mb-1 flex flex-wrap items-center gap-1 text-[13px] text-muted-foreground">
                       Proposed — {c.proposed_agent_name} ·{" "}
                       <ActorLabel actorId={c.proposed_written_by} members={members} />
                     </p>

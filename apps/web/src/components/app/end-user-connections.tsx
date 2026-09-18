@@ -126,7 +126,7 @@ function ConnectionRow({
         </Button>
       ) : (
         <span
-          className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-widest text-muted-foreground"
+          className="flex items-center gap-1.5 text-[13px] text-muted-foreground"
           title="Supplied by the operator of this agent"
         >
           {connection.kind === "builder" ? (
@@ -172,7 +172,7 @@ function Logo({ connection }: { connection: MyConnection }) {
         aria-hidden
         className={cn(
           "flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border",
-          "bg-sunken font-mono text-[13px] font-bold uppercase text-muted-foreground",
+          "bg-sunken text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground",
         )}
       >
         {connection.label.slice(0, 1)}

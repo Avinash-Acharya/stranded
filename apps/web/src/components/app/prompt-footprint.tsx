@@ -115,7 +115,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
                   onClick={() => setSystemExpanded((v) => !v)}
                   className="flex w-full items-center justify-between text-left"
                 >
-                  <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     System prompt — ~{data.systemTokens.toLocaleString()} tokens
                   </p>
                   <span className="font-mono text-[11px] text-muted-foreground">
@@ -130,7 +130,7 @@ function LastRequestDebug({ agentName }: { agentName: string }) {
               </div>
 
               <div>
-                <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+                <p className="mb-2 text-[13px] text-muted-foreground">
                   Every tool Think merged in — ~{data.totalToolTokens.toLocaleString()} active tokens
                 </p>
                 <div className="rounded-lg max-h-80 overflow-y-auto border border-border px-3">
@@ -347,7 +347,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
         <div className="space-y-6">
           <div className="rounded-lg flex items-center justify-between border border-border-strong p-4">
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              <p className="text-[13px] text-muted-foreground">
                 Estimated total, every turn
               </p>
               <p className="font-sans text-2xl font-bold tabular-nums">~{total.toLocaleString()} tokens</p>
@@ -358,7 +358,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <p className="mb-2 text-[13px] text-muted-foreground">
               Context blocks — {data.totals.contextTokens.toLocaleString()} tokens
             </p>
             <div className="rounded-lg border border-border px-3">
@@ -369,7 +369,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
           </div>
 
           <div>
-            <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+            <p className="mb-2 text-[13px] text-muted-foreground">
               Connected vendors&apos; tool schemas — {data.vendors
                 .reduce((s, v) => s + v.tokens, 0)
                 .toLocaleString()}{" "}
@@ -388,7 +388,7 @@ export function PromptFootprint({ agentName }: { agentName: string }) {
 
           {data.bucketATools.length > 0 && (
             <div>
-              <p className="mb-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              <p className="mb-2 text-[13px] text-muted-foreground">
                 Built-in tools
               </p>
               <div className="rounded-lg border border-border px-3">

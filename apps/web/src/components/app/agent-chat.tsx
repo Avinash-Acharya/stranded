@@ -705,7 +705,7 @@ export function AgentChat({
                   aria-hidden
                   className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
                 />
-                <span className="truncate font-mono text-[11px] uppercase tracking-widest text-foreground">
+                <span className="truncate text-[13px] text-foreground">
                   {liveLabel}
                 </span>
                 {turnStartedAt !== null && (
@@ -715,7 +715,7 @@ export function AgentChat({
                 )}
               </>
             ) : (
-              <span className="truncate font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
+              <span className="truncate text-[13px] text-muted-foreground">
                 {connected ? `${title} is ready` : STATUS_LABEL[status]}
               </span>
             )}
@@ -754,7 +754,7 @@ export function AgentChat({
               <button
                 type="button"
                 onClick={loadEarlier}
-                className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                className="text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
                 Load earlier messages
               </button>
@@ -781,7 +781,7 @@ export function AgentChat({
                     model; a customer is talking to a product somebody sold
                     them, and the label over its answers is that product's
                     name. */}
-                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   {m.role === "user" ? "You" : title}
                 </p>
                 {/* WHAT THEY ATTACHED, shown back to them. Without this a
@@ -843,7 +843,7 @@ export function AgentChat({
 
             {working && !streamingMessage && (
               <div className="bg-sunken px-5 py-4">
-                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
                   {title}
                 </p>
                 <p className="flex items-center gap-2 font-mono text-[13px] text-muted-foreground">
@@ -872,14 +872,14 @@ export function AgentChat({
 
             {turnError && (
               <div className="px-5 py-4">
-                <p className="mb-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-err">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-err">
                   Did not send
                 </p>
                 <p className="text-sm leading-relaxed text-err">{turnError}</p>
                 <button
                   type="button"
                   onClick={() => setTurnError(null)}
-                  className="mt-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  className="mt-2 text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                 >
                   Dismiss
                 </button>

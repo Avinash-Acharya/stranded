@@ -65,11 +65,11 @@ export function AgentSwitcher({
   const label = current?.displayName ?? (activeAgent ?? "Select agent");
 
   return (
-    <div className="border-b border-border">
+    <div>
       <button
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="mx-3 mb-1.5 flex w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-[13px] font-semibold shadow-raise transition-colors hover:bg-muted justify-between"
       >
         <span className="flex min-w-0 items-center gap-2">
           {/* A dot rather than the org switcher's initial-in-a-square: two
@@ -89,7 +89,7 @@ export function AgentSwitcher({
       </button>
 
       {open && (
-        <div className="border-t border-border bg-sunken py-1">
+        <div className="mx-3 mb-1.5 overflow-hidden rounded-md border border-border bg-card py-1 shadow-pop">
           {live.map((a) => {
             const active = a.name === activeAgent;
             return (
@@ -97,8 +97,8 @@ export function AgentSwitcher({
                 key={a.name}
                 onClick={() => go(a.name)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 px-5 py-2 text-left font-mono text-[11px] uppercase tracking-widest transition-colors hover:bg-muted",
-                  active ? "font-bold text-foreground" : "text-muted-foreground hover:text-foreground",
+                  "flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-muted",
+                  active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span className="truncate">{a.displayName}</span>
@@ -112,7 +112,7 @@ export function AgentSwitcher({
               setOpen(false);
               onNavigate?.();
             }}
-            className="flex w-full items-center gap-2 border-t border-border px-5 py-2 font-mono text-[11px] uppercase tracking-widest text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 py-1.5 pt-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <Plus className="h-3 w-3 shrink-0" />
             <span>New agent</span>
@@ -157,13 +157,11 @@ export function AgentPublicAddress({
       href={href}
       target="_blank"
       rel="noreferrer"
-      className="flex items-center gap-2 border-b border-border px-5 py-2.5 transition-colors hover:bg-muted"
+      className="mx-3 mb-2 flex items-center gap-2 rounded-md px-2.5 py-1.5 transition-colors hover:bg-muted"
       title={`Open ${href} - this agent's public listing`}
     >
       <span className="min-w-0 flex-1">
-        <span className="block font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground/60">
-          Live at
-        </span>
+        <span className="block text-[11px] text-muted-foreground">Live at</span>
         <span className="block truncate font-mono text-[11px] text-foreground">{href}</span>
       </span>
       <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
