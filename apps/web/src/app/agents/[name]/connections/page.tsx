@@ -4,6 +4,7 @@ import { AgentTabShell } from "@/components/app/agent-tab";
 import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
 import { BrowserAccessCard } from "@/components/app/browser-access-card";
 import { EndUserMcpToggle } from "@/components/app/end-user-mcp-toggle";
+import { SandboxAccessCard } from "@/components/app/sandbox-access-card";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { Card } from "@/components/ui/card";
 
@@ -57,6 +58,21 @@ export default function AgentConnectionsPage() {
             canManage={ctx.canManage}
             onSaved={ctx.invalidate}
           />
+          {/* Only when the TEAM holds the add-on. Not drawn-and-disabled:
+              a greyed switch with "upgrade to unlock" beside it is the
+              upsell this product has refused to draw since
+              end-user-schedules.tsx, and a builder who could grant it
+              without the add-on would get an agent carrying a tool that
+              always refuses - which reads as our bug rather than as
+              something they have not got. */}
+          {ctx.config.sandboxAddon && (
+            <SandboxAccessCard
+              agentName={ctx.name}
+              enabled={ctx.config.sandboxAccess ?? false}
+              canManage={ctx.canManage}
+              onSaved={ctx.invalidate}
+            />
+          )}
           <Card className="p-6">
             {/* The explainers sit here rather than only on the org page
                 because this is where connecting actually happens - a guide on

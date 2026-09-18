@@ -213,6 +213,8 @@ import {
   type BrowserAccess,
 } from "./browser-access";
 import { browserToolsFor } from "./browser-tools";
+import { sandboxAccessFromRow, sandboxLimitMessage } from "./sandbox-access";
+import { runCodeTool, type SandboxRunner } from "./tools/run-code";
 import { collectRetrievedText, searchKnowledgeTool } from "./tools/search-knowledge";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
@@ -3058,6 +3060,11 @@ export class StrandedAgent extends Think<Env> {
         -- the two above otherwise: human-written, never patchable, so an
         -- agent cannot read a page that tells it to ask for the internet.
         browser_access     TEXT NOT NULL DEFAULT 'off',
+        -- May this agent run code (18 Sep 2026)? The BUILDER's half of a
+        -- two-party gate - the team also has to hold the sandbox add-on,
+        -- which is an operator switch on TeamDO. Neither answer implies
+        -- the other, and both are off by default. See sandbox-access.ts.
+        sandbox_access     INTEGER NOT NULL DEFAULT 0,
         -- Vestigial (14 Sep 2026). Held the clone/resync propagation counter
         -- for the day and a half that scheme existed; nothing reads or
         -- writes it now that end-user instances share the definition's
@@ -3106,6 +3113,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN browser_access TEXT NOT NULL DEFAULT 'off'`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN sandbox_access INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -5924,6 +5936,37 @@ export class StrandedAgent extends Think<Env> {
   }
 
   /**
+   * The builder's half of the sandbox gate. The other half is the team's
+   * add-on, which only an operator can set (TeamDO.setSandboxAddon) - this
+   * RPC deliberately does not check it. Two answers to two questions, and
+   * neither should be able to imply the other: a builder switching this on
+   * before their team holds the add-on has still said what they want, and
+   * the day the add-on arrives their agent works without them going back to
+   * find a toggle they already pressed.
+   */
+  async setSandboxAccess(enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    if (!current) {
+      writeAgentProfile(this.sql.bind(this), {
+        id: 1,
+        name: this.instanceRef.definitionName,
+        instructions: "",
+        tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+        enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+        model_override: null,
+        updated_at: new Date().toISOString(),
+        disabled_mcp_tools: "{}",
+        recommended_connections: "[]",
+        configured_at: null,
+      });
+    }
+    this.sql`
+      UPDATE agent_profile SET sandbox_access = ${enabled ? 1 : 0} WHERE id = 1
+    `;
+  }
+
+  /**
    * This instance's browser rung. Resolves against the DEFINITION's profile
    * on an end-user instance, exactly the way the schedules and uploads
    * grants do - a customer's own Durable Object never holds a grant of its
@@ -6359,10 +6402,45 @@ export class StrandedAgent extends Think<Env> {
       // must not get forty times the budget.
       take: (kind) => team.recordBrowserUse(kind),
     });
+    // CODE EXECUTION (18 Sep 2026), when the builder granted it for this
+    // agent AND the team holds the add-on.
+    //
+    // THE SPLIT BETWEEN THE TWO CHECKS IS DELIBERATE, and it is the same
+    // shape `end_user_schedules` already uses. The per-agent grant is read
+    // here, synchronously, from the durable profile row - `getTools()`
+    // cannot await. The team's add-on is re-read inside the tool's own
+    // `execute`, which can, so an operator revoking it stops the next CALL
+    // rather than the next deploy. A plain instance field set in
+    // `beforeTurn` would have been the other option and is the one this
+    // codebase has been bitten by twice; the profile row survives
+    // hibernation and a field does not.
+    //
+    // The builder's toggle is only offered once the team holds the add-on
+    // (see the config GET), so a granted agent is one whose team had it at
+    // the time - which is what keeps this from being a tool that is always
+    // present and always refuses.
+    const sandboxTools = sandboxAccessFromRow(this.getAgentProfileRow())
+      ? runCodeTool({
+          // THE TENANT BOUNDARY. this Durable Object's own NAME is the instance key - team + agent + end user -
+          // which is exactly the granularity a container must not be
+          // shared across - one customer's files must never be visible to
+          // another's program. The sandbox Worker re-validates its shape.
+          sandboxId: this.name,
+          runner: this.env.SANDBOX,
+          take: async () => {
+            // The add-on first: a team that no longer holds it must not
+            // spend a slot of a budget it is not entitled to.
+            if (!(await team.hasSandboxAddon())) return false;
+            return team.recordSandboxRun();
+          },
+          limitMessage: sandboxLimitMessage(),
+        })
+      : {};
     const baseTools = {
       ...toolSet,
       ...knowledgeTools,
       ...browserTools,
+      ...sandboxTools,
       search_history: searchHistoryTool(this.session),
     };
     return withTaskManagementIfRunningATask(
@@ -6512,12 +6590,16 @@ export class StrandedAgent extends Think<Env> {
      *  browser-access.ts for what each rung costs, and whose bill it
      *  lands on. */
     browserAccess: BrowserAccess;
+    /** Has the builder switched code execution on for this agent? The
+     *  builder's half of the gate. */
+    sandboxAccess: boolean;
   }> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
       browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
+      sandboxAccess: sandboxAccessFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -7175,6 +7257,20 @@ declare global {
     // `quickAction` is the half that needs the 2026-03-24 compatibility date.
     BROWSER?: BrowserRun;
     LOADER?: WorkerLoader;
+    // The sandbox Worker (`stranded-sandbox`), over a service binding.
+    //
+    // Its own Worker because a container image is provisioned during
+    // `wrangler deploy` and the first one takes minutes - see that app's
+    // wrangler.jsonc. Typed as the narrow `SandboxRunner` interface rather
+    // than the Worker's class, so this Worker does not take a build-time
+    // dependency on the sandbox package for the sake of one method.
+    //
+    // Typed as the narrow interface itself rather than `Service<...>`: the
+    // helper requires the bound Worker's entrypoint CLASS, and importing
+    // that would make this Worker depend on the sandbox package at build
+    // time for the sake of one method signature. A service-binding stub
+    // carries its RPC methods at runtime; `run` is the only one used.
+    SANDBOX: SandboxRunner;
     // Gate for every operator route on this Worker - /debug/platform-secret,
     // /admin/vendors*, /admin/agents* (the kill switch) and /admin/whoami -
     // independent of team identity entirely, since all of them act across
@@ -7580,6 +7676,71 @@ export default {
     // of every agent on the platform. Suspending needs a team id, which the
     // operator has from the web side - and the switch is the safety-critical
     // half, so it ships without waiting for the index.
+    // THE SANDBOX ADD-ON SWITCH (18 Sep 2026). An operator route, beside
+    // the kill switch, and gated on the same PLATFORM_ADMIN_SECRET.
+    //
+    // WHY IT IS HERE AND NOT ON A TEAM ROUTE. Code execution is the one
+    // capability whose cost is ours and is open-ended: a container bills
+    // for every second it is awake, including the sixty it sits idle after
+    // a program ends. There is no builder billing to sell it through
+    // (free-pro.ts - no checkout, no processor, and every account is
+    // comped Pro), so "gated to a paid tier" could only be a gate in name.
+    // Granted deliberately, one team at a time, by the person who pays the
+    // Cloudflare bill. A builder granting themselves an add-on is not a
+    // gate.
+    if (url.pathname === "/admin/sandbox-addon") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          headers: {
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": "GET, POST, OPTIONS",
+            "access-control-allow-headers": "content-type, x-platform-admin-secret",
+          },
+        });
+      }
+      const provided = request.headers.get("x-platform-admin-secret");
+      if (
+        !env.PLATFORM_ADMIN_SECRET ||
+        !(await timingSafeEqualStrings(provided ?? "", env.PLATFORM_ADMIN_SECRET))
+      ) {
+        return Response.json(
+          { error: "Unauthorized" },
+          { status: 401, headers: { "access-control-allow-origin": "*" } },
+        );
+      }
+      const cors = { "access-control-allow-origin": "*" };
+      const teamId = url.searchParams.get("teamId");
+      if (!teamId) {
+        return Response.json({ error: "teamId is required" }, { status: 400, headers: cors });
+      }
+      // Same note as the kill switch below: addressing a TeamDO creates
+      // it, and a mistyped id leaves an empty one behind. Unguarded for
+      // the same reason - there is nothing in this Worker to validate a
+      // team id against.
+      const addonTeam = await getAgentByName(env.TeamDO, teamId);
+
+      if (request.method === "GET") {
+        return Response.json(
+          { teamId, sandboxAddon: await addonTeam.hasSandboxAddon() },
+          { headers: cors },
+        );
+      }
+      if (request.method === "POST") {
+        const body = await request
+          .json<{ enabled?: boolean }>()
+          .catch(() => ({}) as { enabled?: boolean });
+        if (typeof body.enabled !== "boolean") {
+          return Response.json(
+            { error: "enabled must be true or false" },
+            { status: 400, headers: cors },
+          );
+        }
+        await addonTeam.setSandboxAddon(body.enabled);
+        return Response.json({ teamId, sandboxAddon: body.enabled }, { headers: cors });
+      }
+      return Response.json({ error: "Method not allowed" }, { status: 405, headers: cors });
+    }
+
     if (url.pathname === "/admin/agents" || url.pathname.startsWith("/admin/agents/")) {
       if (request.method === "OPTIONS") {
         return new Response(null, {
@@ -8588,6 +8749,15 @@ export default {
           // reason: it lives on `team_agents` because the customer's MCP
           // server needs every agent's answer at once (team-agents.ts).
           endUserMcp: registryRow?.end_user_mcp === 1,
+          // THE TEAM'S HALF OF THE SANDBOX GATE (18 Sep 2026), from TeamDO
+          // rather than the profile, because it is a fact about the team
+          // and not about this agent. Sent so the builder's Connections
+          // tab knows whether to OFFER the code-execution toggle at all:
+          // drawing a switch whose team has no add-on would be the
+          // disabled-control-as-upsell this product refuses to draw, and
+          // would leave a granted agent carrying a tool that always
+          // refuses.
+          sandboxAddon: await team.hasSandboxAddon(),
           toolCatalog: TOOL_CATALOG_ENTRIES,
           // Per-agent model selection: bundled into the same GET so the
           // edit page's model picker doesn't need a second round-trip -
@@ -8640,6 +8810,11 @@ export default {
           // browser `propose_config` can ask for, and the thing asking
           // would be a model that had just read a web page.
           browserAccess?: string;
+          // The fifth (18 Sep 2026): may this agent run code? Only half a
+          // grant on its own - the team's add-on is the other half and is
+          // an operator switch. Same reason as every field above for not
+          // living inside `profile`.
+          sandboxAccess?: boolean;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -8755,6 +8930,12 @@ export default {
           access === "off"
             ? "browser access off"
             : `browser access set to ${access}`,
+        );
+      }
+      if (typeof body.sandboxAccess === "boolean") {
+        await agent.setSandboxAccess(body.sandboxAccess);
+        changeParts.push(
+          body.sandboxAccess ? "code execution enabled" : "code execution disabled",
         );
       }
       // Brief item 4's "your call, keep it simple": folded into this same

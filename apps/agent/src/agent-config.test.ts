@@ -117,6 +117,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     name: "agent_default",
     end_user_uploads: 0,
     browser_access: "off",
+    sandbox_access: 0,
     instructions: "be helpful",
     tools: JSON.stringify(["sentry"]),
     enabled_vendors: "[]",

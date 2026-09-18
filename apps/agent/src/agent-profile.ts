@@ -167,6 +167,23 @@ export interface AgentProfileRow {
    * older deploy rather than to the most powerful value it recognises.
    */
   browser_access: string;
+  /**
+   * May this agent run code in a sandbox (18 Sep 2026)? 0 or 1, off by
+   * default.
+   *
+   * THE BUILDER'S HALF OF A TWO-PARTY GATE. This column alone does not
+   * grant anything: the team also has to hold the sandbox add-on, which is
+   * an operator switch on TeamDO (see sandbox-access.ts for why it is an
+   * operator switch and not a plan tier). A builder can switch this on for
+   * an agent whose team has no add-on and nothing will happen, which is the
+   * right way round - the two answers are to different questions and
+   * neither should be able to imply the other.
+   *
+   * Same security posture as `browser_access` beside it: absent from
+   * `AgentProfileWrite`, never patchable through applyConfigPatch or
+   * propose_config.
+   */
+  sandbox_access: number;
 }
 
 /**
@@ -192,7 +209,7 @@ export interface AgentProfileRow {
  */
 export type AgentProfileWrite = Omit<
   AgentProfileRow,
-  "end_user_schedules" | "end_user_uploads" | "browser_access"
+  "end_user_schedules" | "end_user_uploads" | "browser_access" | "sandbox_access"
 >;
 
 /** Whether this agent's customers may manage their own schedules. Defaults

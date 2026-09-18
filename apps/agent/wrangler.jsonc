@@ -110,6 +110,27 @@
   // Both are declared optional in the Env interface, so a deploy missing
   // either degrades to "this agent cannot browse" instead of throwing
   // mid-turn.
+  // THE SANDBOX WORKER, over a service binding (18 Sep 2026).
+  //
+  // `stranded-sandbox` runs code in a container. It is a separate Worker
+  // because a container image is provisioned during `wrangler deploy` and
+  // the first one takes minutes - putting that in THIS Worker's deploy path
+  // would mean a bad image or a slow registry could block deploying the one
+  // Worker that can never be renamed. See apps/sandbox/wrangler.jsonc.
+  //
+  // `entrypoint` names the RPC class, not the default export: the sandbox
+  // Worker's default fetch handler answers 404 on purpose, so there is
+  // nothing to reach that way.
+  //
+  // The deploy script puts `sandbox` ahead of `agent` in dependency order,
+  // the same as `agent` before `web`.
+  "services": [
+    {
+      "binding": "SANDBOX",
+      "service": "stranded-sandbox",
+      "entrypoint": "SandboxRunner"
+    }
+  ],
   "browser": {
     "binding": "BROWSER"
   },
@@ -343,6 +364,17 @@
       // Not inherited - see the header. Same two bindings as the top level,
       // and the same reasoning; preview is a real internet-reachable Worker
       // spending the same account's browser hours.
+      // Not inherited, like every other binding here. Points at the
+      // PREVIEW sandbox Worker - a preview agent reaching the production
+      // sandbox would run a customer's code against the wrong deployment's
+      // containers and bill the wrong side of the account.
+      "services": [
+        {
+          "binding": "SANDBOX",
+          "service": "stranded-sandbox-preview",
+          "entrypoint": "SandboxRunner"
+        }
+      ],
       "browser": {
         "binding": "BROWSER"
       },

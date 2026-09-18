@@ -7,6 +7,7 @@ import {
   TEAM_WEBHOOK_FIRES_PER_HOUR,
 } from "./agent-webhook";
 import { browserDailyCeiling } from "./browser-access";
+import { SANDBOX_RUNS_PER_DAY } from "./sandbox-access";
 import type { ExportKnowledgeDoc } from "./agent-export";
 import {
   chunkText,
@@ -513,6 +514,27 @@ export class TeamDO extends Agent<Env> {
         retention_days INTEGER NOT NULL DEFAULT 7
       )
     `;
+    // THE SANDBOX ADD-ON (18 Sep 2026). Off for every team until an
+    // operator turns it on, and it is an operator switch rather than a
+    // builder one on purpose.
+    //
+    // Code execution is the first capability whose cost is ours AND whose
+    // cost is open-ended: a browser hour is bounded by how long a page
+    // takes, but a container bills for every second it is awake regardless
+    // of whether it is doing anything. There is no builder billing to sell
+    // it through (free-pro.ts: there is no checkout, no processor, and
+    // DEFAULT_PLAN is "pro" for everyone), so "gated to paid tiers" can
+    // only honestly mean "granted deliberately, one team at a time", not
+    // "unlocked by a tier that nobody is charged for".
+    //
+    // Written through the platform-admin surface on this Worker, the same
+    // way the kill switch is, and never from a team route - a builder
+    // granting themselves an add-on is not a gate.
+    try {
+      this.sql`ALTER TABLE team_settings ADD COLUMN sandbox_addon INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Task 2 of the onboarding redesign: the registry of which agents exist
     // for this team - a pointer/index only (name, display name, status, two
     // display-hint columns), never the agent's actual config, which stays on
@@ -1386,6 +1408,69 @@ export class TeamDO extends Agent<Env> {
     );
     this.sql`
       INSERT INTO instance_creation_rate (id, window_started_at, count)
+      VALUES (1, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  /**
+   * Does this team hold the sandbox add-on? Read on every turn that might
+   * offer code execution, so it is a single indexed row read on a Durable
+   * Object the turn has already woken.
+   *
+   * Defaults CLOSED for a team whose row predates the column, which is the
+   * same answer the column's own DEFAULT gives.
+   */
+  async hasSandboxAddon(): Promise<boolean> {
+    this.ensureReady();
+    const row = this.sql<{ sandbox_addon: number }>`
+      SELECT sandbox_addon FROM team_settings WHERE id = 1
+    `[0];
+    return row?.sandbox_addon === 1;
+  }
+
+  /** Operator-only. See the column's comment for why this is not a builder
+   *  switch. Called from the platform-admin surface on this Worker. */
+  async setSandboxAddon(enabled: boolean): Promise<void> {
+    this.ensureReady();
+    this.sql`
+      INSERT INTO team_settings (id, sandbox_addon) VALUES (1, ${enabled ? 1 : 0})
+      ON CONFLICT(id) DO UPDATE SET sandbox_addon = ${enabled ? 1 : 0}
+    `;
+  }
+
+  /**
+   * The per-team, per-day code-execution window (18 Sep 2026).
+   *
+   * A THIRD counter rather than a kind inside `recordBrowserUse`, for the
+   * reason that one gives for not being part of `recordTriggerFire`: these
+   * bound different resources with different prices. A browser call spends
+   * browser-hours; a sandbox run spends container memory-seconds and,
+   * crucially, keeps spending them for a minute after the program ends.
+   */
+  async recordSandboxRun(): Promise<boolean> {
+    this.ensureReady();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS sandbox_run_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM sandbox_run_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      SANDBOX_RUNS_PER_DAY,
+      DAY_MS,
+    );
+    this.sql`
+      INSERT INTO sandbox_run_rate (id, window_started_at, count)
       VALUES (1, ${next.windowStartedAt}, ${next.count})
       ON CONFLICT(id) DO UPDATE SET
         window_started_at = ${next.windowStartedAt}, count = ${next.count}

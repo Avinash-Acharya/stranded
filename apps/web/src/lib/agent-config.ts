@@ -63,6 +63,17 @@ export type AgentConfigResponse = {
    *  rendered without the UI being updated to say what it costs. Read
    *  defensively anyway: an older Worker answers without the field. */
   browserAccess: "off" | "read" | "drive";
+  /** Has the builder switched code execution on for this agent (18 Sep
+   *  2026)? Half a grant on its own - see `sandboxAddon`. */
+  sandboxAccess: boolean;
+  /** Does this agent's TEAM hold the sandbox add-on? An operator switch,
+   *  not a plan tier and not anything a builder can set.
+   *
+   *  Sent so the Connections tab knows whether to OFFER the code-execution
+   *  toggle at all. A switch drawn for a team without the add-on would be
+   *  the disabled-control-as-upsell this product refuses to draw, and
+   *  would leave a granted agent carrying a tool that always refuses. */
+  sandboxAddon: boolean;
   /** Listing metadata. Lives on the team registry rather than this agent's own
    *  DO, but bundled into this same GET so no tab needs a second round-trip. */
   category: string | null;
