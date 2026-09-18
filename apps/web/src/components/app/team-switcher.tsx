@@ -7,24 +7,31 @@ import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
-// SWITCHED OFF IN THE PRODUCT, AND KEPT (18 Sep 2026). A person creates
-// exactly one team (auth.ts's beforeCreateOrganization enforces it) and in
-// practice is invited into none, so the dropdown's list is always one row
-// long - a control whose only outcome is teaching you it does nothing. It is
-// gone from the sidebar rather than from the repository: the day a builder is
-// genuinely in two teams this is already the right answer, and turning it
-// back on is this one line.
+// BACK IN THE SIDEBAR (19 Sep 2026), and the switch is now data rather than a
+// constant. `MULTI_TEAM_UI` is gone rather than flipped to `true`, because the
+// component below already asks the better version of the question it was
+// hard-coding: it collapses to `TeamLabel` when there is genuinely nothing to
+// switch to and nothing to create, which is the single-team case the flag
+// existed to describe - asked of the session instead of of a developer who
+// guessed once and would have to remember to come back.
 //
-// Typed `boolean` rather than left as the literal `false` deliberately. As a
-// literal, the live branch at its call site narrows to `never` and everything
-// inside it - props, names, types - stops being checked, which is exactly how
-// a component kept for later rots into one that no longer compiles when the
-// day comes.
-export const MULTI_TEAM_UI: boolean = false;
+// It was switched off on 18 Sep on the grounds that a person creates exactly
+// one team and is invited into none. The first half is still enforced
+// (auth.ts's beforeCreateOrganization); the second half was a guess about how
+// the product gets used, and it no longer holds. A second admin is something
+// builders are now told to add on purpose: an agent that takes money outlives
+// the one Google account that created it, ownership cannot be transferred
+// (`beforeUpdateMemberRole` refuses to mint a second owner), and with
+// Google-only sign-in and no mail provider there is no password to reset and
+// no recovery link to send. An admin can do everything the owner can except
+// delete the team, which makes them the only spare key that exists. Anyone who
+// accepts one of those invitations is in two teams and needs a way between
+// them - and this is it.
 
-// The sidebar's team line when there is nothing to switch to, which is now
-// every sidebar. Lifted out of TeamSwitcher's own single-team branch so the
-// two cannot drift apart while one of them is switched off.
+// The sidebar's team line when there is nothing to switch to. Lifted out of
+// TeamSwitcher's own single-team branch back when the switcher was behind a
+// flag; kept separate because AppShell has no org-count of its own and this is
+// what TeamSwitcher returns for that case anyway.
 export function TeamLabel({ name }: { name: string }) {
   return (
     <p className="border-b border-border px-5 py-3 font-mono text-[11px] uppercase tracking-widest text-muted-foreground">

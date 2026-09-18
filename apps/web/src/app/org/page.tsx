@@ -262,11 +262,11 @@ export default function OrgPage() {
     // "Create one" is a dead end - so any membership at all gets the
     // picker, and only a user with zero teams sees the create screen.
     if (orgs && orgs.length > 0) {
-      // THE LAST WAY BETWEEN TEAMS, and since 18 Sep 2026 the only one: the
-      // sidebar switcher is switched off (team-switcher.tsx's MULTI_TEAM_UI),
-      // because one person has one team. This screen stays regardless - it is
-      // not builder chrome, it renders only when a session has no active
-      // organization at all, and without it that session has no way in.
+      // Not the only way between teams - the sidebar switcher is back as of
+      // 19 Sep 2026 - but the only one that works from here, and this screen
+      // stays regardless: it is not builder chrome, it renders only when a
+      // session has no active organization at all, and without it that
+      // session has no way in.
       return (
         <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
           <p className="mb-1 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground">
@@ -427,7 +427,20 @@ export default function OrgPage() {
       {/* Demoted from the top of the page, and renamed. Most builders here are
           one person; a roster was never the first thing they needed to see,
           and calling it "Members" made this read as a collaboration product
-          rather than as the access control it actually is. */}
+          rather than as the access control it actually is.
+
+          The copy under it says what a second person is FOR (19 Sep 2026).
+          Two people co-writing one agent is not a thing this product does -
+          an agent is configured by talking to it, which is one socket into
+          one Durable Object - so anyone reading this as a collaboration
+          feature is being set up to wonder why it is here. What it is for is
+          continuity: ownership cannot be transferred (auth.ts's
+          beforeUpdateMemberRole), sign-in is Google-only so there is no
+          password to reset, and there is no mail provider to send a recovery
+          link with. An admin is the only spare key that exists, and the
+          owner/admin split already draws the right line by accident - the
+          only owner-only routes in the product are the two that delete the
+          team (server.ts's offboard/archive and offboard/destroy). */}
       <section id="members" className="scroll-mt-24">
         <SectionHeader label="People with access" count={org.members?.length ?? 0} />
         <Card>
@@ -483,9 +496,23 @@ export default function OrgPage() {
           )}
         </Card>
         {canManageMembers && (
-          <p className="mt-3 text-[13px] text-muted-foreground">
-            A team has one owner — whoever created it. Everyone else is an admin or a member.
-          </p>
+          <div className="mt-3 space-y-2 text-[13px] leading-relaxed text-muted-foreground">
+            <p>
+              A team has one owner — whoever created it — and that cannot be handed over.
+              Everyone else is an admin or a member.
+            </p>
+            <p>
+              An <strong className="font-semibold text-foreground">admin</strong> can do
+              everything the owner can except delete the team. That makes them your spare
+              key: sign-in here is Google-only, so if you ever lose that account, an admin
+              is the only person who can keep your published agents running.
+            </p>
+            <p>
+              A <strong className="font-semibold text-foreground">member</strong> can talk to
+              your agents but cannot change them — no config, no keys, no connected accounts,
+              and no customer list.
+            </p>
+          </div>
         )}
         {/* Shown to everyone, not just admins: how full the team is isn't
             privileged information about a team you're already in, and a
@@ -545,7 +572,7 @@ export default function OrgPage() {
       )}
 
       <section id="invite" className="scroll-mt-24">
-        <SectionHeader label="Invite a member" />
+        <SectionHeader label="Invite someone" />
         <Card className="p-6">
           {/* At the cap the form goes away rather than staying live and
               failing on submit. The server refuses it either way
@@ -590,6 +617,16 @@ export default function OrgPage() {
                 {error}
               </p>
             )}
+            {/* The role picker is two words with no explanation anywhere near
+                it, and the difference between them is "can keep the business
+                running if you vanish" versus "can send the agent a message".
+                Say it beside the control rather than only in the section
+                above, which is a scroll away once this form is in view. */}
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {inviteRole === "admin"
+                ? "An admin can do everything you can except delete the team — including your model keys and connected accounts. Invite someone at this level if you want a spare key to your live agents."
+                : "A member can talk to your agents, and change nothing about them. Choose admin instead if you want someone who could keep your agents running without you."}
+            </p>
             <Button type="submit">Invite</Button>
             {seatsCapped && (
               <p className="text-[13px] text-muted-foreground">

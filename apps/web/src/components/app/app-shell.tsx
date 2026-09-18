@@ -8,7 +8,7 @@ import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users } from "lucide-
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { UsernameGate } from "@/components/app/username-gate";
-import { MULTI_TEAM_UI, TeamLabel, TeamSwitcher } from "@/components/app/team-switcher";
+import { TeamSwitcher } from "@/components/app/team-switcher";
 import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
 import {
@@ -48,11 +48,12 @@ import { cn } from "@/lib/utils";
 // which is the former eleven-card `/agents/[name]` page split into real
 // routes (lib/agent-nav.ts). Everything after it is org-wide.
 //
-// THE FIRST OF THOSE THREE QUESTIONS IS NO LONGER ASKED (18 Sep 2026). A
-// person creates exactly one team and is invited into none, so the top slot
-// states the team rather than offering to change it (`TeamLabel`). The
-// switcher is still here, behind `MULTI_TEAM_UI` - see team-switcher.tsx for
-// why it is kept rather than deleted.
+// THE FIRST OF THOSE THREE QUESTIONS IS ASKED AGAIN (19 Sep 2026), after a
+// day behind a flag. TeamSwitcher decides for itself whether there is
+// anything to ask about - one team and no second one creatable renders as a
+// plain label, exactly what the flag used to hard-code - so the branch that
+// used to live here is gone. See team-switcher.tsx for why being in two teams
+// stopped being hypothetical.
 //
 // WHAT WENT: `/agents` (the list - the picker in the sidebar is the list now)
 // and `/memory` (team memory is not what this product does any more; the
@@ -480,15 +481,11 @@ export function AppShell({
           org
             ? (close) => (
                 <>
-                  {MULTI_TEAM_UI ? (
-                    <TeamSwitcher
-                      activeOrgId={org.id}
-                      activeOrgName={org.name}
-                      onNavigate={close}
-                    />
-                  ) : (
-                    <TeamLabel name={org.name} />
-                  )}
+                  <TeamSwitcher
+                    activeOrgId={org.id}
+                    activeOrgName={org.name}
+                    onNavigate={close}
+                  />
                   <AgentSwitcher activeAgent={activeAgent} onNavigate={close} />
                   {/* Directly under the picker, so the address of the agent
                       being edited is true on every tab rather than on one card
