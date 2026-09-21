@@ -59,6 +59,12 @@ import {
   type ConsumeResult,
 } from "./allowance";
 import {
+  billingMonth,
+  type BillableUsage,
+  getBillableUsage,
+  recordBillableRun,
+} from "./billable-runs";
+import {
   getEndUserAgentBriefs as getEndUserAgentBriefRows,
   getUsageByAgent as getUsageByAgentRows,
   getUsageSummary as getUsageSummaryRow,
@@ -684,6 +690,27 @@ export class TeamDO extends Agent<Env> {
     this.sql`
       CREATE INDEX IF NOT EXISTS idx_end_user_allowance_lookup
       ON end_user_allowance (end_user_id, agent_name)
+    `;
+    // LAYER 1's METER (21 Sep 2026): what STRANDED bills this builder for, as
+    // opposed to `end_user_allowance` directly above, which is what the
+    // builder's own customers bought from them. billable-runs.ts's header has
+    // the full reasoning, including why the D1 entitlement ledger cannot be
+    // this number - short version: the builder writes it.
+    //
+    // The composite PRIMARY KEY is what makes the counter idempotent-shaped
+    // (one row per person per month, upserted) and what makes the read one
+    // indexed scan of a single month. `end_user_id` is '' for the builder's
+    // own instances and never NULL - see BUILDER_SENTINEL for why that
+    // distinction is load-bearing in SQLite.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS billable_run (
+        month       TEXT NOT NULL,
+        end_user_id TEXT NOT NULL,
+        runs        INTEGER NOT NULL,
+        first_at    INTEGER NOT NULL,
+        last_at     INTEGER NOT NULL,
+        PRIMARY KEY (month, end_user_id)
+      )
     `;
     // Is this agent metered at all? Off for every agent that exists today,
     // and it has to be: the check in beforeTurn refuses a customer with no
@@ -1327,8 +1354,32 @@ export class TeamDO extends Agent<Env> {
    * Returns whether this fire is allowed, and counts it either way: the point
    * is to bound spend across the team, and a refused fire still proves the
    * team is over.
+   *
+   * `"schedule"` joined on 21 Sep 2026, and its absence was the oldest hole
+   * in this counter rather than a deliberate exemption. Every other trigger
+   * was added here on the argument two paragraphs up - spend does not care
+   * what started the turn - while the one trigger that fires unattended,
+   * forever, without anybody present was bounded only by the per-INSTANCE
+   * ceiling. Five agents each sitting under their own 200/hour is 1,000/hour
+   * for the team, which is exactly the five-times-over arithmetic this
+   * counter exists to prevent, and `INSTANCE_RUNS_PER_HOUR`'s own comment
+   * says a single instance "has no business out-running what the whole team
+   * is allowed". It was out-running it by construction.
+   *
+   * Counted for a BUILDER's schedules too, unlike `"chat"` just above, which
+   * is end-user only. The asymmetry is not an inconsistency: a builder typing
+   * into their own agent is present, bounded by their own patience, and stops
+   * when they close the tab. A schedule they armed in March is none of those
+   * things.
+   *
+   * Against the 10-minute floor this is 6 fires/hour/task, so the shared 200
+   * absorbs 33 saturated schedules before it bites - which is what
+   * `MAX_AGENT_TASKS` is derived from, and why raising one means revisiting
+   * the other.
    */
-  async recordTriggerFire(kind: "webhook" | "email" | "slack" | "mcp" | "chat"): Promise<boolean> {
+  async recordTriggerFire(
+    kind: "webhook" | "email" | "slack" | "mcp" | "chat" | "schedule",
+  ): Promise<boolean> {
     this.ensureReady();
     this.sql`
       CREATE TABLE IF NOT EXISTS team_webhook_rate (
@@ -1365,6 +1416,38 @@ export class TeamDO extends Agent<Env> {
   /** The original name, kept so the webhook path reads the way it always did. */
   async recordWebhookFire(): Promise<boolean> {
     return this.recordTriggerFire("webhook");
+  }
+
+  /**
+   * Count one run against what Stranded bills this builder for.
+   *
+   * SEPARATE FROM `recordTriggerFire` ABOVE, and the distinction is the one
+   * `recordKnowledgeIngest` already draws: that counter is a CEILING and this
+   * one is a METER. A ceiling refuses; a meter never does. Folding the two
+   * together would mean either a bill that stops counting at 200 an hour or a
+   * ceiling that cannot be raised without changing the price.
+   *
+   * Never returns anything, for the same reason: there is no answer a caller
+   * could act on. Whether a builder may keep running is a question about
+   * their wallet balance, which lives in D1 and which this Worker cannot read
+   * (CLAUDE.md) - so the gate is `web`'s to build, on the way in, and this is
+   * only the record of what happened.
+   *
+   * `endUserId` is null for the builder's own instances.
+   */
+  async recordBillableRun(endUserId: string | null): Promise<void> {
+    this.ensureReady();
+    recordBillableRun(this.sql.bind(this), endUserId);
+  }
+
+  /**
+   * One month's usage, for `web` to price and settle. `month` is 'YYYY-MM'
+   * UTC; omitting it means the month in progress, which is what a builder
+   * looking at their own billing page is asking about.
+   */
+  async getBillableUsage(month?: string): Promise<BillableUsage> {
+    this.ensureReady();
+    return getBillableUsage(this.sql.bind(this), month ?? billingMonth(Date.now()));
   }
 
   /**

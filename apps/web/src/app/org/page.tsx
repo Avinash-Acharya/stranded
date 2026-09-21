@@ -385,7 +385,23 @@ export default function OrgPage() {
           home now and this is where the workspace around them is configured -
           starting with the public address, which is the single most
           product-shaped fact about an organization here and appeared nowhere. */}
-      <PageHeader eyebrow="Workspace" title={org.name} />
+      <PageHeader
+        eyebrow="Workspace"
+        title={org.name}
+        // Billing is its own page rather than a section here, because this
+        // one is already eight sections long and because what Stranded
+        // charges a team has nothing to do with who is in it. Reachable from
+        // the header rather than the sidebar: owners and admins go looking
+        // for it, and a nav row leading to "you are not allowed" for every
+        // member is the disabled-control-as-upsell this app refuses to draw.
+        action={
+          canManageMembers ? (
+            <LinkButton href="/org/billing" variant="outline">
+              Billing
+            </LinkButton>
+          ) : null
+        }
+      />
 
       <PageBody width="narrow">
       <PageToc

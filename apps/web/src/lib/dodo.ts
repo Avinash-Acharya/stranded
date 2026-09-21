@@ -1,0 +1,252 @@
+import { timingSafeEqual } from "./secret-box";
+
+/**
+ * DODO PAYMENTS - LAYER 1 ONLY (21 Sep 2026). Stranded billing its own
+ * builders, through Stranded's own merchant account, with Stranded's own API
+ * key.
+ *
+ * READ THIS BEFORE "FIXING" THE FACT THAT THIS FILE HOLDS A WRITE-CAPABLE
+ * PAYMENT CREDENTIAL. CLAUDE.md says "No Stripe API keys, restricted or
+ * otherwise. Inbound webhooks only." That rule governs LAYER 2 - a builder's
+ * own customers paying the builder, through the builder's own processor,
+ * money Stranded never touches and must never be able to touch, because an
+ * India-based entity cannot act as a payment aggregator. Nothing here goes
+ * near that. This is the ordinary, boring thing every SaaS does: charge your
+ * own customers on your own account. The two layers share a word and nothing
+ * else, and conflating them in either direction is the mistake this paragraph
+ * exists to prevent.
+ *
+ * WHY DODO RATHER THAN STRIPE, for this half. Dodo is merchant of record:
+ * they own the transaction, calculate and remit sales tax and VAT in the
+ * buyer's jurisdiction, and hand us a settled amount. Their API makes that
+ * structural rather than optional - `tax_category` is a REQUIRED field on a
+ * product, which is not a shape a pure gateway would have. For an India-based
+ * entity selling software to builders in thirty countries, that is the
+ * difference between a payments integration and a tax department.
+ *
+ * WHY NOT THE `dodopayments` SDK. It is a Node-targeted client and this runs
+ * on Workers; the two calls we make are a POST and an HMAC, which is less
+ * code than the shim would be. Both are written against Dodo's published API
+ * rather than from memory - the checkout shape from `POST /checkouts` in
+ * their TypeScript SDK reference, the signature scheme from their webhooks
+ * page, which states outright that they follow Standard Webhooks. Re-verify
+ * before changing either; a doc asserting vendor behaviour is not evidence of
+ * it (CLAUDE.md).
+ *
+ * WHY NOT DODO'S OWN CREDIT ENTITLEMENTS, which exist and would hold the
+ * balance for us. Three reasons, in order of weight: the deduction is
+ * computed from facts that only exist on our side (active end users, runs on
+ * our Durable Objects), so we would compute locally and then push - the same
+ * failure mode that made their usage meters wrong for this; the gate that
+ * refuses work has to read a balance on the hot path, and a remote balance is
+ * a network call to refuse a run; and adopting their credit model commits our
+ * pricing to its shape before we know our own. The wallet is ~120 lines and
+ * reversible. See `wallet.ts`.
+ */
+
+/** Dodo's two environments. Live is the default so a missing variable fails
+ *  closed into "real money" rather than silently taking test payments that
+ *  never arrive. */
+function apiBase(env: CloudflareEnv): string {
+  return env.DODO_ENVIRONMENT === "test_mode"
+    ? "https://test.dodopayments.com"
+    : "https://live.dodopayments.com";
+}
+
+export type CheckoutResult =
+  | { ok: true; checkoutUrl: string; sessionId: string }
+  | { ok: false; error: string };
+
+/**
+ * Start a hosted checkout for one wallet top-up.
+ *
+ * `POST /checkouts` with a single-item cart. The product is a pay-what-you-
+ * want one-time product configured once in the Dodo dashboard, which is why
+ * `amount` travels per-session rather than there being one product per
+ * top-up size - a fixed ladder of products would mean a dashboard change
+ * every time somebody wants to add $37.
+ *
+ * `metadata.organizationId` IS THE ENTIRE BINDING between a payment and a
+ * builder, and it is why this route exists at all rather than a static
+ * payment link. The webhook has no session and no cookie; the only reason it
+ * can tell whose wallet to credit is that we put the id there on the way out.
+ * It is echoed back verbatim on the payment event. Never send anything else -
+ * a name or an email here would be a person's data travelling to a third
+ * party for no purpose, and the id is opaque.
+ */
+export async function createTopupCheckout(
+  env: CloudflareEnv,
+  params: { organizationId: string; amountCents: number; returnUrl: string },
+): Promise<CheckoutResult> {
+  const apiKey = env.DODO_API_KEY;
+  const productId = env.DODO_TOPUP_PRODUCT_ID;
+  if (!apiKey || !productId) {
+    return { ok: false, error: "Top-ups are not configured yet." };
+  }
+  try {
+    const res = await fetch(`${apiBase(env)}/checkouts`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        product_cart: [{ product_id: productId, quantity: 1, amount: params.amountCents }],
+        return_url: params.returnUrl,
+        metadata: { organizationId: params.organizationId },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      // Never echoed to the builder - a processor's error body is not written
+      // for them and can carry anything. The caller logs, they get a sentence.
+      return { ok: false, error: `Dodo responded ${res.status}` };
+    }
+    const body = (await res.json()) as { checkout_url?: string; session_id?: string };
+    if (!body.checkout_url || !body.session_id) {
+      return { ok: false, error: "Dodo returned no checkout URL" };
+    }
+    return { ok: true, checkoutUrl: body.checkout_url, sessionId: body.session_id };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "checkout failed" };
+  }
+}
+
+/** Five minutes, the Standard Webhooks recommendation and the same tolerance
+ *  the Stripe adapter uses. Wide enough for clock skew, narrow enough that a
+ *  captured delivery is not replayable tomorrow. */
+const TOLERANCE_SECONDS = 300;
+
+async function hmacSha256Base64(key: ArrayBuffer, message: string): Promise<string> {
+  const imported = await crypto.subtle.importKey(
+    "raw",
+    key,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", imported, new TextEncoder().encode(message));
+  return btoa(String.fromCharCode(...new Uint8Array(sig)));
+}
+
+/**
+ * THE SECRET'S KEY MATERIAL. Standard Webhooks specifies a `whsec_`-prefixed,
+ * base64-encoded secret whose DECODED bytes are the HMAC key, and Dodo says
+ * they follow that spec - but their own "manual verification" prose just says
+ * "using your webhook secret key", which is ambiguous about the decode.
+ *
+ * Rather than guess: if it carries the spec's prefix it is treated as the
+ * spec says, and anything else is used as raw UTF-8. That is three lines and
+ * removes the guess entirely, which is worth more here than elsewhere because
+ * getting it wrong fails in the direction of rejecting genuine payments.
+ */
+export function keyMaterial(secret: string): ArrayBuffer {
+  if (secret.startsWith("whsec_")) {
+    const raw = atob(secret.slice("whsec_".length));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes.buffer;
+  }
+  return new TextEncoder().encode(secret).buffer as ArrayBuffer;
+}
+
+/** "v1,abc v1,def" -> ["abc", "def"]. Space-delimited, versioned, and there
+ *  can be MORE THAN ONE - which is the whole reason this returns a list. A
+ *  secret mid-roll is signed with both, and checking only the first rejects
+ *  half the deliveries: the same lesson the Stripe adapter learned from
+ *  Stripe's own docs, arrived at independently by the same spec. */
+export function parseWebhookSignature(header: string): string[] {
+  return header
+    .split(" ")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith("v1,"))
+    .map((part) => part.slice(3));
+}
+
+export type DodoVerifyResult =
+  | { ok: true; event: DodoEvent }
+  | { ok: true; event: null; ignored: string }
+  | { ok: false; error: string };
+
+export interface DodoEvent {
+  /** The `webhook-id` header. The idempotency key Dodo's own docs name. */
+  id: string;
+  type: string;
+  organizationId: string | null;
+  /** Settled amount in minor units, as Dodo converted it. */
+  amountCents: number | null;
+  currency: string | null;
+  paymentId: string | null;
+}
+
+/**
+ * Verify one Dodo delivery and pull out the four things Layer 1 cares about.
+ *
+ * The signed content is `${webhook-id}.${webhook-timestamp}.${rawBody}` - the
+ * RAW body, read once and never re-serialised, for the reason the Layer 2
+ * hooks route already states at length: parsing and re-encoding reorders keys
+ * and drops whitespace, and every signature scheme signs exact bytes.
+ */
+export async function verifyDodoWebhook(params: {
+  rawBody: string;
+  headers: Headers;
+  signingSecret: string;
+  now?: Date;
+}): Promise<DodoVerifyResult> {
+  const id = params.headers.get("webhook-id");
+  const timestamp = params.headers.get("webhook-timestamp");
+  const signature = params.headers.get("webhook-signature");
+  if (!id || !timestamp || !signature) {
+    return { ok: false, error: "missing webhook-id, webhook-timestamp or webhook-signature" };
+  }
+
+  const ts = Number(timestamp);
+  if (!Number.isFinite(ts)) return { ok: false, error: "malformed webhook-timestamp" };
+  const nowSeconds = Math.floor((params.now?.getTime() ?? Date.now()) / 1000);
+  const age = Math.abs(nowSeconds - ts);
+  if (age > TOLERANCE_SECONDS) {
+    return { ok: false, error: `timestamp outside tolerance (${age}s)` };
+  }
+
+  const expected = await hmacSha256Base64(
+    keyMaterial(params.signingSecret),
+    `${id}.${timestamp}.${params.rawBody}`,
+  );
+  // Every candidate compared, no early exit on a match - same reason the
+  // comparison itself is constant-time.
+  let matched = false;
+  for (const candidate of parseWebhookSignature(signature)) {
+    if (timingSafeEqual(expected, candidate)) matched = true;
+  }
+  if (!matched) return { ok: false, error: "signature mismatch" };
+
+  let body: Record<string, unknown>;
+  try {
+    body = JSON.parse(params.rawBody) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "body is not JSON" };
+  }
+
+  const type = typeof body.type === "string" ? body.type : "";
+  // ONE EVENT TYPE MATTERS. A top-up is a one-time payment that either
+  // succeeded or did not; a failure needs no row, because nothing was
+  // credited and there is nothing to take back. Everything else is a 200 and
+  // a shrug - see the route.
+  if (type !== "payment.succeeded") {
+    return { ok: true, event: null, ignored: type || "untyped" };
+  }
+
+  const data = (body.data ?? {}) as Record<string, unknown>;
+  const metadata = (data.metadata ?? {}) as Record<string, unknown>;
+  return {
+    ok: true,
+    event: {
+      id,
+      type,
+      organizationId: typeof metadata.organizationId === "string" ? metadata.organizationId : null,
+      amountCents: typeof data.total_amount === "number" ? data.total_amount : null,
+      currency: typeof data.currency === "string" ? data.currency : null,
+      paymentId: typeof data.payment_id === "string" ? data.payment_id : null,
+    },
+  };
+}

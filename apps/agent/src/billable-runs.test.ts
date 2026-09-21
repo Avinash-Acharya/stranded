@@ -1,0 +1,137 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import {
+  BUILDER_SENTINEL,
+  billingMonth,
+  getBillableUsage,
+  recordBillableRun,
+  summariseBillableRuns,
+} from "./billable-runs";
+import type { SqlTaggedTemplate } from "./team-agents";
+
+// The arithmetic an invoice is computed from, against real embedded SQLite -
+// same fake-`this.sql` idiom as allowance.test.ts and run-outcomes.test.ts.
+
+function fakeSql(db: DatabaseSync): SqlTaggedTemplate {
+  return <T = Record<string, unknown>>(
+    strings: TemplateStringsArray,
+    ...values: (string | number | boolean | null)[]
+  ): T[] => {
+    let text = strings[0];
+    for (let i = 0; i < values.length; i++) {
+      text += "?" + strings[i + 1];
+    }
+    const bound = values.map((v) => (typeof v === "boolean" ? (v ? 1 : 0) : v));
+    const stmt = db.prepare(text);
+    if (/^\s*select/i.test(text)) return stmt.all(...bound) as T[];
+    stmt.run(...bound);
+    return [] as T[];
+  };
+}
+
+function freshDb(): { sql: SqlTaggedTemplate } {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    CREATE TABLE billable_run (
+      month       TEXT NOT NULL,
+      end_user_id TEXT NOT NULL,
+      runs        INTEGER NOT NULL,
+      first_at    INTEGER NOT NULL,
+      last_at     INTEGER NOT NULL,
+      PRIMARY KEY (month, end_user_id)
+    )
+  `);
+  return { sql: fakeSql(db) };
+}
+
+const JAN = Date.UTC(2026, 0, 15, 12);
+const FEB = Date.UTC(2026, 1, 15, 12);
+
+describe("billingMonth", () => {
+  it("zero-pads so October and January cannot collide", () => {
+    expect(billingMonth(Date.UTC(2026, 9, 1))).toBe("2026-10");
+    expect(billingMonth(Date.UTC(2026, 0, 1))).toBe("2026-01");
+  });
+
+  it("uses UTC, so a run near midnight lands in one month for everybody", () => {
+    // 23:30 on 31 Jan UTC is already February for anyone an hour ahead. The
+    // bill must not depend on which edge answered the request.
+    expect(billingMonth(Date.UTC(2026, 0, 31, 23, 30))).toBe("2026-01");
+  });
+});
+
+describe("recordBillableRun", () => {
+  it("accumulates one row per person per month rather than a row per run", () => {
+    const { sql } = freshDb();
+    for (let i = 0; i < 5; i++) recordBillableRun(sql, "user_a", JAN);
+    const usage = getBillableUsage(sql, "2026-01");
+    expect(usage.runs).toBe(5);
+    expect(usage.activeEndUsers).toBe(1);
+  });
+
+  it("counts distinct customers, which a total alone could never recover", () => {
+    const { sql } = freshDb();
+    recordBillableRun(sql, "user_a", JAN);
+    recordBillableRun(sql, "user_a", JAN);
+    recordBillableRun(sql, "user_b", JAN);
+    const usage = getBillableUsage(sql, "2026-01");
+    expect(usage.runs).toBe(3);
+    expect(usage.activeEndUsers).toBe(2);
+  });
+
+  it("keeps the builder's own runs out of the active-customer count", () => {
+    const { sql } = freshDb();
+    recordBillableRun(sql, null, JAN);
+    recordBillableRun(sql, null, JAN);
+    recordBillableRun(sql, "user_a", JAN);
+    const usage = getBillableUsage(sql, "2026-01");
+    expect(usage.runs).toBe(3);
+    expect(usage.builderRuns).toBe(2);
+    // The whole point of the audit that produced this table: a builder using
+    // the harness for their own team has zero customers and is still using it.
+    expect(usage.activeEndUsers).toBe(1);
+  });
+
+  it("gives the builder ONE row, not one per turn", () => {
+    // The SQLite NULL-in-a-primary-key trap this file's sentinel exists to
+    // dodge. If `null` reached the column, every turn would insert afresh and
+    // `builderRuns` would still be right while the row count exploded.
+    const { sql } = freshDb();
+    for (let i = 0; i < 4; i++) recordBillableRun(sql, null, JAN);
+    const rows = sql<{ n: number }>`SELECT COUNT(*) AS n FROM billable_run`;
+    expect(rows[0]?.n).toBe(1);
+    expect(getBillableUsage(sql, "2026-01").builderRuns).toBe(4);
+  });
+
+  it("starts a new month at zero with nothing to reset", () => {
+    const { sql } = freshDb();
+    recordBillableRun(sql, "user_a", JAN);
+    recordBillableRun(sql, "user_b", JAN);
+    recordBillableRun(sql, "user_a", FEB);
+    expect(getBillableUsage(sql, "2026-01").activeEndUsers).toBe(2);
+    expect(getBillableUsage(sql, "2026-02").activeEndUsers).toBe(1);
+    // January survives February, because the rows are the evidence behind an
+    // invoice that may still be disputed.
+    expect(getBillableUsage(sql, "2026-01").runs).toBe(2);
+  });
+
+  it("answers zero for a month nobody used, rather than throwing", () => {
+    const { sql } = freshDb();
+    const usage = getBillableUsage(sql, "2026-07");
+    expect(usage).toEqual({ month: "2026-07", runs: 0, builderRuns: 0, activeEndUsers: 0 });
+  });
+});
+
+describe("summariseBillableRuns", () => {
+  it("treats the sentinel as the builder and everything else as a customer", () => {
+    const usage = summariseBillableRuns(
+      [
+        { end_user_id: BUILDER_SENTINEL, runs: 10 },
+        { end_user_id: "user_a", runs: 3 },
+        { end_user_id: "user_b", runs: 1 },
+      ],
+      "2026-03",
+    );
+    expect(usage).toEqual({ month: "2026-03", runs: 14, builderRuns: 10, activeEndUsers: 2 });
+  });
+});

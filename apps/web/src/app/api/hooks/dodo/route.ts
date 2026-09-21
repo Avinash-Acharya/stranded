@@ -1,0 +1,111 @@
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { verifyDodoWebhook } from "@/lib/dodo";
+import { recordWalletEntry } from "@/lib/wallet";
+
+// LAYER 1's WEBHOOK (21 Sep 2026) - Dodo telling us a builder paid US.
+//
+// A SECOND UNAUTHENTICATED WRITE, and the product now has exactly two. The
+// other is `api/hooks/[endpoint]/[secret]`, where a BUILDER's processor
+// reports that a customer paid the BUILDER. That one is per-builder, so its
+// URL carries an endpoint id and a path secret to say whose it is. This one
+// is ours, singular, with one signing secret in the environment - so the URL
+// is fixed and the signature is the entire authentication. It is enough: the
+// same statement is true of the other route, where the id and the secret only
+// ever served to pick which key to verify against.
+//
+// THE SAME FOUR RULES THAT ROUTE LEARNED THE HARD WAY, restated because they
+// are properties of webhook delivery rather than of Stripe:
+//
+//   - VERIFY OVER THE RAW BODY. `request.text()` once, then parse. Parsing
+//     and re-serialising reorders keys and drops whitespace; every signature
+//     scheme signs exact bytes.
+//   - NEVER REDIRECT. A 3xx counts as a delivery failure.
+//   - A FINAL ANSWER IS A 200, whatever it says. Duplicate, ignored, and
+//     unmatched are all decisions, not failures, and a non-2xx buys three
+//     days of retries of something that will never succeed. Only a missing
+//     secret or a bad signature is an error, because those are the two a
+//     retry could genuinely fix.
+//   - BE FAST. One HMAC and one indexed insert.
+//
+// IDEMPOTENT ON THE PAYMENT, not on the delivery. `entryKey` names Dodo's
+// payment id, so a redelivered event - which their docs say to expect, and
+// whose `webhook-id` they offer for exactly this - collapses onto the row
+// already there instead of crediting a second $20. The unique index is what
+// enforces that, not this file.
+
+export const dynamic = "force-dynamic";
+
+/** 200 with a reason. Every one of these is a final answer - see above. */
+function done(status: string, detail?: string) {
+  return Response.json({ status, detail }, { status: 200 });
+}
+
+export async function POST(request: Request) {
+  const { env } = await getCloudflareContext({ async: true });
+
+  const signingSecret = env.DODO_WEBHOOK_SECRET;
+  if (!signingSecret) {
+    // 500, not 200: this is our own misconfiguration, the retries are wanted,
+    // and a silent 200 here would drop real payments on the floor during the
+    // window between pointing Dodo at this URL and setting the secret.
+    return Response.json({ error: "webhook secret not configured" }, { status: 500 });
+  }
+
+  const rawBody = await request.text();
+  const verified = await verifyDodoWebhook({
+    rawBody,
+    headers: request.headers,
+    signingSecret,
+  });
+
+  if (!verified.ok) {
+    // The verifier's reasons are short fixed strings, never anything taken
+    // from the request - an echoed body would put attacker-chosen text in
+    // our logs.
+    return Response.json({ error: verified.error }, { status: 400 });
+  }
+  if (!verified.event) {
+    return done("ignored", verified.ignored);
+  }
+
+  const event = verified.event;
+  if (!event.organizationId) {
+    // A payment with no metadata is one that did not come from our checkout
+    // route - a Dodo dashboard test, or a payment link somebody made by hand.
+    // There is no wallet to credit and no way to guess one. 200, because no
+    // number of retries will grow the field back.
+    return done("unmatched", "payment carried no organizationId");
+  }
+  if (typeof event.amountCents !== "number" || event.amountCents <= 0) {
+    return done("ignored", "payment carried no positive amount");
+  }
+
+  // THE ORGANIZATION IS NOT CHECKED AGAINST D1, deliberately, and the reason
+  // is worth writing down because the Layer 2 route does the opposite. There,
+  // the reference travels through a builder's own processor and comes back as
+  // a string somebody could have edited, so it is a claim to verify. Here the
+  // metadata was written by `createTopupCheckout` - by us, from a verified
+  // session - and comes back over a signature only Dodo can produce. A bad id
+  // would credit a wallet nobody can spend, which the foreign key refuses
+  // anyway, and the insert failing is the right outcome for that.
+  const credited = await recordWalletEntry(env.DB, {
+    organizationId: event.organizationId,
+    amountCents: event.amountCents,
+    kind: "topup",
+    note: event.paymentId ? `Dodo payment ${event.paymentId}` : "Dodo top-up",
+    // The PAYMENT, not the delivery - see the header. Falls back to the
+    // webhook id so an event without a payment id still cannot double.
+    entryKey: `dodo:${event.paymentId ?? event.id}`,
+  });
+
+  return done(credited ? "applied" : "duplicate");
+}
+
+/** A GET is what a person does when they paste the URL into a browser to see
+ *  whether it is real. Answer plainly rather than 405. */
+export async function GET() {
+  return Response.json(
+    { status: "ready", detail: "This endpoint accepts signed POST requests from Dodo Payments." },
+    { status: 200 },
+  );
+}

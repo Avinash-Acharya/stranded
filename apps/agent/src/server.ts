@@ -5138,6 +5138,25 @@ export class StrandedAgent extends Think<Env> {
       return { model: suspendedModel(), stopWhen: loopPolicyStopWhen() };
     }
 
+    // LAYER 1's METER (21 Sep 2026). What Stranded bills this builder for,
+    // counted here because `beforeTurn` is the one chokepoint every trigger
+    // passes through - the same argument the suspension check directly above
+    // makes, and the reason an eighth trigger gets billed without anybody
+    // remembering to add it.
+    //
+    // AFTER the suspension check and BEFORE the end-user branch, which is the
+    // only ordering that gets both halves right: a suspended agent is one we
+    // have switched off and must not invoice for, while a builder's own turn
+    // is absolutely billable and would be missed entirely by anything living
+    // inside the `endUserId !== null` branch below.
+    //
+    // COUNTED, NEVER REFUSED. Whether this builder's wallet can still pay is
+    // a D1 question and this Worker does not read D1 (CLAUDE.md), so the gate
+    // belongs on `web`'s side of the door. Deliberately not awaited into the
+    // turn's critical path beyond the RPC itself: this is the third call on a
+    // stub two lines of code have already woken.
+    await team.recordBillableRun(this.instanceRef.endUserId);
+
     // End-user auth (14 Sep 2026), owner-instance turns unaffected: an
     // end-user turn is metered against the team's shared trigger budget
     // (recordTriggerFire's own comment has the full reasoning for why
@@ -6601,6 +6620,22 @@ export class StrandedAgent extends Think<Env> {
         return creds.every(Boolean);
       },
       submit: async (row) => {
+        // THE TEAM'S SHARED TRIGGER BUDGET (21 Sep 2026), and the first thing
+        // checked because everything below it costs something. A schedule is
+        // the one trigger with nobody present to notice it looping, and until
+        // this line it was the only one exempt from the counter every other
+        // trigger answers to - see `recordTriggerFire`'s own comment for the
+        // five-agents-times-200 arithmetic that made the exemption load-bearing.
+        //
+        // REFUSING A FIRE SKIPS IT ENTIRELY rather than running it against a
+        // canned model the way `beforeTurn`'s ceilings do. There is no human
+        // waiting on this turn, so there is nobody to explain the refusal to;
+        // a canned reply would just be a turn's worth of Durable Object time
+        // spent saying nothing into a channel the chat UI already hides.
+        // The next fire is ten minutes away and the window rolls hourly.
+        const teamId = this.instanceRef.teamId;
+        const team = await getAgentByName(this.env.TeamDO, teamId);
+        if (!(await team.recordTriggerFire("schedule"))) return;
         // Set here, not cleared here: submitMessages() resolves once the
         // submission is accepted, not once the turn (and onChatResponse)
         // completes - /debug/message already has to poll
@@ -6613,8 +6648,6 @@ export class StrandedAgent extends Think<Env> {
         // Row 13: deterministic pre-search - see fetchDeterministicKnowledgeContext's
         // own comment for why this exists instead of trusting the model to
         // call search_context (KB §13's verification run: it didn't).
-        const teamId = this.instanceRef.teamId;
-        const team = await getAgentByName(this.env.TeamDO, teamId);
         const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
         const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
         // channel: "schedule" hides this synthetic task prompt from the
@@ -8577,6 +8610,32 @@ export default {
         endUserCount: usage[row.name]?.distinctEndUsers ?? 0,
       }));
       return Response.json({ agents, usageWindowDays: 7 });
+    }
+
+    // LAYER 1's USAGE READ (21 Sep 2026). What Stranded bills this builder
+    // for, in one month. `web` calls this to price and settle; nothing else
+    // reads it.
+    //
+    // TEAM-LEVEL, not agent-level, and that is the point: the question is
+    // "how much did this BUILDER use", which no single agent's Durable Object
+    // can answer and which asking each one in turn would answer five times
+    // over for a customer who uses two agents. `billable_run` lives on TeamDO
+    // precisely because it is the only store that sees every agent at once.
+    //
+    // OWNER/ADMIN. This is the builder's own bill; a team member who can chat
+    // to an agent has no business with what the team is charged, the same line
+    // the customers route draws.
+    if (url.pathname === "/api/team/billable-usage" && request.method === "GET") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      // `month` is accepted so a settlement job can close a month that has
+      // already ended - the common case, since a bill is computed after the
+      // fact. Omitted means the month in progress, which is what a builder
+      // looking at their own page is asking about.
+      const month = url.searchParams.get("month") ?? undefined;
+      return Response.json(await team.getBillableUsage(month));
     }
 
     // The webhook trigger's settings, behind the same capability token as

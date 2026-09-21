@@ -1,0 +1,191 @@
+import { describe, expect, it } from "vitest";
+import { keyMaterial, parseWebhookSignature, verifyDodoWebhook } from "./dodo";
+
+// THE SIGNATURE IS THE ENTIRE AUTHENTICATION on Layer 1's webhook - there is
+// no path secret and no endpoint id in front of it, unlike Layer 2's route -
+// so it gets tested the way the Stripe adapter's does: by signing real
+// payloads with the real algorithm and then breaking them one at a time.
+
+const SECRET = "whsec_c3VwZXJzZWNyZXRrZXltYXRlcmlhbA==";
+
+async function sign(id: string, timestamp: string, body: string, secret = SECRET) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    keyMaterial(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${id}.${timestamp}.${body}`),
+  );
+  return btoa(String.fromCharCode(...new Uint8Array(sig)));
+}
+
+const NOW = new Date("2026-09-21T12:00:00.000Z");
+const TS = String(Math.floor(NOW.getTime() / 1000));
+
+function payload(overrides: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    type: "payment.succeeded",
+    data: {
+      payment_id: "pay_123",
+      total_amount: 2000,
+      currency: "USD",
+      metadata: { organizationId: "org_abc" },
+      ...overrides,
+    },
+  });
+}
+
+async function headersFor(body: string, id = "msg_1", ts = TS, secret = SECRET) {
+  return new Headers({
+    "webhook-id": id,
+    "webhook-timestamp": ts,
+    "webhook-signature": `v1,${await sign(id, ts, body, secret)}`,
+  });
+}
+
+describe("parseWebhookSignature", () => {
+  it("returns EVERY v1, not just the first", () => {
+    // A secret mid-roll is signed with both. Checking only the first rejects
+    // half a builder's deliveries for as long as the roll lasts - the exact
+    // bug the Stripe adapter carries a comment about.
+    expect(parseWebhookSignature("v1,aaa v1,bbb")).toEqual(["aaa", "bbb"]);
+  });
+
+  it("ignores versions it does not understand", () => {
+    expect(parseWebhookSignature("v0,old v1,new")).toEqual(["new"]);
+  });
+
+  it("is empty rather than throwing on nonsense", () => {
+    expect(parseWebhookSignature("")).toEqual([]);
+  });
+});
+
+describe("keyMaterial", () => {
+  it("base64-decodes a whsec_ secret, per Standard Webhooks", () => {
+    const bytes = new Uint8Array(keyMaterial("whsec_aGVsbG8="));
+    expect(new TextDecoder().decode(bytes)).toBe("hello");
+  });
+
+  it("uses a prefix-less secret as raw bytes", () => {
+    const bytes = new Uint8Array(keyMaterial("hello"));
+    expect(new TextDecoder().decode(bytes)).toBe("hello");
+  });
+});
+
+describe("verifyDodoWebhook", () => {
+  it("accepts a correctly signed payment and pulls out the four fields", async () => {
+    const body = payload();
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.ok === true && result.event).toEqual({
+      id: "msg_1",
+      type: "payment.succeeded",
+      organizationId: "org_abc",
+      amountCents: 2000,
+      currency: "USD",
+      paymentId: "pay_123",
+    });
+  });
+
+  it("rejects a body edited after signing", async () => {
+    // The whole point. Someone who can replay a delivery must not be able to
+    // turn $20 into $20,000 on the way past.
+    const body = payload();
+    const headers = await headersFor(body);
+    const tampered = payload({ total_amount: 2_000_000 });
+    const result = await verifyDodoWebhook({
+      rawBody: tampered,
+      headers,
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result).toEqual({ ok: false, error: "signature mismatch" });
+  });
+
+  it("rejects a signature made with a different secret", async () => {
+    const body = payload();
+    const headers = await headersFor(body, "msg_1", TS, "whsec_b3RoZXJzZWNyZXQ=");
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers,
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects a replay from outside the tolerance", async () => {
+    const body = payload();
+    const old = String(Math.floor(NOW.getTime() / 1000) - 3600);
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body, "msg_1", old),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain("tolerance");
+  });
+
+  it("rejects a delivery missing any of the three headers", async () => {
+    const body = payload();
+    for (const drop of ["webhook-id", "webhook-timestamp", "webhook-signature"]) {
+      const headers = await headersFor(body);
+      headers.delete(drop);
+      const result = await verifyDodoWebhook({
+        rawBody: body,
+        headers,
+        signingSecret: SECRET,
+        now: NOW,
+      });
+      expect(result.ok).toBe(false);
+    }
+  });
+
+  it("ignores an event type that is not a succeeded payment", async () => {
+    // Verified, genuinely theirs, and of no interest. That is a 200 and a
+    // shrug, never an error - see the route.
+    const body = JSON.stringify({ type: "payment.failed", data: {} });
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result).toEqual({ ok: true, event: null, ignored: "payment.failed" });
+  });
+
+  it("surfaces a payment with no organizationId rather than inventing one", async () => {
+    // A Dodo dashboard test, or a hand-made payment link. There is no wallet
+    // to credit and guessing is how money lands in the wrong account.
+    const body = payload({ metadata: {} });
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok === true && result.event?.organizationId).toBeNull();
+  });
+
+  it("does not throw on a signed body that is not JSON", async () => {
+    const body = "not json at all";
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result).toEqual({ ok: false, error: "body is not JSON" });
+  });
+});

@@ -26,6 +26,22 @@ declare global {
     // call reachable by any signed-in Google account with no team
     // relationship - same reasoning as the two above.
     PUBLIC_CHAT_TOKEN_LIMITER: RateLimit;
+    // LAYER 1 - STRANDED'S OWN MERCHANT ACCOUNT (21 Sep 2026). These four are
+    // the one place in the product where a write-capable payment credential is
+    // correct, and lib/dodo.ts's header says at length why that does not
+    // contradict CLAUDE.md's "inbound webhooks only" - that rule is about
+    // LAYER 2, a builder's customers paying the builder, which these never
+    // touch. All four are OPTIONAL: a deployment without them has no top-up
+    // flow, which is the state both environments are in until the Dodo
+    // dashboard is configured, and every read checks rather than assuming.
+    DODO_API_KEY?: string;
+    /** From `wrangler secret put`. Verifies the Layer 1 webhook. */
+    DODO_WEBHOOK_SECRET?: string;
+    /** The pay-what-you-want one-time product a top-up is a purchase of. */
+    DODO_TOPUP_PRODUCT_ID?: string;
+    /** "test_mode" or absent. Absent means live, so a missing variable fails
+     *  towards real money rather than silently taking test payments. */
+    DODO_ENVIRONMENT?: string;
   }
 }
 

@@ -5,6 +5,7 @@ import {
   applyConfigPatch,
   buildReplacementTaskRows,
   createFollowupTask,
+  MAX_AGENT_TASKS,
   diffProfile,
   diffTasks,
   getAgentProfileRow,
@@ -752,6 +753,59 @@ describe("rescheduleTaskById", () => {
     expect(result.ok).toBe(false);
     expect(reconcile).not.toHaveBeenCalled();
     expect(getAgentTaskRows(sql)[0].schedule).toBe("every 1 minutes");
+  });
+});
+
+describe("MAX_AGENT_TASKS", () => {
+  it("stays under what the team's hourly trigger budget can absorb", () => {
+    // 200 fires/hour shared across the team (TEAM_WEBHOOK_FIRES_PER_HOUR),
+    // 6 fires/hour per task at the 10-minute floor. If this ever inverts, one
+    // agent's schedules can starve every other trigger on the team - which is
+    // the arithmetic the cap was derived from, so assert it rather than the
+    // number.
+    expect(MAX_AGENT_TASKS * 6).toBeLessThan(200);
+  });
+
+  it("refuses a replace that would blow past the ceiling", () => {
+    const tasks = Array.from({ length: MAX_AGENT_TASKS + 1 }, (_, i) =>
+      taskInput({ name: `Task ${i}` }),
+    );
+    const result = validateConfigPatch({ tasks });
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain(String(MAX_AGENT_TASKS));
+  });
+
+  it("allows exactly the ceiling", () => {
+    const tasks = Array.from({ length: MAX_AGENT_TASKS }, (_, i) => taskInput({ name: `Task ${i}` }));
+    expect(validateConfigPatch({ tasks })).toEqual({ ok: true });
+  });
+
+  it("stops the TOOL path too, which is the one a model can reach", () => {
+    // createFollowupTask is `create_followup_task`, callable by the agent
+    // itself on text that may have come off a web page. A cap enforced only
+    // on the edit form is a cap that the loop shape it exists to stop routes
+    // straight around.
+    const sql = fakeSql(makeDb());
+    const reconcile = vi.fn(async () => {});
+    const deps = { sql, reconcile, now: () => "now", genId: () => crypto.randomUUID() };
+
+    return (async () => {
+      for (let i = 0; i < MAX_AGENT_TASKS; i++) {
+        const ok = await createFollowupTask(deps, {
+          name: `Task ${i}`,
+          schedule: "every day at 09:00",
+          prompt: "check",
+        });
+        expect(ok.ok).toBe(true);
+      }
+      const overflow = await createFollowupTask(deps, {
+        name: "One too many",
+        schedule: "every day at 09:00",
+        prompt: "check",
+      });
+      expect(overflow.ok).toBe(false);
+      expect(getAgentTaskRows(sql)).toHaveLength(MAX_AGENT_TASKS);
+    })();
   });
 });
 

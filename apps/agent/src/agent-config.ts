@@ -83,6 +83,33 @@ const KNOWN_TOOL_IDS = new Set(TOOL_CATALOG_ENTRIES.map((entry) => entry.id));
 /** See the length check in validateConfigPatch for why this exists. */
 export const MAX_RECOMMENDED_CONNECTIONS = 8;
 
+/**
+ * The ceiling on how many scheduled tasks one agent may hold (21 Sep 2026).
+ *
+ * DERIVED, NOT PICKED. At the 10-minute floor a task fires 6 times an hour,
+ * and the team's shared trigger budget is 200 an hour
+ * (`TEAM_WEBHOOK_FIRES_PER_HOUR`), so 33 saturated schedules is the point
+ * where an agent's own alarms eat the budget every other trigger draws from.
+ * 20 sits under that with room left for chat, webhooks and mail. Moving the
+ * floor or the budget means redoing this number, and the two comments say so
+ * to each other.
+ *
+ * WHY THERE WAS NO CAP HERE UNTIL NOW, while a customer has had
+ * `MAX_END_USER_TASKS = 5` since 15 Sep 2026: the builder was treated as
+ * trusted, which is true of the builder and not of the thing writing these
+ * rows. `create_followup_task` is a TOOL - an agent schedules its own next
+ * wake-up with it, on text that may have come off a web page
+ * (KB SS16), and `INSTANCE_RUNS_PER_HOUR`'s comment already names that exact
+ * loop as the runaway shape it exists to catch. A cap the model cannot talk
+ * its way past is the cheaper half of that pair.
+ *
+ * Enforced on BOTH write paths, because they do not share one: the replace
+ * path through `validateConfigPatch` (the edit form and `propose_config`),
+ * and `createFollowupTask`'s single insert. A guard on only the first is a
+ * guard a tool routes around.
+ */
+export const MAX_AGENT_TASKS = 20;
+
 function unknownToolIds(ids: readonly string[]): string[] {
   return ids.filter((id) => !KNOWN_TOOL_IDS.has(id));
 }
@@ -150,6 +177,14 @@ export function validateConfigPatch(patch: ConfigPatchBody): ValidationResult {
   if (patch.tasks !== undefined) {
     if (!Array.isArray(patch.tasks)) {
       return { ok: false, error: "tasks must be an array" };
+    }
+    if (patch.tasks.length > MAX_AGENT_TASKS) {
+      // Checked before the per-task loop so an over-long list is refused on
+      // its length rather than on whatever the 21st row happens to get wrong.
+      return {
+        ok: false,
+        error: `tasks has ${patch.tasks.length} entries; at most ${MAX_AGENT_TASKS} are allowed`,
+      };
     }
     for (const task of patch.tasks) {
       const label = typeof task?.name === "string" && task.name.trim() ? task.name : "(unnamed task)";
@@ -518,6 +553,17 @@ export async function createFollowupTask(
   const scheduleResult = validateSchedule(input.schedule);
   if (!scheduleResult.ok) return { ok: false, error: scheduleResult.error };
   const timezone = input.timezone?.trim() || "UTC";
+  // The same ceiling the replace path enforces, counted rather than passed:
+  // this path adds one row to whatever is already there, so the list length
+  // is not in the caller's hands and has to be read. See MAX_AGENT_TASKS for
+  // why a tool-reachable insert is the write path that most needs this.
+  const existing = deps.sql<{ n: number }>`SELECT COUNT(*) AS n FROM agent_tasks`[0];
+  if ((existing?.n ?? 0) >= MAX_AGENT_TASKS) {
+    return {
+      ok: false,
+      error: `This agent already has ${MAX_AGENT_TASKS} scheduled tasks, which is the maximum. Remove one first.`,
+    };
+  }
   const now = deps.now();
   const id = deps.genId();
   deps.sql`
