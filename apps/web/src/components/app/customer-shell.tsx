@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, ExternalLink, Store } from "lucide-react";
+import { ExternalLink, Store } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { NavLinks, NavShell, type NavGroup } from "@/components/app/nav-shell";
@@ -13,6 +13,7 @@ import {
   ACTIVE_CUSTOMER_AGENT_STORAGE_KEY,
   CUSTOMER_ALL_AGENTS,
   CUSTOMER_FOOTER_ITEMS,
+  DEFAULT_CUSTOMER_TAB,
   agentListingHref,
   customerAgentFromPathname,
   customerAgentHref,
@@ -187,6 +188,10 @@ export function CustomerShell({
   const teamRow = active ? teams?.find((t) => t.slug === active.team) : undefined;
   const agentRow = active ? teamRow?.agents.find((a) => a.name === active.agent) : undefined;
   const insideAgent = pathAgent !== null;
+  // Which of the agent's own pages this is, for the strip above the content.
+  // Read off the path rather than passed in, for the same reason `pathAgent`
+  // is: a deep link, a refresh and the back button all have to agree.
+  const currentTab = customerAgentFromPathname(pathname)?.tab ?? null;
 
   async function onSignOut() {
     await authClient.signOut();
@@ -197,41 +202,22 @@ export function CustomerShell({
   // lands - same reasoning as the builder shell's own early return.
   if (sessionPending || signedOut) return null;
 
-  // WHICH AGENT ROWS EXIST DEPENDS ON WHAT THE OPERATOR GRANTED (17 Sep 2026).
+  // NO TAB ROWS IN THIS SIDEBAR ANY MORE (21 Sep 2026). The rail is the
+  // AGENT LIST now - every agent this person bought, from every operator,
+  // lined up the way a messaging app lines up conversations, because that is
+  // what a customer actually switches between. An agent's own rows
+  // (Connections, Schedule, Activity, Billing, Developer, About) are settings
+  // for a thing, not destinations beside it, so they moved behind the gear in
+  // the chat's own header and onto the strip at the top of each of those
+  // pages. `customerAgentTabs` still decides which of them exist; it is read
+  // in two places now instead of one.
   //
-  // Read off the roster query already mounted above, so a grant costs no
-  // extra request. While that query is in flight both grants read false,
-  // which draws the four unconditional rows - the conservative direction on
-  // purpose: a row that appears a moment late is a sidebar settling, a row
-  // that appears and then vanishes is a feature being taken away in front of
-  // somebody.
-  const agentGroup: NavGroup[] = active
-    ? [
-        {
-          label: null,
-          items: customerAgentTabs({
-            schedules: agentRow?.schedulesEnabled === true,
-            metered: agentRow?.metered === true,
-            editor: agentRow?.mcpEnabled === true,
-          }).map((tab) => ({
-            href: customerAgentHref(active.team, active.agent, tab.segment),
-            label: tab.label,
-            icon: tab.icon,
-            // Only ever on the agent this page is actually about. The count
-            // is per-agent and the pages that know it are that agent's own,
-            // so badging a remembered selection from an account page would
-            // attach one agent's number to whichever row happened to be
-            // drawn.
-            badge: tab.segment === "setup" && insideAgent ? pendingConnections : null,
-          })),
-        },
-      ]
-    : [];
-
-  // Just the agent's own rows now. "All agents" is drawn above the switcher
-  // in `aside` and "Account" at the foot of the sidebar in `navFooter`,
-  // because neither is a sibling of these.
-  const groups: NavGroup[] = agentGroup;
+  // WHAT THIS FIXES: a customer who bought three agents had one of them in a
+  // dropdown they had to open, and six rows of that agent's plumbing on
+  // permanent display underneath. The plumbing is what a customer touches
+  // twice - once at setup, once when a card expires - and the agents are what
+  // they touch daily. The rail now spends its space in that proportion.
+  const groups: NavGroup[] = [];
 
   return (
     <>
@@ -255,9 +241,7 @@ export function CustomerShell({
         // different pages is a logo nobody clicks.
         homeHref="/dashboard"
         brand={<CustomerAllAgentsBrand teams={teams} here={pathname === "/dashboard"} />}
-        aside={(close) => (
-          <CustomerAgentSwitcher active={active} teams={teams} onNavigate={close} />
-        )}
+
         // Only inside an agent. On the account-level pages the crumb would be
         // an agent this page is not about - the selection is sticky, so there
         // is almost always one resolved even on /dashboard/account.
@@ -282,19 +266,11 @@ export function CustomerShell({
           )
         }
         navAfter={
-          active ? (
-            // The public listing, from inside the thing it describes. Worth a
-            // row because it is the page a customer sends to somebody else -
-            // "this is the one I use" - and there is otherwise no way back to
-            // it once you are a customer.
-            <a
-              href={agentListingHref(active.team, active.agent)}
-              className="mt-6 flex items-center gap-3 border-l-2 border-transparent px-4 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
-              <span className="flex-1 truncate">Public page</span>
-            </a>
-          ) : null
+          <CustomerAgentList
+            active={active}
+            teams={teams}
+            listingHref={active ? agentListingHref(active.team, active.agent) : null}
+          />
         }
         navFooter={
           // Next to the email address it is about, rather than a row in a
@@ -309,6 +285,26 @@ export function CustomerShell({
         onSignOut={onSignOut}
         hasAlert={pendingConnections > 0}
       >
+        {/* THE AGENT'S OWN ROWS, WHERE THEY BELONG (21 Sep 2026): at the top
+            of the pages they navigate between, rather than in the rail beside
+            the agent list. Drawn only on those pages - the chat carries the
+            same list behind the gear in its own header, which is where
+            somebody looks for the settings of the thing they are talking
+            to. */}
+        {insideAgent && active && currentTab !== null && currentTab !== DEFAULT_CUSTOMER_TAB && (
+          <CustomerAgentTabStrip
+            team={active.team}
+            agent={active.agent}
+            current={currentTab}
+            grants={{
+              schedules: agentRow?.schedulesEnabled === true,
+              metered: agentRow?.metered === true,
+              editor: agentRow?.mcpEnabled === true,
+            }}
+            pendingConnections={pendingConnections}
+          />
+        )}
+
         {/* Never gated on a data fetch. The navigation is useful immediately,
             and blanking the frame for the length of one request makes every
             in-app navigation feel like a full page load - so each page owns
@@ -391,151 +387,189 @@ function CustomerAllAgentsBrand({
 }
 
 /**
- * WHICH AGENT THE SIDEBAR IS ABOUT, directly under the brand, in the slot the
- * builder's `AgentSwitcher` occupies - and for the same reason that component
- * exists. Picking one is a control, not a destination; making it a
- * destination costs a click on every move between two agents and pushes the
- * thing somebody came to do one level further down.
+ * EVERY AGENT THIS PERSON USES, LINED UP (21 Sep 2026) - the rail itself,
+ * replacing the dropdown that used to name one of them.
  *
- * GROUPED BY OPERATOR, which is the one difference from the builder's. A
- * builder switches between agents inside one org; a customer's list spans
- * several operators at once, and two agents called "assistant" from two
- * different companies are only distinguishable by who runs them.
+ * WHY A LIST AND NOT A PICKER. A picker is right when switching is rare and
+ * the rows underneath it are what you came for. On the customer side the
+ * opposite is true: the rows underneath were the selected agent's plumbing,
+ * and what somebody came to do is talk to one of three or four agents. A list
+ * makes the switch free, shows without a click how many agents this person
+ * holds, and is the shape everybody already reads as "conversations" - which
+ * is what these are.
  *
- * Renders nothing at all when the customer has no agents: an empty picker is
- * a control that answers no question, and `/dashboard`'s own empty state
- * already says what to do about it.
+ * GROUPED BY OPERATOR, which is the one thing the builder's own rail never
+ * needs: a customer's agents span several companies at once, and two agents
+ * called "assistant" from two different operators are distinguishable only by
+ * who runs them. One operator draws no heading - a group label over a group
+ * of one is furniture.
+ *
+ * Every row is a LINK to that agent's chat, not a control: the chat is what
+ * picking an agent means, and a link is what middle-click, back and "open in
+ * a new tab" all work on.
  */
-function CustomerAgentSwitcher({
+function CustomerAgentList({
   active,
   teams,
-  onNavigate,
+  /** The active agent's public listing, if there is one. At the foot of the
+   *  list because it is the page a customer sends to somebody else - "this is
+   *  the one I use" - and there is otherwise no way back to it once you are a
+   *  customer. */
+  listingHref,
 }: {
   active: CustomerAgentRef | null;
   teams: MyTeam[] | undefined;
-  onNavigate?: () => void;
+  listingHref: string | null;
 }) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-
   const populated = (teams ?? []).filter((team) => team.agents.length > 0);
-  const total = populated.reduce((n, team) => n + team.agents.length, 0);
-  const activeTeam = active ? populated.find((t) => t.slug === active.team) : undefined;
-  const activeAgent = active ? activeTeam?.agents.find((a) => a.name === active.agent) : undefined;
-
-  if (!active || total === 0) return null;
-
-  function go(team: string, agent: string) {
-    setOpen(false);
-    onNavigate?.();
-    router.push(customerAgentHref(team, agent));
-  }
+  const many = populated.length > 1;
 
   return (
-    <div className="relative border-b border-border">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="flex w-full min-w-0 items-center gap-2 px-5 py-3 text-left transition-colors hover:bg-muted"
-      >
-        <LiveBlobatar seed={agentSeed(active.team, active.agent)} size={52} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-sans text-sm font-bold leading-tight text-foreground">
-            {activeAgent?.displayName ?? active.agent}
-          </span>
-          {/* Who runs this, on every page rather than only in the Terms. Our
-              domain and our certificate are otherwise the only signal a
-              customer has about whose software is answering them. */}
-          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-            by {activeTeam?.name ?? active.team}
-          </span>
-        </span>
-        {/* One agent is not a choice. The name and its operator still belong
-            here - that is the sentence above - but a chevron promising a
-            menu of one is a control that wastes a click to tell you so. */}
-        {total > 1 && (
-          <ChevronDown
-            className={cn(
-              "h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-              open && "rotate-180",
-            )}
-            aria-hidden
-          />
-        )}
-      </button>
+    <div className="mt-1">
+      <p className="mb-1 px-5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+        Your agents
+      </p>
 
-      {open && total > 1 && (
-        <div
-          role="menu"
-          className="absolute left-0 right-0 top-full z-40 max-h-[60vh] overflow-y-auto border-b border-border bg-card shadow-lg"
-        >
-          {populated.map((team) => (
-            <div key={team.slug}>
-              <p className="border-b border-border bg-sunken px-5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                {team.name}
-              </p>
-              {team.agents.map((a) => (
-                <AgentRow
-                  key={`${team.slug}/${a.name}`}
-                  teamSlug={team.slug}
-                  agent={a}
-                  selected={active.team === team.slug && active.agent === a.name}
-                  onSelect={() => go(team.slug, a.name)}
-                />
-              ))}
-            </div>
+      {populated.map((team) => (
+        <div key={team.slug} className={many ? "mt-2" : undefined}>
+          {many && (
+            <p className="mb-0.5 px-5 text-[11px] text-muted-foreground/70">{team.name}</p>
+          )}
+          {team.agents.map((a) => (
+            <CustomerAgentListRow
+              key={`${team.slug}/${a.name}`}
+              teamSlug={team.slug}
+              agent={a}
+              selected={active?.team === team.slug && active?.agent === a.name}
+            />
           ))}
-          <Link
-            href="/directory"
-            onClick={() => {
-              setOpen(false);
-              onNavigate?.();
-            }}
-            className="flex items-center gap-3 border-t border-border px-5 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Store className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            Find more agents
-          </Link>
         </div>
+      ))}
+
+      <Link
+        href="/directory"
+        className="mx-2.5 mt-3 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <Store className="h-4 w-4 shrink-0" aria-hidden />
+        <span className="flex-1 truncate">Find more agents</span>
+      </Link>
+
+      {listingHref && (
+        <a
+          href={listingHref}
+          className="mx-2.5 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="flex-1 truncate">Public page</span>
+        </a>
       )}
     </div>
   );
 }
 
-function AgentRow({
+/** One agent in the rail. Same raised-card active state every other nav row
+ *  in the product uses (`NavLinks`), so the customer rail and the builder
+ *  rail cannot drift apart on the one thing they both draw. */
+function CustomerAgentListRow({
   teamSlug,
   agent,
   selected,
-  onSelect,
 }: {
   teamSlug: string;
   agent: MyAgent;
   selected: boolean;
-  onSelect: () => void;
 }) {
   return (
-    <button
-      type="button"
-      role="menuitem"
-      onClick={onSelect}
-      className="flex w-full min-w-0 items-center gap-2 px-5 py-2 text-left transition-colors hover:bg-muted"
+    <Link
+      href={customerAgentHref(teamSlug, agent.name)}
+      aria-current={selected ? "page" : undefined}
+      className={cn(
+        "mx-2.5 flex min-w-0 items-center gap-2.5 rounded-sm px-2 py-1.5 transition-colors",
+        selected
+          ? "bg-card text-foreground shadow-raise ring-1 ring-border"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground",
+      )}
     >
-      <LiveBlobatar seed={agentSeed(teamSlug, agent.name)} size={40} motion="hover" />
+      <LiveBlobatar seed={agentSeed(teamSlug, agent.name)} size={32} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-sans text-[13px] font-semibold text-foreground">
+        <span
+          className={cn(
+            "block truncate text-[13px] leading-tight",
+            selected ? "font-semibold text-foreground" : "font-medium",
+          )}
+        >
           {agent.displayName}
         </span>
         {agent.suspended && (
           // Said plainly, with no reason attached - the operator's reason is
           // deliberately never carried to their customer.
-          <span className="mt-0.5 block text-[12px] text-err">
-            Unavailable
-          </span>
+          <span className="mt-0.5 block text-[11px] leading-tight text-err">Unavailable</span>
         )}
       </span>
-      {selected && <Check className="h-3.5 w-3.5 shrink-0 text-foreground" aria-hidden />}
-    </button>
+    </Link>
+  );
+}
+
+/**
+ * THE AGENT'S OWN PAGES, as a strip at the top of them (21 Sep 2026).
+ *
+ * These used to be sidebar rows. They are settings for one agent rather than
+ * places beside it, and a customer opens them twice - once when they connect
+ * their accounts, once when something expires - so a permanent six-row
+ * presence in the rail was the product showing its plumbing to the one person
+ * who did not ask to see it.
+ *
+ * Chat is the first chip and reads as the way back, because it is: these
+ * pages hang off the conversation, and the conversation is what was bought.
+ *
+ * The same `customerAgentTabs` the gear in the chat header reads, so a grant
+ * an operator turns on appears in both places or in neither.
+ */
+function CustomerAgentTabStrip({
+  team,
+  agent,
+  current,
+  grants,
+  pendingConnections,
+}: {
+  team: string;
+  agent: string;
+  current: string;
+  grants: { schedules: boolean; metered: boolean; editor: boolean };
+  pendingConnections: number;
+}) {
+  const tabs = customerAgentTabs(grants);
+  return (
+    <nav
+      aria-label="Agent settings"
+      className="mb-6 flex flex-wrap items-center gap-1.5 border-b border-border pb-3"
+    >
+      {tabs.map((tab) => {
+        const here = tab.segment === current;
+        const Icon = tab.icon;
+        const badge = tab.segment === "setup" ? pendingConnections : 0;
+        return (
+          <Link
+            key={tab.segment}
+            href={customerAgentHref(team, agent, tab.segment)}
+            aria-current={here ? "page" : undefined}
+            className={cn(
+              "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors",
+              here
+                ? "bg-card text-foreground shadow-raise ring-1 ring-border"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground",
+            )}
+          >
+            <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {tab.label}
+            {badge > 0 && (
+              <span className="ml-0.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-white">
+                {badge > 9 ? "9+" : badge}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }

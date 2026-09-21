@@ -38,7 +38,7 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
       className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:border-border-strong"
     >
       <div className="flex items-center gap-2.5">
-        <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={52} motion="hover" />
+        <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={52} />
         <h3 className="min-w-0 truncate text-[15px] font-medium leading-snug tracking-tight text-foreground">
           {listing.displayName}
         </h3>

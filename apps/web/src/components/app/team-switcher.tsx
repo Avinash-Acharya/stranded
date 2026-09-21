@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 export function TeamLabel({ name, slug }: { name: string; slug: string }) {
   return (
     <p className="mx-3 mb-1.5 flex items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px] font-semibold shadow-raise">
-      <LiveBlobatar seed={teamSeed(slug)} size={36} motion="hover" />
+      <LiveBlobatar seed={teamSeed(slug)} size={36} />
       <span className="truncate">{name}</span>
     </p>
   );
@@ -142,7 +142,7 @@ export function TeamSwitcher({
               2026). The initial it replaced told two teams apart only when
               they started with different letters, and "Acme" vs "Apex" in a
               240px sidebar is exactly the case it was there for. */}
-          <LiveBlobatar seed={teamSeed(activeOrgSlug)} size={36} motion="hover" />
+          <LiveBlobatar seed={teamSeed(activeOrgSlug)} size={36} />
           <span className="truncate">{activeOrgName}</span>
         </span>
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
@@ -163,7 +163,7 @@ export function TeamSwitcher({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <LiveBlobatar seed={teamSeed(o.slug)} size={30} motion="hover" />
+                  <LiveBlobatar seed={teamSeed(o.slug)} size={30} />
                   <span className="truncate">{o.name}</span>
                 </span>
                 {switchingId === o.id ? (

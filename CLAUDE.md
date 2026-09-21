@@ -28,10 +28,12 @@ scheduled runs, multi-day work, BYOK. **"Mid-run human approval" is not**: what 
 (`RunAgentApprovalWorkflow`) gates a team *member's* `run_agent` call behind an owner/admin
 decision, which is a collaboration permission, decides who may *start* a run rather than what a
 running agent may *do*, involves no end user, and has never executed in either environment.
-Treat it as a gap; pivot doc §4 still claims it against Pickaxe. **The landing page is the one
-customer-facing surface still describing the old product** (checked 15 Sep 2026, not assumed:
-`/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP tool descriptions are all correct
-now). Rewriting it is a positioning call, deliberately left to the user. Full detail:
+Treat it as a gap; pivot doc §4 still claims it against Pickaxe. **The landing page was rewritten to the pivot on
+21 Sep 2026** and is now two acts: value first (what your agent already has, the customer's
+own dashboard playing itself, the two months you are not building, one button), then the
+machinery it used to open on. Every other customer-facing surface was already correct
+(checked 15 Sep 2026, not assumed: `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP
+tool descriptions). Full detail:
 `contexts/engineering-reference.md` → "What the pivot does to this codebase".
 
 ## Commands (run from an app directory)
@@ -116,8 +118,12 @@ rules below — both closed, not up for reinterpretation.
   the static one: a static blobatar is an `<img>`, whose content CSS cannot reach, so there is
   no breathe, no blink and no morph - `LiveBlobatar` renders the package's inline-SVG mode and
   imports `blobatar/motion.css` (without that import nothing animates and the symptom is a face
-  that renders perfectly and holds still). `motion="always"` is for the one face a surface is
-  about; `motion="hover"` for a face in a list. It cycles six small-talk poses on a 7s timer. The eight poses with meaning are not in that rotation, and
+  that renders perfectly and holds still). It always passes the package's `animate="always"`
+  and there is no prop for that: `animate="hover"` holds `--mo-amp` at 0 until the pointer is
+  over the face, and `--mo-amp` multiplies EVERY idle channel - breathe, bob, blink, saccade -
+  so a hover-mode blobatar is a still drawing that only morphs between poses, and on a touch
+  screen never moves at all (reported 21 Sep 2026 as "the transition is there but no idle
+  animation"). It cycles six small-talk poses on a 7s timer. The eight poses with meaning are not in that rotation, and
   `thinking` is pinned by the chat while a turn is open (and by the sidebar while an agent is
   mid-build), which stops the cycle for as long as it holds. Cycling stands down under
   `prefers-reduced-motion`.
@@ -271,6 +277,16 @@ rules below — both closed, not up for reinterpretation.
   in `web`, the one Worker that can reach both. A meter that cannot be
   reached degrades to the ledger rather than erroring: what was bought is
   still right, usage is merely stale.
+- **The customer's sidebar is the AGENT LIST, and an agent's own pages hang off its chat**
+  (21 Sep 2026). A customer switches between agents constantly and opens one agent's plumbing
+  twice - once to connect their accounts, once when something expires - so the rail spends its
+  space in that proportion: every agent they hold, from every operator, each row a link to that
+  agent's chat. Connections / Schedule / Activity / Billing / Developer / About are behind the
+  gear at the top-right of the conversation and repeated as a strip across the top of those
+  pages. Both read the same `customerAgentTabs`, so a grant an operator turns on appears in
+  both places or in neither, and the "never draw a row leading to *your operator does not offer
+  this*" rule is unchanged. What this replaced was a dropdown naming one agent with six rows of
+  that agent's plumbing underneath it.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

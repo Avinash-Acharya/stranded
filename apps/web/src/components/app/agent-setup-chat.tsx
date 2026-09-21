@@ -329,7 +329,6 @@ export function AgentSetupChat({
                         : agentSeed(orgSlug, agentName)
                     }
                     size={34}
-                    motion="hover"
                   />
                   {m.role}
                 </p>

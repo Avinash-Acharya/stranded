@@ -121,7 +121,7 @@ export function AgentSwitcher({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <LiveBlobatar seed={agentSeed(teamSlug, a.name)} size={30} motion="hover" />
+                  <LiveBlobatar seed={agentSeed(teamSlug, a.name)} size={30} />
                   <span className="truncate">{a.displayName}</span>
                 </span>
                 {active && <Check className="h-3 w-3 shrink-0" />}

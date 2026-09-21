@@ -6,10 +6,17 @@ import { Circle, Square, Triangle } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
 
-// The headline is "Your agents / never ___" with the last word on rotation.
-// One word per pillar: always-on execution, flat pricing, shared memory, BYOK.
-// Keep them short — they share a centred line with the two above them.
-const NEVER = ["sleep.", "meter you.", "forget.", "lock you in."] as const;
+// THE HEADLINE IS THE VALUE, NOT THE MACHINERY (21 Sep 2026). It was "Your
+// agents / never ___" - sleep, meter you, forget, lock you in - which is four
+// claims about a harness, addressed to somebody who has not yet been told
+// what they would use it for. The page sells a commercial layer now: you
+// wrote an agent, and the two months between that agent and a customer paying
+// for it are already built.
+//
+// So the rotation is what the agent ALREADY HAS the moment it is hosted here,
+// one word per commercial rail: customers, logins, a paywall, receipts. Keep
+// them short - they share a centred line with the two above them.
+const ALREADY = ["customers.", "logins.", "a paywall.", "receipts."] as const;
 
 const ROTATE_MS = 2400;
 
@@ -19,7 +26,7 @@ function RotatingWord() {
 
   useEffect(() => {
     if (reducedMotion) return;
-    const id = setInterval(() => setIndex((v) => (v + 1) % NEVER.length), ROTATE_MS);
+    const id = setInterval(() => setIndex((v) => (v + 1) % ALREADY.length), ROTATE_MS);
     return () => clearInterval(id);
   }, [reducedMotion]);
 
@@ -36,7 +43,7 @@ function RotatingWord() {
           exit={{ y: "-100%" }}
           transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
         >
-          {NEVER[index]}
+          {ALREADY[index]}
         </motion.span>
       </AnimatePresence>
     </span>
@@ -75,8 +82,8 @@ export function HeroSection() {
         <Reveal delay={400} className="w-full">
           {/* Scaled to the longest rotating word, not to a single short one. */}
           <h1 className="mx-auto flex w-full max-w-4xl flex-col items-center text-[11vw] font-thin uppercase leading-[0.9] tracking-tight sm:text-[9vw] md:text-[7.5vw]">
-            <span className="block">Your agents</span>
-            <span className="block">never</span>
+            <span className="block">Your agent</span>
+            <span className="block">already has</span>
             <RotatingWord />
           </h1>
         </Reveal>
@@ -85,8 +92,9 @@ export function HeroSection() {
           {/* The only body-weight sans above the fold — this is the line that
               makes the hero legible as a product page rather than a poster. */}
           <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            <Mark>A fleet of background agents for your team</Mark> and their coding agent,
-            sharing <Mark>one memory</Mark>. Flat price, no per-seat, no per-run.
+            You write what it does. Stranded gives it <Mark>sign-in, a paywall and a
+            dashboard for every customer</Mark> - on your own model key, through{" "}
+            <Mark>your own payment gateway</Mark>, with no cut taken.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">
@@ -100,12 +108,16 @@ export function HeroSection() {
               </span>
             </Link>
 
-            <Link
-              href="/login"
+            {/* Points DOWN, not away. The next screen is the customer's own
+                dashboard playing itself, which is the one thing that makes
+                the sentence above concrete - and a visitor who is not ready
+                for /signup is ready for that. Log in lives in the navbar. */}
+            <a
+              href="#demo"
               className="font-mono text-xs uppercase tracking-[0.15em] text-ink/60 transition-colors duration-200 hover:text-ink"
             >
-              Log in
-            </Link>
+              See what your customer gets &darr;
+            </a>
           </div>
         </Reveal>
       </div>
@@ -121,7 +133,7 @@ export function HeroSection() {
       >
         <p className="text-center font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground md:text-[11px] md:tracking-[0.3em]">
           Bring your own model <span className="mx-2 text-ink/25">·</span> Your own MCP servers
-          <span className="mx-2 text-ink/25">·</span> No per-seat, no per-run
+          <span className="mx-2 text-ink/25">·</span> Your own payment gateway
         </p>
       </Reveal>
     </section>

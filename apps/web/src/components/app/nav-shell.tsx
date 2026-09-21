@@ -257,7 +257,7 @@ export function NavShell({
         <div className="border-t border-border p-4">
           {email && (
             <p className="mb-2.5 flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
-              <LiveBlobatar seed={personSeed(email)} size={28} motion="hover" />
+              <LiveBlobatar seed={personSeed(email)} size={28} />
               <span className="truncate">{email}</span>
             </p>
           )}
@@ -308,7 +308,13 @@ export function NavShell({
       {mobileOpen && (
         <div className="fixed inset-x-0 top-[49px] z-30 border-b border-border bg-sunken shadow-pop md:hidden">
           {aside?.(() => setMobileOpen(false))}
-          <nav className="py-2">
+          {/* `navAfter` and `navFooter` are arbitrary nodes rather than
+              `NavItem`s, so `onNavigate` cannot reach the links inside them -
+              and a link that routes without closing the sheet leaves the
+              full-screen menu sitting on top of the page it went to. Closing
+              on any click inside is the cheap version and the right one: every
+              interactive thing in either slot is a link. */}
+          <nav className="py-2" onClick={() => setMobileOpen(false)}>
             <NavLinks
               groups={groups}
               pathname={pathname}
@@ -316,7 +322,11 @@ export function NavShell({
               after={navAfter}
             />
           </nav>
-          {navFooter && <div className="border-t border-border py-2">{navFooter}</div>}
+          {navFooter && (
+            <div className="border-t border-border py-2" onClick={() => setMobileOpen(false)}>
+              {navFooter}
+            </div>
+          )}
           <div className="border-t border-border p-4">
             <ThemeToggle className="mb-2" />
             <button
@@ -380,7 +390,7 @@ export function NavShell({
                inches away and readable. This is the "which account am I in"
                glance, not the answer - and two initials answered it badly,
                because everyone on a team domain shares them. */
-            <LiveBlobatar seed={personSeed(email)} size={38} motion="hover" />
+            <LiveBlobatar seed={personSeed(email)} size={38} />
           )}
         </header>
 

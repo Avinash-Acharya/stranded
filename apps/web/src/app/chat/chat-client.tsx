@@ -970,11 +970,6 @@ export default function ChatClient() {
                         : agentSeed(org.slug, agentName ?? "")
                     }
                     size={34}
-                    motion={
-                      m.role !== "user" && m === streamingMessage && awaitingReply
-                        ? "always"
-                        : "hover"
-                    }
                     pinned={
                       m.role !== "user" && m === streamingMessage && awaitingReply
                         ? thinking

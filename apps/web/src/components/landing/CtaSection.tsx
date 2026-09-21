@@ -20,16 +20,22 @@ export function CtaSection() {
         </Reveal>
 
         <Reveal delay={150}>
+          {/* The close of the technical act, and it answers the hero rather
+              than repeating it: the hero says your agent already has
+              customers, this says the only thing left is to let them in. The
+              old pair - "Your team already decided this once / Stop making
+              them decide it again" - was the internal-tool product, and it
+              was addressed to a buyer this page no longer has. */}
           <h2 className="text-5xl font-thin uppercase leading-[0.95] tracking-tight md:text-8xl">
-            Your team already
+            Your agent works.
             <br />
-            <span className="font-normal italic">decided this once.</span>
+            <span className="font-normal italic">Now let it get paid.</span>
           </h2>
         </Reveal>
 
         <Reveal delay={300}>
           <p className="mx-auto mt-8 max-w-md text-lg font-light text-band-foreground/60 md:text-xl">
-            Stop making them decide it again.
+            One evening between the agent on your laptop and the first invoice.
           </p>
 
           <div className="mt-12 flex w-full flex-col items-center gap-6 md:flex-row md:justify-center md:gap-10">
@@ -56,7 +62,7 @@ export function CtaSection() {
                 the product to the one reader who had got this far. */}
             Free {FREE_PRO.tier} until {FREE_PRO.untilShort}{" "}
             <span className="mx-2 text-band-foreground/20">·</span> No card
-            <span className="mx-2 text-band-foreground/20">·</span> Bring your own keys
+            <span className="mx-2 text-band-foreground/20">·</span> Your keys, your gateway
           </p>
         </Reveal>
       </div>

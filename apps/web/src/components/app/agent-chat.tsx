@@ -1,16 +1,21 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Paperclip, X } from "lucide-react";
+import { ArrowUp, Paperclip, Settings, X } from "lucide-react";
+import Link from "next/link";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
-import { agentSeed, personSeed } from "@/components/ui/blobatar";
+import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
 import { authClient } from "@/lib/auth-client";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  customerAgentHref,
+  customerAgentTabs,
+  type CustomerAgentGrants,
+} from "@/lib/customer-nav";
 import {
   UPLOAD_ACCEPT,
   UPLOAD_MAX_PER_MESSAGE,
@@ -98,14 +103,6 @@ const STATUS_LABEL: Record<ConnStatus, string> = {
   error: "Offline",
 };
 
-const STATUS_TONE: Record<ConnStatus, "ok" | "wait" | "neutral" | "err"> = {
-  connecting: "wait",
-  reconnecting: "wait",
-  open: "ok",
-  closed: "neutral",
-  error: "err",
-};
-
 /** What the agent says is left, at the start of a metered turn. Absent
  *  entirely on an agent that does not charge. */
 export type BalanceFrame = {
@@ -169,6 +166,18 @@ export function AgentChat({
    *  strips anything that arrives without it (`stripEndUserMedia`). Nothing
    *  here is what keeps an image off somebody else's model key. */
   allowAttachments = false,
+  /** Who runs this agent, under its name in the header. The customer is
+   *  talking to somebody else's product and this is the only line on the
+   *  screen that says whose. */
+  operator,
+  /** What the operator granted, for the gear menu in the header (21 Sep
+   *  2026). The agent's own pages are settings for the thing you are talking
+   *  to rather than destinations beside it, so they hang off this control
+   *  instead of the sidebar. Absent means no gear at all - the same rule the
+   *  paperclip follows. */
+  grants,
+  /** Accounts still waiting on this customer, as a dot on the gear. */
+  pendingConnections = 0,
 }: {
   teamSlug: string;
   agentName: string;
@@ -176,6 +185,9 @@ export function AgentChat({
   onAgentInfo?: (info: { displayName: string; purpose: string | null }) => void;
   onBalance?: (balance: BalanceFrame) => void;
   allowAttachments?: boolean;
+  operator?: string;
+  grants?: CustomerAgentGrants;
+  pendingConnections?: number;
 }) {
   // Only ever the seed for the customer's own blobatar in this transcript.
   // The session is already loaded on every page that renders this shell, so
@@ -700,38 +712,77 @@ export function AgentChat({
       )}
 
       <Card className="mb-3 flex flex-1 flex-col overflow-hidden">
-        {/* THE STATUS BAR. One row, always present, answering the two
-            questions this component could not previously answer: is it
-            connected, and is it doing anything. Present even when idle - a
-            strip that appears only on trouble trains people to read its
-            absence as "fine", which is exactly wrong on a surface where
-            "fine" and "silently disconnected" looked identical. */}
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-sunken px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2">
+        {/* THE HEADER IS THE AGENT, NOT THE CONNECTION (21 Sep 2026).
+
+            What was here: one strip carrying a sentence about the socket and
+            a "Connected" badge, on the screen whose whole subject is the
+            thing you are talking to. The socket matters exactly when it is
+            broken, and a badge that reads "Connected" 99% of the time is a
+            control spending the best row on the page to say nothing.
+
+            So the row names the agent, its operator and what it is doing
+            right now, and the connection is one dot beside the gear - amber
+            while it reconnects, red when it has given up, absent when it is
+            fine. The warning strip below still appears in full the moment
+            there is something to say.
+
+            THE GEAR is where this agent's own pages went when they left the
+            sidebar. It is top-right of the conversation, which is where
+            somebody looks for the settings of the thing they are looking
+            at. */}
+        <div className="flex items-center gap-3 border-b border-border px-4 py-2.5">
+          <LiveBlobatar
+            seed={agentSeed(teamSlug, agentName)}
+            size={38}
+            pinned={working ? thinking : undefined}
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-sans text-sm font-semibold leading-tight text-foreground">
+              {title}
+            </p>
             {working ? (
-              <>
+              <p className="mt-0.5 flex items-center gap-1.5 truncate text-[12px] leading-tight text-muted-foreground">
                 <span
                   aria-hidden
                   className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
                 />
-                <span className="truncate text-[13px] text-foreground">
-                  {liveLabel}
-                </span>
+                <span className="truncate">{liveLabel}</span>
                 {turnStartedAt !== null && (
-                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
                     {formatElapsed(elapsed)}
                   </span>
                 )}
-              </>
+              </p>
             ) : (
-              <span className="truncate text-[13px] text-muted-foreground">
-                {connected ? `${title} is ready` : STATUS_LABEL[status]}
-              </span>
+              <p className="mt-0.5 truncate text-[12px] leading-tight text-muted-foreground">
+                {connected
+                  ? operator
+                    ? `by ${operator}`
+                    : "Ready"
+                  : STATUS_LABEL[status]}
+              </p>
             )}
           </div>
-          <Badge tone={STATUS_TONE[status]} dot={connected}>
-            {STATUS_LABEL[status]}
-          </Badge>
+
+          {!connected && (
+            <span
+              className={cn(
+                "h-2 w-2 shrink-0 rounded-full",
+                status === "reconnecting" || status === "connecting" ? "bg-warn" : "bg-err",
+              )}
+              title={STATUS_LABEL[status]}
+              aria-label={STATUS_LABEL[status]}
+            />
+          )}
+
+          {grants && (
+            <AgentSettingsMenu
+              teamSlug={teamSlug}
+              agentName={agentName}
+              grants={grants}
+              pendingConnections={pendingConnections}
+            />
+          )}
         </div>
 
         {/* Says which not-open state it is, and always offers the one thing
@@ -781,8 +832,8 @@ export function AgentChat({
                 pinned={working ? thinking : undefined}
                 className="mb-4"
               />
-              <p className="mb-1 font-sans text-base font-semibold text-foreground">
-                Start a conversation with {title}
+              <p className="mb-1 font-sans text-lg font-semibold text-foreground">
+                {title}
               </p>
               <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
                 Ask it something in your own words. It keeps this conversation, and everything it
@@ -791,134 +842,102 @@ export function AgentChat({
             </div>
           )}
 
-          <div className="divide-y divide-border">
-            {windowedMessages.map((m) => (
-              <div key={m.id} className={cn("px-5 py-4", m.role !== "user" && "bg-sunken")}>
-                {/* THE AGENT'S OWN NAME, not "assistant". The builder's chat
-                    can afford the role word because a builder is debugging a
-                    model; a customer is talking to a product somebody sold
-                    them, and the label over its answers is that product's
-                    name. */}
-                <p className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  {/* The agent wears `thinking` for as long as its own turn is
-                      open - the two-dot loader drawn with the two dots it
-                      already has. Only ever on the message being streamed:
-                      an earlier answer is finished, and a transcript of faces
-                      all pondering says the agent is stuck. */}
-                  {m.role === "user" ? (
-                    <LiveBlobatar seed={personSeed(viewerEmail ?? "you")} size={34} motion="hover" />
-                  ) : (
-                    <LiveBlobatar
-                      seed={agentSeed(teamSlug, agentName)}
-                      size={34}
-                      motion={m === streamingMessage && working ? "always" : "hover"}
-                      pinned={m === streamingMessage && working ? thinking : undefined}
+          <div className="flex flex-col gap-5 px-4 py-5 md:px-5">
+            {windowedMessages.map((m) =>
+              m.role === "user" ? (
+                /* THE CUSTOMER'S OWN WORDS, RIGHT AND IN A BUBBLE. Their half
+                   of a conversation is short, and a full-width row with a
+                   label over it spends four lines of screen on six words. The
+                   side and the fill are the whole distinction, so there is no
+                   "You" label and no face on this side - a person knows which
+                   messages are theirs. */
+                <div key={m.id} className="flex flex-col items-end gap-1.5">
+                  <MessageFiles message={m} align="end" />
+                  <div className="max-w-[85%] rounded-lg rounded-br-xs bg-accent px-3.5 py-2.5 text-sm leading-relaxed text-white">
+                    <ChatMarkdown
+                      text={m.parts
+                        .filter((p) => p.type === "text")
+                        .map((p) => p.text ?? "")
+                        .join("")}
                     />
-                  )}
-                  {m.role === "user" ? "You" : title}
-                </p>
-                {/* WHAT THEY ATTACHED, shown back to them. Without this a
-                    conversation about a screenshot reads as a question about
-                    nothing the moment it scrolls past - the image is in the
-                    transcript the model sees and was invisible in the one the
-                    person sees. Rendered from the same data URL that was
-                    sent, so it needs no network and no storage. */}
-                {(() => {
-                  const files = m.parts.filter(
-                    (p) => p.type === "file" && typeof p.url === "string",
-                  );
-                  if (files.length === 0) return null;
-                  return (
-                    <div className="mb-2 flex flex-wrap gap-2">
-                      {files.map((p, i) => (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={`${m.id}-file-${i}`}
-                          src={p.url}
-                          alt={p.filename ?? "Attached image"}
-                          className="max-h-48 w-auto rounded-md border border-border object-contain"
-                        />
-                      ))}
-                    </div>
-                  );
-                })()}
-                {/* Prose keeps a measure even though the row does not: the
-                    row is deliberately full-width so a code fence or a table
-                    has room, and an unbounded paragraph at that width is
-                    unreadable. A <pre> inside scrolls on its own. */}
-                <div className="max-w-[80ch] text-sm leading-relaxed">
-                  <ChatMarkdown
-                    text={m.parts
-                      .filter((p) => p.type === "text")
-                      .map((p) => p.text ?? "")
-                      .join("")}
-                  />
+                  </div>
                 </div>
-                {/* A turn that streams a little text and then goes quiet for
-                    a multi-step tool call used to leave this row sitting
-                    motionless with no sign anything was still happening. Only
-                    the live streaming message gets this, and only while the
-                    turn is open. */}
-                {m === streamingMessage && working && (
-                  <p className="mt-2 flex items-center gap-2 font-mono text-[11px] text-muted-foreground/70">
-                    <span
-                      aria-hidden
-                      className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/60"
-                    />
-                    {stage ?? "Still working…"}
-                    {turnStartedAt !== null && (
-                      <span className="tabular-nums">{formatElapsed(elapsed)}</span>
-                    )}
-                  </p>
-                )}
-              </div>
-            ))}
-
-            {working && !streamingMessage && (
-              <div className="bg-sunken px-5 py-4">
-                {/* The face belongs on the row that says the agent is busy,
-                    not only on the one that has started answering - this row
-                    IS the answer until the first token lands, and it is the
-                    row somebody stares at for the whole of a multi-minute
-                    turn. `thinking` is the pose drawn with the two dots a
-                    blobatar already has. */}
-                <p className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+              ) : (
+                /* THE AGENT'S ANSWER runs full width with its face beside it
+                   and no bubble: an answer carries code fences, tables and
+                   lists, and a tinted box with a 15rem measure is where all
+                   three break. The face is what marks the side. */
+                <div key={m.id} className="flex items-start gap-3">
                   <LiveBlobatar
                     seed={agentSeed(teamSlug, agentName)}
                     size={34}
-                    pinned={thinking}
+                    pinned={m === streamingMessage && working ? thinking : undefined}
                   />
-                  {title}
-                </p>
-                <p className="flex items-center gap-2 font-mono text-[13px] text-muted-foreground">
-                  <span
-                    aria-hidden
-                    className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
-                  />
-                  {liveLabel}
-                  {turnStartedAt !== null && (
-                    <span className="tabular-nums text-muted-foreground/70">
-                      {formatElapsed(elapsed)}
-                    </span>
-                  )}
-                </p>
-                {/* Long turns are real - a cold Durable Object, a slow
-                    provider, a tool round-trip - and the honest thing is to
-                    say so rather than let somebody conclude it has hung. */}
-                {elapsed > LONG_TURN_MS && (
-                  <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
-                    Still working. This agent can take a while on jobs that involve other
-                    services — you can leave this page and come back.
+                  <div className="min-w-0 flex-1">
+                    <MessageFiles message={m} align="start" />
+                    <div className="max-w-[80ch] text-sm leading-relaxed">
+                      <ChatMarkdown
+                        text={m.parts
+                          .filter((p) => p.type === "text")
+                          .map((p) => p.text ?? "")
+                          .join("")}
+                      />
+                    </div>
+                    {/* A turn that streams a little text and then goes quiet
+                        for a multi-step tool call used to leave this row
+                        motionless with no sign anything was still happening. */}
+                    {m === streamingMessage && working && (
+                      <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground/70">
+                        <span
+                          aria-hidden
+                          className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/60"
+                        />
+                        {stage ?? "Still working..."}
+                        {turnStartedAt !== null && (
+                          <span className="font-mono tabular-nums">{formatElapsed(elapsed)}</span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ),
+            )}
+
+            {working && !streamingMessage && (
+              /* This row IS the answer until the first token lands, and it is
+                 what somebody stares at for the whole of a multi-minute turn.
+                 The face wears `thinking` - the two-dot loader drawn with the
+                 two dots a blobatar already has. */
+              <div className="flex items-start gap-3">
+                <LiveBlobatar seed={agentSeed(teamSlug, agentName)} size={34} pinned={thinking} />
+                <div className="min-w-0 flex-1 pt-1.5">
+                  <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+                    <span
+                      aria-hidden
+                      className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+                    />
+                    {liveLabel}
+                    {turnStartedAt !== null && (
+                      <span className="font-mono tabular-nums text-muted-foreground/70">
+                        {formatElapsed(elapsed)}
+                      </span>
+                    )}
                   </p>
-                )}
+                  {/* Long turns are real - a cold Durable Object, a slow
+                      provider, a tool round-trip - and the honest thing is to
+                      say so rather than let somebody conclude it has hung. */}
+                  {elapsed > LONG_TURN_MS && (
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                      Still working. This agent can take a while on jobs that involve other
+                      services - you can leave this page and come back.
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
             {turnError && (
-              <div className="px-5 py-4">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-err">
-                  Did not send
-                </p>
+              <div className="rounded-lg border border-err-line bg-err-soft px-4 py-3">
                 <p className="text-sm leading-relaxed text-err">{turnError}</p>
                 <button
                   type="button"
@@ -980,12 +999,21 @@ export function AgentChat({
         </p>
       )}
 
+      {/* ONE FIELD, NOT THREE CONTROLS IN A ROW (21 Sep 2026). The paperclip,
+          the box and the button were three separate bordered boxes side by
+          side, which is what made this read as a form rather than as a place
+          to talk. They share one surface now, the way every chat anybody uses
+          draws it: attach on the left, type in the middle, send as a round
+          button on the right that lights up when there is something to send. */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
-        className="flex items-end gap-2"
+        className={cn(
+          "flex items-end gap-1.5 rounded-lg border border-border-strong bg-card p-1.5",
+          "transition-colors focus-within:border-foreground",
+        )}
       >
         {/* THE PAPERCLIP EXISTS ONLY WHEN THE OPERATOR GRANTED IT. Not
             disabled-with-a-tooltip: a disabled control leading to "your
@@ -1014,7 +1042,7 @@ export function AgentChat({
               aria-label="Attach an image"
               title="Attach an image"
               className={cn(
-                "flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-md border border-border-strong bg-card",
+                "flex h-9 w-9 shrink-0 items-center justify-center rounded-md",
                 "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
                 "disabled:cursor-not-allowed disabled:opacity-50",
               )}
@@ -1030,25 +1058,31 @@ export function AgentChat({
           onKeyDown={onComposerKeyDown}
           onPaste={onComposerPaste}
           rows={1}
-          placeholder={`Message ${title}…`}
+          placeholder={`Message ${title}...`}
           aria-label={`Message ${title}`}
           className={cn(
-            "min-h-[42px] flex-1 resize-none rounded-md border border-border-strong bg-card px-3.5 py-2.5",
+            "min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2",
             "font-sans text-sm leading-relaxed text-foreground placeholder:text-muted-foreground",
-            "outline-none transition-colors focus:border-foreground",
+            "outline-none",
           )}
         />
         {/* Never disabled on a closed socket: `send` reconnects first, so
             disabling here would be a dead end that needs a page reload. An
             image on its own is a message, so an empty box is only empty when
             nothing is attached either. */}
-        <Button
+        <button
           type="submit"
           disabled={(!input.trim() && attachments.length === 0) || preparing}
-          className="h-[42px] shrink-0"
+          aria-label={preparing ? "Reading attachments" : "Send"}
+          title="Send"
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+            "bg-foreground text-background hover:opacity-90",
+            "disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
+          )}
         >
-          {preparing ? "Reading…" : "Send"}
-        </Button>
+          <ArrowUp className="h-4 w-4" aria-hidden />
+        </button>
       </form>
 
       {/* THE WHOLE OF OUR BRANDING ON THIS SURFACE (17 Sep 2026). One line, at
@@ -1066,5 +1100,120 @@ export function AgentChat({
         . Run by its own operator.
       </p>
     </div>
+  );
+}
+
+/**
+ * WHAT THEY ATTACHED, SHOWN BACK TO THEM. Without this a conversation about a
+ * screenshot reads as a question about nothing the moment it scrolls past -
+ * the image is in the transcript the model sees and invisible in the one the
+ * person sees. Rendered from the same data URL that was sent, so it needs no
+ * network and no storage.
+ *
+ * Extracted from an inline IIFE inside the message row when the transcript
+ * grew two different row shapes (21 Sep 2026): the customer's side is a
+ * right-aligned bubble and the agent's is a full-width answer, and the
+ * thumbnails have to hang off whichever edge that row is on.
+ */
+function MessageFiles({ message, align }: { message: ChatMessage; align: "start" | "end" }) {
+  const files = message.parts.filter((p) => p.type === "file" && typeof p.url === "string");
+  if (files.length === 0) return null;
+  return (
+    <div
+      className={cn(
+        "mb-2 flex flex-wrap gap-2",
+        align === "end" ? "justify-end" : "justify-start",
+      )}
+    >
+      {files.map((p, i) => (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          key={`${message.id}-file-${i}`}
+          src={p.url}
+          alt={p.filename ?? "Attached image"}
+          className="max-h-48 w-auto rounded-md border border-border object-contain"
+        />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * THE GEAR, TOP-RIGHT OF THE CONVERSATION (21 Sep 2026).
+ *
+ * This agent's own pages - Connections, Schedule, Activity, Billing,
+ * Developer, About - used to be six permanent rows in the customer's sidebar,
+ * beside a dropdown naming the one agent they belonged to. They are settings
+ * for the thing on screen rather than places beside it, and a customer opens
+ * them twice: once when they connect their accounts, once when something
+ * expires. So they hang off the conversation they are about, and the rail
+ * spends its space on the agents instead.
+ *
+ * `customerAgentTabs` decides which of them exist, exactly as it did in the
+ * sidebar - a row leading to "your operator does not offer this" is a
+ * disabled control worn as an upsell, and this product draws none anywhere.
+ *
+ * A details/summary rather than a popover library: it closes on Escape and on
+ * a second press for free, it is keyboard-reachable without a roving tabindex,
+ * and it is six links.
+ */
+function AgentSettingsMenu({
+  teamSlug,
+  agentName,
+  grants,
+  pendingConnections,
+}: {
+  teamSlug: string;
+  agentName: string;
+  grants: CustomerAgentGrants;
+  pendingConnections: number;
+}) {
+  // Chat is the page this control is ON, so it is not in its own menu.
+  const tabs = customerAgentTabs(grants).filter((t) => t.segment !== "chat");
+  return (
+    <details className="relative shrink-0 [&[open]>summary>svg]:rotate-45">
+      <summary
+        className={cn(
+          "flex h-9 w-9 cursor-pointer list-none items-center justify-center rounded-md",
+          "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+          "[&::-webkit-details-marker]:hidden",
+        )}
+        aria-label={`${agentName} settings`}
+        title="Settings"
+      >
+        <Settings className="h-4 w-4 transition-transform" aria-hidden />
+        {pendingConnections > 0 && (
+          <span
+            className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-accent"
+            aria-label="Something needs your attention"
+          />
+        )}
+      </summary>
+      <div
+        role="menu"
+        className="absolute right-0 top-full z-40 mt-1 w-56 overflow-hidden rounded-lg border border-border bg-card py-1 shadow-pop"
+      >
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const badge = tab.segment === "setup" ? pendingConnections : 0;
+          return (
+            <Link
+              key={tab.segment}
+              href={customerAgentHref(teamSlug, agentName, tab.segment)}
+              role="menuitem"
+              className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="flex-1 truncate">{tab.label}</span>
+              {badge > 0 && (
+                <span className="flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold tabular-nums text-white">
+                  {badge > 9 ? "9+" : badge}
+                </span>
+              )}
+            </Link>
+          );
+        })}
+      </div>
+    </details>
   );
 }

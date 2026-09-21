@@ -473,10 +473,6 @@ export function FleetGraph({
                       <LiveBlobatar
                         seed={agentSeed(teamSlug, a.name)}
                         size={40}
-                        // An agent mid-turn is the one thing on this diagram
-                        // worth moving on its own: everything else here is
-                        // structure, and this is the node that is busy.
-                        motion={a.currentStage ? "always" : "hover"}
                         pinned={a.currentStage ? thinking : undefined}
                       />
                       <div className="min-w-0 flex-1">

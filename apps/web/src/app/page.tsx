@@ -1,5 +1,7 @@
 import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
+import { CustomerDemoSection } from "@/components/landing/CustomerDemoSection";
+import { ValueSection } from "@/components/landing/ValueSection";
 import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
 import { CapabilitiesSection } from "@/components/landing/CapabilitiesSection";
 import { BuilderSection } from "@/components/landing/BuilderSection";
@@ -9,32 +11,40 @@ import { CtaSection } from "@/components/landing/CtaSection";
 import { Footer } from "@/components/landing/Footer";
 
 export const metadata = {
-  title: "Stranded — background agents for your whole team",
+  title: "Stranded — sell your AI agent, not your weekend",
   description:
-    "A fleet of background AI agents for your team and their coding agent, sharing one memory. Keep the workflow trigger you already have; bring your own model keys and your own MCP servers. Flat price, no per-seat, no per-run.",
+    "Host your AI agent and get sign-in, a paywall, a per-customer dashboard and a credential vault with it. Bring your own model key, your own MCP servers and your own payment gateway — we take no cut.",
 };
 
-// Section order, and why (rewritten Sep 2026 — the page was long enough that
-// getting the feature list out of it was work):
+// TWO ACTS, IN THIS ORDER, AND THE ORDER IS THE WHOLE ARGUMENT (21 Sep 2026).
 //
-//   hero          the claim
-//   three lines   why the claim holds. Second on purpose: the hero promises a
-//                 flat price and the reader's very next thought is "flat until
-//                 when?" A compact strip now, not a screen and a half.
-//   capabilities  every capability, at a glance, in one grid. This replaced a
-//                 scroll-jacked deck that revealed four of eleven features one
-//                 at a time over 240vh.
-//   build         you describe the job in one sentence, the agent proposes
-//                 its own configuration. Here rather than earlier because
-//                 the capability grid is what raises "that sounds like a lot
-//                 of setup", and this answers it in the same breath.
-//   triggers      what wakes an agent, then the workflow before/after for the
-//                 reader who already runs a workflow tool.
-//   connect       the one line you type. The concrete act of adoption.
-//   cta
+// The page used to open on the machinery - a flat price, a shared memory, a
+// capability grid - to a visitor who had not yet been told what any of it was
+// for. It now opens on the value and earns the right to the machinery.
 //
-// There is no pricing section. The flat-price claim lives in the hero and the
-// three lines; a table of tiers is not what this page is for.
+// ACT ONE - the value, for somebody who already has an agent working:
+//
+//   hero      what your agent already has the moment it is hosted here:
+//             customers, logins, a paywall, receipts. One button.
+//   demo      the customer's own dashboard, playing itself. The claim above
+//             is about a SCREEN, and a sentence is the worst way to make a
+//             claim about a screen. Nobody has to touch it.
+//   skip      the two months that screen would have cost, priced in weeks,
+//             and the first "Start free" - with its companion link pointing
+//             DOWN into act two rather than out of the page.
+//
+// ACT TWO - the machinery, for the reader who wants it before signing up.
+// This is the page as it was, unchanged in order:
+//
+//   three lines   why the flat price holds: nothing under us meters us
+//   capabilities  every capability at a glance, in one grid
+//   build         you describe the job, the agent proposes its own config
+//   triggers      what wakes an agent, and the workflow before/after
+//   connect       the one line you type
+//   cta           the same button as act one, at the end of the argument
+//
+// There is still no pricing section. The flat-price claim lives in the hero
+// and the three lines; a table of tiers is not what this page is for.
 export default function Home() {
   return (
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
@@ -45,6 +55,8 @@ export default function Home() {
           inside TriggersSection and CtaSection are full-bleed, so each section
           owns its own gutter. */}
       <main className="flex-grow bg-[var(--page-bg)]">
+        <CustomerDemoSection />
+        <ValueSection />
         <ThreeLinesSection />
         <CapabilitiesSection />
         <BuilderSection />

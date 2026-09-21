@@ -180,6 +180,19 @@ export default function CustomerAgentChatPage() {
             // already makes. A hint only - the agent re-reads the real grant
             // on every turn and strips anything that arrives without it.
             allowAttachments={agent?.uploadsEnabled === true}
+            // Whose product this is, under its name in the chat's own header.
+            operator={teams?.find((t) => t.slug === team)?.name}
+            // THE GEAR'S MENU (21 Sep 2026). The agent's own pages left the
+            // sidebar - see `customer-shell.tsx` - and hang off the
+            // conversation they are about. Same grants, same
+            // `customerAgentTabs`, so the gear and the strip at the top of
+            // those pages can never disagree about which exist.
+            grants={{
+              schedules: agent?.schedulesEnabled === true,
+              metered: agent?.metered === true,
+              editor: agent?.mcpEnabled === true,
+            }}
+            pendingConnections={pending}
           />
         </div>
       </div>

@@ -58,6 +58,18 @@ export type CustomerAgentGrants = {
 };
 
 /**
+ * WHERE THESE ROWS LIVE MOVED ON 21 SEP 2026, and nothing about WHICH of them
+ * exist did. They were the customer sidebar; they are now the gear menu at the
+ * top-right of the conversation (`agent-chat.tsx`) and the strip across the
+ * top of the pages they navigate between (`customer-shell.tsx`). One function
+ * still decides the set, read from two places instead of one, so a grant an
+ * operator turns on appears in both or in neither.
+ *
+ * The reason for the move is the rail itself: a customer switches between
+ * AGENTS constantly and opens an agent's plumbing twice - once to connect
+ * their accounts, once when something expires - so the sidebar is the agent
+ * list now and these are settings on the thing they are settings for.
+ *
  * Chat is first and therefore the default (see `customerAgentHref`), because
  * it is the only row here a customer came for. Everything else is something
  * they have to do BEFORE or read AFTER - and a dashboard that opens on the
@@ -112,8 +124,8 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
 }
 
 /** The rows every customer gets, whatever their operator granted. Used where
- *  the grants are not known yet - the shell's first paint, before the roster
- *  read lands - so the sidebar never appears and then re-orders itself. */
+ *  the grants are not known yet - before the roster read lands - so a menu
+ *  never appears and then re-orders itself. */
 export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = customerAgentTabs({
   schedules: false,
   metered: false,
@@ -211,11 +223,13 @@ export function customerAgentFromPathname(
 export type CustomerAccountItem = { href: string; label: string; icon: LucideIcon };
 
 /**
- * The one cross-agent row in the sidebar, drawn ABOVE the agent switcher.
+ * The brand slot at the top of the customer sidebar, above the agent list.
  *
- * Reads as a breadcrumb rather than a peer: all agents, then this agent,
- * then this agent's tabs. That position is load-bearing - the same row
- * underneath the tabs is what made it look like a seventh tab.
+ * Reads as the level the agents sit inside: all agents, then one of them.
+ * The position is load-bearing - the same row underneath the list is a peer
+ * of the agents rather than the thing that contains them. (Until 21 Sep 2026
+ * what sat under it was one agent's tabs rather than every agent; the
+ * argument for this slot did not change with them.)
  */
 export const CUSTOMER_ALL_AGENTS: CustomerAccountItem = {
   href: "/dashboard",

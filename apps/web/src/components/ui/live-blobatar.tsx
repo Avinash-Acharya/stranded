@@ -87,7 +87,6 @@ export function LiveBlobatar({
   size = 36,
   pinned,
   title,
-  motion = "always",
   className,
 }: {
   seed: string;
@@ -97,10 +96,6 @@ export function LiveBlobatar({
    *  from wherever the rotation had got to. */
   pinned?: Expression;
   title?: string;
-  /** "always" for the one face a surface is about; "hover" for a face in a
-   *  list, where ambient motion on every row is both visual noise and one
-   *  live animation per row. */
-  motion?: "always" | "hover";
   className?: string;
 }) {
   // Computed per render rather than memoised: two multiplies and three
@@ -142,7 +137,14 @@ export function LiveBlobatar({
     <AnimatedBlobatar
       name={seed}
       size={size}
-      animate={motion}
+      // ALWAYS, NEVER "hover" (21 Sep 2026). The package's hover mode leaves
+      // `--mo-amp` at 0 until the pointer is over the face, and `--mo-amp` is
+      // the multiplier on EVERY idle channel - breathe, bob, blink, saccade.
+      // So a `motion="hover"` blobatar is a static drawing that morphs
+      // between poses on the timer and does nothing in between, which is
+      // exactly the report: expressions changing, nothing alive. It also
+      // never moves at all on a touch screen, where there is no hover.
+      animate="always"
       title={title}
       expression={pinned ?? SMALL_TALK[(start + step) % SMALL_TALK.length]}
       className={cn("shrink-0 overflow-visible", className)}
