@@ -6,6 +6,7 @@ import { Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { ConnectionRows } from "@/components/app/end-user-connections";
+import { EndUserSlack } from "@/components/app/end-user-slack";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchMyConnections, myConnectionsKey } from "@/lib/my-agents-client";
@@ -126,6 +127,12 @@ export default function CustomerAgentSetupPage() {
             />
           )}
         </section>
+
+        {/* Slack, when the operator offers it - a place the agent can be
+            reached FROM rather than an account it signs into, which is why it
+            is its own section rather than another connection row. Renders
+            nothing at all when they do not. */}
+        <EndUserSlack team={team} agent={agentName} />
       </PageBody>
     </CustomerAgentShell>
   );

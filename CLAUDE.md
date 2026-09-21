@@ -292,6 +292,28 @@ rules below — both closed, not up for reinterpretation.
   both places or in neither, and the "never draw a row leading to *your operator does not offer
   this*" rule is unchanged. What this replaced was a dropdown naming one agent with six rows of
   that agent's plumbing underneath it.
+- **The Slack app belongs to the BUILDER, and a customer installs it into their own
+  workspace** (21 Sep 2026). There is no Stranded-owned Slack app any more and there must not
+  be one: `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`/`SLACK_SIGNING_SECRET` are gone from `Env`,
+  and a deployment-wide fallback would mean two apps could answer for one agent. A builder
+  registers their own at api.slack.com and pastes the three values into the agent's Triggers
+  tab; `end_user_install` is the fourth capability grant (with `enabled_vendors`,
+  `end_user_schedules`, `end_user_mcp`) - off by default, human-written only, absent from
+  `AgentProfileWrite`, and re-checked in the callback because a consent screen can be open
+  while it is withdrawn. **The signing secret is per agent, so the event URL has to name the
+  agent before anything can be verified**: `/slack/events/t/<route token>`, resolved in
+  `PlatformDO.slack_app_routes` FIRST so an unknown token is a 404 rather than a
+  `getAgentByName` that creates an empty Durable Object. The token selects which key to try and
+  authorizes nothing - `agent-webhook.ts`'s trap is unchanged, the workspace still comes from
+  the SIGNED body. The route token survives a re-save of the keys, because a builder rotating a
+  leaked signing secret must not silently get a new Request URL. Which workspace feeds which
+  instance lives on the DEFINITION's own DO (`agent_slack_workspaces`), never in the platform
+  singleton - it is read only after the signature has already proved which builder, so putting
+  it there would park every operator's customer list in one shared table. The bot token lives
+  on the INSTANCE that workspace belongs to, for the same reason a customer's Gmail grant is
+  not on the builder's vault shelf. A customer can `resume` their own install after the hourly
+  cap trips: the builder cannot reach that Durable Object, so without it one busy hour silences
+  the agent in that workspace for good.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

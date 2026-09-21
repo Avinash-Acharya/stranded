@@ -1,7 +1,28 @@
 import { SignJWT, jwtVerify } from "jose";
 
 // The Slack trigger: someone @-mentions the agent in a channel, or DMs it, and
-// that team's agent takes a turn and answers in the thread.
+// that agent takes a turn and answers in the thread.
+//
+// THE APP BELONGS TO THE BUILDER, NOT TO US (21 Sep 2026). This started as one
+// Stranded-owned Slack app whose client id and signing secret were deployment
+// secrets, which a builder installed into their own workspace. That is the
+// wrong shape for a product whose customers are somebody else's customers: the
+// person who should be able to put an agent in a Slack workspace is the
+// CUSTOMER who owns that workspace, and the app they install has to carry the
+// operator's name and icon rather than ours. So a builder registers their own
+// app at api.slack.com, pastes its three values in once, and every one of
+// their customers gets a one-click "Add to Slack" that installs THEIR app into
+// the customer's workspace and routes that workspace's messages to that
+// customer's own instance of the agent.
+//
+// What that changes here is one thing: the signing secret is per agent now,
+// and the event URL has to say which agent before anything can be verified. So
+// the URL carries an unguessable ROUTE TOKEN (`slackEventsPath`), which the
+// builder pastes into their app's Request URL. The token selects which secret
+// to verify with; verification is still what authenticates. Forging the token
+// buys nothing - the signature check fails - and the token is what stops a
+// garbage URL waking (and therefore CREATING) a Durable Object, since it is
+// resolved in the routing index first.
 //
 // WRITTEN HERE RATHER THAN IMPORTED. Cloudflare's Slack page describes an
 // architecture and links a walkthrough whose `SlackAgent` / `MyAgent.listen()`
@@ -14,12 +35,12 @@ import { SignJWT, jwtVerify } from "jose";
 //
 // Two things differ from the walkthrough on purpose:
 //
-//   1. A Slack workspace maps to a STRANDED TEAM AND ONE OF ITS AGENTS, not
-//      to a Durable Object of its own. The example uses Slack's `team_id` as
-//      the DO id, which would give a workspace an agent with no team memory,
-//      no credentials and no plan - every one of which lives on the Stranded
+//   1. A Slack workspace maps to ONE INSTANCE OF ONE AGENT, not to a Durable
+//      Object of its own. The example uses Slack's `team_id` as the DO id,
+//      which would give a workspace an agent with no team memory, no
+//      credentials and no plan - every one of which lives on the Stranded
 //      side. So the install writes an index entry and events route to the
-//      existing `${teamId}:${agentName}` DO like every other trigger.
+//      instance that person already has, like every other trigger.
 //   2. SIGNATURES ARE VERIFIED, unlike the generic `/hook/` webhook. That is
 //      not a reversal of the decision in CLAUDE.md - that decision is about a
 //      route accepting events from anything that can POST, where per-vendor
@@ -353,9 +374,57 @@ export function slackInstallUrl(input: {
   return `https://slack.com/oauth/v2/authorize?${params.toString()}`;
 }
 
-/** The path Slack posts events to, and the one it redirects back to. One place, so the router and the app config agree. */
-export const SLACK_EVENTS_PATH = "/slack/events";
+/**
+ * Where one builder's Slack app posts its events, and the one URL every
+ * builder's app redirects back to.
+ *
+ * THE EVENTS PATH IS PER AGENT and the callback is not, and the asymmetry is
+ * forced rather than chosen. An event arrives with no capability token and
+ * only a signature, and the signature can only be checked against the app that
+ * produced it - so the URL is the only thing that can say which app, and the
+ * route token is that. The callback arrives with a `state` we minted and
+ * signed ourselves, which already names the team, the agent and the person, so
+ * it needs nothing from the path. Slack requires the redirect URL to be
+ * registered on the app up front, and one fixed value is one less thing for a
+ * builder to get wrong.
+ */
+export const SLACK_EVENTS_PREFIX = "/slack/events/t/";
 export const SLACK_CALLBACK_PATH = "/slack/callback";
+
+/** Bytes of entropy in a route token. Same size, and the same reasoning, as the webhook secret's. */
+export const SLACK_ROUTE_TOKEN_BYTES = 16;
+
+/** base64url, no padding - it is a path segment, so it may not contain "/" or "+". */
+export function generateSlackRouteToken(
+  randomBytes: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n)),
+): string {
+  const bytes = randomBytes(SLACK_ROUTE_TOKEN_BYTES);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function slackEventsPath(routeToken: string): string {
+  return `${SLACK_EVENTS_PREFIX}${routeToken}`;
+}
+
+export function slackEventsUrl(publicBase: string, routeToken: string): string {
+  return `${publicBase.replace(/\/$/, "")}${slackEventsPath(routeToken)}`;
+}
+
+/**
+ * The route token in an inbound event URL, or null if this is not one.
+ *
+ * Rejects anything with a further "/" in it rather than taking the first
+ * segment: a token is one segment by construction, and quietly accepting a
+ * longer path would make two different URLs resolve to the same agent.
+ */
+export function slackRouteTokenFromPath(pathname: string): string | null {
+  if (!pathname.startsWith(SLACK_EVENTS_PREFIX)) return null;
+  const token = pathname.slice(SLACK_EVENTS_PREFIX.length);
+  if (!token || token.includes("/")) return null;
+  return token;
+}
 
 export function slackRedirectUri(publicBase: string): string {
   return `${publicBase.replace(/\/$/, "")}${SLACK_CALLBACK_PATH}`;
@@ -382,10 +451,40 @@ export const SLACK_STATE_AUDIENCE = "stranded:slack-install";
 export async function signSlackState(input: {
   teamId: string;
   agentName: string;
+  /** null = the BUILDER connecting their own workspace; a real id = one of
+   *  their customers connecting theirs, which installs into that customer's
+   *  own instance of the agent and nobody else's. This claim is the whole
+   *  difference between the two flows, and it is signed for that reason -
+   *  the callback has no session to re-derive it from. */
+  endUserId: string | null;
+  /** Who started the install. A builder's user id, or the same end-user id
+   *  as above - only ever used for attribution. */
   userId: string;
+  /**
+   * The operator's URL slug, carried ONLY so a customer lands back on the page
+   * they left.
+   *
+   * A Durable Object cannot work this out - it holds the team ID, and the slug
+   * lives in D1, which `agent` never reads. Every other OAuth callback in this
+   * product therefore drops a customer on `/dashboard/connections`, one level
+   * up from wherever they clicked. Here the route that mints the state is the
+   * end-user API, which already resolved the slug to authenticate the request,
+   * so it costs nothing to pass through.
+   *
+   * It is a REDIRECT HINT AND NOTHING ELSE. Nothing is authorized by it and
+   * nothing is looked up with it; the teamId above is what every decision is
+   * made on. A forged one would need our signing secret, and having that, it
+   * could forge the teamId instead.
+   */
+  teamSlug?: string | null;
   secret: string;
 }): Promise<string> {
-  return new SignJWT({ teamId: input.teamId, agentName: input.agentName })
+  return new SignJWT({
+    teamId: input.teamId,
+    agentName: input.agentName,
+    endUserId: input.endUserId,
+    teamSlug: input.teamSlug ?? null,
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(input.userId)
     .setAudience(SLACK_STATE_AUDIENCE)
@@ -397,7 +496,13 @@ export async function signSlackState(input: {
 export async function verifySlackState(
   state: string,
   secret: string,
-): Promise<{ teamId: string; agentName: string; userId: string } | null> {
+): Promise<{
+  teamId: string;
+  agentName: string;
+  endUserId: string | null;
+  teamSlug: string | null;
+  userId: string;
+} | null> {
   try {
     const { payload } = await jwtVerify(state, new TextEncoder().encode(secret), {
       algorithms: ["HS256"],
@@ -410,7 +515,21 @@ export async function verifySlackState(
     ) {
       return null;
     }
-    return { teamId: payload.teamId, agentName: payload.agentName, userId: payload.sub };
+    // Anything that is not a string is the builder's own install. A missing
+    // claim and an explicit null mean the same thing on purpose: this is the
+    // safe direction, since the alternative would be treating a malformed
+    // claim as "some end user" and writing an install onto an instance keyed
+    // by whatever that value stringified to.
+    const endUserId = typeof payload.endUserId === "string" && payload.endUserId
+      ? payload.endUserId
+      : null;
+    return {
+      teamId: payload.teamId,
+      agentName: payload.agentName,
+      endUserId,
+      teamSlug: typeof payload.teamSlug === "string" && payload.teamSlug ? payload.teamSlug : null,
+      userId: payload.sub,
+    };
   } catch {
     return null; // expired, forged, wrong audience - all one answer
   }

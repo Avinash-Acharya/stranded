@@ -133,17 +133,27 @@ export class PlatformDO extends Agent<Env> {
         created_at TEXT NOT NULL
       )
     `;
-    // Keyed by Slack's workspace id, so one workspace maps to exactly one
-    // agent. Re-installing into the same workspace overwrites rather than
-    // duplicating - Slack has no concept of two apps of ours in one place,
-    // and silently keeping the old row would route events at an agent the
-    // installer thinks they replaced.
+    // Keyed by the ROUTE TOKEN in a Slack app's Request URL, not by Slack's
+    // workspace id (21 Sep 2026). The Slack app belongs to the BUILDER now,
+    // so there is no longer one signing secret this Worker can verify every
+    // delivery against - the URL has to say which agent before the signature
+    // can be checked at all, and this table is what turns that segment into
+    // an agent without trusting anything in the body.
+    //
+    // It is also what stops a forged URL creating a Durable Object: an
+    // unknown token is a 404 here, so `getAgentByName` is never reached with
+    // a name nobody registered.
+    //
+    // Which WORKSPACE maps to which of that agent's instances is deliberately
+    // NOT here. That is one builder's own state, it is read only after the
+    // signature has already proved which builder, and putting it in this
+    // singleton would mean every operator's customer list lived in one table.
     this.sql`
-      CREATE TABLE IF NOT EXISTS slack_routes (
-        slack_team_id TEXT PRIMARY KEY,
-        team_id       TEXT NOT NULL,
-        agent_name    TEXT NOT NULL,
-        created_at    TEXT NOT NULL
+      CREATE TABLE IF NOT EXISTS slack_app_routes (
+        route_token TEXT PRIMARY KEY,
+        team_id     TEXT NOT NULL,
+        agent_name  TEXT NOT NULL,
+        created_at  TEXT NOT NULL
       )
     `;
     this.ready = true;
@@ -180,28 +190,29 @@ export class PlatformDO extends Agent<Env> {
     this.sql`DELETE FROM inbox_routes WHERE token = ${token}`;
   }
 
-  async setSlackRoute(slackTeamId: string, teamId: string, agentName: string): Promise<void> {
+  async setSlackAppRoute(routeToken: string, teamId: string, agentName: string): Promise<void> {
     this.ensureReady();
     this.sql`
-      INSERT INTO slack_routes (slack_team_id, team_id, agent_name, created_at)
-      VALUES (${slackTeamId}, ${teamId}, ${agentName}, datetime('now'))
-      ON CONFLICT(slack_team_id) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name
+      INSERT INTO slack_app_routes (route_token, team_id, agent_name, created_at)
+      VALUES (${routeToken}, ${teamId}, ${agentName}, datetime('now'))
+      ON CONFLICT(route_token) DO UPDATE SET team_id = excluded.team_id, agent_name = excluded.agent_name
     `;
   }
 
-  async resolveSlackRoute(
-    slackTeamId: string,
+  async resolveSlackAppRoute(
+    routeToken: string,
   ): Promise<{ teamId: string; agentName: string } | null> {
     this.ensureReady();
     const row = this.sql<{ team_id: string; agent_name: string }>`
-      SELECT team_id, agent_name FROM slack_routes WHERE slack_team_id = ${slackTeamId}
+      SELECT team_id, agent_name FROM slack_app_routes WHERE route_token = ${routeToken}
     `[0];
     return row ? { teamId: row.team_id, agentName: row.agent_name } : null;
   }
 
-  async deleteSlackRoute(slackTeamId: string): Promise<void> {
+  /** Called when a builder removes their app, and before an agent is destroyed. */
+  async deleteSlackAppRoute(routeToken: string): Promise<void> {
     this.ensureReady();
-    this.sql`DELETE FROM slack_routes WHERE slack_team_id = ${slackTeamId}`;
+    this.sql`DELETE FROM slack_app_routes WHERE route_token = ${routeToken}`;
   }
 
   private async importRootKey(): Promise<CryptoKey> {

@@ -123,10 +123,12 @@ import {
   SLACK_CALLBACK_PATH,
   SLACK_DELIVERY_LOG_SIZE,
   SLACK_EVENT_RETENTION,
-  SLACK_EVENTS_PATH,
   SLACK_FIRES_PER_HOUR,
-  SLACK_STATE_TTL_SECONDS,
+  SLACK_SCOPES,
+  generateSlackRouteToken,
   slackEventId,
+  slackEventsUrl,
+  slackRouteTokenFromPath,
   signSlackState,
   slackInstallUrl,
   slackRedirectUri,
@@ -416,6 +418,65 @@ interface SlackRow {
   trip_reason: string | null;
 }
 
+/**
+ * One row, id = 1 - the BUILDER's own Slack app for this agent DEFINITION.
+ *
+ * Lives on the definition's own Durable Object (`${teamId}:${agentName}`),
+ * never on an instance: it is the operator's credential, one per agent, and
+ * every customer who installs it installs the same app. The three values are
+ * exactly what api.slack.com hands a developer, and they are stored here
+ * alongside the bot tokens and the webhook secret rather than in the team
+ * vault for the same reason those are - this is per-agent trigger state, and
+ * the vault's shelves are per-INSTANCE, which is the wrong axis for a thing
+ * every instance shares.
+ */
+interface SlackAppRow {
+  id: number;
+  client_id: string;
+  client_secret: string;
+  signing_secret: string;
+  /** The unguessable segment in this app's Request URL. See agent-slack.ts. */
+  route_token: string;
+  /** THE GRANT. May this operator's customers install this app into their own
+   *  workspace? Off by default, written only by a human on the Triggers tab,
+   *  and deliberately absent from `AgentProfileWrite` so no ordinary config
+   *  save can carry a stale copy - the same posture as `enabled_vendors`,
+   *  `end_user_schedules` and `end_user_mcp`. */
+  end_user_install: number;
+  created_at: string;
+}
+
+/** One workspace this agent's app is installed into, and whose instance it feeds. */
+interface SlackWorkspaceRow {
+  slack_team_id: string;
+  workspace_name: string | null;
+  /** null = the builder's own workspace, on the owner instance. */
+  end_user_id: string | null;
+  installed_at: string;
+}
+
+export interface SlackAppSettings {
+  configured: boolean;
+  /** Public config, safe to show - it is in every install URL anyway. The
+   *  client secret and the signing secret are never returned. */
+  clientId: string | null;
+  /** What the builder pastes into "Event Subscriptions -> Request URL". */
+  eventsUrl: string | null;
+  /** What they paste into "OAuth & Permissions -> Redirect URLs". Shown even
+   *  before an app exists, because it is needed to create one. */
+  redirectUrl: string;
+  scopes: readonly string[];
+  endUserInstall: boolean;
+  workspaces: Array<{
+    slackTeamId: string;
+    workspaceName: string | null;
+    /** Opaque, and the builder's customer list already shows opaque ids for
+     *  the reason /privacy gives. Present only so the count is truthful. */
+    mine: boolean;
+    installedAt: string;
+  }>;
+}
+
 export interface SlackSettings {
   connected: boolean;
   enabled: boolean;
@@ -426,7 +487,8 @@ export interface SlackSettings {
   trippedAt: string | null;
   tripReason: string | null;
   hourlyLimit: number;
-  /** Whether the deployment has Slack app credentials at all. */
+  /** Whether there is a Slack app to install at all - i.e. whether the
+   *  builder has registered one for this agent. */
   available: boolean;
   /** Present only when a connect is possible and one is not already live. */
   installUrl: string | null;
@@ -450,6 +512,26 @@ export interface SlackDelivery {
 export type SlackResult =
   | { ok: true; ignored?: string; duplicate?: boolean }
   | { ok: false; reason: string };
+
+/**
+ * What the Worker learns from one round trip to the DEFINITION Durable Object
+ * when a Slack event arrives.
+ *
+ * One call, not two, because Slack allows three seconds for the whole ack and
+ * every DO hop is spent from that budget. The definition is the only thing
+ * that can verify the signature (it holds the secret) AND the only thing that
+ * knows which of its instances that workspace belongs to, so it answers both
+ * questions at once and the Worker does the forwarding.
+ *
+ * `instanceKey` absent with `ok: true` means "verified, and nothing to do" -
+ * a workspace that has been disconnected on our side, or an envelope that is
+ * not an event callback. That is a 200 like everything else: any non-2xx makes
+ * Slack retry and eventually disable the subscription.
+ */
+export type SlackDeliveryDecision =
+  | { ok: false; reason: string }
+  | { ok: true; challenge: string }
+  | { ok: true; instanceKey?: string };
 
 /**
  * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
@@ -563,7 +645,11 @@ const PLATFORM_CAPABILITIES =
   "POSTs out to a URL the user runs.\n" +
   "5. Email. Stranded generates an address for this agent, and mail sent to it starts a " +
   "run. Receiving only - this agent cannot send, reply to, or forward email.\n" +
-  "6. Slack, connected with the Add to Slack button on this agent's page.\n" +
+  "6. Slack. The builder registers their OWN Slack app at api.slack.com and pastes its " +
+  "keys into this agent's Triggers tab. After that an Add to Slack button installs that " +
+  "app - into the builder's own workspace, and, where the builder allows it, into each " +
+  "customer's. A workspace reaches the instance of this agent belonging to whoever " +
+  "installed it there.\n" +
   "7. An approval being granted, which resumes a run parked waiting for it.\n" +
   "Capabilities reach this agent in exactly two ways, both set up in the Stranded UI: a " +
   "pasted credential for a built-in tool, or a vendor's own remote MCP server - a one-click " +
@@ -2092,6 +2178,98 @@ async function handleEndUserApiRequest(
     // list, shared by every instance of this definition, so one customer
     // disconnecting their own mailbox must not switch the vendor off for
     // everybody. Same guard connectVendor applies from the other direction.
+    return Response.json({ ok: true });
+  }
+
+  // THE CUSTOMER'S OWN SLACK WORKSPACE (21 Sep 2026).
+  //
+  // The operator registered a Slack app; this is the customer installing it
+  // into their workspace, so that mentioning the agent there starts a turn on
+  // THEIR instance, with their connected accounts and their balance. One
+  // route, GET and POST, for the same reason `connections` is one route: they
+  // take the same inputs and are refused by the same gate.
+  //
+  // THE GATE IS THE OPERATOR'S GRANT and it is checked in the Durable Object,
+  // never here - `slackInstallUrlFor` returns null for an end user when
+  // `end_user_install` is off, and the callback re-checks it after the consent
+  // screen. A customer whose operator has not granted it sees `offered: false`
+  // and the dashboard draws nothing, which is the same rule schedules follow:
+  // never a control leading to "your operator does not offer this".
+  if (route === "connections/slack" && request.method === "GET") {
+    const definition = await getAgentByName(
+      env.StrandedAgent,
+      instanceKeyFor(ownerInstance(identity.teamId, agentName)),
+    );
+    const app = await definition.getSlackAppSettings(env.AGENT_PUBLIC_URL);
+    if (!app.configured || !app.endUserInstall) {
+      return Response.json({ agentName, offered: false });
+    }
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    // `available` is true by construction here - we only got past the guard
+    // above because there is an app - and the install URL is minted per read
+    // for the same reason the builder's is: it is short-lived and signed.
+    const settings = await agent.getSlackSettings(
+      await definition.slackInstallUrlFor({
+        endUserId: identity.endUserId,
+        userId: identity.endUserId,
+        // The one thing this Worker cannot derive and the dashboard can, so
+        // a customer comes back to the tab they left rather than to
+        // /dashboard/connections a level above it.
+        teamSlug: identity.teamSlug,
+        publicBase: env.AGENT_PUBLIC_URL,
+      }),
+      true,
+    );
+    return Response.json({
+      agentName,
+      offered: true,
+      connected: settings.connected,
+      enabled: settings.enabled,
+      workspaceName: settings.workspaceName,
+      installedAt: settings.installedAt,
+      trippedAt: settings.trippedAt,
+      tripReason: settings.tripReason,
+      hourlyLimit: settings.hourlyLimit,
+      installUrl: settings.installUrl,
+    });
+  }
+
+  if (route === "connections/slack" && request.method === "POST") {
+    const body = await request
+      .json<{ action?: unknown }>()
+      .catch(() => ({ action: undefined }) as { action?: unknown });
+    // Connecting is deliberately not a verb here: it is a redirect to
+    // slack.com, and the URL for it comes back on the GET above. Nothing can
+    // start a consent flow the person did not click.
+    if (body.action !== "disconnect" && body.action !== "resume") {
+      return Response.json(
+        { error: 'action must be "disconnect" or "resume"' },
+        { status: 400 },
+      );
+    }
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    // THE CUSTOMER CAN UNSTICK THEMSELVES. The hourly cap switches an install
+    // off when it trips, and on the builder's own workspace the builder turns
+    // it back on - but a customer's install is on a Durable Object the builder
+    // has no control over and never sees, so without this the first busy hour
+    // in a customer's workspace would silence the agent there permanently.
+    // It clears the same state the builder's "Turn on" does, and the cap
+    // itself is unchanged: the next 120 messages in an hour trip it again.
+    if (body.action === "resume") {
+      await agent.setSlackEnabled(true);
+      return Response.json({ ok: true });
+    }
+    const orphaned = await agent.disconnectSlack();
+    if (orphaned) {
+      // The binding lives on the definition, and leaving it behind would route
+      // this workspace at an instance that has thrown its bot token away -
+      // accepted, then silent.
+      const definition = await getAgentByName(
+        env.StrandedAgent,
+        instanceKeyFor(ownerInstance(identity.teamId, agentName)),
+      );
+      await definition.forgetSlackWorkspace(orphaned);
+    }
     return Response.json({ ok: true });
   }
 
@@ -4010,7 +4188,7 @@ export class StrandedAgent extends Think<Env> {
         connected: Boolean(slack),
         enabled: slack?.enabled === 1,
         workspaceName: slack?.slack_team_name ?? null,
-        available: Boolean(this.env.SLACK_CLIENT_ID && this.env.SLACK_SIGNING_SECRET),
+        available: Boolean(this.getSlackAppRow()),
         lastFiredAt: slack?.last_fired_at ?? null,
         tripped: Boolean(slack?.tripped_at),
       },
@@ -4431,6 +4609,16 @@ export class StrandedAgent extends Think<Env> {
     } catch {
       // Best effort - see above.
     }
+    try {
+      // The Slack app's own route token, which is the one that would resurrect
+      // this Durable Object: `/slack/events/t/<token>` resolves in a DIFFERENT
+      // Durable Object, so destroy() cannot reach it, and a live token on a
+      // dead agent means every message in every workspace that ever installed
+      // the app recreates it empty.
+      await this.releaseSlackAppRoute();
+    } catch {
+      // Best effort - see above.
+    }
   }
 
   /**
@@ -4659,12 +4847,291 @@ export class StrandedAgent extends Think<Env> {
     this.agentSlackReady = true;
   }
 
+  // ------------------------------------------------ the builder's own app
+  //
+  // Everything from here to `getSlackRow` belongs to the DEFINITION instance
+  // and to nothing else. It is the operator's Slack app - one per agent, the
+  // same app every one of their customers installs - plus the index saying
+  // which workspace belongs to which of this agent's instances.
+  //
+  // WHY THE INDEX IS HERE AND NOT IN `PlatformDO`. The platform index answers
+  // "which agent owns this route token", which has to be global because it is
+  // read before anything is verified. This one answers "which of MY instances
+  // is this workspace", which is read only AFTER the signature has proved
+  // which builder - so it is one operator's own state, and keeping it here
+  // means no singleton holds a list of every operator's customers.
+  private agentSlackAppReady = false;
+  private ensureAgentSlackAppReady(): void {
+    if (this.agentSlackAppReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack_app (
+        id               INTEGER PRIMARY KEY CHECK (id = 1),
+        client_id        TEXT NOT NULL,
+        client_secret    TEXT NOT NULL,
+        signing_secret   TEXT NOT NULL,
+        route_token      TEXT NOT NULL,
+        end_user_install INTEGER NOT NULL DEFAULT 0,
+        created_at       TEXT NOT NULL
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_slack_workspaces (
+        slack_team_id  TEXT PRIMARY KEY,
+        workspace_name TEXT,
+        end_user_id    TEXT,
+        installed_at   TEXT NOT NULL
+      )
+    `;
+    this.agentSlackAppReady = true;
+  }
+
+  private getSlackAppRow(): SlackAppRow | null {
+    this.ensureAgentSlackAppReady();
+    return this.sql<SlackAppRow>`SELECT * FROM agent_slack_app WHERE id = 1`[0] ?? null;
+  }
+
+  /**
+   * Register, or replace, the builder's own Slack app.
+   *
+   * The route token SURVIVES a re-save. A builder who rotates their signing
+   * secret (which Slack tells them to do the moment one leaks) would otherwise
+   * find their Request URL had silently changed underneath them, and Slack
+   * would keep posting to the old one until they noticed - which looks exactly
+   * like the new secret being wrong.
+   */
+  async configureSlackApp(input: {
+    clientId: string;
+    clientSecret: string;
+    signingSecret: string;
+  }): Promise<void> {
+    this.ensureAgentSlackAppReady();
+    const existing = this.getSlackAppRow();
+    const routeToken = existing?.route_token ?? generateSlackRouteToken();
+    const now = new Date().toISOString();
+    this.sql`
+      INSERT INTO agent_slack_app
+        (id, client_id, client_secret, signing_secret, route_token, end_user_install, created_at)
+      VALUES
+        (1, ${input.clientId}, ${input.clientSecret}, ${input.signingSecret},
+         ${routeToken}, ${existing?.end_user_install ?? 0}, ${now})
+      ON CONFLICT(id) DO UPDATE SET
+        client_id = excluded.client_id,
+        client_secret = excluded.client_secret,
+        signing_secret = excluded.signing_secret
+    `;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.setSlackAppRoute(
+      routeToken,
+      this.instanceRef.teamId,
+      this.instanceRef.definitionName,
+    );
+  }
+
+  /** THE GRANT, and the only write that turns it on. Never reachable from a
+   *  tool, a config patch or an end-user route - see `SlackAppRow`. */
+  async setSlackEndUserInstall(enabled: boolean): Promise<void> {
+    this.ensureAgentSlackAppReady();
+    if (!this.getSlackAppRow()) return;
+    this.sql`UPDATE agent_slack_app SET end_user_install = ${enabled ? 1 : 0} WHERE id = 1`;
+  }
+
+  /**
+   * Forget the app entirely.
+   *
+   * The route goes first, because the order is the whole safety property: an
+   * app with no route can still be re-added, a route with no app is a URL that
+   * wakes this Durable Object for every message in every workspace that ever
+   * installed it. The workspace index goes too - those installs are dead the
+   * moment the signing secret is gone, and a row nobody can verify against is
+   * one that can only ever mislead the settings page.
+   *
+   * Existing installs in a customer's workspace are NOT uninstalled, because
+   * we cannot: that app is the builder's and only Slack can remove it. What
+   * stops it working is that nothing here will verify its signature any more.
+   */
+  async removeSlackApp(): Promise<void> {
+    const row = this.getSlackAppRow();
+    if (!row) return;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.deleteSlackAppRoute(row.route_token);
+    this.sql`DELETE FROM agent_slack_app WHERE id = 1`;
+    this.sql`DELETE FROM agent_slack_workspaces`;
+  }
+
+  async getSlackAppSettings(publicBase: string): Promise<SlackAppSettings> {
+    const row = this.getSlackAppRow();
+    const workspaces = row
+      ? this.sql<SlackWorkspaceRow>`
+          SELECT * FROM agent_slack_workspaces ORDER BY installed_at DESC LIMIT 50
+        `.map((w) => ({
+          slackTeamId: w.slack_team_id,
+          workspaceName: w.workspace_name,
+          mine: w.end_user_id === null,
+          installedAt: w.installed_at,
+        }))
+      : [];
+    return {
+      configured: Boolean(row),
+      clientId: row?.client_id ?? null,
+      eventsUrl: row ? slackEventsUrl(publicBase, row.route_token) : null,
+      redirectUrl: slackRedirectUri(publicBase),
+      scopes: SLACK_SCOPES,
+      endUserInstall: row?.end_user_install === 1,
+      workspaces,
+    };
+  }
+
+  /**
+   * The client id and secret for one OAuth exchange, plus whether this install
+   * is allowed at all.
+   *
+   * SERVER-SIDE ONLY. The client secret leaves this Durable Object exactly
+   * once per install, into the Worker's own `/slack/callback` handler, and
+   * never into a response - `getSlackAppSettings` above is what a browser
+   * sees and it returns neither secret.
+   */
+  async slackInstallContext(): Promise<{
+    clientId: string;
+    clientSecret: string;
+    endUserInstall: boolean;
+  } | null> {
+    const row = this.getSlackAppRow();
+    if (!row) return null;
+    return {
+      clientId: row.client_id,
+      clientSecret: row.client_secret,
+      endUserInstall: row.end_user_install === 1,
+    };
+  }
+
+  /** Mints the consent URL for this agent's own app. Null when there is no app. */
+  async slackInstallUrlFor(input: {
+    endUserId: string | null;
+    userId: string;
+    /** Redirect hint only - see `signSlackState`. */
+    teamSlug?: string | null;
+    publicBase: string;
+  }): Promise<string | null> {
+    const row = this.getSlackAppRow();
+    if (!row) return null;
+    if (input.endUserId !== null && row.end_user_install !== 1) return null;
+    return slackInstallUrl({
+      clientId: row.client_id,
+      state: await signSlackState({
+        teamId: this.instanceRef.teamId,
+        agentName: this.instanceRef.definitionName,
+        endUserId: input.endUserId,
+        userId: input.userId,
+        teamSlug: input.teamSlug ?? null,
+        secret: this.env.AGENT_TOKEN_SECRET,
+      }),
+      redirectUri: slackRedirectUri(input.publicBase),
+    });
+  }
+
+  /**
+   * Verify one delivery and say where it goes. See `SlackDeliveryDecision`.
+   *
+   * The order is the security argument and it is the one agent-webhook.ts's
+   * HMAC trap records: verify the signature FIRST, against THIS agent's own
+   * secret, and only then read anything out of the body. The route token in
+   * the URL chose which secret to try, which is not the same as trusting it -
+   * a token pointing at the wrong agent produces a mismatch, not a misroute.
+   */
+  async verifySlackDelivery(input: {
+    rawBody: string;
+    signature: string | null;
+    timestamp: string | null;
+    nowMs: number;
+  }): Promise<SlackDeliveryDecision> {
+    const app = this.getSlackAppRow();
+    if (!app) return { ok: false, reason: "no app" };
+
+    const verified = await verifySlackSignature({
+      signingSecret: app.signing_secret,
+      signature: input.signature,
+      timestamp: input.timestamp,
+      rawBody: input.rawBody,
+      nowMs: input.nowMs,
+    });
+    if (!verified.ok) return { ok: false, reason: verified.reason };
+
+    let envelope: SlackEnvelope;
+    try {
+      envelope = JSON.parse(input.rawBody) as SlackEnvelope;
+    } catch {
+      return { ok: false, reason: "malformed" };
+    }
+
+    // Slack's one-time endpoint check when the Request URL is saved. Signed
+    // like everything else, so it is answered after verification rather than
+    // before - which also means saving the URL is itself a test that the
+    // builder pasted the right signing secret.
+    if (envelope.type === "url_verification") {
+      return { ok: true, challenge: envelope.challenge ?? "" };
+    }
+    const slackTeamId = envelope.team_id;
+    if (envelope.type !== "event_callback" || !slackTeamId) return { ok: true };
+
+    const workspace = this.sql<SlackWorkspaceRow>`
+      SELECT * FROM agent_slack_workspaces WHERE slack_team_id = ${slackTeamId}
+    `[0];
+    if (!workspace) return { ok: true };
+
+    return {
+      ok: true,
+      instanceKey: instanceKeyFor({
+        teamId: this.instanceRef.teamId,
+        definitionName: this.instanceRef.definitionName,
+        endUserId: workspace.end_user_id,
+      }),
+    };
+  }
+
+  /**
+   * Bind a workspace to one of this agent's instances, at install time.
+   *
+   * A workspace can only ever feed ONE instance: Slack has no concept of the
+   * same app installed twice in one place, so a second install replaces the
+   * first. That is also why this cannot be additive - silently keeping the old
+   * row would route a workspace's messages at whoever installed it first,
+   * which from the inside looks like the agent answering someone else.
+   */
+  async recordSlackWorkspace(input: {
+    slackTeamId: string;
+    workspaceName: string | null;
+    endUserId: string | null;
+  }): Promise<void> {
+    this.ensureAgentSlackAppReady();
+    this.sql`
+      INSERT INTO agent_slack_workspaces (slack_team_id, workspace_name, end_user_id, installed_at)
+      VALUES (${input.slackTeamId}, ${input.workspaceName}, ${input.endUserId}, ${new Date().toISOString()})
+      ON CONFLICT(slack_team_id) DO UPDATE SET
+        workspace_name = excluded.workspace_name,
+        end_user_id = excluded.end_user_id,
+        installed_at = excluded.installed_at
+    `;
+  }
+
+  async forgetSlackWorkspace(slackTeamId: string): Promise<void> {
+    this.ensureAgentSlackAppReady();
+    this.sql`DELETE FROM agent_slack_workspaces WHERE slack_team_id = ${slackTeamId}`;
+  }
+
+  /** Dropped before this agent is destroyed - see `releaseInboundRoutes`. */
+  async releaseSlackAppRoute(): Promise<void> {
+    const row = this.getSlackAppRow();
+    if (!row) return;
+    const platform = await getAgentByName(this.env.PlatformDO, "platform");
+    await platform.deleteSlackAppRoute(row.route_token);
+  }
+
   private getSlackRow(): SlackRow | null {
     this.ensureAgentSlackReady();
     return this.sql<SlackRow>`SELECT * FROM agent_slack WHERE id = 1`[0] ?? null;
   }
 
-  async getSlackSettings(installUrl: string | null): Promise<SlackSettings> {
+  async getSlackSettings(installUrl: string | null, available = true): Promise<SlackSettings> {
     const row = this.getSlackRow();
     const deliveries = row
       ? this.sql<{
@@ -4692,31 +5159,37 @@ export class StrandedAgent extends Think<Env> {
       trippedAt: row?.tripped_at ?? null,
       tripReason: row?.trip_reason ?? null,
       hourlyLimit: SLACK_FIRES_PER_HOUR,
-      available: Boolean(this.env.SLACK_CLIENT_ID && this.env.SLACK_SIGNING_SECRET),
+      available,
       installUrl,
       deliveries,
     };
   }
 
-  /** Called from the OAuth callback once Slack has handed back a bot token. */
+  /**
+   * Called from the OAuth callback once Slack has handed back a bot token.
+   *
+   * Runs on the INSTANCE that workspace belongs to - the builder's own for
+   * their own workspace, a customer's for theirs - which is why the bot token
+   * lands here and not on the definition. It is a credential issued against
+   * one customer's workspace, and the vault rule that keeps one customer's
+   * Gmail grant off the builder's shelf is the same rule here.
+   *
+   * Returns the workspace this instance was previously bound to, when it was
+   * bound to a different one. The caller owes the definition a
+   * `forgetSlackWorkspace` for it - otherwise the old workspace keeps routing
+   * to an instance that has stopped listening to it.
+   */
   async completeSlackInstall(install: {
     slackTeamId: string;
     slackTeamName: string | null;
     botToken: string;
     botUserId: string | null;
-  }): Promise<void> {
+  }): Promise<{ previousSlackTeamId: string | null }> {
     this.ensureAgentSlackReady();
-    const teamId = this.instanceRef.teamId;
-    const agentName = this.instanceRef.definitionName;
     const now = new Date().toISOString();
     const existing = this.getSlackRow();
-    if (existing && existing.slack_team_id !== install.slackTeamId) {
-      // Moving this agent to a different workspace: the old workspace must
-      // stop routing here, or events from it keep arriving at an agent nobody
-      // connected it to any more.
-      const platform = await getAgentByName(this.env.PlatformDO, "platform");
-      await platform.deleteSlackRoute(existing.slack_team_id);
-    }
+    const previousSlackTeamId =
+      existing && existing.slack_team_id !== install.slackTeamId ? existing.slack_team_id : null;
     this.sql`
       INSERT INTO agent_slack
         (id, slack_team_id, slack_team_name, bot_token, bot_user_id, enabled, installed_at, fire_count)
@@ -4733,8 +5206,7 @@ export class StrandedAgent extends Think<Env> {
         tripped_at = NULL, trip_reason = NULL,
         window_started_at = 0, window_count = 0
     `;
-    const platform = await getAgentByName(this.env.PlatformDO, "platform");
-    await platform.setSlackRoute(install.slackTeamId, teamId, agentName);
+    return { previousSlackTeamId };
   }
 
   async setSlackEnabled(enabled: boolean): Promise<void> {
@@ -4752,14 +5224,28 @@ export class StrandedAgent extends Think<Env> {
     }
   }
 
-  /** Full disconnect: forget the token and stop routing. Re-connecting means a fresh install. */
-  async disconnectSlack(): Promise<void> {
+  /**
+   * Full disconnect: forget the token and stop routing. Re-connecting means a
+   * fresh install.
+   *
+   * The workspace index lives on the DEFINITION, so removing the binding is
+   * somebody else's Durable Object whenever this is a customer's instance.
+   * Rather than call back into it - a Durable Object reaching itself through a
+   * stub is a deadlock, not a round trip, and the owner instance IS the
+   * definition - the workspace id is returned and the Worker does it. null
+   * means there is nothing left owing: either there was no install, or this is
+   * the owner instance and the delete just happened locally.
+   */
+  async disconnectSlack(): Promise<string | null> {
     const row = this.getSlackRow();
-    if (!row) return;
-    const platform = await getAgentByName(this.env.PlatformDO, "platform");
-    await platform.deleteSlackRoute(row.slack_team_id);
+    if (!row) return null;
     this.sql`DELETE FROM agent_slack WHERE id = 1`;
     this.sql`DELETE FROM agent_slack_pending`;
+    if (this.instanceRef.endUserId === null) {
+      await this.forgetSlackWorkspace(row.slack_team_id);
+      return null;
+    }
+    return row.slack_team_id;
   }
 
   /**
@@ -7630,14 +8116,17 @@ declare global {
     // delivers to this Worker, because the settings page hands the address
     // out the moment this exists.
     EMAIL_DOMAIN?: string;
-    // Stranded's own Slack app. One app for every team - a workspace installs
-    // it and the install maps that workspace to one team's agent - so these
-    // are deployment-wide, not per-team, and the client secret and signing
-    // secret go in via `wrangler secret put`.
-    SLACK_CLIENT_ID?: string;
-    SLACK_CLIENT_SECRET?: string;
-    SLACK_SIGNING_SECRET?: string;
-    // Edge limiter for the one Slack URL the whole internet can POST to.
+    // THERE IS NO PLATFORM SLACK APP ANY MORE (21 Sep 2026). It used to be
+    // three deployment secrets here - one Stranded-owned app that a builder
+    // installed into their own workspace. The app belongs to the BUILDER now
+    // (agent-slack.ts has why), registered per agent and stored in that
+    // agent's own Durable Object, so a customer installing it sees the
+    // operator's name on the consent screen rather than ours. Do not add
+    // SLACK_CLIENT_ID/SLACK_CLIENT_SECRET/SLACK_SIGNING_SECRET back: a
+    // deployment-wide fallback would mean two apps could answer for the same
+    // agent and only one of them is the one the builder configured.
+    //
+    // Edge limiter for the Slack URLs the whole internet can POST to.
     // Best-effort exactly like WEBHOOK_LIMITER - see the comment at the
     // /hook/ route for what that does and does not buy.
     SLACK_LIMITER?: RateLimit;
@@ -8252,41 +8741,37 @@ export default {
 
     // ------------------------------------------------------------- slack in
     //
-    // `POST /slack/events` - the single URL every connected workspace posts
-    // to. Unauthenticated by necessity (Slack cannot mint a capability token)
-    // but NOT unverified: Slack signs every request, so unlike the generic
-    // `/hook/` route this one proves the caller is Slack before doing
-    // anything at all.
+    // `POST /slack/events/t/<route token>` - the Request URL one builder
+    // pasted into their own Slack app. Unauthenticated by necessity (Slack
+    // cannot mint a capability token) but NOT unverified: Slack signs every
+    // request, so unlike the generic `/hook/` route this one proves the caller
+    // holds that builder's signing secret before doing anything at all.
     //
-    // The order below is the one recorded in agent-webhook.ts's HMAC trap and
-    // it is the whole security argument here: verify the signature FIRST,
-    // then take the workspace from the SIGNED body, and only then route. The
-    // URL carries no team, no agent and no secret - there is nothing in it to
-    // trust - so there is no way to replay a validly-signed payload at
-    // somebody else's agent.
-    if (url.pathname === SLACK_EVENTS_PATH) {
+    // THE TOKEN SELECTS A KEY; IT DOES NOT GRANT ANYTHING. That is the whole
+    // security argument, and it is the trap agent-webhook.ts records, one step
+    // further on: a body signature authenticates the BODY, so it cannot
+    // authenticate a URL. Here the URL only chooses which secret to try, the
+    // signature is what decides, and a token pointing at the wrong agent
+    // produces a mismatch rather than a misroute. The workspace is then taken
+    // from the SIGNED payload (`team_id`), never from the path.
+    //
+    // The token is also what keeps a forged URL cheap: it is resolved in the
+    // routing index first, so an unknown one is a 404 and `getAgentByName` is
+    // never reached with a name nobody registered - which matters because
+    // addressing a Durable Object CREATES it.
+    const slackRouteToken = slackRouteTokenFromPath(url.pathname);
+    if (slackRouteToken) {
       if (request.method !== "POST") {
         return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
-      }
-      if (!env.SLACK_SIGNING_SECRET) {
-        // No Slack app configured for this deployment. 404, not 500: there is
-        // genuinely nothing here.
-        return new Response("Not found", { status: 404 });
       }
 
       // Best-effort edge shedding, exactly like WEBHOOK_LIMITER - see the
       // /hook/ route for what that measurement showed it is and is not worth.
-      // Keyed on the whole route because the workspace is not yet known and
-      // will not be until the signature is verified; taking it from the
-      // unverified body to build a key would be trusting the body first.
+      // Keyed on the caller's IP rather than on the route token: the token is
+      // written by the caller, so keying on it would let anyone who guesses a
+      // URL shed that agent's real events, and keying on a constant (which
+      // this was until 9 Sep 2026) lets one attacker shed every tenant's.
       if (env.SLACK_LIMITER) {
-        // Keyed on the caller's IP, not on a constant (9 Sep 2026). It was
-        // `"slack-events"` - one global bucket shared by every connected
-        // workspace - so anyone able to POST unsigned rubbish here could
-        // exhaust it and shed real events for every tenant at once. The
-        // workspace really is unknown at this point and must stay unknown
-        // (taking it from an unverified body is the trap agent-webhook.ts
-        // documents), but the IP is known before anything is parsed.
         const limited = await env.SLACK_LIMITER.limit({
           key: request.headers.get("cf-connecting-ip") ?? "no-ip",
         });
@@ -8297,101 +8782,124 @@ export default {
       if (Number.isFinite(declared) && declared > MAX_SLACK_BODY_BYTES) {
         return new Response("Payload too large", { status: 413 });
       }
+
+      // A retry of something already acked, answered before anything else is
+      // touched. Slack retries on any non-200 and on a slow response, and
+      // answering instantly is what stops one question becoming three. It is
+      // deliberately ahead of verification now that verification costs a
+      // Durable Object wake: the answer is 200 either way and no state moves,
+      // so the only thing an unsigned caller gains by setting this header is
+      // an empty 200 they could have had anyway.
+      if (request.headers.get("x-slack-retry-num")) {
+        return new Response("", { status: 200, headers: { "x-slack-no-retry": "1" } });
+      }
+
+      const platform = await getAgentByName(env.PlatformDO, "platform");
+      const route = await platform.resolveSlackAppRoute(slackRouteToken);
+      if (!route) return new Response("Not found", { status: 404 });
+
       const rawBody = await request.text();
       if (new TextEncoder().encode(rawBody).length > MAX_SLACK_BODY_BYTES) {
         return new Response("Payload too large", { status: 413 });
       }
 
-      const verified = await verifySlackSignature({
-        signingSecret: env.SLACK_SIGNING_SECRET,
-        signature: request.headers.get("x-slack-signature"),
-        timestamp: request.headers.get("x-slack-request-timestamp"),
-        rawBody,
-        nowMs: Date.now(),
-      });
-      if (!verified.ok) return new Response("Unauthorized", { status: 401 });
-
-      let envelope: SlackEnvelope;
-      try {
-        envelope = JSON.parse(rawBody) as SlackEnvelope;
-      } catch {
-        return new Response("Bad request", { status: 400 });
-      }
-
-      // Slack's one-time endpoint check when the Request URL is saved. It is
-      // signed like everything else, so it is handled after verification
-      // rather than before.
-      if (envelope.type === "url_verification") {
-        return new Response(envelope.challenge ?? "", {
-          headers: { "content-type": "text/plain" },
-        });
-      }
-
-      // A retry of something we already acked. Slack retries on any non-200
-      // and on a slow response; answering 200 immediately is what stops one
-      // question becoming three. The per-agent dedupe table catches this too,
-      // but doing it here saves waking a Durable Object for it.
-      if (request.headers.get("x-slack-retry-num")) {
-        return new Response("", { status: 200, headers: { "x-slack-no-retry": "1" } });
-      }
-
-      const slackTeamId = envelope.team_id;
-      if (envelope.type !== "event_callback" || !slackTeamId) {
-        return new Response("", { status: 200 });
-      }
-
-      const platform = await getAgentByName(env.PlatformDO, "platform");
-      const route = await platform.resolveSlackRoute(slackTeamId);
-      // 200 even when nothing is connected. A workspace whose install was
-      // removed on our side keeps sending for a while, and any non-2xx makes
-      // Slack retry and eventually disable the subscription for everyone.
-      if (!route) return new Response("", { status: 200 });
-
-      const agent = await getAgentByName(
+      // One round trip, not two: the definition holds the signing secret AND
+      // the workspace index, and Slack's whole budget is three seconds.
+      const definition = await getAgentByName(
         env.StrandedAgent,
         `${route.teamId}:${route.agentName}`,
       );
-      // waitUntil, not await: the turn is submitted rather than run, but the
-      // submission still crosses a DO boundary and Slack's budget is three
-      // seconds. The ack is the contract; the work is not.
-      ctx.waitUntil(agent.handleSlackEvent(envelope).then(() => undefined));
+      const decision = await definition.verifySlackDelivery({
+        rawBody,
+        signature: request.headers.get("x-slack-signature"),
+        timestamp: request.headers.get("x-slack-request-timestamp"),
+        nowMs: Date.now(),
+      });
+      if (!decision.ok) return new Response("Unauthorized", { status: 401 });
+      if ("challenge" in decision) {
+        return new Response(decision.challenge, {
+          headers: { "content-type": "text/plain" },
+        });
+      }
+      // 200 even when nothing is connected. A workspace whose install was
+      // removed on our side keeps sending for a while, and any non-2xx makes
+      // Slack retry and eventually disable the subscription for everyone.
+      if (!decision.instanceKey) return new Response("", { status: 200 });
+
+      const agent = await getAgentByName(env.StrandedAgent, decision.instanceKey);
+      // Re-parsed rather than carried back from the Durable Object: the body
+      // has already been proved authentic, so this is a second parse of a
+      // string this Worker is holding anyway rather than a second thing to
+      // trust. waitUntil, not await - the turn is submitted rather than run,
+      // but the submission still crosses a DO boundary, and the ack is the
+      // contract while the work is not.
+      ctx.waitUntil(
+        agent.handleSlackEvent(JSON.parse(rawBody) as SlackEnvelope).then(() => undefined),
+      );
       return new Response("", { status: 200 });
     }
 
     // Slack's OAuth redirect. An unauthenticated browser GET carrying only
     // ?code and ?state - the same shape, and the same problem, as the vendor
-    // MCP callback above. `state` is the signed token minted by the
-    // authenticated settings route, and it is the only thing that says which
-    // team and agent this install belongs to.
+    // MCP callback above. `state` is the signed token minted by an
+    // authenticated route, and it is the only thing that says which team,
+    // which agent and - since 21 Sep 2026 - WHICH PERSON this install belongs
+    // to. One fixed path for every builder's app, because Slack wants the
+    // redirect URL registered up front and one value is one less thing to get
+    // wrong; the state is what makes it unambiguous.
     if (url.pathname === SLACK_CALLBACK_PATH) {
       // Where the browser lands afterwards. Two stages, because until `state`
       // verifies there is no agent to name: an early failure can only go
       // somewhere generic, and `/agents` (the list) no longer exists to be
       // that place - it redirects, which drops the `?slack=` the redirect is
-      // carrying. Once the claims are open, both outcomes land on the agent's
-      // own Triggers tab, where the Slack card lives.
+      // carrying.
       const web = env.WEB_PUBLIC_URL.replace(/\/$/, "");
       let back = `${web}/overview`;
       const fail = (why: string) =>
         Response.redirect(`${back}?slack=error&reason=${encodeURIComponent(why)}`, 302);
 
-      if (!env.SLACK_CLIENT_ID || !env.SLACK_CLIENT_SECRET) return fail("not-configured");
       const code = url.searchParams.get("code");
       const state = url.searchParams.get("state");
       if (!code || !state) return fail("cancelled");
 
       const claims = await verifySlackState(state, env.AGENT_TOKEN_SECRET);
       if (!claims) return fail("expired");
-      back = `${web}/agents/${encodeURIComponent(claims.agentName)}/triggers`;
+      // A builder lands back on the tab the Slack card lives on. So does a
+      // customer, when the state carried the operator's slug - which it does
+      // whenever the install started from the dashboard, since that route had
+      // already resolved it. `/dashboard/connections` is the fallback and is
+      // where every vendor OAuth callback lands, one level up: correct, and
+      // not where they were.
+      back =
+        claims.endUserId === null
+          ? `${web}/agents/${encodeURIComponent(claims.agentName)}/triggers`
+          : claims.teamSlug
+            ? `${web}/dashboard/a/${encodeURIComponent(claims.teamSlug)}/${encodeURIComponent(
+                claims.agentName,
+              )}/setup`
+            : `${web}/dashboard/connections`;
 
-      // Exchange happens server-side with the client secret, which is why the
-      // browser is only ever trusted to carry `code` and `state`.
+      const definition = await getAgentByName(
+        env.StrandedAgent,
+        `${claims.teamId}:${claims.agentName}`,
+      );
+      const app = await definition.slackInstallContext();
+      if (!app) return fail("not-configured");
+      // Re-checked here, not only where the URL was minted. The state is
+      // valid for ten minutes and the grant can be withdrawn inside them, and
+      // a consent screen already open is exactly the window in which that
+      // happens.
+      if (claims.endUserId !== null && !app.endUserInstall) return fail("not-offered");
+
+      // Exchange happens server-side with the BUILDER's client secret, which
+      // is why the browser is only ever trusted to carry `code` and `state`,
+      // and why that secret leaves its Durable Object here and nowhere else.
       const exchange = await fetch("https://slack.com/api/oauth.v2.access", {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
-          client_id: env.SLACK_CLIENT_ID,
-          client_secret: env.SLACK_CLIENT_SECRET,
+          client_id: app.clientId,
+          client_secret: app.clientSecret,
           code,
           redirect_uri: slackRedirectUri(env.AGENT_PUBLIC_URL),
         }),
@@ -8409,15 +8917,39 @@ export default {
         return fail(data.error ?? "exchange-failed");
       }
 
-      const agent = await getAgentByName(
-        env.StrandedAgent,
-        `${claims.teamId}:${claims.agentName}`,
-      );
-      await agent.completeSlackInstall({
+      const instance: AgentInstanceRef = {
+        teamId: claims.teamId,
+        definitionName: claims.agentName,
+        endUserId: claims.endUserId,
+      };
+      if (claims.endUserId !== null) {
+        // Addressing an instance DO creates it, so the cap and the
+        // `agent_instances` row are paid here as everywhere else. Normally
+        // already claimed by the route that minted the install URL - this is
+        // the belt to that braces, and it is idempotent.
+        const team = await getAgentByName(env.TeamDO, claims.teamId);
+        const claimed = await claimEndUserInstance(team, instance);
+        if (!claimed.ok) return fail("instance-cap");
+      }
+
+      const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+      const { previousSlackTeamId } = await agent.completeSlackInstall({
         slackTeamId: data.team.id,
         slackTeamName: data.team.name ?? null,
         botToken: data.access_token,
         botUserId: data.bot_user_id ?? null,
+      });
+      // The index binding workspace to instance is the definition's, and it is
+      // written AFTER the token is stored: a route that resolves to an
+      // instance with no bot token is an agent that accepts a message and can
+      // never answer it.
+      if (previousSlackTeamId) {
+        await definition.forgetSlackWorkspace(previousSlackTeamId);
+      }
+      await definition.recordSlackWorkspace({
+        slackTeamId: data.team.id,
+        workspaceName: data.team.name ?? null,
+        endUserId: claims.endUserId,
       });
       return Response.redirect(`${back}?slack=connected`, 302);
     }
@@ -8959,40 +9491,89 @@ export default {
       }
       const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
 
-      // The install link is minted here, on an authenticated request, and
-      // never by the client: it is what carries this team and this agent
-      // through Slack's consent screen, and the callback trusts it. Short
-      // lived for the same reason.
-      const installUrl = env.SLACK_CLIENT_ID
-        ? slackInstallUrl({
-            clientId: env.SLACK_CLIENT_ID,
-            state: await signSlackState({
-              teamId: identity.teamId,
-              agentName: name,
+      // Both halves in one response, because they are one card on one page and
+      // splitting them would be two requests that must not disagree about
+      // whether an app exists. `app` is the builder's own Slack app - what to
+      // paste where, who has installed it, and whether customers may. `slack`
+      // is this agent's own workspace connection, which is the same shape
+      // every customer's is.
+      //
+      // The install link is minted inside the Durable Object, on an
+      // authenticated request, and never by the client: it carries a
+      // short-lived signed state naming this team, this agent and (here) no
+      // end user, and the callback trusts it.
+      const settings = async () => {
+        const app = await agent.getSlackAppSettings(env.AGENT_PUBLIC_URL);
+        const installUrl = app.configured
+          ? await agent.slackInstallUrlFor({
+              endUserId: null,
               userId: identity.userId,
-              secret: env.AGENT_TOKEN_SECRET,
-            }),
-            redirectUri: slackRedirectUri(env.AGENT_PUBLIC_URL),
-          })
-        : null;
+              publicBase: env.AGENT_PUBLIC_URL,
+            })
+          : null;
+        return Response.json({
+          app,
+          slack: await agent.getSlackSettings(installUrl, app.configured),
+        });
+      };
 
-      if (request.method === "GET") {
-        return Response.json(await agent.getSlackSettings(installUrl));
-      }
-      const body = await request.json<{ action?: unknown }>().catch(() => ({ action: undefined }));
+      if (request.method === "GET") return settings();
+
+      type SlackAction = {
+        action?: unknown;
+        clientId?: unknown;
+        clientSecret?: unknown;
+        signingSecret?: unknown;
+        enabled?: unknown;
+      };
+      const body = await request
+        .json<SlackAction>()
+        .catch(() => ({}) as SlackAction);
       switch (body.action) {
+        case "configure": {
+          // Trimmed, because these are three values pasted out of a web page
+          // and a trailing newline on a signing secret produces a mismatch on
+          // every delivery with nothing on screen to explain it.
+          const clientId = typeof body.clientId === "string" ? body.clientId.trim() : "";
+          const clientSecret =
+            typeof body.clientSecret === "string" ? body.clientSecret.trim() : "";
+          const signingSecret =
+            typeof body.signingSecret === "string" ? body.signingSecret.trim() : "";
+          if (!clientId || !clientSecret || !signingSecret) {
+            return Response.json(
+              { error: "clientId, clientSecret and signingSecret are all required" },
+              { status: 400 },
+            );
+          }
+          await agent.configureSlackApp({ clientId, clientSecret, signingSecret });
+          return settings();
+        }
+        case "end-user-install":
+          // THE GRANT. Owner/admin only (checked at the top of this block),
+          // human-written only, and reachable from nowhere else - no tool, no
+          // `propose_config` patch, no end-user route.
+          await agent.setSlackEndUserInstall(body.enabled === true);
+          return settings();
+        case "remove-app":
+          await agent.removeSlackApp();
+          return settings();
         case "enable":
           await agent.setSlackEnabled(true);
-          return Response.json(await agent.getSlackSettings(installUrl));
+          return settings();
         case "disable":
           await agent.setSlackEnabled(false);
-          return Response.json(await agent.getSlackSettings(installUrl));
+          return settings();
         case "disconnect":
+          // The owner instance IS the definition, so it forgets its own
+          // workspace binding locally and returns null - see disconnectSlack.
           await agent.disconnectSlack();
-          return Response.json(await agent.getSlackSettings(installUrl));
+          return settings();
         default:
           return Response.json(
-            { error: "action must be one of: enable, disable, disconnect" },
+            {
+              error:
+                "action must be one of: configure, end-user-install, remove-app, enable, disable, disconnect",
+            },
             { status: 400 },
           );
       }

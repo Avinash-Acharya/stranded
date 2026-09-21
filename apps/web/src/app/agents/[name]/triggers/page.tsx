@@ -4,21 +4,20 @@ import { AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { EmailTrigger } from "@/components/app/email-trigger";
 import { MailboxTool } from "@/components/app/mailbox-tool";
+import { SlackTrigger } from "@/components/app/slack-trigger";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { Card } from "@/components/ui/card";
 
 // Every way something OUTSIDE Stranded can start a run on this agent.
 //
-// SLACK IS DELIBERATELY NOT RENDERED HERE (15 Sep 2026), and deliberately not
-// deleted either. `slack-trigger.tsx`, the agent Worker's `agent_slack*`
-// tables, the signature verification, the event routing and the rate window
-// all stay exactly where they are and keep working for anyone who already set
-// it up - what is gone is the entry point for setting up a new one, because
-// the flow needs work before it is worth putting in front of anyone. Hiding
-// the UI and keeping the code is the honest version of "later": no migration,
-// no data loss, and nothing to rebuild when it comes back.
-//
-// Do not "tidy up" the unused component or the server routes it talks to.
+// SLACK CAME BACK ON 21 SEP 2026, in a different shape. It was hidden on
+// 15 Sep - the code left in place, only the entry point removed - because the
+// flow it offered was the wrong one: one Stranded-owned Slack app that a
+// builder installed into their own workspace, which is an internal-tool
+// feature on a product whose users are somebody else's customers. What ships
+// now is the operator's OWN app, registered here once, and a one-click install
+// their customers can run against their own workspace. `slack-trigger.tsx` has
+// the full account.
 
 export default function AgentTriggersPage() {
   return (
@@ -31,6 +30,14 @@ export default function AgentTriggersPage() {
           <Card className="p-6">
             <SectionHeader label="Webhook" />
             <WebhookTrigger agentName={ctx.name} canManage={ctx.canManage} />
+          </Card>
+
+          {/* Last of the three, and the only one with setup before it works:
+              the other two are a URL we mint, this one needs an app the
+              builder registers at api.slack.com first. */}
+          <Card className="p-6">
+            <SectionHeader label="Slack" />
+            <SlackTrigger agentName={ctx.name} canManage={ctx.canManage} />
           </Card>
 
           <Card className="p-6">

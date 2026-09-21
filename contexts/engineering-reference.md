@@ -749,6 +749,35 @@ departures from that walkthrough: a workspace maps to a **Stranded team and one 
 (the example uses Slack's `team_id` as the DO id, which would give a workspace an agent with no
 team memory, credentials or plan), and **signatures are verified**.
 
+**Slack belongs to the builder (21 Sep 2026).** Everything above describes the original
+shape — one Stranded Slack app, deployment secrets, a builder installing it into their own
+workspace — and the ownership has moved. A builder registers their OWN app at api.slack.com
+and pastes its client id, client secret and signing secret into the agent's Triggers tab;
+their customers then get a one-click "Add to Slack" that installs THAT app into their own
+workspace, so the consent screen carries the operator's name rather than ours. A workspace
+routes to the instance of the agent belonging to whoever installed it — the builder's own for
+theirs, a customer's for theirs — which is what makes a Slack message in a customer's
+workspace spend that customer's runs against their own connected accounts. Four consequences
+worth holding on to:
+
+- **The event URL names the agent** (`/slack/events/t/<route token>`), because the signing
+  secret is per agent and nothing can be verified until the right one is chosen. The token is
+  resolved in `PlatformDO.slack_app_routes` before any agent DO is addressed — an unknown one
+  is a 404, which is what stops a forged URL *creating* an empty Durable Object. It selects a
+  key and authorizes nothing: the workspace still comes from the signed body.
+- **The route token survives a key rotation.** A builder rotating a leaked signing secret who
+  silently got a new Request URL would see every delivery fail in a way that looks exactly like
+  the new secret being wrong.
+- **Two stores, on purpose.** `agent_slack_app` and `agent_slack_workspaces` are on the
+  DEFINITION (one app, one index of who installed it); the bot token and the whole existing
+  `agent_slack*` machinery stay on the INSTANCE. A bot token is a credential against one
+  customer's workspace, and the rule keeping their Gmail grant off the builder's vault shelf is
+  the same rule.
+- **`end_user_install` is the fourth capability grant** and gets the same treatment as the
+  other three — off by default, human-written only, absent from `AgentProfileWrite`, and
+  re-checked in the OAuth callback, because the ten minutes a `state` is valid for is exactly
+  the window in which a builder withdraws it.
+
 **Verifying Slack signatures does not reopen the no-HMAC webhook decision.** That decision is
 about a route accepting events from anything that can POST, where per-vendor HMAC is
 unachievable. Slack is one vendor with a published scheme. The trap in `agent-webhook.ts` is
@@ -2023,6 +2052,11 @@ the other order they get written twice.
    set it up; what is gone is the entry point for setting up a new one. That is the honest version
    of "later" — no migration, no data loss, nothing to rebuild. Do not tidy up the unused
    component or its routes.
+
+   **Superseded 21 Sep 2026 — see "Slack belongs to the builder" below.** "Later" arrived, and
+   what was wrong turned out to be the shape rather than the polish: the flow being hidden was
+   one Stranded-owned app installed into the builder's own workspace, which is an internal-tool
+   feature. The code that stayed is most of what shipped; what changed is who owns the app.
 
    **One real collision found while checking a non-bug.** The worry was that a customer's terminal
    snippet would reach the builder's agents. It does not: `/api/mcp/t/<org>` and `/api/mcp/u/<org>`

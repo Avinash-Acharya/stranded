@@ -5,7 +5,11 @@ import {
   SLACK_TIMESTAMP_TOLERANCE_SECONDS,
   buildSlackMessage,
   classifySlackEvent,
+  generateSlackRouteToken,
   slackEventId,
+  slackEventsPath,
+  slackEventsUrl,
+  slackRouteTokenFromPath,
   slackInstallUrl,
   slackRedirectUri,
   stripMention,
@@ -372,14 +376,40 @@ describe("slackRedirectUri", () => {
 
 describe("the install state", () => {
   const secret = "test-agent-token-secret";
-  const claims = { teamId: "team_abc", agentName: "agent_default", userId: "u_1", secret };
+  const claims = {
+    teamId: "team_abc",
+    agentName: "agent_default",
+    endUserId: null,
+    userId: "u_1",
+    secret,
+  };
 
   it("round-trips the team and agent through a signed token", async () => {
     const state = await signSlackState(claims);
     expect(await verifySlackState(state, secret)).toEqual({
       teamId: "team_abc",
       agentName: "agent_default",
+      endUserId: null,
+      teamSlug: null,
       userId: "u_1",
+    });
+  });
+
+  // The claim that decides whose instance the install lands on, so it is the
+  // one claim that must survive the round trip exactly.
+  it("carries the end user, so a customer's install cannot land on the builder's instance", async () => {
+    const state = await signSlackState({
+      ...claims,
+      endUserId: "eu_9",
+      userId: "eu_9",
+      teamSlug: "northwind",
+    });
+    expect(await verifySlackState(state, secret)).toEqual({
+      teamId: "team_abc",
+      agentName: "agent_default",
+      endUserId: "eu_9",
+      teamSlug: "northwind",
+      userId: "eu_9",
     });
   });
 
@@ -430,5 +460,39 @@ describe("the install state", () => {
       ),
     );
     expect(payload.exp - payload.iat).toBe(600);
+  });
+});
+
+describe("the events path", () => {
+  it("round-trips a route token", () => {
+    const token = generateSlackRouteToken();
+    expect(slackRouteTokenFromPath(slackEventsPath(token))).toBe(token);
+  });
+
+  it("is base64url, so it survives being a path segment", () => {
+    for (let i = 0; i < 50; i++) {
+      expect(generateSlackRouteToken()).toMatch(/^[A-Za-z0-9_-]+$/);
+    }
+  });
+
+  it("does not collide", () => {
+    const seen = new Set(Array.from({ length: 200 }, () => generateSlackRouteToken()));
+    expect(seen.size).toBe(200);
+  });
+
+  it("refuses anything that is not exactly one segment under the prefix", () => {
+    // A longer path must not resolve to the same agent as the token alone -
+    // two URLs reaching one agent is two things to reason about where there
+    // should be one.
+    expect(slackRouteTokenFromPath("/slack/events/t/abc/def")).toBeNull();
+    expect(slackRouteTokenFromPath("/slack/events/t/")).toBeNull();
+    expect(slackRouteTokenFromPath("/slack/events")).toBeNull();
+    expect(slackRouteTokenFromPath("/slack/callback")).toBeNull();
+    expect(slackRouteTokenFromPath("/hook/abc")).toBeNull();
+  });
+
+  it("builds an absolute url without doubling the slash", () => {
+    expect(slackEventsUrl("https://a/", "tok")).toBe("https://a/slack/events/t/tok");
+    expect(slackEventsUrl("https://a", "tok")).toBe("https://a/slack/events/t/tok");
   });
 });
