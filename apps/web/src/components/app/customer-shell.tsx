@@ -26,7 +26,8 @@ import {
   type MyAgent,
   type MyTeam,
 } from "@/lib/my-agents-client";
-import { Blobatar, agentSeed } from "@/components/ui/blobatar";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { cn } from "@/lib/utils";
 
 // ONE SIDEBAR FOR THE WHOLE CUSTOMER SIDE (18 Sep 2026).
@@ -439,7 +440,7 @@ function CustomerAgentSwitcher({
         aria-haspopup="menu"
         className="flex w-full min-w-0 items-center gap-2 px-5 py-3 text-left transition-colors hover:bg-muted"
       >
-        <Blobatar seed={agentSeed(active.team, active.agent)} size={40} />
+        <LiveBlobatar seed={agentSeed(active.team, active.agent)} size={52} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-sans text-sm font-bold leading-tight text-foreground">
             {activeAgent?.displayName ?? active.agent}
@@ -521,7 +522,7 @@ function AgentRow({
       onClick={onSelect}
       className="flex w-full min-w-0 items-center gap-2 px-5 py-2 text-left transition-colors hover:bg-muted"
     >
-      <Blobatar seed={agentSeed(teamSlug, agent.name)} size={32} />
+      <LiveBlobatar seed={agentSeed(teamSlug, agent.name)} size={40} motion="hover" />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-sans text-[13px] font-semibold text-foreground">
           {agent.displayName}

@@ -7,6 +7,8 @@ import { AlertTriangle, Bot, Cable, Clock, Cpu, Globe, Mail, MessageSquare, Plus
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { agentTabHref } from "@/lib/agent-nav";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import {
   CONNECTIONS_OVERVIEW_QUERY_KEY,
   agentTriggers,
@@ -114,9 +116,13 @@ function IconChip({ icon: Icon }: { icon: typeof Bot }) {
 
 export function FleetGraph({
   agents,
+  teamSlug,
   onAddAgent,
 }: {
   agents: AgentRow[];
+  /** Only ever the blobatar seed - an agent's face has to be the same one
+   *  its listing and its customers draw, and those address it by team. */
+  teamSlug: string;
   onAddAgent: () => void;
 }) {
   const router = useRouter();
@@ -454,7 +460,15 @@ export function FleetGraph({
                     className="card-hover-effect w-full bg-card p-4 text-left"
                   >
                     <div className="mb-2 flex items-center gap-3">
-                      <IconChip icon={Bot} />
+                      {/* The agent's own face where a generic robot glyph
+                          was. A fleet graph is a picture of WHICH agents
+                          there are, and every node wearing the same icon was
+                          the one thing it could not show. */}
+                      <LiveBlobatar
+                        seed={agentSeed(teamSlug, a.name)}
+                        size={40}
+                        motion="hover"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <p className="font-sans text-base font-bold leading-tight">{a.displayName}</p>

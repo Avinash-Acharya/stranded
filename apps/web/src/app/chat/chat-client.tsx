@@ -9,7 +9,8 @@ import { authClient } from "@/lib/auth-client";
 import { useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
-import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
+import { agentSeed, personSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
@@ -956,17 +957,25 @@ export default function ChatClient() {
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
                 <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  <Blobatar
+                  {/* `thinking`, and the ambient idle with it, for as long
+                      as this turn is open - and only on the message being
+                      streamed: a finished answer whose face is still
+                      pondering reads as an agent stuck on it. Every other row
+                      idles on hover, so a long transcript is not a hundred
+                      live animations. */}
+                  <LiveBlobatar
                     seed={
                       m.role === "user"
                         ? senderBlobSeed(m)
                         : agentSeed(org.slug, agentName ?? "")
                     }
-                    size={26}
-                    // `thinking` for as long as this turn is open, and only on
-                    // the message being streamed - a finished answer whose
-                    // face is still pondering reads as an agent stuck on it.
-                    expression={
+                    size={34}
+                    motion={
+                      m.role !== "user" && m === streamingMessage && awaitingReply
+                        ? "always"
+                        : "hover"
+                    }
+                    pinned={
                       m.role !== "user" && m === streamingMessage && awaitingReply
                         ? thinking
                         : undefined

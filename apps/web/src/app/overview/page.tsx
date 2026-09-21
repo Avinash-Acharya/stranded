@@ -157,7 +157,11 @@ export default function OverviewPage() {
                 rather than duplicating it inline. It used to point at the
                 agent list, which is gone - and that list would only have
                 bounced you to an existing agent, never to a new one. */}
-            <FleetGraph agents={sorted} onAddAgent={() => router.push("/agents/new")} />
+            <FleetGraph
+              agents={sorted}
+              teamSlug={org.slug}
+              onAddAgent={() => router.push("/agents/new")}
+            />
           </>
         )}
       </PageBody>

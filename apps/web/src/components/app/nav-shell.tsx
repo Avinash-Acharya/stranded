@@ -5,7 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { Menu, X, type LucideIcon } from "lucide-react";
 import { ThemeToggle } from "@/components/app/theme-toggle";
-import { Blobatar, personSeed } from "@/components/ui/blobatar";
+import { personSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { cn } from "@/lib/utils";
 
 // The chrome, extracted (15 Sep 2026) so the product has ONE shell and two
@@ -256,7 +257,7 @@ export function NavShell({
         <div className="border-t border-border p-4">
           {email && (
             <p className="mb-2.5 flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
-              <Blobatar seed={personSeed(email)} size={24} />
+              <LiveBlobatar seed={personSeed(email)} size={28} motion="hover" />
               <span className="truncate">{email}</span>
             </p>
           )}
@@ -379,7 +380,7 @@ export function NavShell({
                inches away and readable. This is the "which account am I in"
                glance, not the answer - and two initials answered it badly,
                because everyone on a team domain shares them. */
-            <Blobatar seed={personSeed(email)} size={34} />
+            <LiveBlobatar seed={personSeed(email)} size={38} motion="hover" />
           )}
         </header>
 

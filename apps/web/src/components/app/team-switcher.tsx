@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { Blobatar, teamSeed } from "@/components/ui/blobatar";
+import { teamSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { cn } from "@/lib/utils";
 
 // BACK IN THE SIDEBAR (19 Sep 2026), and the switch is now data rather than a
@@ -36,7 +37,7 @@ import { cn } from "@/lib/utils";
 export function TeamLabel({ name, slug }: { name: string; slug: string }) {
   return (
     <p className="mx-3 mb-1.5 flex items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px] font-semibold shadow-raise">
-      <Blobatar seed={teamSeed(slug)} size={28} />
+      <LiveBlobatar seed={teamSeed(slug)} size={36} motion="hover" />
       <span className="truncate">{name}</span>
     </p>
   );
@@ -141,7 +142,7 @@ export function TeamSwitcher({
               2026). The initial it replaced told two teams apart only when
               they started with different letters, and "Acme" vs "Apex" in a
               240px sidebar is exactly the case it was there for. */}
-          <Blobatar seed={teamSeed(activeOrgSlug)} size={28} />
+          <LiveBlobatar seed={teamSeed(activeOrgSlug)} size={36} motion="hover" />
           <span className="truncate">{activeOrgName}</span>
         </span>
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
@@ -162,7 +163,7 @@ export function TeamSwitcher({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Blobatar seed={teamSeed(o.slug)} size={24} />
+                  <LiveBlobatar seed={teamSeed(o.slug)} size={30} motion="hover" />
                   <span className="truncate">{o.name}</span>
                 </span>
                 {switchingId === o.id ? (

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Paperclip, X } from "lucide-react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
-import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
+import { agentSeed, personSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
 import { authClient } from "@/lib/auth-client";
@@ -777,7 +777,7 @@ export function AgentChat({
                   is away, before there is a transcript row to carry it. */}
               <LiveBlobatar
                 seed={agentSeed(teamSlug, agentName)}
-                size={96}
+                size={128}
                 pinned={working ? thinking : undefined}
                 className="mb-4"
               />
@@ -806,12 +806,13 @@ export function AgentChat({
                       an earlier answer is finished, and a transcript of faces
                       all pondering says the agent is stuck. */}
                   {m.role === "user" ? (
-                    <Blobatar seed={personSeed(viewerEmail ?? "you")} size={26} />
+                    <LiveBlobatar seed={personSeed(viewerEmail ?? "you")} size={34} motion="hover" />
                   ) : (
-                    <Blobatar
+                    <LiveBlobatar
                       seed={agentSeed(teamSlug, agentName)}
-                      size={26}
-                      expression={m === streamingMessage && working ? thinking : undefined}
+                      size={34}
+                      motion={m === streamingMessage && working ? "always" : "hover"}
+                      pinned={m === streamingMessage && working ? thinking : undefined}
                     />
                   )}
                   {m.role === "user" ? "You" : title}

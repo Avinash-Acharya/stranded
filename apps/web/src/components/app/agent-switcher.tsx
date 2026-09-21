@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ExternalLink, Plus } from "lucide-react";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { agentTabHref } from "@/lib/agent-nav";
-import { Blobatar, agentSeed } from "@/components/ui/blobatar";
+import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
 import { cn } from "@/lib/utils";
@@ -88,7 +88,7 @@ export function AgentSwitcher({
           {activeAgent && (
             <LiveBlobatar
               seed={agentSeed(teamSlug, activeAgent)}
-              size={28}
+              size={36}
               // Same thing the warn dot beside it says, said with a face: an
               // agent mid-build is an agent thinking. Pinned, so this one
               // stops cycling for as long as that is true.
@@ -121,7 +121,7 @@ export function AgentSwitcher({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Blobatar seed={agentSeed(teamSlug, a.name)} size={24} />
+                  <LiveBlobatar seed={agentSeed(teamSlug, a.name)} size={30} motion="hover" />
                   <span className="truncate">{a.displayName}</span>
                 </span>
                 {active && <Check className="h-3 w-3 shrink-0" />}

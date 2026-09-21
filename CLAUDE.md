@@ -112,9 +112,12 @@ rules below — both closed, not up for reinterpretation.
   through `teamSeed`/`agentSeed`/`personSeed` and never off a display name: a display name is
   edited, and a face that changes when an agent is renamed is decoration that lies. `agentSeed`
   is qualified by team because two operators may both run a `triage`, and on the directory grid
-  they sit in the same row. A blobatar is STILL by default - `LiveBlobatar` cycles six
-  small-talk poses on a 7s timer and is only for a surface that is ABOUT one face (a listing
-  hero, an empty chat), never a grid. The eight poses with meaning are not in that rotation, and
+  they sit in the same row. `LiveBlobatar` is the one that MOVES, and moving is not a prop on
+  the static one: a static blobatar is an `<img>`, whose content CSS cannot reach, so there is
+  no breathe, no blink and no morph - `LiveBlobatar` renders the package's inline-SVG mode and
+  imports `blobatar/motion.css` (without that import nothing animates and the symptom is a face
+  that renders perfectly and holds still). `motion="always"` is for the one face a surface is
+  about; `motion="hover"` for a face in a list. It cycles six small-talk poses on a 7s timer. The eight poses with meaning are not in that rotation, and
   `thinking` is pinned by the chat while a turn is open (and by the sidebar while an agent is
   mid-build), which stops the cycle for as long as it holds. Cycling stands down under
   `prefers-reduced-motion`.
