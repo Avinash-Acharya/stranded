@@ -87,6 +87,13 @@ export default function PrivacyPolicyPage() {
           is always worth doing too.
         </li>
         <li>
+          <strong>Which tools an agent used while working for you.</strong> When an agent uses a
+          connected account on your behalf, we record the name of the tool it used, which agent
+          used it, when, and whether it worked &mdash; and none of what it was given or what came
+          back. You can read this on your own Activity page. It is kept for 30 days and then
+          deleted. The builder does not get a per-person version of it.
+        </li>
+        <li>
           <strong>
             Accounts you connect to a builder&rsquo;s own connector, which we never hold.
           </strong>{" "}

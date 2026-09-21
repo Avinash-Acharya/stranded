@@ -169,6 +169,25 @@ export async function rateMyRun(
   if (!res.ok || data.error) throw new Error(data.error ?? "Could not save that.");
 }
 
+/** One tool call an agent made while working for this person. Carries the
+ *  tool's NAME and nothing it was given or got back - see the route. */
+export type MyToolCall = {
+  id: string;
+  agentName: string;
+  toolName: string;
+  ok: boolean;
+  at: string;
+};
+
+export async function fetchMyToolCalls(team: string, agent?: string): Promise<MyToolCall[]> {
+  const params = new URLSearchParams({ team });
+  if (agent) params.set("agent", agent);
+  const res = await fetch(`/api/me/tool-calls?${params}`);
+  const data = (await res.json()) as { calls?: MyToolCall[]; error?: string };
+  if (!res.ok || data.error) throw new Error(data.error ?? "Could not load what your agents did.");
+  return data.calls ?? [];
+}
+
 export async function fetchMyRuns(team: string, agent?: string): Promise<MyRun[]> {
   const params = new URLSearchParams({ team });
   if (agent) params.set("agent", agent);

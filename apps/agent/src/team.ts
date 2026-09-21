@@ -59,6 +59,11 @@ import {
   type ConsumeResult,
 } from "./allowance";
 import {
+  listEndUserToolCalls,
+  recordEndUserToolCall,
+  type ToolCallEntry,
+} from "./end-user-tool-log";
+import {
   billingMonth,
   type BillableUsage,
   getBillableUsage,
@@ -726,6 +731,25 @@ export class TeamDO extends Agent<Env> {
     // indexed scan of a single month. `end_user_id` is '' for the builder's
     // own instances and never NULL - see BUILDER_SENTINEL for why that
     // distinction is load-bearing in SQLite.
+    // WHAT AN AGENT DID TO ONE CUSTOMER'S ACCOUNTS (21 Sep 2026). See
+    // end-user-tool-log.ts for why this exists next to `run_outcomes` rather
+    // than as a column on it, and why it carries no arguments and no results.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS end_user_tool_call (
+        id          TEXT PRIMARY KEY,
+        end_user_id TEXT NOT NULL,
+        agent_name  TEXT NOT NULL,
+        tool_name   TEXT NOT NULL,
+        ok          INTEGER NOT NULL,
+        at          INTEGER NOT NULL
+      )
+    `;
+    // The only two queries there are: one customer's own history, newest
+    // first, and the retention delete. Both are served by this index.
+    this.sql`
+      CREATE INDEX IF NOT EXISTS end_user_tool_call_person_idx
+        ON end_user_tool_call (end_user_id, at DESC)
+    `;
     this.sql`
       CREATE TABLE IF NOT EXISTS billable_run (
         month       TEXT NOT NULL,
@@ -1470,6 +1494,38 @@ export class TeamDO extends Agent<Env> {
     recordBillableRun(this.sql.bind(this), endUserId);
     const usage = getBillableUsage(this.sql.bind(this), billingMonth(Date.now()));
     return withinCredit(usage, this.readBillingCredit());
+  }
+
+  /**
+   * Write one tool call against the customer it ran for.
+   *
+   * SWALLOWS ITS OWN FAILURE, because the caller is inside a turn. A logging
+   * write that threw would turn a customer's reply into an error, which is a
+   * far worse bug than the silence this replaces.
+   */
+  async recordEndUserToolCall(params: {
+    endUserId: string;
+    agentName: string;
+    toolName: string;
+    ok: boolean;
+  }): Promise<void> {
+    try {
+      this.ensureReady();
+      recordEndUserToolCall(this.sql.bind(this), params);
+    } catch {
+      // Deliberately silent - see above.
+    }
+  }
+
+  /** One customer's own history. Scoped by the id the caller's own token
+   *  carries, never by anything in a query string. */
+  async listEndUserToolCalls(params: {
+    endUserId: string;
+    agentName?: string;
+    limit?: number;
+  }): Promise<ToolCallEntry[]> {
+    this.ensureReady();
+    return listEndUserToolCalls(this.sql.bind(this), params);
   }
 
   /** The mirrored balance, or the column's default for a team `web` has never

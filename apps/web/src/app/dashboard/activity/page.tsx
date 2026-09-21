@@ -1,9 +1,9 @@
 "use client";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Activity, Check } from "lucide-react";
+import { Activity, Check, Wrench } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
-import { EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
+import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { LocalTime } from "@/components/app/local-time";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
@@ -12,7 +12,9 @@ import {
   MY_AGENTS_QUERY_KEY,
   fetchMyAgents,
   fetchMyRuns,
+  fetchMyToolCalls,
   type MyRun,
+  type MyToolCall,
 } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
 
@@ -64,6 +66,32 @@ export default function DashboardActivityPage() {
   });
   rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
+  // WHAT THE AGENTS DID, as opposed to that they ran (21 Sep 2026). The trust
+  // doc's §5 control: an agent's published instructions are a claim about
+  // what it is for, and this is the record of what it actually touched, shown
+  // to the person whose accounts it touched. Same fan-out shape as the runs
+  // above and the same degradation - one operator being unreachable costs
+  // that operator's rows, not the page.
+  const toolQueries = useQueries({
+    queries: (teams ?? []).map((team) => ({
+      queryKey: ["my-tool-calls", team.slug],
+      queryFn: () => fetchMyToolCalls(team.slug),
+    })),
+  });
+
+  const toolCalls: Array<MyToolCall & { teamName: string; agentLabel: string }> = [];
+  (teams ?? []).forEach((team, i) => {
+    for (const call of toolQueries[i]?.data ?? []) {
+      const agent = team.agents.find((a) => a.name === call.agentName);
+      toolCalls.push({
+        ...call,
+        teamName: team.name,
+        agentLabel: agent?.displayName ?? call.agentName,
+      });
+    }
+  });
+  toolCalls.sort((a, b) => b.at.localeCompare(a.at));
+
   const loading = isPending || runQueries.some((q) => q.isPending);
 
   return (
@@ -76,6 +104,41 @@ export default function DashboardActivityPage() {
 
       <PageBody>
         {loading && <Skeleton className="h-64 w-full" />}
+
+        {!loading && toolCalls.length > 0 && (
+          <div className="mb-8">
+            <SectionHeader label="What they did" count={toolCalls.length} />
+            <p className="mb-3 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+              Every tool one of your agents used while working for you. We record which tool and
+              when &mdash; never what it was given or what came back, because that is your
+              content and this page is not the place to keep it.
+            </p>
+            <Card className="divide-y p-0">
+              {toolCalls.slice(0, 50).map((call) => (
+                <div key={call.id} className="flex items-baseline justify-between gap-4 px-4 py-3">
+                  <div className="flex min-w-0 items-baseline gap-3">
+                    <Wrench
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <span className="font-mono text-[13px]">{call.toolName}</span>
+                    <span className="truncate text-[13px] text-muted-foreground">
+                      {call.agentLabel} &middot; {call.teamName}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-baseline gap-4">
+                    {!call.ok && <span className="font-mono text-xs text-err">Refused</span>}
+                    <span className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                      <LocalTime value={call.at} relative />
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </Card>
+          </div>
+        )}
+
+        {!loading && rows.length > 0 && <SectionHeader label="Runs" count={rows.length} />}
 
         {!loading && rows.length === 0 && (
           <EmptyState

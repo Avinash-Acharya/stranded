@@ -1776,6 +1776,31 @@ async function handleEndUserApiRequest(
   // both halves come from the registry rows already read above plus a single
   // grouped query, so listing ten agents costs no more than listing one and
   // wakes no agent Durable Object at all.
+  // WHAT EVERY AGENT ACTUALLY DID TO THIS PERSON'S ACCOUNTS. The trust doc's
+  // §5 control: not what the agent was told to do, which its listing
+  // publishes, but what it did - timestamped, and visible to the person whose
+  // accounts it touched.
+  //
+  // SCOPED BY THE TOKEN, never by a parameter. `identity.endUserId` comes
+  // from the `end_user` row the mint resolved, so no query string can address
+  // anybody else's history. `agent` narrows within the caller's own rows and
+  // is validated against the registry for the same reason every other route
+  // here validates it.
+  if (route === "tool-calls" && request.method === "GET") {
+    const agentName = url.searchParams.get("agent") ?? undefined;
+    if (agentName && !validNames.includes(agentName)) {
+      return Response.json({ error: `unknown agent '${agentName}'` }, { status: 404 });
+    }
+    const limit = Number(url.searchParams.get("limit") ?? "100");
+    return Response.json({
+      calls: await team.listEndUserToolCalls({
+        endUserId: identity.endUserId,
+        agentName,
+        limit: Number.isFinite(limit) ? limit : 100,
+      }),
+    });
+  }
+
   if (route === "overview" && request.method === "GET") {
     const briefs = await team.getEndUserAgentBriefs(identity.endUserId);
     const byName = new Map(briefs.map((b) => [b.agentName, b]));
@@ -5445,6 +5470,24 @@ export class StrandedAgent extends Think<Env> {
     // fallback already covers the plain (no tool call at all) case, so this
     // only needs to clear whatever specific label beforeToolCall set.
     await this.pushStage("Thinking…");
+    // WHAT THIS AGENT DID, WRITTEN DOWN FOR THE PERSON IT DID IT TO
+    // (21 Sep 2026). End-user instances only: a builder's own calls already
+    // land on `/activity`, which is theirs, and this table is read by a route
+    // scoped to one customer.
+    //
+    // BEFORE the failure branch, and unconditionally, because a refused call
+    // is exactly as much a thing that happened as a successful one - an agent
+    // that tried to read a mailbox and was turned away is something the owner
+    // of that mailbox should be able to see.
+    if (this.instanceRef.endUserId !== null) {
+      const team = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
+      await team.recordEndUserToolCall({
+        endUserId: this.instanceRef.endUserId,
+        agentName: this.instanceRef.definitionName,
+        toolName: ctx.toolName,
+        ok: ctx.success,
+      });
+    }
     if (!ctx.success) await this.recordToolFailure(ctx.toolName, ctx.error);
   }
 
