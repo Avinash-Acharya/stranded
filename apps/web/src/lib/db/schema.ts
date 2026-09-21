@@ -943,3 +943,65 @@ export const unmatchedPayment = sqliteTable(
     index("unmatched_payment_org_idx").on(table.organizationId, table.resolvedAt),
   ],
 );
+
+// THE BUILDER'S WALLET (20 Sep 2026) - Layer 1, Stranded billing its own
+// builders. Do not confuse it with `end_user_entitlement_event` above, which
+// is Layer 2: a builder's own customers paying the builder, through the
+// builder's own processor, money Stranded never touches.
+//
+// APPEND-ONLY AND SIGNED, for the same reason the entitlement log is: the
+// balance is the answer to "why do I have $12 left", and a mutable counter
+// cannot answer that after the fact. One row per movement, positive for a
+// top-up and negative for a charge, balance = SUM. No `balance` column
+// anywhere, so there is nothing that can drift from the rows that explain it.
+//
+// CLOSED-LOOP, AND THAT IS A LEGAL CONSTRAINT RATHER THAN A FEATURE CHOICE.
+// This balance buys Stranded services and nothing else - never spendable with
+// a builder, never withdrawable as cash. In India a prepaid balance spendable
+// only with its issuer sits outside the RBI prepaid-instrument regime; the
+// moment it can pay a third party or be cashed out it is licensed territory,
+// the same wall as the payment-aggregator question that made BYOP the model.
+//
+// ONE CURRENCY, deliberately. Minor units of USD, integer, never a float.
+// Dodo settles a top-up in whatever the builder pays in and hands us an
+// amount; what lands here is what it converted to. A `currency` column would
+// imply a wallet that can hold two, which is a balance nobody can add up.
+//
+// NOTHING WRITES THIS YET. There is no top-up flow and no charge job - see
+// `src/lib/wallet.ts`. The table exists now because the rows are what cannot
+// be backfilled later, the same reason `end_user_entitlement_event` shipped
+// unenforced on 14 Sep 2026.
+export const walletEntry = sqliteTable(
+  "wallet_entry",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** Signed minor units. Positive adds, negative spends. A charge is stored
+     *  negative rather than as a separate table so the balance is one SUM. */
+    amountCents: integer("amount_cents").notNull(),
+    /** Plain text with no CHECK constraint, so a fifth kind needs no
+     *  migration - the same narrowing-only enum `eventType` above uses. */
+    kind: text("kind", {
+      enum: ["topup", "charge", "adjustment", "refund"],
+    }).notNull(),
+    occurredAt: integer("occurred_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    /** Free text: a Dodo payment id, "founding cohort credit", whatever
+     *  explains the row. Never parsed. */
+    note: text("note"),
+    /** THE IDEMPOTENCY KEY. A processor delivers at least once, and a monthly
+     *  charge job can run twice - both would otherwise double. Names the
+     *  THING being paid for (a payment id, or `charge:<org>:<YYYY-MM>`), not
+     *  the message, so two different events meaning one charge still collapse
+     *  to one row. Nullable because a hand-written adjustment has no natural
+     *  key, and SQLite treats NULLs as distinct in a unique index. */
+    entryKey: text("entry_key"),
+  },
+  (table) => [
+    index("wallet_entry_org_idx").on(table.organizationId, table.occurredAt),
+    uniqueIndex("wallet_entry_entryKey_uidx").on(table.entryKey),
+  ],
+);
