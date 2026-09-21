@@ -63,6 +63,8 @@ import {
   type BillableUsage,
   getBillableUsage,
   recordBillableRun,
+  WELCOME_CREDIT_CENTS,
+  withinCredit,
 } from "./billable-runs";
 import {
   getEndUserAgentBriefs as getEndUserAgentBriefRows,
@@ -538,6 +540,28 @@ export class TeamDO extends Agent<Env> {
     // granting themselves an add-on is not a gate.
     try {
       this.sql`ALTER TABLE team_settings ADD COLUMN sandbox_addon INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    // THE SPEND GATE'S SIDE OF THE WALLET (21 Sep 2026). What `web` last told
+    // us this builder has left to spend, in cents.
+    //
+    // A MIRROR, NEVER THE RECORD. The wallet is a sum over `wallet_entry` in
+    // D1 and this Worker cannot read D1 (CLAUDE.md), so the balance travels
+    // the same one-way road a customer's grant does: pushed by `web` after it
+    // changes, never read back. Consumption is not pushed the other way - the
+    // accrual is recomputed here from `billable_run`, which this DO already
+    // holds, so the two halves agree without a round trip per turn.
+    //
+    // THE DEFAULT IS THE WELCOME CREDIT rather than zero, and that is what
+    // makes this safe to ship onto teams that exist already. A team nobody
+    // has ever pushed to still gets $5 of accrual before the gate bites,
+    // which is enough to notice and not enough to matter; the moment anyone
+    // opens the billing page, settlement runs and the real number lands.
+    // Keep it equal to `WELCOME_CREDIT_CENTS` - pricing-parity.test.ts fails
+    // if it drifts from web's copy.
+    try {
+      this.sql`ALTER TABLE team_settings ADD COLUMN credit_cents INTEGER NOT NULL DEFAULT 500`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -1427,17 +1451,53 @@ export class TeamDO extends Agent<Env> {
    * together would mean either a bill that stops counting at 200 an hour or a
    * ceiling that cannot be raised without changing the price.
    *
-   * Never returns anything, for the same reason: there is no answer a caller
-   * could act on. Whether a builder may keep running is a question about
-   * their wallet balance, which lives in D1 and which this Worker cannot read
-   * (CLAUDE.md) - so the gate is `web`'s to build, on the way in, and this is
-   * only the record of what happened.
+   * RETURNS THE SPEND GATE'S ANSWER (21 Sep 2026), which is the one thing a
+   * meter is allowed to decide: not "have you used 200 this hour" but "has
+   * this month already cost more than you have". The counting still never
+   * refuses - the row is written either way, because a turn we declined still
+   * woke this Durable Object, and a bill that omits the refusals would be us
+   * paying for our own gate.
+   *
+   * ONE RPC, NOT TWO. The caller is `beforeTurn` on the hot path of every
+   * message, and folding the read into the write costs nothing: both are
+   * local SQLite on a stub the turn has already woken. Asking separately
+   * would be a second round trip for an answer that cannot change in between.
    *
    * `endUserId` is null for the builder's own instances.
    */
-  async recordBillableRun(endUserId: string | null): Promise<void> {
+  async recordBillableRun(endUserId: string | null): Promise<boolean> {
     this.ensureReady();
     recordBillableRun(this.sql.bind(this), endUserId);
+    const usage = getBillableUsage(this.sql.bind(this), billingMonth(Date.now()));
+    return withinCredit(usage, this.readBillingCredit());
+  }
+
+  /** The mirrored balance, or the column's default for a team `web` has never
+   *  pushed to. See the column's comment. */
+  private readBillingCredit(): number {
+    const row = this.sql<{ credit_cents: number }>`
+      SELECT credit_cents FROM team_settings WHERE id = 1
+    `[0];
+    return row?.credit_cents ?? WELCOME_CREDIT_CENTS;
+  }
+
+  /**
+   * `web` telling us what this builder has left. Owner/admin route, and in
+   * practice the caller is the billing page or the top-up webhook acting as
+   * `system:billing`.
+   *
+   * Clamped at zero on the way in rather than trusted: a negative balance is
+   * a real state in D1 (a charge is never refused at the ledger), and letting
+   * it through here would say "you may run until you owe LESS", which is the
+   * gate inverted.
+   */
+  async setBillingCredit(cents: number): Promise<void> {
+    this.ensureReady();
+    const value = Number.isFinite(cents) ? Math.max(0, Math.floor(cents)) : 0;
+    this.sql`
+      INSERT INTO team_settings (id, credit_cents) VALUES (1, ${value})
+      ON CONFLICT(id) DO UPDATE SET credit_cents = ${value}
+    `;
   }
 
   /**

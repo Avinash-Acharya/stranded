@@ -1,11 +1,17 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import {
+  accruedCents,
   BUILDER_SENTINEL,
   billingMonth,
   getBillableUsage,
+  INCLUDED_RUNS_PER_MONTH,
+  PRICE_PER_ACTIVE_END_USER_CENTS,
+  PRICE_PER_RUN_CENTS,
   recordBillableRun,
   summariseBillableRuns,
+  WELCOME_CREDIT_CENTS,
+  withinCredit,
 } from "./billable-runs";
 import type { SqlTaggedTemplate } from "./team-agents";
 
@@ -133,5 +139,46 @@ describe("summariseBillableRuns", () => {
       "2026-03",
     );
     expect(usage).toEqual({ month: "2026-03", runs: 14, builderRuns: 10, activeEndUsers: 2 });
+  });
+});
+
+describe("the spend gate", () => {
+  const usage = (runs: number, activeEndUsers: number) => ({
+    month: "2026-09",
+    runs,
+    builderRuns: 0,
+    activeEndUsers,
+  });
+
+  it("accrues nothing for a team inside the included runs with no customers", () => {
+    // The overwhelmingly common team, and the one the gate must never touch:
+    // a builder trying the product out. Zero against zero has to pass, which
+    // is why `withinCredit` compares with <= rather than <.
+    expect(accruedCents(usage(INCLUDED_RUNS_PER_MONTH, 0))).toBe(0);
+    expect(withinCredit(usage(INCLUDED_RUNS_PER_MONTH, 0), 0)).toBe(true);
+  });
+
+  it("accrues per active customer and per run past the tranche", () => {
+    expect(accruedCents(usage(INCLUDED_RUNS_PER_MONTH + 300, 2))).toBe(
+      2 * PRICE_PER_ACTIVE_END_USER_CENTS + 300 * PRICE_PER_RUN_CENTS,
+    );
+  });
+
+  it("lets the welcome credit cover a team's first couple of customers", () => {
+    // What a team born today gets from the column's DEFAULT, before anybody
+    // has opened the billing page. Enough to onboard, not enough to matter.
+    expect(withinCredit(usage(0, 2), WELCOME_CREDIT_CENTS)).toBe(true);
+    expect(withinCredit(usage(0, 3), WELCOME_CREDIT_CENTS)).toBe(false);
+  });
+
+  it("refuses once the month has cost more than the credit", () => {
+    expect(withinCredit(usage(0, 6), 1_000)).toBe(false);
+  });
+
+  it("is never fooled by a negative balance pushed as credit", () => {
+    // A charge is never refused at the ledger, so a wallet CAN be negative.
+    // TeamDO clamps on the way in, but the arithmetic must not depend on that
+    // - a negative credit is refused here too.
+    expect(withinCredit(usage(0, 1), -5_000)).toBe(false);
   });
 });

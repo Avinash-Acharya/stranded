@@ -910,6 +910,52 @@ function instanceRunLimitedModel(): MockLanguageModelV4 {
   });
 }
 
+// THE SPEND GATE's canned reply (21 Sep 2026), same idiom once more.
+//
+// ONE MESSAGE FOR BOTH AUDIENCES. A builder out of credit and a customer
+// whose builder is out of credit are looking at the same fact, and the
+// customer's version must not name a price, a balance or a team - none of
+// that is theirs to see, and the privacy page says so about far less. "The
+// team that runs this agent" is as specific as this gets.
+//
+// SAYS "PAUSED", NOT "SUSPENDED", because they are different events with
+// different fixes and a builder reading their own agent's reply should be
+// able to tell which one happened to them.
+const OUT_OF_CREDIT_MESSAGE =
+  "This agent is paused: the team that runs it has run out of Stranded credit. " +
+  "It starts working again as soon as they top up.";
+
+function outOfCreditModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: OUT_OF_CREDIT_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "credit" },
+          { type: "text-delta", id: "credit", delta: OUT_OF_CREDIT_MESSAGE },
+          { type: "text-end", id: "credit" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
 // The platform kill switch's canned reply (pivot doc §10), same idiom again.
 // Deliberately says nothing about WHY - the reason an operator typed is for
 // the operator and the builder, not for whoever is sitting in front of a
@@ -5150,12 +5196,20 @@ export class StrandedAgent extends Think<Env> {
     // is absolutely billable and would be missed entirely by anything living
     // inside the `endUserId !== null` branch below.
     //
-    // COUNTED, NEVER REFUSED. Whether this builder's wallet can still pay is
-    // a D1 question and this Worker does not read D1 (CLAUDE.md), so the gate
-    // belongs on `web`'s side of the door. Deliberately not awaited into the
-    // turn's critical path beyond the RPC itself: this is the third call on a
-    // stub two lines of code have already woken.
-    await team.recordBillableRun(this.instanceRef.endUserId);
+    // COUNTED ALWAYS, AND GATED IN THE SAME CALL (the gate, 21 Sep 2026).
+    // The row is written whether or not the answer is yes, because a turn we
+    // refused still woke this Durable Object; what the answer decides is
+    // whether the model gets called at all.
+    //
+    // THE BALANCE IS MIRRORED, NOT READ. This Worker does not read D1
+    // (CLAUDE.md), so `web` pushes what the wallet says and TeamDO recomputes
+    // the month's accrual from `billable_run`, which it already holds. One
+    // RPC on a stub two lines of code have already woken - see
+    // `recordBillableRun` on TeamDO for why the read is folded into the
+    // write.
+    if (!(await team.recordBillableRun(this.instanceRef.endUserId))) {
+      return { model: outOfCreditModel(), stopWhen: loopPolicyStopWhen() };
+    }
 
     // End-user auth (14 Sep 2026), owner-instance turns unaffected: an
     // end-user turn is metered against the team's shared trigger budget
@@ -8636,6 +8690,25 @@ export default {
       // looking at their own page is asking about.
       const month = url.searchParams.get("month") ?? undefined;
       return Response.json(await team.getBillableUsage(month));
+    }
+
+    // THE SPEND GATE's one input (21 Sep 2026). `web` pushing the wallet
+    // balance it just read or just changed; see TeamDO's `credit_cents`.
+    //
+    // Owner/admin, and in practice the caller is `system:billing` acting on a
+    // verified top-up or a settled month. The team is the token's, never the
+    // body's - the same rule every other /api/team route follows.
+    if (url.pathname === "/api/team/billing-credit" && request.method === "POST") {
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const body = (await request.json().catch(() => ({}))) as { creditCents?: unknown };
+      if (typeof body.creditCents !== "number" || !Number.isFinite(body.creditCents)) {
+        return Response.json({ error: "creditCents must be a number" }, { status: 400 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      await team.setBillingCredit(body.creditCents);
+      return Response.json({ ok: true });
     }
 
     // The webhook trigger's settings, behind the same capability token as

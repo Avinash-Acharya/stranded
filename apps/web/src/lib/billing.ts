@@ -1,5 +1,5 @@
 import { signAgentToken } from "@/lib/agent-token";
-import { type MonthCharge, priceMonth } from "@/lib/pricing";
+import { type MonthCharge, priceMonth, WELCOME_CREDIT_CENTS } from "@/lib/pricing";
 import { readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
 
 /**
@@ -151,6 +151,80 @@ export function monthlyChargeKeyFor(organizationId: string, month: string): stri
   return `charge:${organizationId}:${month}`;
 }
 
+/**
+ * Give a team its opening balance, at most once, ever.
+ *
+ * IDEMPOTENT ON THE TEAM rather than on a period - unlike a monthly charge,
+ * this is not something that recurs, so the key names the organization and
+ * the unique index does the rest. Safe to call on every billing read, which
+ * is exactly how it is called: there is no signup hook to hang it off, and a
+ * team created before this shipped would never get one.
+ */
+export async function ensureWelcomeCredit(
+  env: CloudflareEnv,
+  organizationId: string,
+): Promise<void> {
+  await recordWalletEntry(env.DB, {
+    organizationId,
+    amountCents: WELCOME_CREDIT_CENTS,
+    kind: "adjustment",
+    note: "Welcome credit",
+    entryKey: `welcome:${organizationId}`,
+  });
+}
+
+/**
+ * Tell the agent Worker what this builder has left (the spend gate's one
+ * input, 21 Sep 2026).
+ *
+ * THE SAME ONE-WAY ROAD `meter-push` describes, for the same reasons: the
+ * wallet is a sum over D1, `apps/agent` cannot read D1, and the gate runs on
+ * the hot path of every turn where a cross-worker read would be a network
+ * round trip between a customer and a reply. So the number is pushed when it
+ * changes and the agent recomputes the month's accrual against it locally.
+ *
+ * FAILURE IS SOFT. A push that does not land leaves the agent on its previous
+ * figure, which is the LAST balance we told it - stale, never absent. That
+ * degrades toward refusing work for a builder who just topped up, which the
+ * next page view fixes, rather than toward running work nobody paid for.
+ */
+export async function pushBillingCredit(
+  env: CloudflareEnv,
+  organizationId: string,
+  creditCents: number,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const token = await signAgentToken(
+      { userId: "system:billing", teamId: organizationId, role: "owner", agentName: "" },
+      env,
+    );
+    const res = await env.AGENT.fetch("https://agent/api/team/billing-credit", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ creditCents }),
+      signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
+    });
+    return res.ok ? { ok: true } : { ok: false, error: `agent responded ${res.status}` };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "credit push failed" };
+  }
+}
+
+/**
+ * Settle, then mirror - the one call that both changes the balance and tells
+ * the gate about it. Used by the billing page and by the top-up webhook, so
+ * the two paths cannot drift apart on whether they remembered to push.
+ */
+export async function syncBillingCredit(
+  env: CloudflareEnv,
+  organizationId: string,
+): Promise<number> {
+  await ensureWelcomeCredit(env, organizationId);
+  const wallet = await readWallet(env.DB, organizationId);
+  await pushBillingCredit(env, organizationId, wallet.balanceCents);
+  return wallet.balanceCents;
+}
+
 export interface BillingOverview {
   wallet: WalletSummary;
   /** The month in progress, so a builder can see the bill forming. Never
@@ -182,6 +256,11 @@ export async function getBillingOverview(
   // Failure here is never fatal to the page. A month that could not be
   // settled is settled on the next visit; the key makes that safe.
   await settleMonth(env, organizationId, previousMonth(now), now).catch(() => null);
+
+  // AFTER settling, so the number pushed to the gate is the one the charge
+  // left behind rather than the one it replaced. Also the only place a team
+  // that predates the welcome credit gets one - see `ensureWelcomeCredit`.
+  await syncBillingCredit(env, organizationId).catch(() => null);
 
   const [wallet, usage] = await Promise.all([
     readWallet(env.DB, organizationId),

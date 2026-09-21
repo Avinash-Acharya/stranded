@@ -137,3 +137,52 @@ export function getBillableUsage(
   `;
   return summariseBillableRuns(rows, month);
 }
+
+/**
+ * THE SPEND GATE'S ARITHMETIC (21 Sep 2026), and the one place in this Worker
+ * that knows a price.
+ *
+ * DUPLICATED FROM `apps/web/src/lib/pricing.ts` ON PURPOSE. The two Workers
+ * do not share a module graph, and the gate has to run where the turn runs -
+ * `agent` cannot read D1 (CLAUDE.md), so it cannot ask `web` what a run costs
+ * without putting a network call on the hot path of every message. This is
+ * the same trade the low-balance threshold already makes across the two
+ * Workers, with the same rule: the copy that guards the work is authoritative
+ * for refusing, and `web`'s copy is authoritative for the invoice.
+ * `apps/web/src/lib/pricing-parity.test.ts` fails if they drift.
+ */
+export const PRICE_PER_ACTIVE_END_USER_CENTS = 200;
+export const PRICE_PER_RUN_CENTS = 1;
+export const INCLUDED_RUNS_PER_MONTH = 10_000;
+
+/** What a team is born with, as the `credit_cents` column's DEFAULT. Enough
+ *  rope to onboard a couple of customers before anybody has topped up, and
+ *  small enough that a team who never opens their billing page is stopped
+ *  long before the bill matters. `web` writes the matching wallet entry so
+ *  the two stores agree the moment the first push lands. */
+export const WELCOME_CREDIT_CENTS = 500;
+
+/** What this month has cost the builder so far, in cents. */
+export function accruedCents(usage: BillableUsage): number {
+  const endUsers = Math.max(0, usage.activeEndUsers) * PRICE_PER_ACTIVE_END_USER_CENTS;
+  const runs = Math.max(0, usage.runs - INCLUDED_RUNS_PER_MONTH) * PRICE_PER_RUN_CENTS;
+  return endUsers + runs;
+}
+
+/**
+ * May this team keep running?
+ *
+ * STRICTLY GREATER, not `>=`. A team with no credit and no accrual - which is
+ * every team that has never had a customer and never passed the included runs
+ * - is allowed, and that is the overwhelmingly common case. A gate that
+ * refused at zero-against-zero would switch the product off for everybody the
+ * day it shipped.
+ *
+ * `creditCents` is pushed from `web` (the wallet lives in D1) and is stale by
+ * however long ago the last push was. Stale in the builder's favour: a
+ * top-up pushes immediately, so the number only ever lags downward between a
+ * settlement and the next page view.
+ */
+export function withinCredit(usage: BillableUsage, creditCents: number): boolean {
+  return accruedCents(usage) <= creditCents;
+}

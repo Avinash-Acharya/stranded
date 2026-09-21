@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { syncBillingCredit } from "@/lib/billing";
 import { verifyDodoWebhook } from "@/lib/dodo";
 import { recordWalletEntry } from "@/lib/wallet";
 
@@ -97,6 +98,14 @@ export async function POST(request: Request) {
     // webhook id so an event without a payment id still cannot double.
     entryKey: `dodo:${event.paymentId ?? event.id}`,
   });
+
+  // MIRROR THE NEW BALANCE INTO THE GATE. Done here rather than left to the
+  // next page view because this is the one moment a builder is watching: they
+  // just paid to unpause an agent, and "it starts working when you next open
+  // your billing page" is not a product. Failure is soft for the same reason
+  // the grant push is - the wallet row is already committed, and the number
+  // is recoverable from D1 on any later read.
+  await syncBillingCredit(env, event.organizationId).catch(() => null);
 
   return done(credited ? "applied" : "duplicate");
 }

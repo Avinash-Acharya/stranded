@@ -96,6 +96,12 @@ function BillingInner() {
   }
 
   const balance = data?.wallet.balanceCents ?? 0;
+  // THE GATE, SHOWN. The agent Worker makes this same comparison on every
+  // turn against a mirrored copy of the balance, so a builder whose agents
+  // have stopped answering can see why here rather than guessing. Computed
+  // rather than fetched: both numbers are already on this response, and a
+  // third field saying what they add up to is a field that can disagree.
+  const paused = (data?.currentCharge?.totalCents ?? 0) > balance;
 
   return (
     <PageBody width="narrow">
@@ -132,7 +138,11 @@ function BillingInner() {
               {/* A negative balance is shown rather than hidden. It means work
                   ran that the wallet could not cover, which is something the
                   builder should see before we do anything about it. */}
-              {balance < 0 && <Badge tone="wait">Below zero</Badge>}
+              {paused ? (
+                <Badge tone="wait">Agents paused</Badge>
+              ) : (
+                balance < 0 && <Badge tone="wait">Below zero</Badge>
+              )}
             </div>
             {data?.topupAvailable ? (
               <div className="mt-5 flex flex-wrap gap-2">
@@ -150,6 +160,12 @@ function BillingInner() {
             ) : (
               <p className="mt-4 text-[13px] text-muted-foreground">
                 Top-ups aren&apos;t switched on yet. Nothing is being charged in the meantime.
+              </p>
+            )}
+            {paused && (
+              <p className="mt-3 text-[13px] text-err">
+                This month has used more than the balance covers, so runs are paused. Topping
+                up starts them again straight away.
               </p>
             )}
             {error && <p className="mt-3 text-[13px] text-err">{error}</p>}

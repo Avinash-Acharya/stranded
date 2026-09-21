@@ -145,6 +145,7 @@
       "vars": {
         "ENVIRONMENT": "preview",
         "BETTER_AUTH_URL": "https://preview.stranded.page",
+        "DODO_ENVIRONMENT": "test_mode",
         "AGENT_PUBLIC_URL": "https://stranded-agent-preview.stranded.workers.dev",
         "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
       },
