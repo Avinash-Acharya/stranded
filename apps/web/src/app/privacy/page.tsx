@@ -87,6 +87,18 @@ export default function PrivacyPolicyPage() {
           is always worth doing too.
         </li>
         <li>
+          <strong>
+            Accounts you connect to a builder&rsquo;s own connector, which we never hold.
+          </strong>{" "}
+          An agent can also reach a service through an MCP server its builder set up. There the
+          sign-in happens between you and that server rather than between you and us:{" "}
+          <strong>we never receive that access token</strong>, and we can neither see nor limit
+          what the server does with it. Where the builder runs that server themselves, they hold
+          a live grant to your account for as long as you leave it in place. Disconnecting inside
+          {" "}{productName} stops us calling that server; it does not revoke what the server
+          holds. Only the service&rsquo;s own settings page does that.
+        </li>
+        <li>
           <strong>Documents you load into an agent&rsquo;s knowledge base.</strong> You can give
           an agent reference material by pasting text, uploading a file, or pointing us at a
           URL, so it can search that material while it works. We store the text, and we send it

@@ -110,12 +110,34 @@ export default function ConnectionsClient() {
           </p>
         )}
 
+        {/* WHAT DISCONNECTING HERE ACTUALLY DOES (21 Sep 2026). The previous
+            wording said the operator never sees these accounts and left it
+            there, which is true of a token Stranded stored and NOT true of
+            every way an agent reaches a service.
+
+            An agent can also reach one through an MCP server, and that
+            server's own sign-in happens between the server and the provider -
+            Stranded never holds that token and has nothing to throw away.
+            Where the operator runs that server themselves, they hold a live
+            grant to this person's account that disconnecting here does not
+            touch. Saying only the reassuring half made the page a promise the
+            architecture cannot keep, so it now says both halves and points at
+            the one revocation that always works. The matching paragraph on
+            /privacy moves with it - neither is real alone. */}
         <p className="mb-8 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          Accounts you connect are stored encrypted and scoped to you: the operator who built the
-          agent never sees them, and no other customer of the same agent can use them. Disconnect
-          one here and Stranded throws away the access it stored. Revoking Stranded&rsquo;s access
-          from inside the service itself — your Google account, say — is something only you can do,
-          and is always worth doing too.
+          Accounts you connect here are stored encrypted and scoped to you: no other customer of
+          the same agent can use them, and no other agent can either. Disconnect one and Stranded
+          throws away the access it stored.
+        </p>
+        <p className="mb-8 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+          An agent can also reach a service through a connector its operator set up. There, you
+          signed in to that connector rather than to Stranded, and Stranded never held the access
+          — so there is nothing here to disconnect and this page cannot revoke it.{" "}
+          <strong className="font-medium text-foreground">
+            Only the service&rsquo;s own settings page revokes access everywhere
+          </strong>{" "}
+          — your Google account, say. It is worth doing whenever you are finished with an
+          agent, whichever kind of connection it used.
         </p>
 
         {isPending && <Skeleton className="h-40 w-full" />}
