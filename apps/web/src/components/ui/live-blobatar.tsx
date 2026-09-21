@@ -38,8 +38,49 @@ import { cn } from "@/lib/utils";
 const SMALL_TALK: Expression[] = [idle, happy, wink, smug, surprised, sleepy];
 
 /** Long enough that the face is a detail somebody notices twice, not a
- *  flicker they have to look away from. The morph itself is 300ms. */
+ *  flicker they have to look away from. The morph itself is 300ms. The
+ *  actual period is this give or take `CYCLE_JITTER_MS`, per name. */
 const CYCLE_MS = 7_000;
+const CYCLE_JITTER_MS = 2_500;
+
+/**
+ * EVERY BLOBATAR ON A PAGE HAD THE SAME IDEA AT THE SAME MOMENT. The cycle
+ * started at index 0 and ticked on a fixed interval from mount, so a sidebar,
+ * a card grid and a transcript all posed in unison - a drill team, which is
+ * exactly what the package's own motion layer avoids by drawing every timing
+ * from the name.
+ *
+ * So this does the same thing, from the same input: a name decides where in
+ * the rotation it starts, how long it holds a pose, and how far into the
+ * first one it already is when the page loads. Deterministic rather than
+ * `Math.random()`, which matters twice - the same face behaves the same way
+ * every visit, and the first render matches on the server and the client.
+ *
+ * FNV-1a over the code units. Thirteen lines beats a dependency, and nothing
+ * here is security-sensitive: the only requirement is that two names that
+ * differ land somewhere different.
+ */
+export function hashSeed(seed: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/** Where one name sits in the rotation, how long it holds a pose, and how
+ *  far into its first one it already is when the page opens - so a grid that
+ *  mounts in a single frame does not also turn over in a single frame. */
+export function cycleFor(seed: string): { start: number; period: number; offset: number } {
+  const hash = hashSeed(seed);
+  const period = CYCLE_MS + ((hash >>> 8) % (CYCLE_JITTER_MS * 2)) - CYCLE_JITTER_MS;
+  return {
+    start: hash % SMALL_TALK.length,
+    period,
+    offset: (hash >>> 16) % period,
+  };
+}
 
 export function LiveBlobatar({
   seed,
@@ -62,6 +103,10 @@ export function LiveBlobatar({
   motion?: "always" | "hover";
   className?: string;
 }) {
+  // Computed per render rather than memoised: two multiplies and three
+  // modulos over a string this component already holds.
+  const { start, period, offset } = cycleFor(seed);
+
   const [step, setStep] = useState(0);
 
   useEffect(() => {
@@ -78,9 +123,20 @@ export function LiveBlobatar({
     ) {
       return;
     }
-    const timer = setInterval(() => setStep((n) => n + 1), CYCLE_MS);
-    return () => clearInterval(timer);
-  }, [pinned]);
+    // Two timers, not one: the first fire lands at this name's own offset
+    // into the period, and only then does it settle into its own rhythm. One
+    // interval alone would still have every blobatar mounted in the same
+    // frame turning over in the same frame, just at different rates.
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const lead = setTimeout(() => {
+      setStep((n) => n + 1);
+      interval = setInterval(() => setStep((n) => n + 1), period);
+    }, period - offset);
+    return () => {
+      clearTimeout(lead);
+      if (interval) clearInterval(interval);
+    };
+  }, [pinned, period, offset]);
 
   return (
     <AnimatedBlobatar
@@ -88,7 +144,7 @@ export function LiveBlobatar({
       size={size}
       animate={motion}
       title={title}
-      expression={pinned ?? SMALL_TALK[step % SMALL_TALK.length]}
+      expression={pinned ?? SMALL_TALK[(start + step) % SMALL_TALK.length]}
       className={cn("shrink-0 overflow-visible", className)}
     />
   );
