@@ -10,6 +10,7 @@ import { useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
+import { thinking } from "blobatar/expression";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -962,6 +963,14 @@ export default function ChatClient() {
                         : agentSeed(org.slug, agentName ?? "")
                     }
                     size={18}
+                    // `thinking` for as long as this turn is open, and only on
+                    // the message being streamed - a finished answer whose
+                    // face is still pondering reads as an agent stuck on it.
+                    expression={
+                      m.role !== "user" && m === streamingMessage && awaitingReply
+                        ? thinking
+                        : undefined
+                    }
                   />
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>

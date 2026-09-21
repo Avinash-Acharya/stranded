@@ -8,6 +8,8 @@ import { Check, ChevronDown, ExternalLink, Plus } from "lucide-react";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { agentTabHref } from "@/lib/agent-nav";
 import { Blobatar, agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { thinking } from "blobatar/expression";
 import { cn } from "@/lib/utils";
 
 // WHICH AGENT THE SIDEBAR IS ABOUT, directly under the org switcher, because
@@ -83,7 +85,16 @@ export function AgentSwitcher({
               agent, the dot says whether it is live or mid-build, and those
               are two different questions. Both are small enough to sit in a
               240px sidebar together. */}
-          {activeAgent && <Blobatar seed={agentSeed(teamSlug, activeAgent)} size={20} />}
+          {activeAgent && (
+            <LiveBlobatar
+              seed={agentSeed(teamSlug, activeAgent)}
+              size={20}
+              // Same thing the warn dot beside it says, said with a face: an
+              // agent mid-build is an agent thinking. Pinned, so this one
+              // stops cycling for as long as that is true.
+              pinned={current?.currentStage ? thinking : undefined}
+            />
+          )}
           <span className={cn("truncate", !current && "text-muted-foreground/70")}>{label}</span>
           <span
             aria-hidden

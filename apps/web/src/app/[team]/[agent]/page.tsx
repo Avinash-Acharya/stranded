@@ -25,6 +25,7 @@ import { AgentCard, type AgentCardData } from "@/components/directory/agent-card
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans } from "./load-listing";
 import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { getOwnListing, listPublishedListings, type PublicListing } from "@/lib/listings";
@@ -356,7 +357,7 @@ function Listing({
                 surface, so the creature a customer met on the directory is
                 the one that answers them in the chat. */}
             <div className="mb-4 flex items-center gap-4">
-              <Blobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={56} />
+              <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={56} />
               <h1 className="min-w-0 font-sans text-[32px] font-bold leading-tight tracking-tight sm:text-[40px]">
                 {listing.displayName}
               </h1>

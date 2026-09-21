@@ -1,4 +1,5 @@
 import { blobatarUri } from "blobatar/uri";
+import type { Expression } from "blobatar/expression";
 import { cn } from "@/lib/utils";
 
 // A FACE FOR SOMETHING THAT HAS NO PICTURE (21 Sep 2026).
@@ -38,11 +39,17 @@ export function Blobatar({
   seed,
   size = 24,
   title,
+  expression,
   className,
 }: {
   /** One of the three helpers above, never a raw display name. */
   seed: string;
   size?: number;
+  /** A pose, imported as a value from `blobatar/expression` - a string would
+   *  make every page carry the whole roster. Omitted is `idle`, which renders
+   *  byte-identical markup to passing nothing at all. Cycling through poses
+   *  is `LiveBlobatar`'s job, not this one's. */
+  expression?: Expression;
   /** Only when the blobatar is the ONLY thing naming who it is for. Every
    *  call site here prints the name beside it, so the default is decorative
    *  and silent to a screen reader rather than saying the name twice. */
@@ -52,7 +59,7 @@ export function Blobatar({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={blobatarUri(seed, { background: "circle" })}
+      src={blobatarUri(seed, { background: "circle", expression })}
       width={size}
       height={size}
       alt={title ?? ""}

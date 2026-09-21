@@ -5,6 +5,8 @@ import { Paperclip, X } from "lucide-react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { thinking } from "blobatar/expression";
 import { authClient } from "@/lib/auth-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -770,7 +772,15 @@ export function AgentChat({
 
           {displayMessages.length === 0 && !mintError && (
             <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
-              <Blobatar seed={agentSeed(teamSlug, agentName)} size={64} className="mb-4" />
+              {/* The one blobatar this screen is about, so it gets the
+                  rotating one - and `thinking` the moment the first message
+                  is away, before there is a transcript row to carry it. */}
+              <LiveBlobatar
+                seed={agentSeed(teamSlug, agentName)}
+                size={64}
+                pinned={working ? thinking : undefined}
+                className="mb-4"
+              />
               <p className="mb-1 font-sans text-base font-semibold text-foreground">
                 Start a conversation with {title}
               </p>
@@ -790,14 +800,20 @@ export function AgentChat({
                     them, and the label over its answers is that product's
                     name. */}
                 <p className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  <Blobatar
-                    seed={
-                      m.role === "user"
-                        ? personSeed(viewerEmail ?? "you")
-                        : agentSeed(teamSlug, agentName)
-                    }
-                    size={18}
-                  />
+                  {/* The agent wears `thinking` for as long as its own turn is
+                      open - the two-dot loader drawn with the two dots it
+                      already has. Only ever on the message being streamed:
+                      an earlier answer is finished, and a transcript of faces
+                      all pondering says the agent is stuck. */}
+                  {m.role === "user" ? (
+                    <Blobatar seed={personSeed(viewerEmail ?? "you")} size={18} />
+                  ) : (
+                    <Blobatar
+                      seed={agentSeed(teamSlug, agentName)}
+                      size={18}
+                      expression={m === streamingMessage && working ? thinking : undefined}
+                    />
+                  )}
                   {m.role === "user" ? "You" : title}
                 </p>
                 {/* WHAT THEY ATTACHED, shown back to them. Without this a

@@ -112,7 +112,12 @@ rules below — both closed, not up for reinterpretation.
   through `teamSeed`/`agentSeed`/`personSeed` and never off a display name: a display name is
   edited, and a face that changes when an agent is renamed is decoration that lies. `agentSeed`
   is qualified by team because two operators may both run a `triage`, and on the directory grid
-  they sit in the same row.
+  they sit in the same row. A blobatar is STILL by default - `LiveBlobatar` cycles six
+  small-talk poses on a 7s timer and is only for a surface that is ABOUT one face (a listing
+  hero, an empty chat), never a grid. The eight poses with meaning are not in that rotation, and
+  `thinking` is pinned by the chat while a turn is open (and by the sidebar while an agent is
+  mid-build), which stops the cycle for as long as it holds. Cycling stands down under
+  `prefers-reduced-motion`.
 - Mono is for tokens/ids/codes/numbers, never for sentences — and a nav label, a button, a
   field label, a page title and a table header are all sentences. Every one of those was 10–11px
   uppercase JetBrains Mono until 19 Sep 2026, which is how a rule stated in this file for weeks
