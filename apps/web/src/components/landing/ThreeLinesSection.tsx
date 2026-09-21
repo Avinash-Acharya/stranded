@@ -54,7 +54,7 @@ export function ThreeLinesSection() {
   return (
     <section
       id="model"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-20 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-20 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
@@ -74,9 +74,9 @@ export function ThreeLinesSection() {
         </Reveal>
 
         <Reveal delay={100}>
-          <div className="grid grid-cols-1 gap-px border border-ink bg-ink md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-px bg-ink/12 md:grid-cols-3">
             {LINES.map(({ claim, because, conclusion }, i) => (
-              <div key={claim} className="flex flex-col gap-3 bg-paper p-5 md:p-7">
+              <div key={claim} className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
                 <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
                   0{i + 1}
                 </span>
@@ -97,7 +97,7 @@ export function ThreeLinesSection() {
             {/* A fourth cell spanning the three, so it shares the block's
                 one hairline instead of arriving as another bordered box
                 below it. */}
-            <div className="flex flex-col gap-4 bg-paper p-5 md:col-span-3 md:flex-row md:items-baseline md:justify-between md:gap-10 md:p-7">
+            <div className="flex flex-col gap-4 bg-[var(--page-bg)] p-5 md:col-span-3 md:flex-row md:items-baseline md:justify-between md:gap-10 md:p-7">
               <div>
                 <p
                   className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"

@@ -120,7 +120,7 @@ function BuilderDemo() {
     <div ref={ref} aria-hidden>
       {/* What you type. The band block is the page's own terminal idiom -
           same treatment as ConnectSection's `claude mcp add` line. */}
-      <div className="border border-ink bg-band p-4 font-mono text-[11px] leading-relaxed text-band-foreground md:p-5 md:text-xs">
+      <div className="rounded-lg border border-ink/15 bg-band p-4 font-mono text-[11px] leading-relaxed text-band-foreground md:p-5 md:text-xs">
         <p className="text-band-foreground/40">what do you need this agent to do?</p>
 
         {/* min-h reserves both lines the finished sentence wraps to, so the
@@ -147,8 +147,8 @@ function BuilderDemo() {
         <span className="h-6 w-px bg-ink" />
       </div>
 
-      <div className="border border-ink bg-paper">
-        <div className="flex items-center justify-between gap-3 border-b border-ink px-3 py-2.5 md:px-4">
+      <div className="overflow-hidden rounded-lg border border-ink/15 bg-paper">
+        <div className="flex items-center justify-between gap-3 border-b border-ink/15 px-3 py-2.5 md:px-4">
           <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]">
             {/* Not the agent name: the NAME row two lines down already
                 carries it, and this card is small enough that printing it
@@ -171,7 +171,7 @@ function BuilderDemo() {
         {ROWS.map(([key, value], i) => (
           <div
             key={key}
-            className="flex items-baseline justify-between gap-3 border-b border-ink px-3 py-2.5 font-mono text-[11px] transition-[opacity,transform] duration-300 ease-out last:border-b-0 md:px-4"
+            className="flex items-baseline justify-between gap-3 border-b border-ink/15 px-3 py-2.5 font-mono text-[11px] transition-[opacity,transform] duration-300 ease-out last:border-b-0 md:px-4"
             style={{
               // Never 0: an empty bordered box under a heading that says
               // PROPOSED CONFIGURATION looks like a component that failed
@@ -185,11 +185,11 @@ function BuilderDemo() {
           </div>
         ))}
 
-        <div className="border-t border-ink p-3 md:p-4">
+        <div className="border-t border-ink/15 p-3 md:p-4">
           {/* Not a <button>: it is a picture of one. Making it focusable
               would put a control in the tab order that does nothing. */}
           <span
-            className="block w-full border border-ink px-4 py-2.5 text-center font-mono text-[10px] font-bold uppercase tracking-[0.18em] transition-colors duration-300"
+            className="block w-full rounded-md border border-ink/25 px-4 py-2.5 text-center font-mono text-[10px] font-bold uppercase tracking-[0.18em] transition-colors duration-300"
             style={
               past("create")
                 ? { background: "var(--ink)", color: "var(--paper)" }
@@ -208,7 +208,7 @@ export function BuilderSection() {
   return (
     <section
       id="build"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <div className="grid gap-10 md:grid-cols-2 md:items-center md:gap-16">

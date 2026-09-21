@@ -53,7 +53,7 @@ function RotatingWord() {
 export function HeroSection() {
   return (
     <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden border-[12px] border-[var(--page-bg)] bg-[var(--page-bg)] text-ink">
-      <div className="pointer-events-none fixed inset-0 z-30 m-3 border border-ink" />
+      <div className="pointer-events-none fixed inset-0 z-30 m-3 rounded-md border border-ink/12" />
 
       <GeometricBg />
 
@@ -65,7 +65,7 @@ export function HeroSection() {
             that was hidden. The accent square is the only hue in the hero;
             /terms carries the same fact at length, in a warn-toned box. */}
         <Reveal delay={100}>
-          <span className="inline-flex items-center gap-2 border border-ink px-3 py-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-ink/70 md:text-[10px]">
+          <span className="inline-flex items-center gap-2 rounded-full border border-ink/25 px-3 py-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-ink/70 md:text-[10px]">
             <span className="h-1 w-1 bg-[var(--accent)]" />
             Open beta
           </span>
@@ -103,7 +103,7 @@ export function HeroSection() {
                 --paper, so it inverts with the page like everything else -
                 the landing page no longer opts out of the theme system. */}
             <Link href="/signup" className="w-full md:w-auto">
-              <span className="block w-full border border-ink bg-ink px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink md:text-sm">
+              <span className="block w-full rounded-md border border-ink bg-ink px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink md:text-sm">
                 Start free
               </span>
             </Link>

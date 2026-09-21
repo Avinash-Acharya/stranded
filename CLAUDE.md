@@ -96,8 +96,13 @@ rules below — both closed, not up for reinterpretation.
   shadcn's `bg-background`/`text-foreground`). Status color goes through `text-err`/
   `bg-ok-soft`/etc., never a `text-red-700 dark:text-red-400` literal.
 - **The landing page and the signed-in app are two voices on purpose** (19 Sep 2026, owner's
-  pick from four drawn variants). Landing is modern-brutalist and did not move: `--ink`/
-  `--paper`/`--band`, 2px rules, the hard offset shadow (`--elev-hard`), mono uppercase labels.
+  pick from four drawn variants). Landing is modern-brutalist in voice: `--ink`/`--paper`/
+  `--band`, mono uppercase labels, the display type. Its EDGE was softened on 21 Sep 2026 -
+  hairlines are `border-ink/15` rather than full-strength ink, the `gap-px` grids sit on an
+  `ink/12` plate with cells on the page ground rather than `--paper` (a grid that reads as one
+  divided panel, not four cards), corners are 4-8px, and the demo window wears `shadow-pop`
+  rather than the hard slab. Four drawn alternatives to the whole theme were rejected on sight;
+  what was wrong was never the voice, only the sharpness and the boxes.
   The app is quiet: sans sentence-case chrome, hairline separation, a 1px/8px lift
   (`shadow-raise`/`shadow-pop`), a top bar carrying a breadcrumb, and an active nav row that is
   a raised card rather than a full-bleed black slab. **Do not "unify" them.** The app was

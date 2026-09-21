@@ -40,7 +40,7 @@ export function CtaSection() {
 
           <div className="mt-12 flex w-full flex-col items-center gap-6 md:flex-row md:justify-center md:gap-10">
             <Link href="/signup" className="w-full max-w-xs md:w-auto">
-              <span className="block w-full border border-band-foreground bg-band-foreground px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-band transition-colors duration-200 hover:bg-transparent hover:text-band-foreground md:text-sm">
+              <span className="block w-full rounded-md border border-band-foreground bg-band-foreground px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-band transition-colors duration-200 hover:bg-transparent hover:text-band-foreground md:text-sm">
                 Start free
               </span>
             </Link>

@@ -178,7 +178,7 @@ export function CustomerDemoSection() {
   return (
     <section
       id="demo"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-24 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-24 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
@@ -199,18 +199,18 @@ export function CustomerDemoSection() {
           <Reveal>
             <div
               ref={frameRef}
-              className="overflow-hidden border-2 border-ink bg-paper shadow-hard-lg"
+              className="overflow-hidden rounded-lg border border-ink/15 bg-paper shadow-pop"
             >
               {/* Browser chrome, reduced to the one thing it is here to say:
                   this is a URL on your own agent's address, and the person
                   looking at it is signed in as themselves. */}
-              <div className="flex items-center gap-3 border-b-2 border-ink px-3 py-2">
+              <div className="flex items-center gap-3 border-b border-ink/15 px-3 py-2">
                 <span className="flex gap-1.5">
-                  <span className="h-2 w-2 rounded-full border border-ink" />
-                  <span className="h-2 w-2 rounded-full border border-ink" />
-                  <span className="h-2 w-2 rounded-full border border-ink" />
+                  <span className="h-2 w-2 rounded-full border border-ink/25" />
+                  <span className="h-2 w-2 rounded-full border border-ink/25" />
+                  <span className="h-2 w-2 rounded-full border border-ink/25" />
                 </span>
-                <span className="min-w-0 flex-1 truncate border border-ink/20 px-2 py-1 font-mono text-[10px] text-ink/50">
+                <span className="min-w-0 flex-1 truncate rounded-md border border-ink/15 px-2 py-1 font-mono text-[10px] text-ink/50">
                   stranded.page/dashboard/a/{TEAM}/{active.name}/chat
                 </span>
               </div>
@@ -262,7 +262,7 @@ export function CustomerDemoSection() {
                         {active.label}
                       </span>
                     </span>
-                    <span className="shrink-0 border border-ink/20 px-2 py-0.5 font-mono text-[10px] tabular-nums text-ink/50">
+                    <span className="shrink-0 rounded-full border border-ink/15 px-2 py-0.5 font-mono text-[10px] tabular-nums text-ink/50">
                       {runsLeft} runs left
                     </span>
                   </div>
@@ -277,7 +277,7 @@ export function CustomerDemoSection() {
                         asked ? "opacity-100" : "opacity-0",
                       )}
                     >
-                      <p className="max-w-[80%] border border-ink bg-ink px-3 py-2 text-[12px] leading-relaxed text-paper md:text-[13px]">
+                      <p className="max-w-[80%] rounded-lg rounded-br-xs bg-ink px-3.5 py-2.5 text-[12px] leading-relaxed text-paper md:text-[13px]">
                         {QUESTION}
                       </p>
                     </div>
@@ -322,7 +322,7 @@ export function CustomerDemoSection() {
                   </div>
 
                   <div className="border-t border-ink/15 px-4 py-2.5">
-                    <p className="border border-ink/20 px-3 py-2 text-[12px] text-ink/30">
+                    <p className="rounded-md border border-ink/15 px-3 py-2 text-[12px] text-ink/30">
                       Message {active.label}...
                     </p>
                   </div>
@@ -340,11 +340,11 @@ export function CustomerDemoSection() {
                 above and below the three cells, which reads as a bright bar in
                 dark mode rather than as the hairline it is. The cells grow
                 instead. */}
-            <ol className="grid h-full grid-rows-3 gap-px border border-ink bg-ink">
+            <ol className="grid h-full grid-rows-3 gap-px bg-ink/12">
               {CAPTIONS.map((c, i) => {
                 const lit = phase.caption === i;
                 return (
-                  <li key={c.title} className="flex flex-col gap-2 bg-paper p-5 md:p-6">
+                  <li key={c.title} className="flex flex-col gap-2 bg-[var(--page-bg)] p-5 md:p-6">
                     <span className="flex items-center gap-2.5">
                       <span
                         className="h-1.5 w-1.5 shrink-0 transition-opacity duration-500"

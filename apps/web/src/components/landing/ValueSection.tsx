@@ -50,7 +50,7 @@ export function ValueSection() {
   return (
     <section
       id="skip"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-24 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-24 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
@@ -68,9 +68,9 @@ export function ValueSection() {
         </Reveal>
 
         <Reveal delay={100}>
-          <ol className="grid grid-cols-1 gap-px border border-ink bg-ink md:grid-cols-2">
+          <ol className="grid grid-cols-1 gap-px bg-ink/12 md:grid-cols-2">
             {SKIPPED.map((s) => (
-              <li key={s.title} className="flex flex-col gap-3 bg-paper p-5 md:p-7">
+              <li key={s.title} className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
                 <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/30">
                   {s.weeks}
                 </span>
@@ -85,7 +85,7 @@ export function ValueSection() {
 
             {/* The conclusion spans the grid so it shares its hairline rather
                 than arriving as another bordered box underneath. */}
-            <li className="flex flex-col gap-5 bg-paper p-5 md:col-span-2 md:flex-row md:items-center md:justify-between md:gap-10 md:p-7">
+            <li className="flex flex-col gap-5 bg-[var(--page-bg)] p-5 md:col-span-2 md:flex-row md:items-center md:justify-between md:gap-10 md:p-7">
               <p className="text-xl font-light leading-tight tracking-tight md:max-w-lg md:text-2xl">
                 You have an agent that works. The distance to a customer paying for it is a
                 weekend.
@@ -93,7 +93,7 @@ export function ValueSection() {
 
               <div className="flex w-full flex-col items-start gap-4 md:w-auto md:flex-row md:items-center md:gap-8">
                 <Link href="/signup" className="w-full md:w-auto">
-                  <span className="block w-full border border-ink bg-ink px-8 py-3.5 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink">
+                  <span className="block w-full rounded-md border border-ink bg-ink px-8 py-3.5 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink">
                     Start free
                   </span>
                 </Link>

@@ -60,9 +60,9 @@ function MemoryArt() {
 
   return (
     <div>
-      <div className="border border-ink bg-[var(--page-bg)]">
+      <div className="overflow-hidden rounded-lg border border-ink/15 bg-[var(--page-bg)]">
         {facts.map(([fact, who]) => (
-          <div key={who} className="border-b border-ink px-3 py-2.5 last:border-b-0 md:px-4">
+          <div key={who} className="border-b border-ink/15 px-3 py-2.5 last:border-b-0 md:px-4">
             <p className="text-[13px] font-light leading-snug text-ink">{fact}</p>
             <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.1em] text-ink/40">
               {who}
@@ -87,7 +87,7 @@ function RunningArt() {
 
   return (
     <div>
-      <div className="border border-ink bg-band p-3 font-mono text-[11px] leading-relaxed text-band-foreground md:p-4">
+      <div className="rounded-lg border border-ink/15 bg-band p-3 font-mono text-[11px] leading-relaxed text-band-foreground md:p-4">
         {lines.map(([time, what, struck]) => (
           <p key={what} className="mb-1.5 flex gap-3 last:mb-0">
             <span className="shrink-0 text-band-foreground/35">{time}</span>
@@ -106,11 +106,11 @@ function RunningArt() {
 function KeyValueArt({ rows, note }: { rows: [string, string][]; note: string }) {
   return (
     <div>
-      <div className="border border-ink bg-[var(--page-bg)]">
+      <div className="overflow-hidden rounded-lg border border-ink/15 bg-[var(--page-bg)]">
         {rows.map(([k, v]) => (
           <div
             key={k}
-            className="flex items-baseline justify-between gap-3 border-b border-ink px-3 py-2.5 font-mono text-[11px] last:border-b-0 md:px-4"
+            className="flex items-baseline justify-between gap-3 border-b border-ink/15 px-3 py-2.5 font-mono text-[11px] last:border-b-0 md:px-4"
           >
             <span className="font-bold uppercase tracking-[0.1em]">{k}</span>
             <span className="text-right text-ink/45">{v}</span>
@@ -133,7 +133,7 @@ function HandoffArt() {
 
   return (
     <div>
-      <div className="border border-ink bg-band p-3 font-mono text-[11px] leading-relaxed text-band-foreground md:p-4">
+      <div className="rounded-lg border border-ink/15 bg-band p-3 font-mono text-[11px] leading-relaxed text-band-foreground md:p-4">
         {lines.map(([from, what, dim]) => (
           <p key={what} className="mb-1.5 last:mb-0">
             <span className="text-band-foreground/40">{from}: </span>
@@ -280,7 +280,7 @@ function TileCard({ tile, index }: { tile: Tile; index: number }) {
 
   return (
     <div
-      className={`group flex flex-col gap-4 bg-paper p-5 transition-colors duration-200 hover:bg-[var(--page-bg)] md:p-7 ${
+      className={`group flex flex-col gap-4 bg-[var(--page-bg)] p-5 transition-colors duration-200 hover:bg-[var(--page-bg)] md:p-7 ${
         tile.span === 3 ? "md:col-span-3" : "md:col-span-2"
       }`}
     >
@@ -317,7 +317,7 @@ export function CapabilitiesSection() {
   return (
     <section
       id="features"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
@@ -341,7 +341,7 @@ export function CapabilitiesSection() {
         <Reveal delay={100}>
           {/* gap-px over an ink background: the tiles share one hairline rule
               rather than each drawing its own and doubling it on every seam. */}
-          <div className="grid grid-cols-1 gap-px border border-ink bg-ink md:grid-cols-6">
+          <div className="grid grid-cols-1 gap-px bg-ink/12 md:grid-cols-6">
             {TILES.map((tile, i) => (
               <TileCard key={tile.title} tile={tile} index={i} />
             ))}

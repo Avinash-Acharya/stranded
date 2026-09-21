@@ -63,7 +63,7 @@ const CHANGES: [string, string][] = [
 
 export function TriggersSection() {
   return (
-    <section id="triggers" className="border-b border-ink bg-[var(--page-bg)] text-ink">
+    <section id="triggers" className="border-b border-ink/15 bg-[var(--page-bg)] text-ink">
       <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-28 lg:px-8">
         <Reveal>
           <div className="mb-4 flex items-center gap-3">
@@ -88,11 +88,11 @@ export function TriggersSection() {
               cell is the payoff line rather than a gap: it inverts, so the
               grid reads as complete and the claim lands where the eye already
               stopped. */}
-          <div className="grid grid-cols-2 gap-px border border-ink bg-ink md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-px bg-ink/12 md:grid-cols-4">
             {TRIGGERS.map(({ icon: Icon, brand, name, how }) => (
               <div
                 key={name}
-                className="group flex flex-col gap-3 bg-paper p-4 transition-colors duration-200 hover:bg-[var(--page-bg)] md:p-6"
+                className="group flex flex-col gap-3 bg-[var(--page-bg)] p-4 transition-colors duration-200 hover:bg-[var(--page-bg)] md:p-6"
               >
                 {/* Same box as the line glyphs so the tiles in a row keep
                     one baseline; the padding is the optical correction, a
@@ -142,9 +142,9 @@ export function TriggersSection() {
               <span className="italic text-ink/55">Change what happens after it.</span>
             </p>
 
-            <div className="border border-ink bg-paper">
-              <div className="hidden grid-cols-2 border-b border-ink font-mono text-[10px] uppercase tracking-[0.2em] md:grid">
-                <span className="border-r border-ink px-5 py-3 text-ink/40">
+            <div className="overflow-hidden rounded-lg border border-ink/15 bg-paper">
+              <div className="hidden grid-cols-2 border-b border-ink/15 font-mono text-[10px] uppercase tracking-[0.2em] md:grid">
+                <span className="border-r border-ink/15 px-5 py-3 text-ink/40">
                   Your workflow today
                 </span>
                 <span className="bg-band px-5 py-3 text-band-foreground">
@@ -155,9 +155,9 @@ export function TriggersSection() {
               {CHANGES.map(([before, after]) => (
                 <div
                   key={after}
-                  className="grid border-b border-ink last:border-b-0 md:grid-cols-2"
+                  className="grid border-b border-ink/15 last:border-b-0 md:grid-cols-2"
                 >
-                  <div className="border-b border-ink/15 px-5 py-4 md:border-b-0 md:border-r md:border-ink">
+                  <div className="border-b border-ink/15 px-5 py-4 md:border-b-0 md:border-r md:border-ink/15">
                     <span className="mb-1 block font-mono text-[9px] uppercase tracking-[0.2em] text-ink/30 md:hidden">
                       Today
                     </span>

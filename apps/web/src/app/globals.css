@@ -113,9 +113,24 @@
    surfaces that deliberately do not match, and most of the history here is
    about only one of them.
 
-   THE LANDING PAGE IS UNTOUCHED and stays modern-brutalist: --ink/--paper/
-   --band, the 2px rules, the hard offset shadow (--elev-hard), the mono
-   uppercase labels. Everything in the Sep 2026 note below still governs it.
+   THE LANDING PAGE stays modern-brutalist in VOICE - --ink/--paper/--band,
+   the monochrome canvas, the mono uppercase labels, the display type - and
+   was SOFTENED IN EDGE on 21 Sep 2026, on the owner's report that it read
+   "sharp" and like "card type design". Three things changed and nothing
+   else:
+
+     - Hairlines are --ink at 15% instead of full strength. Full-strength ink
+       on a dark canvas is a near-white rule, and a page drawn entirely in
+       them is a lattice before it is a layout.
+     - The `gap-px` grids no longer sit on an ink backing plate with
+       --paper cells. The plate is ink/12 and the cells are the page ground,
+       so a grid reads as one panel divided rather than as four cards.
+     - Corners are 4-8px on surfaces, buttons and chips, and the demo
+       window's hard offset slab (--elev-hard-lg) is the soft --elev-pop.
+
+   --elev-hard is still defined and still the landing's own shadow token
+   where a slab is wanted; nothing about --ink/--paper/--band moved.
+   Everything in the Sep 2026 note below still governs the rest of it.
 
    THE SIGNED-IN APP WAS RESTYLED on 19 Sep 2026, on the owner's pick from
    four drawn variants. What moved is TYPE, DENSITY and EDGE WEIGHT, and

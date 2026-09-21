@@ -43,7 +43,7 @@ export function ConnectSection() {
   return (
     <section
       id="connect"
-      className="border-b border-ink bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
+      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-20 text-ink sm:px-6 md:py-28 lg:px-8"
     >
       <div className="mx-auto max-w-6xl">
         <div className="grid gap-10 md:grid-cols-2 md:items-center md:gap-16">
@@ -86,7 +86,7 @@ export function ConnectSection() {
               <pre> push the column past the viewport instead of letting its
               overflow-x-auto wrapper scroll. */}
           <Reveal delay={150} className="min-w-0">
-            <div className="overflow-x-auto border border-ink bg-band p-5 font-mono text-[11px] leading-relaxed text-band-foreground md:p-7 md:text-xs">
+            <div className="overflow-x-auto rounded-lg border border-ink/15 bg-band p-5 font-mono text-[11px] leading-relaxed text-band-foreground md:p-7 md:text-xs">
               <pre className="whitespace-pre">
                 <span className="text-band-foreground/40">$ </span>claude mcp add stranded
                 --transport http

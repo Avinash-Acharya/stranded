@@ -104,7 +104,7 @@ export function Navbar() {
             <div className={cn("flex items-center gap-6", sessionPending && "invisible")}>
               {session ? (
                 <Link href={APP_HOME}>
-                  <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                  <button className="rounded-md border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
                     Open app
                   </button>
                 </Link>
@@ -117,7 +117,7 @@ export function Navbar() {
                     Log in
                   </Link>
                   <Link href="/signup">
-                    <button className="border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
+                    <button className="rounded-md border border-white bg-transparent px-4 py-2 font-mono text-xs font-bold transition-colors hover:bg-white hover:text-black">
                       Sign up
                     </button>
                   </Link>
@@ -172,7 +172,7 @@ export function Navbar() {
         </div>
 
         {mobileMenuOpen && (
-          <div className="absolute left-0 right-0 top-full border-b border-ink bg-[var(--page-bg)]">
+          <div className="absolute left-0 right-0 top-full border-b border-ink/15 bg-[var(--page-bg)]">
             <div className="flex flex-col space-y-6 p-6">
               {SECTION_LINKS.map((link) => (
                 <Link
