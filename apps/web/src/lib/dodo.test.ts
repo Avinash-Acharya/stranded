@@ -94,6 +94,7 @@ describe("verifyDodoWebhook", () => {
       amountCents: 2000,
       currency: "USD",
       paymentId: "pay_123",
+      subscriptionId: null,
     });
   });
 
@@ -152,9 +153,12 @@ describe("verifyDodoWebhook", () => {
     }
   });
 
-  it("ignores an event type that is not a succeeded payment", async () => {
+  it("ignores an event type this product does not act on", async () => {
     // Verified, genuinely theirs, and of no interest. That is a 200 and a
-    // shrug, never an error - see the route.
+    // shrug, never an error - see the route. `payment.failed` is deliberately
+    // in this group: nothing was credited, so there is nothing to take back,
+    // and disarming auto top-up on one bank decline would switch a builder
+    // off over a transient refusal.
     const body = JSON.stringify({ type: "payment.failed", data: {} });
     const result = await verifyDodoWebhook({
       rawBody: body,
@@ -187,5 +191,42 @@ describe("verifyDodoWebhook", () => {
       now: NOW,
     });
     expect(result).toEqual({ ok: false, error: "body is not JSON" });
+  });
+});
+
+describe("the mandate events", () => {
+  it("carries the subscription id off subscription.active", async () => {
+    // The handle every automatic charge needs. Without it an arming exists
+    // and cannot be acted on, which is the state the billing page shows as
+    // "waiting" rather than "on".
+    const body = JSON.stringify({
+      type: "subscription.active",
+      data: { subscription_id: "sub_1", metadata: { organizationId: "org_abc" } },
+    });
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok === true && result.event).toMatchObject({
+      type: "subscription.active",
+      organizationId: "org_abc",
+      subscriptionId: "sub_1",
+    });
+  });
+
+  it("surfaces a cancellation so the arming can be removed", async () => {
+    const body = JSON.stringify({
+      type: "subscription.cancelled",
+      data: { subscription_id: "sub_1", metadata: { organizationId: "org_abc" } },
+    });
+    const result = await verifyDodoWebhook({
+      rawBody: body,
+      headers: await headersFor(body),
+      signingSecret: SECRET,
+      now: NOW,
+    });
+    expect(result.ok === true && result.event?.type).toBe("subscription.cancelled");
   });
 });

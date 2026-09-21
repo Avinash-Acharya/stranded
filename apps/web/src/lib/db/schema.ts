@@ -623,6 +623,49 @@ export const endUserEntitlementEventRelations = relations(
 // would say when they published it, not silently change under an existing
 // customer because somebody edited a field. Unpublishing clears
 // `publishedAt` and keeps the row, so re-publishing does not cost the demo.
+/**
+ * ONE ROW PER TEAM THAT HAS ARMED AUTOMATIC RECHARGE (21 Sep 2026).
+ *
+ * The trust doc calls this essential rather than nice-to-have, and the spend
+ * gate is why: a balance that reaches zero mid-month stops every agent that
+ * builder runs, which their own customers experience as a dead product. A
+ * builder who has said "recharge me" should not find that out from a customer.
+ *
+ * THE ROW IS THE AUTHORIZATION. It exists only after the builder crossed a
+ * hosted Dodo page and approved a mandate themselves, and `subscriptionId` is
+ * the handle that came back on `subscription.active`. No row, no charge - the
+ * absence is the off switch, which is why disarming DELETES rather than
+ * flipping a flag: a dormant row holding a live mandate is exactly the thing
+ * nobody should have to remember to check.
+ *
+ * THREE NUMBERS, ALL THE BUILDER'S. `thresholdCents` is when to act,
+ * `amountCents` is how much, and `lastChargedAt` is the cooldown that stops a
+ * declining card being retried in a loop - a charge attempt costs the builder
+ * a decline fee at their bank, and a loop of them costs a relationship.
+ */
+export const autoTopup = sqliteTable("auto_topup", {
+  /** The organization. One arming per team, so the id IS the key. */
+  organizationId: text("organization_id")
+    .primaryKey()
+    .references(() => organization.id, { onDelete: "cascade" }),
+  /** Dodo's on-demand subscription - the mandate handle. Null between the
+   *  builder starting the flow and `subscription.active` arriving, which is
+   *  the one state where the row exists and cannot be charged. */
+  subscriptionId: text("subscription_id"),
+  /** Recharge when what is left falls below this. */
+  thresholdCents: integer("threshold_cents").notNull(),
+  /** How much to add. Capped by the same band a manual top-up is. */
+  amountCents: integer("amount_cents").notNull(),
+  /** The cooldown's anchor. Null until the first automatic charge. */
+  lastChargedAt: integer("last_charged_at", { mode: "timestamp_ms" }),
+  /** Why the last attempt did not work, for the builder to read. Cleared on
+   *  success, so a stale message never outlives the problem. */
+  lastError: text("last_error"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+    .notNull(),
+});
+
 export const agentListing = sqliteTable(
   "agent_listing",
   {

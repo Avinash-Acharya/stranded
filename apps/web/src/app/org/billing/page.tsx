@@ -30,8 +30,17 @@ type WalletEntry = {
   occurredAt: string | null;
 };
 
+type AutoTopup = {
+  thresholdCents: number;
+  amountCents: number;
+  /** False while the mandate is still unapproved - see the route. */
+  active: boolean;
+  lastError: string | null;
+};
+
 type BillingResponse = {
   wallet: { balanceCents: number; toppedUpCents: number; spentCents: number };
+  autoTopup: AutoTopup | null;
   currentMonth: { month: string; runs: number; builderRuns: number; activeEndUsers: number } | null;
   currentCharge: { totalCents: number; endUserCents: number; runCents: number; billableRuns: number } | null;
   usageError: string | null;
@@ -50,6 +59,13 @@ function money(cents: number): string {
 
 const TOPUP_CHOICES = [1000, 2500, 5000];
 
+/** What "recharge me" means unless the builder says otherwise: keep $10 of
+ *  headroom, add $25 when it runs out. Both inside the band the route
+ *  enforces, and the amount is deliberately more than double the threshold so
+ *  one recharge clears the trigger with room to spare. */
+const AUTO_THRESHOLD_CENTS = 1000;
+const AUTO_AMOUNT_CENTS = 2500;
+
 const KIND_LABEL: Record<string, string> = {
   topup: "Top-up",
   charge: "Monthly charge",
@@ -60,7 +76,9 @@ const KIND_LABEL: Record<string, string> = {
 function BillingInner() {
   const params = useSearchParams();
   const justPaid = params.get("topup") === "done";
+  const justArmed = params.get("auto") === "armed";
   const [starting, setStarting] = useState<number | null>(null);
+  const [arming, setArming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const { data, isPending, refetch } = useQuery<BillingResponse>({
@@ -95,7 +113,49 @@ function BillingInner() {
     }
   }
 
+  async function armAuto() {
+    setArming(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/team/billing/auto-topup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          thresholdCents: AUTO_THRESHOLD_CENTS,
+          amountCents: AUTO_AMOUNT_CENTS,
+        }),
+      });
+      const body = await res.json<{ checkoutUrl?: string | null; error?: string }>();
+      if (!res.ok) {
+        setError(body.error ?? "Could not switch that on.");
+        return;
+      }
+      // A null URL means the mandate already exists and only the numbers
+      // changed - no reason to send anybody back through a payment page.
+      if (body.checkoutUrl) window.location.href = body.checkoutUrl;
+      else await refetch();
+    } catch {
+      setError("Could not reach the payment provider.");
+    } finally {
+      setArming(false);
+    }
+  }
+
+  async function disarmAuto() {
+    setArming(true);
+    setError(null);
+    try {
+      await fetch("/api/team/billing/auto-topup", { method: "DELETE" });
+      await refetch();
+    } catch {
+      setError("Could not switch that off.");
+    } finally {
+      setArming(false);
+    }
+  }
+
   const balance = data?.wallet.balanceCents ?? 0;
+  const auto = data?.autoTopup ?? null;
   // THE GATE, SHOWN. The agent Worker makes this same comparison on every
   // turn against a mirrored copy of the balance, so a builder whose agents
   // have stopped answering can see why here rather than guessing. Computed
@@ -110,6 +170,18 @@ function BillingInner() {
         title="Billing"
         description={data?.price ?? "What Stranded charges this team."}
       />
+
+      {justArmed && (
+        <Card className="mb-5 p-4">
+          <p className="text-[13px]">
+            Automatic recharge is being switched on. It shows as active here once the payment
+            provider confirms your authorization.{" "}
+            <button type="button" className="underline" onClick={() => refetch()}>
+              Check again
+            </button>
+          </p>
+        </Card>
+      )}
 
       {justPaid && (
         <Card className="mb-5 p-4">
@@ -170,6 +242,57 @@ function BillingInner() {
             )}
             {error && <p className="mt-3 text-[13px] text-err">{error}</p>}
           </Card>
+
+          {/* AUTOMATIC RECHARGE. Sits directly under the balance because it
+              is the answer to the question the balance raises, and because a
+              builder who has just seen "Agents paused" should not have to go
+              looking for the thing that stops it happening again. */}
+          {data?.topupAvailable && (
+            <Card className="mb-5 p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="max-w-md">
+                  <p className="text-[13px] font-medium">Recharge automatically</p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+                    {auto ? (
+                      <>
+                        Add {money(auto.amountCents)} whenever less than {money(auto.thresholdCents)}{" "}
+                        is left. You authorized this on the payment provider&rsquo;s own page;
+                        switching it off here stops us charging, and revoking it with them
+                        removes the authorization entirely.
+                      </>
+                    ) : (
+                      <>
+                        Without this, a balance that runs out mid-month stops every agent you
+                        run — and your own customers are the ones who notice. You approve the
+                        card once on the payment provider&rsquo;s page; nothing is charged until
+                        a recharge actually happens.
+                      </>
+                    )}
+                  </p>
+                  {auto?.lastError && (
+                    <p className="mt-2 text-[13px] text-err">
+                      The last recharge did not go through. Check the card with your payment
+                      provider — we will try again tomorrow.
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-3">
+                  {auto && (
+                    <Badge tone={auto.active ? "ok" : "wait"} dot={auto.active}>
+                      {auto.active ? "On" : "Waiting"}
+                    </Badge>
+                  )}
+                  <Button
+                    variant={auto ? "outline" : "default"}
+                    disabled={arming}
+                    onClick={() => (auto ? disarmAuto() : armAuto())}
+                  >
+                    {arming ? "Working…" : auto ? "Turn off" : "Turn on"}
+                  </Button>
+                </div>
+              </div>
+            </Card>
+          )}
 
           <SectionHeader label="This month so far" />
           <Card className="mb-5 p-5">

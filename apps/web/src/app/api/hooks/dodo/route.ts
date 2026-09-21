@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { attachMandate, disarmAutoTopup } from "@/lib/auto-topup";
 import { syncBillingCredit } from "@/lib/billing";
 import { verifyDodoWebhook } from "@/lib/dodo";
 import { recordWalletEntry } from "@/lib/wallet";
@@ -77,6 +78,28 @@ export async function POST(request: Request) {
     // number of retries will grow the field back.
     return done("unmatched", "payment carried no organizationId");
   }
+  // THE MANDATE EVENTS, handled before the payment branch because they are
+  // not payments and carry no amount.
+  //
+  // An arming is only chargeable once `subscription.active` has handed us the
+  // handle, and it stops being chargeable the moment Dodo says the mandate is
+  // gone - cancelled by the builder in their own portal, expired, or put on
+  // hold after repeated failures. Disarming DELETES the row (see
+  // `disarmAutoTopup`), so there is no state where a switched-off arming is
+  // still holding a live handle.
+  if (event.type === "subscription.active") {
+    if (!event.subscriptionId) return done("ignored", "subscription event carried no id");
+    await attachMandate(env.DB, {
+      organizationId: event.organizationId,
+      subscriptionId: event.subscriptionId,
+    });
+    return done("applied", "mandate armed");
+  }
+  if (event.type.startsWith("subscription.")) {
+    await disarmAutoTopup(env.DB, event.organizationId);
+    return done("applied", "auto top-up disarmed");
+  }
+
   if (typeof event.amountCents !== "number" || event.amountCents <= 0) {
     return done("ignored", "payment carried no positive amount");
   }

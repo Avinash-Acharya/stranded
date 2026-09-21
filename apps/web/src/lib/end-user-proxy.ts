@@ -38,7 +38,7 @@ export async function proxyToEndUserApi(
     body?: unknown;
   },
 ): Promise<Response> {
-  const { env } = await getCloudflareContext({ async: true });
+  const { env, ctx } = await getCloudflareContext({ async: true });
   const minted = await mintEndUserTeamToken(env, request.headers, { teamSlug: params.team });
   if (!minted.ok) {
     return Response.json({ error: minted.error }, { status: minted.status });
@@ -57,6 +57,27 @@ export async function proxyToEndUserApi(
     },
     ...(params.body === undefined ? {} : { body: JSON.stringify(params.body) }),
   });
+
+  // WHERE AUTOMATIC RECHARGE ACTUALLY FIRES (21 Sep 2026).
+  //
+  // The check has to run somewhere proportional to USAGE, and this is the
+  // best such place `web` has: a customer of this builder is using their
+  // agents right now, which is exactly the condition under which a balance
+  // runs down. The builder's own billing page runs it too, but a builder who
+  // is not looking is precisely the one this feature is for.
+  //
+  // AFTER THE RESPONSE, NEVER IN FRONT OF IT. `waitUntil` keeps the customer's
+  // read at the speed it was; a payment call on the critical path of somebody
+  // else's dashboard would be the wrong trade in every direction.
+  //
+  // COSTS ONE INDEXED READ for a team that has armed nothing, which is every
+  // team until they say otherwise - `maybeAutoTopUp` returns on the primary
+  // key lookup before it reads a wallet or a meter.
+  ctx.waitUntil(
+    import("@/lib/auto-topup")
+      .then((m) => m.maybeAutoTopUp(env, minted.teamId))
+      .catch(() => null),
+  );
 
   // Cross-realm identity mismatch, same as mcp-handler.ts's own note: the
   // service binding's Response comes from the agent Worker's isolate, which in

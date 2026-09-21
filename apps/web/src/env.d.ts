@@ -39,6 +39,10 @@ declare global {
     DODO_WEBHOOK_SECRET?: string;
     /** The pay-what-you-want one-time product a top-up is a purchase of. */
     DODO_TOPUP_PRODUCT_ID?: string;
+  /** The zero-priced recurring product an on-demand mandate hangs off. Not a
+   *  subscription anybody pays - see `createMandateCheckout`. Unset means
+   *  auto top-up is simply not offered. */
+  DODO_MANDATE_PRODUCT_ID?: string;
     /** "test_mode" or absent. Absent means live, so a missing variable fails
      *  towards real money rather than silently taking test payments. */
     DODO_ENVIRONMENT?: string;

@@ -227,6 +227,9 @@ export async function syncBillingCredit(
 
 export interface BillingOverview {
   wallet: WalletSummary;
+  /** The team's automatic-recharge setting, or null when they have not armed
+   *  one. Never carries the Dodo handle - that is ours, not the browser's. */
+  autoTopup: { thresholdCents: number; amountCents: number; active: boolean; lastError: string | null } | null;
   /** The month in progress, so a builder can see the bill forming. Never
    *  charged - see `settleMonth`'s guard. */
   currentMonth: MonthUsageResult | null;
@@ -262,13 +265,35 @@ export async function getBillingOverview(
   // that predates the welcome credit gets one - see `ensureWelcomeCredit`.
   await syncBillingCredit(env, organizationId).catch(() => null);
 
+  // AND RECHARGE IF THEY ASKED US TO. Import inside the call rather than at
+  // the top of the file because `auto-topup.ts` imports `readMonthUsage` from
+  // here, and a static cycle between two modules that each need one function
+  // from the other is a bundler problem rather than a design one. One indexed
+  // read for a team that has not armed anything.
+  const { maybeAutoTopUp } = await import("@/lib/auto-topup");
+  await maybeAutoTopUp(env, organizationId, now).catch(() => null);
+
   const [wallet, usage] = await Promise.all([
     readWallet(env.DB, organizationId),
     readMonthUsage(env, organizationId),
   ]);
 
+  const { readAutoTopup } = await import("@/lib/auto-topup");
+  const arming = await readAutoTopup(env.DB, organizationId).catch(() => null);
+
   return {
     wallet,
+    autoTopup: arming
+      ? {
+          thresholdCents: arming.thresholdCents,
+          amountCents: arming.amountCents,
+          // "Armed but not yet chargeable" is a real state - the builder
+          // started the flow and has not finished it on Dodo's page - and the
+          // page has to be able to say so rather than claim it is on.
+          active: Boolean(arming.subscriptionId),
+          lastError: arming.lastError,
+        }
+      : null,
     currentMonth: usage.ok ? usage.usage : null,
     currentCharge: usage.ok ? priceMonth(usage.usage) : null,
     usageError: usage.ok ? null : usage.error,

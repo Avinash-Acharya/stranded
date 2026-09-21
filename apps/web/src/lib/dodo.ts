@@ -112,6 +112,102 @@ export async function createTopupCheckout(
   }
 }
 
+/**
+ * Start a hosted checkout that AUTHORIZES A PAYMENT METHOD and charges
+ * nothing (auto top-up, 21 Sep 2026).
+ *
+ * WHY A SUBSCRIPTION FOR SOMETHING THAT IS NOT A SUBSCRIPTION. Charging a
+ * card when the cardholder is not present needs a mandate, and Dodo's
+ * primitive for that is an on-demand subscription: `mandate_only: true`
+ * authorizes the method without taking money, and later charges name their
+ * own amount against it. The recurring product it hangs off is priced at
+ * zero and never bills on its own schedule - it exists because the mandate
+ * needs something in the cart, not because anybody is subscribing to
+ * anything.
+ *
+ * THIS IS THE ONE PLACE STRANDED CAN TAKE MONEY WITHOUT A HUMAN PRESENT, so
+ * it is the one place worth being loud about: the builder crosses a hosted
+ * Dodo page and approves the mandate themselves, the arming is opt-in, and
+ * `auto_topup` carries both a ceiling per charge and a cooldown. See
+ * `maybeAutoTopUp`.
+ */
+export async function createMandateCheckout(
+  env: CloudflareEnv,
+  params: { organizationId: string; returnUrl: string },
+): Promise<CheckoutResult> {
+  const apiKey = env.DODO_API_KEY;
+  const productId = env.DODO_MANDATE_PRODUCT_ID;
+  if (!apiKey || !productId) {
+    return { ok: false, error: "Auto top-up is not configured yet." };
+  }
+  try {
+    const res = await fetch(`${apiBase(env)}/checkouts`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        product_cart: [{ product_id: productId, quantity: 1 }],
+        return_url: params.returnUrl,
+        metadata: { organizationId: params.organizationId },
+        // `mandate_only` is the whole request. Anything that collected an
+        // initial charge here would be a surprise payment on a page whose
+        // own button says "authorize".
+        subscription_data: { on_demand: { mandate_only: true } },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return { ok: false, error: `Dodo responded ${res.status}` };
+    const body = (await res.json()) as { checkout_url?: string; session_id?: string };
+    if (!body.checkout_url || !body.session_id) {
+      return { ok: false, error: "Dodo returned no checkout URL" };
+    }
+    return { ok: true, checkoutUrl: body.checkout_url, sessionId: body.session_id };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "checkout failed" };
+  }
+}
+
+/**
+ * Charge an authorized mandate. The only call in this product that moves
+ * money with nobody watching.
+ *
+ * NOTHING IS CREDITED HERE. A successful charge produces the same
+ * `payment.succeeded` webhook a manual top-up does, and the wallet row is
+ * written there, keyed on the payment id - so a charge whose response is lost
+ * in transit still credits exactly once when the webhook lands, and a retry
+ * of this call cannot double-credit even if it double-charges. The guard
+ * against double-CHARGING is the caller's cooldown, which is a different
+ * problem and solved in a different place on purpose.
+ */
+export async function chargeOnDemand(
+  env: CloudflareEnv,
+  params: { subscriptionId: string; amountCents: number; organizationId: string },
+): Promise<{ ok: true; paymentId: string | null } | { ok: false; error: string }> {
+  const apiKey = env.DODO_API_KEY;
+  if (!apiKey) return { ok: false, error: "Payments are not configured yet." };
+  try {
+    const res = await fetch(
+      `${apiBase(env)}/subscriptions/${encodeURIComponent(params.subscriptionId)}/charge`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          product_price: params.amountCents,
+          product_description: "Stranded credit (automatic top-up)",
+          // Same binding as the manual path - the webhook has no session and
+          // this is the only reason it can tell whose wallet to credit.
+          metadata: { organizationId: params.organizationId },
+        }),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!res.ok) return { ok: false, error: `Dodo responded ${res.status}` };
+    const body = (await res.json()) as { payment_id?: string };
+    return { ok: true, paymentId: body.payment_id ?? null };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "charge failed" };
+  }
+}
+
 /** Five minutes, the Standard Webhooks recommendation and the same tolerance
  *  the Stripe adapter uses. Wide enough for clock skew, narrow enough that a
  *  captured delivery is not replayable tomorrow. */
@@ -163,6 +259,15 @@ export function parseWebhookSignature(header: string): string[] {
     .map((part) => part.slice(3));
 }
 
+/** The events this product acts on. See the switch in `verifyDodoWebhook`. */
+const HANDLED_EVENTS = new Set([
+  "payment.succeeded",
+  "subscription.active",
+  "subscription.cancelled",
+  "subscription.expired",
+  "subscription.on_hold",
+]);
+
 export type DodoVerifyResult =
   | { ok: true; event: DodoEvent }
   | { ok: true; event: null; ignored: string }
@@ -177,6 +282,10 @@ export interface DodoEvent {
   amountCents: number | null;
   currency: string | null;
   paymentId: string | null;
+  /** Set on the subscription events, and on a payment made against a mandate.
+   *  The handle `chargeOnDemand` needs, and the thing an arming has to store
+   *  before any automatic charge is possible. */
+  subscriptionId: string | null;
 }
 
 /**
@@ -228,11 +337,19 @@ export async function verifyDodoWebhook(params: {
   }
 
   const type = typeof body.type === "string" ? body.type : "";
-  // ONE EVENT TYPE MATTERS. A top-up is a one-time payment that either
-  // succeeded or did not; a failure needs no row, because nothing was
-  // credited and there is nothing to take back. Everything else is a 200 and
-  // a shrug - see the route.
-  if (type !== "payment.succeeded") {
+  // FIVE EVENT TYPES MATTER, and everything else is a 200 and a shrug (see
+  // the route).
+  //
+  //   payment.succeeded      money arrived - the only event that credits.
+  //   subscription.active    a mandate was approved; store the handle.
+  //   cancelled / expired /
+  //   on_hold                the mandate is no longer chargeable. Disarm.
+  //
+  // `payment.failed` is deliberately NOT here. Nothing was credited, so there
+  // is nothing to take back, and disarming on one decline would switch off a
+  // builder's auto top-up over a bank's transient refusal. The cooldown is
+  // what stops a dead card being retried in a loop.
+  if (!HANDLED_EVENTS.has(type)) {
     return { ok: true, event: null, ignored: type || "untyped" };
   }
 
@@ -247,6 +364,7 @@ export async function verifyDodoWebhook(params: {
       amountCents: typeof data.total_amount === "number" ? data.total_amount : null,
       currency: typeof data.currency === "string" ? data.currency : null,
       paymentId: typeof data.payment_id === "string" ? data.payment_id : null,
+      subscriptionId: typeof data.subscription_id === "string" ? data.subscription_id : null,
     },
   };
 }
