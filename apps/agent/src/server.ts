@@ -78,6 +78,13 @@ import {
   TOOL_CATALOG_ENTRIES,
 } from "./agent-profile";
 import {
+  capDocumentText,
+  DOCUMENT_MAX_BYTES,
+  isPlainTextDocument,
+  isSupportedDocument,
+  wrapDocument,
+} from "./document-upload";
+import {
   applyConfigPatch as applyAgentConfigPatch,
   type ApplyConfigPatchResult,
   buildReplacementTaskRows,
@@ -2293,6 +2300,60 @@ async function handleEndUserApiRequest(
   // rather than checked here - the decision belongs next to the write it
   // guards, and the DO is the only place that can see the definition's
   // current answer without a second round trip.
+  // A CUSTOMER ATTACHING A DOCUMENT (21 Sep 2026). POST because it spends a
+  // document conversion on our AI binding and writes nothing a GET could be
+  // replayed against; the body carries the bytes as base64 because the
+  // dashboard proxy in `web` speaks JSON, and teaching it a binary mode for
+  // one route is more surface than a third of a megabyte of padding on an
+  // already-capped file.
+  //
+  // The conversion, the size limit and the grant check all live on the
+  // instance DO (`convertEndUserDocument`) rather than here - the grant is
+  // the builder's current answer, and only the agent can read it.
+  if (route === "document" && request.method === "POST") {
+    const body = await request
+      .json<{ agent?: string; filename?: string; dataBase64?: string }>()
+      .catch(() => ({}) as { agent?: string; filename?: string; dataBase64?: string });
+    const agentName = body.agent ?? identity.agentName;
+    if (!validNames.includes(agentName)) {
+      return Response.json({ error: `unknown agent '${agentName}'` }, { status: 404 });
+    }
+    if (typeof body.filename !== "string" || typeof body.dataBase64 !== "string") {
+      return Response.json({ error: "filename and dataBase64 are required" }, { status: 400 });
+    }
+
+    const docInstance: AgentInstanceRef = {
+      teamId: identity.teamId,
+      definitionName: agentName,
+      endUserId: identity.endUserId,
+    };
+    // Addressing an instance DO creates it, so the claim comes first - the
+    // standing rule for every end-user path that reaches one.
+    const docCap = await claimEndUserInstance(team, docInstance);
+    if (!docCap.ok) return Response.json({ error: docCap.error }, { status: docCap.status });
+
+    const docAgent = await getAgentByName(env.StrandedAgent, instanceKeyFor(docInstance));
+    const docRpc = docAgent as unknown as {
+      convertEndUserDocument(input: {
+        filename: string;
+        dataBase64: string;
+      }): Promise<
+        | { ok: true; text: string; filename: string; truncated: boolean }
+        | { ok: false; status: number; error: string }
+      >;
+    };
+    const result = await docRpc.convertEndUserDocument({
+      filename: body.filename,
+      dataBase64: body.dataBase64,
+    });
+    if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
+    return Response.json({
+      filename: result.filename,
+      text: result.text,
+      truncated: result.truncated,
+    });
+  }
+
   if (route === "schedules" && request.method === "GET") {
     const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
     const rpc = agent as unknown as {
@@ -6721,6 +6782,115 @@ export class StrandedAgent extends Think<Env> {
    *  schedules grant does - it is never a property of the customer's own DO. */
   private endUserUploadsAllowed(): boolean {
     return endUserUploadsFromRow(this.getAgentProfileRow());
+  }
+
+  /**
+   * Turn a document this customer attached into text (21 Sep 2026).
+   *
+   * WHY THIS IS A ROUTE AND NOT A MESSAGE PART. An image travels inline in
+   * the chat frame and is stripped at `beforeTurn` when the grant is off. A
+   * document cannot travel that way at all - a DO WebSocket frame caps at
+   * 1 MiB and a PDF is not resizable in a browser - so it is converted here,
+   * ahead of the turn, and what reaches the transcript is markdown. Which
+   * means the strip can never see it: markdown is a text part like any
+   * other. **This method is therefore the entire gate**, and it has to
+   * re-read the builder's real answer rather than trust the registry mirror
+   * the dashboard renders from.
+   *
+   * `refreshDefinitionProfile()` runs before the check, exactly as
+   * `replaceEndUserTasks` does, so revoking the grant stops the next upload
+   * rather than the next eviction of this Durable Object.
+   *
+   * PLAIN TEXT SKIPS THE CONVERTER. Sending a .csv through document
+   * conversion is a subrequest and a wait for an answer already in hand.
+   */
+  async convertEndUserDocument(input: {
+    filename: string;
+    dataBase64: string;
+  }): Promise<
+    | { ok: true; text: string; filename: string; truncated: boolean }
+    | { ok: false; status: number; error: string }
+  > {
+    this.assertEndUserInstance("convertEndUserDocument");
+    this.ensureAgentProfileReady();
+    await this.refreshDefinitionProfile();
+    if (!this.endUserUploadsAllowed()) {
+      // The same answer a revoked grant gives everywhere: what is refused,
+      // never why the operator decided it.
+      return { ok: false, status: 403, error: "This agent does not accept file uploads." };
+    }
+
+    const filename = (input.filename || "").trim();
+    if (!isSupportedDocument(filename)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${filename || "That file"} is not a document this agent can read.`,
+      };
+    }
+
+    let bytes: Uint8Array;
+    try {
+      const binary = atob(input.dataBase64);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    } catch {
+      return { ok: false, status: 400, error: "That file could not be read." };
+    }
+    if (bytes.byteLength === 0) {
+      return { ok: false, status: 400, error: "That file is empty." };
+    }
+    // Re-checked here although the browser checks too: the browser's copy is
+    // a courtesy that stops an upload before it starts, and this one is the
+    // limit.
+    if (bytes.byteLength > DOCUMENT_MAX_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: `That file is ${Math.round(bytes.byteLength / 1024 / 1024)} MB; the limit is ${DOCUMENT_MAX_BYTES / 1024 / 1024} MB.`,
+      };
+    }
+
+    let raw: string;
+    if (isPlainTextDocument(filename)) {
+      raw = new TextDecoder().decode(bytes);
+    } else {
+      // The same converter the builder's knowledge ingest uses
+      // (knowledge-source.ts) - one path for every format rather than a
+      // parser per format bundled into this Worker.
+      const converted = await this.env.AI.toMarkdown({
+        name: filename,
+        blob: new Blob([bytes as BlobPart]),
+      }).catch(() => null);
+      if (!converted || converted.format === "error") {
+        return {
+          ok: false,
+          status: 400,
+          error: `${filename} could not be read. A scanned page with no text layer is the usual reason.`,
+        };
+      }
+      raw = converted.data;
+    }
+
+    if (!raw.trim()) {
+      return {
+        ok: false,
+        status: 400,
+        error: `${filename} has no text in it that could be read.`,
+      };
+    }
+
+    const capped = capDocumentText(raw);
+    return {
+      ok: true,
+      filename,
+      truncated: capped.truncated,
+      // Fenced here rather than in the browser, so the wrapping a turn
+      // actually carries is decided on the server. A client that skipped it
+      // would be handing the model a stranger's document with nothing
+      // marking it as quoted (KB 16).
+      text: wrapDocument({ filename, text: capped.text, truncated: capped.truncated }),
+    };
   }
 
   /**

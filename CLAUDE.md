@@ -314,6 +314,49 @@ rules below — both closed, not up for reinterpretation.
   not on the builder's vault shelf. A customer can `resume` their own install after the hourly
   cap trips: the builder cannot reach that Durable Object, so without it one busy hour silences
   the agent in that workspace for good.
+- **A customer's DOCUMENT never travels as a file part, and the conversion IS the
+  gate** (21 Sep 2026). An image rides inline in the chat frame and is stripped at
+  `beforeTurn` when `end_user_uploads` is off. A document cannot: a DO WebSocket frame
+  caps at 1 MiB and a PDF is not resizable in a browser. So it is POSTed to
+  `/api/me/document`, converted to markdown by `env.AI.toMarkdown` - the same converter
+  the builder's knowledge ingest uses - and arrives in the turn as TEXT. Which means
+  `stripEndUserMedia` can never see it, and `convertEndUserDocument` on the instance DO
+  is therefore the only thing standing between a stranger and the operator's model key:
+  it re-reads the builder's real grant (`refreshDefinitionProfile()` first, never the
+  registry mirror), re-checks the DECODED size, and refuses a format the converter does
+  not handle. **The converted text is fenced there, not in the browser** (KB §16, the
+  `listing-draft.ts` shape: markers around it and the task restated AFTER the block) -
+  a document is the most obvious injection surface in the product, and a client that
+  skipped the wrapper would hand the model a stranger's PDF with nothing marking it as
+  quoted. It is NOT knowledge: it lives in one conversation, is never chunked, never
+  embedded, and capped at 20k characters because a transcript is re-sent on every later
+  turn. One grant covers images and documents; only the image half carries the
+  vision-model caveat, and the toggle says so.
+- **The price on `/` is imported from `lib/pricing.ts`, and the word is ACTIVE, never
+  PAYING** (21 Sep 2026). `PricingSection` names Stranded's own price for the first
+  time - $2 per active end user, 10,000 runs included, $0.01 after, $5 welcome credit -
+  and every figure is read from the module the builder's bill is computed from, so a
+  founder changing the price changes the page by changing it. "Paying" is not a fact we
+  can observe: money never flows through us, so everything we know about who paid a
+  builder arrives from a webhook they configured on an account they own. For the same
+  reason the conclusion is **"you pay nothing until somebody turns up"** and never
+  "until you get paid" - the first is structural (the bill is a count of people), the
+  second is a promise about revenue we cannot see.
+- **A new top-level route in `apps/web/src/app/` is reserved in `RESERVED_TEAM_SLUGS` in
+  the same commit.** `/<team>/<agent>` is a top-level path, so a route name a live team
+  already owns as a slug is unfixable without breaking their MCP endpoint URL.
+  `team-slug.test.ts` scans `app/` and fails on a route that is not in the set - it is
+  what caught `/faq` on the day it was added.
+- **The blog is rows in D1, written from `apps/admin/public/blog.html`, and the body is
+  MARKDOWN** (21 Sep 2026). Not files in the repo, because this app deploys by hand and
+  publishing a paragraph would mean a full build and a Worker upload. `published_at IS
+  NULL` is the whole draft gate - deliberately the same shape as `agent_listing`, so
+  there is one rule for "is this public yet". The public reads (`listPublishedPosts`,
+  `readPublishedPost`) filter on it and take no flag that turns it off; the console gets
+  different functions. **The body is never stored as HTML and never injected**: the
+  console authenticates with the hand-typed `PLATFORM_ADMIN_SECRET`, so stored HTML
+  would turn one leaked secret into stored XSS on the marketing site. `react-markdown`
+  was already a dependency.
 - **Every agent made here is LISTED, and the agent writes its own listing**
   (21 Sep 2026). Publishing stopped being opt-in: the last step of both creation flows
   (`/onboarding` and `/agents/new`) asks the agent for a draft category, description and

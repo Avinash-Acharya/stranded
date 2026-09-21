@@ -17,11 +17,13 @@ const SECTION_LINKS = [
   { href: "/#build", label: "Build" },
   { href: "/#triggers", label: "Triggers" },
   { href: "/#connect", label: "Connect" },
+  { href: "/#pricing", label: "Pricing" },
   // A page, not an anchor - the only entry here that is. It stays in the same
   // list because a visitor reads this as one row of destinations and does not
   // care which of them scroll, and because the directory is undiscoverable
   // otherwise: nothing else on the public site links to it.
   { href: "/directory", label: "Directory" },
+  { href: "/docs", label: "Docs" },
 ] as const;
 
 // Where a signed-in visitor goes from here. The same destination login sends
@@ -86,7 +88,11 @@ export function Navbar() {
             <span className="font-mono text-lg font-bold uppercase tracking-[0.2em]">Stranded</span>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-8">
+          {/* gap-5 until there is room for gap-8: this row carries eight
+              destinations now, and at the narrow end of "desktop" the old
+              spacing ran them into the logo on one side and the sign-up
+              button on the other. */}
+          <div className="pointer-events-auto flex items-center gap-5 lg:gap-8">
             {SECTION_LINKS.map((link) => (
               <Link
                 key={link.href}

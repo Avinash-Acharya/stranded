@@ -17,7 +17,7 @@ The order is the argument: **act one** sells the value (hero, demo, skip),
 ## 1. Navbar
 `components/landing/Navbar.tsx`
 
-Links: `See it` (#demo) · `Features` (#features) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Directory` (/directory)
+Links: `See it` (#demo) · `Features` (#features) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Pricing` (#pricing) · `Directory` (/directory) · `Docs` (/docs)
 
 Signed out: `Log in` · button `Sign up`
 Signed in: button `Open app`
@@ -167,6 +167,52 @@ The comped-Pro block that used to sit here (a date, a tier, two ceilings, read
 from `lib/free-pro.ts`) is gone from this section. The **Terms** still state
 the offer and §10's footnote still prints the date — that footnote is the only
 place on `/` the offer appears now.
+
+---
+
+## 5b. What Stranded costs
+`components/landing/PricingSection.tsx` · anchor `#pricing`
+
+Sits immediately after §5 and nowhere else: §5 ends on "there's nothing to
+meter", which is the question this is the answer to.
+
+Eyebrow: `What Stranded costs`
+Lead: `One number. No tiers, no seats, no minimum.`
+
+The number, at display size, accent colour, with the unit tiny beside it:
+
+> **$2**  `/ active user / month`
+> Counted once for each person who actually ran your agent that month. Not per seat, not per token, not per tool you connect.
+
+Three facts beside it, glyphs `Boxes`, `Gift`, `Globe`:
+
+01 **10,000 runs a month, included** — Then $0.01 a run. Two agents on a tight schedule sit inside it, so most months never reach this line at all.
+02 **$5 in the wallet on day one** — Credit, not a trial. It is spent the same way every later dollar is, and nothing expires it.
+03 **0% of what your customers pay you** — They pay you through your own processor. We hold no key to it, take no cut, and never see the money.
+
+Spanning conclusion:
+
+> Nothing up front
+> You pay nothing until somebody turns up.
+> The bill is a count of people, so a month with no customers has no bill - and the included runs cover the months you spend building. Nobody buys capacity here and hopes to fill it. A cost only exists once a customer does, which is the same customer paying you, in full, on your own gateway.
+
+Add-ons row, two cells:
+
+> **Code execution** — `Add-on`. Your agent writes a program and runs it in a real container - not a calculator, not a snippet evaluator. It bills for every second the container is awake, so it is granted per team on request rather than left running for everyone. Ask and it is yours.
+> **Browser access** — `Included`. Read a page as markdown, pull fields out of it, screenshot it - or let the agent drive a real Chrome through a sign-in and a form. Two rungs, switched on per agent, no add-on.
+
+**Every number in this section is imported from `lib/pricing.ts`, never typed.**
+
+**"Active", never "paying".** Money never flows through Stranded, so whether a
+builder got paid is not a fact we can observe - everything we know about it
+arrives from a webhook that builder configured on an account they own. The
+section may not soften the word to make the sentence nicer; the bill would
+then say something the page does not.
+
+**"Nothing until somebody turns up", never "nothing until you get paid".** The
+first is structural and true: the bill is a count of people. The second is a
+promise about the builder's revenue, which we cannot see and therefore cannot
+condition a price on.
 
 ---
 
@@ -329,7 +375,8 @@ Footnote — **derived**: `Free Pro until 30 Sep 2026 · No card · Your keys, y
 
 Wordmark headline: `Persistent / by design`
 
-**Product**: Features · Triggers · Connect · Directory · Contact
+**Product**: Features · Triggers · Connect · Directory · Pricing · Contact
+**Learn**: Docs · FAQ · Blog
 **Account**: Log in · Sign up
 Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of Service
 
@@ -338,7 +385,9 @@ Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of S
 ## Copy rules that govern edits here
 
 - Value before machinery. Act one may not grow a feature list; act two may not grow a sales line.
-- No pricing table anywhere on `/`. The flat-price claim lives in the hero and §5, nowhere else.
+- No pricing TABLE anywhere on `/`, and there are no tiers to put in one.
+  §5b is the one place the price appears, it is one number, and every figure
+  in it is imported from `lib/pricing.ts`.
 - Never write "DIY" near §5. The phrase is "bring your own everything".
 - Mono uppercase is for eyebrows, labels, chips and code — never a sentence of prose.
 - A number in a headline is counted from data, never typed.

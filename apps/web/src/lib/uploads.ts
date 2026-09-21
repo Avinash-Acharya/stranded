@@ -47,14 +47,66 @@ export const UPLOAD_MAX_ENCODED_BYTES = 700 * 1024;
  *  frame, and each one is re-sent to the model on every later turn. */
 export const UPLOAD_MAX_PER_MESSAGE = 4;
 
-/** What the picker offers.
+/** What the IMAGE path offers.
  *
- *  IMAGES ONLY, AND NOT GIF. A PDF or a spreadsheet is a knowledge problem -
- *  it belongs in the builder's ingest path, chunked and retrievable, not
- *  pasted whole into one turn's context and lost from the next. GIF is left
- *  out for a smaller reason: a canvas re-encode keeps one frame, so accepting
- *  one would silently send a still of somebody's animation. */
+ *  NOT GIF: a canvas re-encode keeps one frame, so accepting one would
+ *  silently send a still of somebody's animation.
+ *
+ *  DOCUMENTS ARE NO LONGER EXCLUDED (21 Sep 2026), and the reasoning that
+ *  excluded them was not wrong - it was about the wrong thing. It said a PDF
+ *  "belongs in the builder's ingest path, chunked and retrievable, not pasted
+ *  whole into one turn's context", which is still exactly right about a
+ *  builder's reference material. It is not right about a customer handing
+ *  their own invoice to an agent and asking one question about it: that
+ *  document is not knowledge, it belongs to one conversation, and nobody
+ *  wants it embedded into the operator's index forever.
+ *
+ *  What made it possible is that a document never travels as a file part at
+ *  all - it is converted to text on the server before the turn, so the 1 MiB
+ *  frame stops being the constraint. See DOCUMENT_ACCEPT below. */
 export const UPLOAD_ACCEPT = "image/png,image/jpeg,image/webp";
+
+/** The biggest DOCUMENT the composer will try to upload.
+ *
+ *  A HAND-MAINTAINED QUOTE of `DOCUMENT_MAX_BYTES` in the agent Worker's
+ *  `document-upload.ts`, which is authoritative and re-checks the decoded
+ *  bytes. Same arrangement, and the same warning, as the image numbers above:
+ *  the two apps share no code, so if one of them moves, move the other. */
+export const DOCUMENT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** What the document picker offers, as extensions.
+ *
+ *  Extensions rather than MIME types because a browser's idea of the type of
+ *  a `.md` or a `.csv` varies by operating system, and an accept list that
+ *  silently hides a file somebody can see in the folder is worse than one
+ *  that lets it through to the server's own check. A quote of
+ *  `DOCUMENT_EXTENSIONS` on the agent side. */
+export const DOCUMENT_ACCEPT =
+  ".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.json,.html,.htm,.rtf,.odt,.ods";
+
+const DOCUMENT_EXTENSION_RE = /\.(pdf|docx?|xlsx?|csv|txt|md|json|html?|rtf|odt|ods)$/i;
+
+/** Whether this is a document rather than an image - which is what decides
+ *  which of the two entirely different paths a picked file takes. */
+export function isDocumentFile(file: File): boolean {
+  return DOCUMENT_EXTENSION_RE.test(file.name || "");
+}
+
+/** The file as base64, with no data-URL prefix.
+ *
+ *  FileReader rather than looping over a Uint8Array with `String.fromCharCode`:
+ *  the loop blows the call stack somewhere around a megabyte, which is well
+ *  inside the range of file this accepts. */
+export async function fileToBase64(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+  const comma = dataUrl.indexOf(",");
+  return comma === -1 ? "" : dataUrl.slice(comma + 1);
+}
 
 const ACCEPTED = new Set(["image/png", "image/jpeg", "image/webp"]);
 

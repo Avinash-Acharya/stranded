@@ -3,6 +3,7 @@ import { HeroSection } from "@/components/landing/HeroSection";
 import { CustomerDemoSection } from "@/components/landing/CustomerDemoSection";
 import { ValueSection } from "@/components/landing/ValueSection";
 import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
+import { PricingSection } from "@/components/landing/PricingSection";
 import { CapabilitiesSection } from "@/components/landing/CapabilitiesSection";
 import { BuilderSection } from "@/components/landing/BuilderSection";
 import { TriggersSection } from "@/components/landing/TriggersSection";
@@ -38,14 +39,20 @@ export const metadata = {
 // This is the page as it was, unchanged in order:
 //
 //   three lines   why the flat price holds: nothing under us meters us
+//   pricing       and here is the price, now that its shape is explained
 //   capabilities  every capability at a glance, in one grid
 //   build         you describe the job, the agent proposes its own config
 //   triggers      what wakes an agent, and the workflow before/after
 //   connect       the one line you type
 //   cta           the same button as act one, at the end of the argument
 //
-// There is still no pricing section. The flat-price claim lives in the hero
-// and the three lines; a table of tiers is not what this page is for.
+// THERE IS A PRICING SECTION NOW (21 Sep 2026), and it sits immediately after
+// the three lines rather than anywhere else on the page. The three lines end
+// on "there is nothing to meter", which is the question the price is the
+// answer to; a visitor who has just read why we have no units underneath us
+// is the one visitor ready to be told what we charge instead. It is still not
+// a table of tiers - there are no tiers - and the numbers in it are imported
+// from lib/pricing.ts rather than typed.
 export default function Home() {
   return (
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
@@ -59,6 +66,7 @@ export default function Home() {
         <CustomerDemoSection />
         <ValueSection />
         <ThreeLinesSection />
+        <PricingSection />
         <CapabilitiesSection />
         <BuilderSection />
         <TriggersSection />

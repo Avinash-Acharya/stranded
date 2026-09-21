@@ -632,6 +632,48 @@ body {
   font-size: 0.8125em;
 }
 
+/* The FAQ's accordion (app/faq/page.tsx), which is a native <details> and
+   not a component. The only thing CSS has to supply is the row rule and a
+   marker that is not the browser's default triangle - everything else
+   (keyboard, screen readers, and Ctrl+F opening the matching row) the
+   element already does on its own.
+
+   `list-style: none` plus the WebKit pseudo-element is not belt-and-braces:
+   Safari ignores the standard property on a summary and needs its own. */
+.legal-content .faq-item {
+  border-top: 1px solid var(--border);
+}
+.legal-content .faq-item:last-of-type {
+  border-bottom: 1px solid var(--border);
+}
+.legal-content .faq-item > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.9rem 0;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.legal-content .faq-item > summary::-webkit-details-marker {
+  display: none;
+}
+.legal-content .faq-item > summary::before {
+  content: "+";
+  flex: none;
+  width: 1ch;
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+  color: var(--accent);
+}
+.legal-content .faq-item[open] > summary::before {
+  content: "3";
+}
+.legal-content .faq-item > p {
+  margin-top: 0;
+  padding-bottom: 1rem;
+}
+
 /* The hero's blobatar row (components/landing/HeroSection.tsx). A drift of
    a few pixels, not a bounce: the faces already breathe and blink on the
    package's own idle loop, and this only keeps the three of them from

@@ -78,25 +78,35 @@ export function EndUserUploadsToggle({
         />
         <span>
           <span className="block text-[13px] font-semibold text-foreground">
-            Let customers attach images to their messages
+            Let customers attach files to their messages
           </span>
           {/* What it costs and what it requires, in the builder's own terms.
               A permission whose consequence is invisible is one that gets
-              switched on to see what happens. */}
+              switched on to see what happens.
+
+              THREE PARAGRAPHS, AND THE MIDDLE ONE IS WHY DOCUMENTS ARE NOT
+              SUBJECT TO THE VISION CAVEAT (21 Sep 2026). One grant covers
+              both kinds now, and they behave differently enough that saying
+              so is the difference between a builder switching this on and
+              not: the image warning is real and the document one does not
+              exist. */}
           <span className="mt-1 block text-[13px] leading-relaxed text-muted-foreground">
-            A paperclip appears in their chat with this agent. Images are resized in their
-            browser before they are sent, and they count as tokens on your model key — not only
-            on the message they arrive with, but on every later turn they stay in the
-            conversation.
+            A paperclip appears in their chat with this agent. It takes images, and documents —
+            PDF, Word, spreadsheets, CSV and plain text. Either way it is tokens on your model
+            key, and not only on the message they arrive with: they stay in the conversation and
+            are re-sent on every later turn.
           </span>
           <span className="mt-1 block text-[13px] leading-relaxed text-muted-foreground">
-            Only switch this on if the model above can actually see images. A text-only model
-            handed one fails the whole message with a provider error, which your customer reads
-            as the agent being broken.
+            A document is converted to text on our side before your agent reads it, so it works
+            whatever model you chose, and a very long one is shortened with a note saying so.
+            Images are different — only switch this on if the model above can actually see one.
+            A text-only model handed an image fails the whole message with a provider error,
+            which your customer reads as the agent being broken.
           </span>
           <span className="mt-1 block text-[13px] leading-relaxed text-muted-foreground">
-            Off means no paperclip, straight away — and an image that somehow arrives anyway is
-            dropped before it reaches the model, with the question still answered.
+            Off means no paperclip, straight away — an upload is refused, and an image that
+            somehow arrives anyway is dropped before it reaches the model, with the question
+            still answered.
           </span>
         </span>
       </label>

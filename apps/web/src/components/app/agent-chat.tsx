@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Paperclip, Settings, X } from "lucide-react";
+import { ArrowUp, FileText, Paperclip, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
@@ -17,6 +17,10 @@ import {
   type CustomerAgentGrants,
 } from "@/lib/customer-nav";
 import {
+  DOCUMENT_ACCEPT,
+  DOCUMENT_MAX_BYTES,
+  fileToBase64,
+  isDocumentFile,
   UPLOAD_ACCEPT,
   UPLOAD_MAX_PER_MESSAGE,
   formatBytes,
@@ -139,6 +143,12 @@ function formatElapsed(ms: number): string {
   return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
 }
 
+/** A document the server has already converted. `text` is the fenced block
+ *  `wrapDocument` produced on the agent side - this component never builds
+ *  that wrapper and must not start, or the fencing that makes a stranger's
+ *  PDF quoted material becomes a client-side courtesy. */
+type PreparedDocument = { filename: string; text: string; truncated: boolean; bytes: number };
+
 export function AgentChat({
   teamSlug,
   agentName,
@@ -205,6 +215,12 @@ export function AgentChat({
   const [turnError, setTurnError] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MESSAGE_WINDOW);
   const [attachments, setAttachments] = useState<PreparedUpload[]>([]);
+  // A DOCUMENT IS NOT AN ATTACHMENT, and holding the two in one array was the
+  // first thing tried and the wrong thing. An image is bytes that travel in
+  // the chat frame; a document has ALREADY been to the server by the time it
+  // sits here, and what it holds is the converted, fenced text. They share a
+  // paperclip and nothing else.
+  const [documents, setDocuments] = useState<PreparedDocument[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
 
@@ -536,7 +552,7 @@ export function AgentChat({
     // An image with no words is a real message - "what is this?" is implied,
     // and making somebody type it to satisfy a guard is a guard that exists
     // for the code's convenience.
-    if (!text && attachments.length === 0) return;
+    if (!text && attachments.length === 0 && documents.length === 0) return;
     setTurnError(null);
     setAttachError(null);
     // Reconnect first rather than refusing. The composer is no longer
@@ -554,14 +570,22 @@ export function AgentChat({
     if (ws.readyState !== WebSocket.OPEN) return;
     setInput("");
     const sending = attachments;
+    const sendingDocs = documents;
     setAttachments([]);
+    setDocuments([]);
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
     // IMAGES FIRST, THEN THE WORDS. Providers read a content list in order,
     // and a question that comes after the thing it is about is the order a
     // person would have used anyway. A text part is included even when empty
     // only if there is text - an empty string part is noise in a transcript.
+    //
+    // DOCUMENTS COME BEFORE THE IMAGES AND BOTH BEFORE THE WORDS. Each
+    // document is its own text part rather than one concatenated block, so a
+    // message carrying two files has two fences and neither can run into the
+    // other.
     const parts: ChatMessagePart[] = [
+      ...sendingDocs.map((d) => ({ type: "text", text: d.text })),
       ...sending.map((a) => ({
         type: "file",
         mediaType: a.mediaType,
@@ -628,9 +652,68 @@ export function AgentChat({
     setPreparing(true);
     setAttachError(null);
     const problems: string[] = [];
+
+    // DOCUMENTS TAKE THE OTHER PATH ENTIRELY (21 Sep 2026): a round trip to
+    // the server, which converts the file to markdown and fences it, because
+    // a PDF cannot be shrunk in a browser the way a photo can and would never
+    // fit in the 1 MiB chat frame. What comes back is text, which means it
+    // works whatever model the operator's key points at - including one that
+    // cannot see an image at all.
+    const docs = picked.filter(isDocumentFile);
+    const images = picked.filter((f) => !isDocumentFile(f));
+    const addedDocs: PreparedDocument[] = [];
+    for (const file of docs) {
+      if (documents.length + addedDocs.length >= UPLOAD_MAX_PER_MESSAGE) {
+        problems.push(
+          `Only ${UPLOAD_MAX_PER_MESSAGE} documents can go on one message - send these, then attach the rest.`,
+        );
+        break;
+      }
+      // Checked here so an oversized file is refused instantly instead of
+      // after uploading it. The agent re-checks the decoded bytes, which is
+      // the limit that actually holds.
+      if (file.size > DOCUMENT_MAX_BYTES) {
+        problems.push(
+          `${file.name} is ${Math.round(file.size / 1024 / 1024)} MB; the limit is ${DOCUMENT_MAX_BYTES / 1024 / 1024} MB.`,
+        );
+        continue;
+      }
+      try {
+        const res = await fetch("/api/me/document", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            team: teamSlug,
+            agent: agentName,
+            filename: file.name,
+            dataBase64: await fileToBase64(file),
+          }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          text?: string;
+          filename?: string;
+          truncated?: boolean;
+          error?: string;
+        };
+        if (!res.ok || !body.text) {
+          problems.push(body.error ?? `${file.name} could not be read.`);
+          continue;
+        }
+        addedDocs.push({
+          filename: body.filename ?? file.name,
+          text: body.text,
+          truncated: body.truncated === true,
+          bytes: file.size,
+        });
+      } catch {
+        problems.push(`${file.name} could not be uploaded. Check your connection and try again.`);
+      }
+    }
+    if (addedDocs.length > 0) setDocuments((current) => [...current, ...addedDocs]);
+
     let room = UPLOAD_MAX_PER_MESSAGE - attachments.length;
     const added: PreparedUpload[] = [];
-    for (const file of picked) {
+    for (const file of images) {
       if (room <= 0) {
         problems.push(
           `Only ${UPLOAD_MAX_PER_MESSAGE} images can go on one message — send these, then attach the rest.`,
@@ -652,6 +735,11 @@ export function AgentChat({
 
   function removeAttachment(index: number) {
     setAttachments((current) => current.filter((_, i) => i !== index));
+    setAttachError(null);
+  }
+
+  function removeDocument(index: number) {
+    setDocuments((current) => current.filter((_, i) => i !== index));
     setAttachError(null);
   }
 
@@ -990,6 +1078,39 @@ export function AgentChat({
         </div>
       )}
 
+      {documents.length > 0 && (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {documents.map((d, i) => (
+            <div
+              key={`${d.filename}-${i}`}
+              className="relative flex items-center gap-2 rounded-md border border-border bg-card py-1 pl-2 pr-2"
+            >
+              <FileText className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0">
+                <span className="block max-w-[12rem] truncate font-sans text-[12px] text-foreground">
+                  {d.filename}
+                </span>
+                <span className="block font-mono text-[10px] text-muted-foreground">
+                  {formatBytes(d.bytes)}
+                  {/* Said on the chip, not only inside the text the model
+                      gets: the person who attached it is the one who can
+                      decide to send the relevant pages instead. */}
+                  {d.truncated ? " · shortened" : " · read as text"}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => removeDocument(i)}
+                aria-label={`Remove ${d.filename}`}
+                className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {attachError && (
         <p
           role="alert"
@@ -1024,7 +1145,7 @@ export function AgentChat({
             <input
               ref={fileInputRef}
               type="file"
-              accept={UPLOAD_ACCEPT}
+              accept={`${UPLOAD_ACCEPT},${DOCUMENT_ACCEPT}`}
               multiple
               className="hidden"
               onChange={(e) => {
@@ -1038,9 +1159,13 @@ export function AgentChat({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={preparing || attachments.length >= UPLOAD_MAX_PER_MESSAGE}
-              aria-label="Attach an image"
-              title="Attach an image"
+              disabled={
+                preparing ||
+                (attachments.length >= UPLOAD_MAX_PER_MESSAGE &&
+                  documents.length >= UPLOAD_MAX_PER_MESSAGE)
+              }
+              aria-label="Attach a file"
+              title="Attach an image or a document"
               className={cn(
                 "flex h-9 w-9 shrink-0 items-center justify-center rounded-md",
                 "text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
@@ -1072,7 +1197,9 @@ export function AgentChat({
             nothing is attached either. */}
         <button
           type="submit"
-          disabled={(!input.trim() && attachments.length === 0) || preparing}
+          disabled={
+            (!input.trim() && attachments.length === 0 && documents.length === 0) || preparing
+          }
           aria-label={preparing ? "Reading attachments" : "Send"}
           title="Send"
           className={cn(

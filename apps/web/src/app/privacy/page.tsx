@@ -118,6 +118,19 @@ export default function PrivacyPolicyPage() {
           index.
         </li>
         <li>
+          <strong>Files you attach to a message.</strong> Where an operator has switched
+          attachments on, you can add an image or a document to what you send an agent. An
+          image is resized in your browser and travels inside the conversation. A document
+          — a PDF, a spreadsheet, a Word file — is <strong>converted to text on our side
+          before the agent reads it</strong>, which means the file itself passes through
+          Cloudflare&rsquo;s AI platform on our own account, not on your model
+          provider&rsquo;s. The text it produced is then part of that conversation and is
+          sent to the model provider the operator chose, on every later turn it stays in
+          view. We do not keep the original file, we do not add it to anyone&rsquo;s
+          knowledge base, and no other customer of that operator can reach it. It is deleted
+          with the conversation it is part of.
+        </li>
+        <li>
           <strong>Usage data.</strong> Product analytics — page views, feature usage, device
           and browser information — to understand how the Service is used and to fix problems.
         </li>

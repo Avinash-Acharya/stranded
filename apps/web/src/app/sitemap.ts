@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
+import { listPublishedPosts } from "@/lib/blog";
 import { listListingSitemapEntries } from "@/lib/listings";
 
 // THE SITEMAP (17 Sep 2026). Until this existed, the only way a crawler could
@@ -36,6 +37,9 @@ export const dynamic = "force-dynamic";
 const STATIC_ROUTES: { path: string; changeFrequency: "daily" | "weekly" | "monthly" }[] = [
   { path: "/", changeFrequency: "weekly" },
   { path: "/directory", changeFrequency: "daily" },
+  { path: "/docs", changeFrequency: "monthly" },
+  { path: "/faq", changeFrequency: "monthly" },
+  { path: "/blog", changeFrequency: "weekly" },
   { path: "/signup", changeFrequency: "monthly" },
   { path: "/feedback", changeFrequency: "weekly" },
   { path: "/contact", changeFrequency: "monthly" },
@@ -61,6 +65,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       return [];
     }
   })();
+
+  // Posts, on the same terms as listings: read where they live, and a
+  // failure is a shorter sitemap rather than a broken one.
+  const posts = await (async () => {
+    try {
+      const { env } = await getCloudflareContext({ async: true });
+      return await listPublishedPosts(env.DB);
+    } catch {
+      return [];
+    }
+  })();
+
+  for (const post of posts) {
+    entries.push({
+      url: `${base}/blog/${encodeURIComponent(post.slug)}`,
+      lastModified: post.publishedAt ?? now,
+      changeFrequency: "monthly",
+    });
+  }
 
   for (const listing of listings) {
     entries.push({

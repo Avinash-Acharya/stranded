@@ -1,0 +1,300 @@
+<title>Stranded - Blog Console</title>
+<meta name="robots" content="noindex, nofollow" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    max-width: 860px;
+    margin: 40px auto;
+    padding: 0 16px;
+    color: #111;
+    background: #fff;
+  }
+  h1 { font-size: 18px; margin-bottom: 4px; }
+  p.sub { color: #666; margin-top: 0; font-size: 13px; }
+  a { color: #111; }
+  fieldset { border: 1px solid #ccc; margin-bottom: 24px; padding: 12px 16px; }
+  legend { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: #555; padding: 0 4px; }
+  label { display: block; font-size: 12px; margin: 10px 0 4px; color: #333; }
+  input, select, textarea { width: 100%; padding: 6px 8px; font-family: inherit; font-size: 13px; border: 1px solid #999; }
+  textarea { min-height: 380px; line-height: 1.5; resize: vertical; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 8px 14px;
+    border: 1px solid #111;
+    background: #111;
+    color: #fff;
+    cursor: pointer;
+    margin-top: 12px;
+  }
+  button.secondary { background: #fff; color: #111; }
+  button.danger { background: #fff; color: #b00020; border-color: #b00020; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .post {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: 1px solid #ddd;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+  .post .meta { flex: 1; min-width: 0; }
+  .post .id { font-size: 11px; color: #888; overflow: hidden; text-overflow: ellipsis; }
+  .post button { margin-top: 0; }
+  .tag { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 6px; border: 1px solid #999; color: #555; }
+  .tag.live { border-color: #0a6b1a; color: #0a6b1a; }
+  .msg { font-size: 12px; padding: 8px; margin: 8px 0; display: none; }
+  .msg.err { background: #fee; color: #b00020; display: block; }
+  .msg.ok { background: #efe; color: #0a6b1a; display: block; }
+  .hint { font-size: 11px; color: #888; }
+  .checkrow { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .checkrow input { width: auto; }
+  .checkrow label { margin: 0; }
+</style>
+
+<h1>Stranded — Blog Console</h1>
+<p class="sub">Writes <code>blog_post</code> rows in web's D1, which is what
+  <code>/blog</code> reads. Same <code>PLATFORM_ADMIN_SECRET</code> as the
+  <a href="/">operator console</a>, verified the same way — web asks the agent Worker, which is
+  the one that holds it. Not linked from the public site; keep this URL private.</p>
+
+<fieldset>
+  <legend>Connection</legend>
+  <select id="envSelect">
+    <option value="production">Production — stranded.page</option>
+    <option value="preview">Preview — preview.stranded.page</option>
+    <option value="custom">Custom URL</option>
+  </select>
+  <label>Web worker base URL</label>
+  <input id="webBaseUrl" placeholder="https://stranded.page" />
+  <label>Admin secret (PLATFORM_ADMIN_SECRET)</label>
+  <input id="secret" type="password" placeholder="x-platform-admin-secret" />
+  <button id="connectBtn">Connect</button>
+  <div id="connectMsg" class="msg"></div>
+</fieldset>
+
+<fieldset id="listBox" style="display:none">
+  <legend>Posts</legend>
+  <p class="hint">Newest edit first. Drafts are invisible on the site — the only gate is whether
+    <code>published_at</code> is set.</p>
+  <div id="postList"></div>
+  <button id="newBtn" class="secondary">New post</button>
+</fieldset>
+
+<fieldset id="editBox" style="display:none">
+  <legend>Editor</legend>
+  <label>Title</label>
+  <input id="title" placeholder="Why we do not take a cut" />
+  <label>Slug <span class="hint">— the URL. Left blank, it is built from the title. Changing it on
+    an existing post creates a second post; the old URL keeps working.</span></label>
+  <input id="slug" placeholder="why-we-do-not-take-a-cut" />
+  <label>Excerpt <span class="hint">— one sentence, shown on the index and used as the meta
+    description.</span></label>
+  <input id="excerpt" placeholder="Money never flows through us, and that is a licensing fact rather than a promise." />
+  <label>Author <span class="hint">— a display string, printed as-is. Blank prints nothing.</span></label>
+  <input id="author" placeholder="Avinash" />
+  <label>Body <span class="hint">— Markdown. Rendered as real elements, never injected as HTML.</span></label>
+  <textarea id="body" placeholder="## The short version&#10;&#10;..."></textarea>
+  <div class="checkrow">
+    <input type="checkbox" id="published" />
+    <label for="published">Published — visible at /blog immediately on save</label>
+  </div>
+  <div class="row">
+    <button id="saveBtn">Save</button>
+    <button id="cancelBtn" class="secondary">Close</button>
+    <button id="deleteBtn" class="danger">Delete</button>
+  </div>
+  <div id="editMsg" class="msg"></div>
+</fieldset>
+
+<script>
+  // Standalone rather than a section inside index.html, because that page is
+  // already a long console about a different job (teams, the kill switch, the
+  // vendor catalog) and a blog editor wants a whole screen. It shares nothing
+  // with it but the secret and the localStorage keys for the base URL, so
+  // connecting on one page leaves the other already filled in.
+  const $ = (id) => document.getElementById(id);
+
+  // The CUSTOM DOMAINS, not the workers.dev names - BETTER_AUTH_URL is set to
+  // these, and so is every link the blog itself prints.
+  const WEB_URLS = {
+    production: "https://stranded.page",
+    preview: "https://preview.stranded.page",
+  };
+
+  let state = { base: "", secret: "", editingSlug: null };
+
+  const savedEnv = localStorage.getItem("adminEnv") || "production";
+  $("envSelect").value = savedEnv;
+  $("webBaseUrl").value = localStorage.getItem("adminWebBaseUrl") || WEB_URLS.production;
+
+  $("envSelect").addEventListener("change", () => {
+    const env = $("envSelect").value;
+    if (env !== "custom") $("webBaseUrl").value = WEB_URLS[env];
+  });
+
+  function show(el, text, ok) {
+    el.textContent = text;
+    el.className = "msg " + (ok ? "ok" : "err");
+  }
+
+  async function api(path, options) {
+    const res = await fetch(state.base + "/api/platform/blog" + path, {
+      ...options,
+      headers: {
+        "x-platform-admin-secret": state.secret,
+        ...(options && options.body ? { "content-type": "application/json" } : {}),
+      },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || res.status + " " + res.statusText);
+    return body;
+  }
+
+  async function refresh() {
+    const { posts } = await api("", { method: "GET" });
+    const list = $("postList");
+    list.innerHTML = "";
+    if (!posts.length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = "No posts yet.";
+      list.appendChild(empty);
+      return;
+    }
+    for (const post of posts) {
+      const row = document.createElement("div");
+      row.className = "post";
+
+      const tag = document.createElement("span");
+      const live = Boolean(post.publishedAt);
+      tag.className = "tag" + (live ? " live" : "");
+      tag.textContent = live ? "live" : "draft";
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const title = document.createElement("div");
+      title.textContent = post.title;
+      const id = document.createElement("div");
+      id.className = "id";
+      id.textContent = "/blog/" + post.slug;
+      meta.appendChild(title);
+      meta.appendChild(id);
+
+      const edit = document.createElement("button");
+      edit.className = "secondary";
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => void load(post.slug));
+
+      row.appendChild(tag);
+      row.appendChild(meta);
+      row.appendChild(edit);
+      list.appendChild(row);
+    }
+  }
+
+  async function load(slug) {
+    try {
+      const { post } = await api("?slug=" + encodeURIComponent(slug), { method: "GET" });
+      state.editingSlug = post.slug;
+      $("title").value = post.title;
+      $("slug").value = post.slug;
+      $("excerpt").value = post.excerpt || "";
+      $("author").value = post.author || "";
+      $("body").value = post.body;
+      $("published").checked = Boolean(post.publishedAt);
+      $("editBox").style.display = "block";
+      $("deleteBtn").style.display = "inline-block";
+      show($("editMsg"), "", true);
+      $("editMsg").style.display = "none";
+      $("title").scrollIntoView({ behavior: "smooth" });
+    } catch (err) {
+      show($("connectMsg"), err.message, false);
+    }
+  }
+
+  $("connectBtn").addEventListener("click", async () => {
+    state.base = $("webBaseUrl").value.trim().replace(/\/+$/, "");
+    state.secret = $("secret").value.trim();
+    if (!state.base || !state.secret) {
+      show($("connectMsg"), "Both a base URL and the secret are required.", false);
+      return;
+    }
+    try {
+      await refresh();
+      localStorage.setItem("adminWebBaseUrl", state.base);
+      localStorage.setItem("adminEnv", $("envSelect").value);
+      show($("connectMsg"), "Connected to " + state.base, true);
+      $("listBox").style.display = "block";
+    } catch (err) {
+      show($("connectMsg"), err.message, false);
+      $("listBox").style.display = "none";
+    }
+  });
+
+  $("newBtn").addEventListener("click", () => {
+    state.editingSlug = null;
+    for (const id of ["title", "slug", "excerpt", "body"]) $(id).value = "";
+    $("published").checked = false;
+    $("editBox").style.display = "block";
+    // A new post has nothing to delete, and a delete button beside an empty
+    // form is one misclick away from removing whatever was edited last.
+    $("deleteBtn").style.display = "none";
+    $("editMsg").style.display = "none";
+    $("title").focus();
+  });
+
+  $("cancelBtn").addEventListener("click", () => {
+    $("editBox").style.display = "none";
+    state.editingSlug = null;
+  });
+
+  $("saveBtn").addEventListener("click", async () => {
+    try {
+      const { slug } = await api("", {
+        method: "POST",
+        body: JSON.stringify({
+          slug: $("slug").value.trim(),
+          title: $("title").value.trim(),
+          excerpt: $("excerpt").value.trim(),
+          author: $("author").value.trim(),
+          body: $("body").value,
+          published: $("published").checked,
+        }),
+      });
+      state.editingSlug = slug;
+      $("slug").value = slug;
+      show(
+        $("editMsg"),
+        ($("published").checked ? "Published at " : "Saved as a draft: ") + state.base + "/blog/" + slug,
+        true,
+      );
+      $("deleteBtn").style.display = "inline-block";
+      await refresh();
+    } catch (err) {
+      show($("editMsg"), err.message, false);
+    }
+  });
+
+  $("deleteBtn").addEventListener("click", async () => {
+    // Typed rather than confirm(), because a native dialog blocks everything
+    // and this is the one irreversible button on the page.
+    const typed = prompt('Type the slug to delete it permanently:');
+    if (typed !== state.editingSlug) {
+      show($("editMsg"), "Not deleted — that did not match the slug.", false);
+      return;
+    }
+    try {
+      await api("?slug=" + encodeURIComponent(state.editingSlug), { method: "DELETE" });
+      $("editBox").style.display = "none";
+      state.editingSlug = null;
+      await refresh();
+      show($("connectMsg"), "Deleted.", true);
+    } catch (err) {
+      show($("editMsg"), err.message, false);
+    }
+  });
+</script>

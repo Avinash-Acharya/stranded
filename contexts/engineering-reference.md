@@ -778,6 +778,41 @@ worth holding on to:
   re-checked in the OAuth callback, because the ten minutes a `state` is valid for is exactly
   the window in which a builder withdraws it.
 
+**The price, the docs, the FAQ, the blog and customer documents (21 Sep 2026).**
+One pass, five surfaces, and four of them were asked for as one instruction. What is
+worth keeping:
+
+- **`/` names our own price for the first time.** There was deliberately no pricing
+  section, on the grounds that a table of tiers is not what the page is for. That is
+  still the rule - there are no tiers - but the three lines end on "there is nothing to
+  meter", and leaving the reader there with no number was the page refusing to finish
+  its own sentence. `PricingSection` sits immediately after them and imports every
+  figure from `lib/pricing.ts`. Two words in it are load-bearing and are argued in the
+  file's header: **active** rather than paying, and **"until somebody turns up"** rather
+  than "until you get paid".
+- **`/docs` and `/faq` reuse `LegalShell`.** Same eyebrow/title/updated shape, same
+  `.legal-content` typography, which is already the house style for a long page of
+  sentences - the component's name is about where it came from, not what it may be used
+  for. The FAQ's accordion is a native `<details>`: keyboard, screen readers and Ctrl+F
+  opening the matching row all work with no JavaScript, and a React accordion would have
+  been a state hook per question earning nothing.
+- **The blog is a table, not a directory of files.** The full reasoning is in
+  `schema.ts`'s header and in CLAUDE.md. The short version is that this app deploys by
+  hand, so a post in the repo costs a Worker upload to publish, and that friction ends
+  with nobody writing anything. Its console is a second static page in `apps/admin` -
+  same secret, same CORS-with-a-header pattern as `/api/platform/teams`, and no session
+  anywhere near it.
+- **A customer can attach a document now, and the reasoning that excluded documents was
+  not wrong.** `uploads.ts` said a PDF "belongs in the builder's ingest path, chunked
+  and retrievable, not pasted whole into one turn's context" - which is exactly right
+  about a builder's reference material and has nothing to do with a customer handing
+  over their own invoice and asking one question about it. What made it possible is that
+  a document never becomes a file part: it is converted to markdown on the server before
+  the turn, so the 1 MiB frame stops being the constraint and it works on a model with
+  no vision at all. The consequence to remember is in CLAUDE.md - because it arrives as
+  text, the `beforeTurn` strip cannot see it, so `convertEndUserDocument` is the entire
+  gate.
+
 **Listing became automatic, and the agent writes the first draft (21 Sep 2026).**
 Everything elsewhere describing publishing as a decision a builder makes on the Listing tab
 describes the old shape. Pivot doc §12 put "automatic for all hosted agents" in Stage 2,

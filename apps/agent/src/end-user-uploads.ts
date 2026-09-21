@@ -127,7 +127,14 @@ export const UPLOAD_MAX_ENCODED_BYTES = 700 * 1024;
  *  eviction moves it out of the hydration path. */
 export const UPLOAD_MAX_PER_MESSAGE = 4;
 
-/** What the composer offers. Images only: a PDF or a spreadsheet is a
+/** What the composer offers AS AN INLINE FILE PART. Images only, and that
+ *  is still true after documents shipped (21 Sep 2026) - a document never
+ *  becomes a file part at all. It is converted to markdown by
+ *  `document-upload.ts` before the turn and arrives as text, which is why the
+ *  strip below can ignore it and why it works on a model with no vision.
+ *
+ *  The original reasoning, kept because it is still right about what it was
+ *  about - the builder's own reference material: a PDF or a spreadsheet is a
  *  KNOWLEDGE problem, not a chat one - it belongs in the builder's ingest
  *  path (`knowledge-source.ts`), chunked and retrievable, rather than pasted
  *  whole into one turn's context and lost from the next. GIF is out for a

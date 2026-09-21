@@ -1061,3 +1061,60 @@ export const walletEntry = sqliteTable(
     uniqueIndex("wallet_entry_entryKey_uidx").on(table.entryKey),
   ],
 );
+
+/**
+ * A BLOG POST (21 Sep 2026), and the only table in this database whose rows
+ * are written by nobody but us.
+ *
+ * WHY D1 AND NOT MARKDOWN FILES IN THE REPO, which is what most small sites
+ * do. Because a post in the repo ships on a deploy, and this app deploys by
+ * hand - so publishing a paragraph would mean a full `opennextjs-cloudflare
+ * build` and a Worker upload, which is the sort of friction that ends with
+ * nobody writing anything. A row is written from the operator console and is
+ * live on the next request.
+ *
+ * `publishedAt IS NULL` IS THE WHOLE DRAFT GATE, exactly as it is for
+ * `agent_listing` - the same shape, deliberately, so there is one rule in
+ * this codebase for "is this public yet" rather than two. A draft is
+ * unreachable rather than 404-with-a-hint: the public reads filter on the
+ * column, and the console reads without the filter.
+ *
+ * THE BODY IS MARKDOWN AND IS RENDERED, NOT INJECTED. `react-markdown` was
+ * already a dependency for the agent chat, so there is no new parser here and
+ * no `dangerouslySetInnerHTML` anywhere near this table. That matters more
+ * than it looks: the console writing these rows authenticates with a
+ * hand-typed platform secret, and a stored-HTML design would turn one leaked
+ * secret into stored XSS on the marketing site.
+ *
+ * NO AUTHOR FOREIGN KEY. A post is written by the company, not by a user row,
+ * and an author is a display string. Joining a public page to `user` to print
+ * a byline would be the one query on this site that reads the account table
+ * for a stranger.
+ */
+export const blogPost = sqliteTable(
+  "blog_post",
+  {
+    id: text("id").primaryKey(),
+    /** The URL. Lowercased, hyphenated, unique, and never reused - it is what
+     *  a link somebody shared resolves against. */
+    slug: text("slug").notNull().unique(),
+    title: text("title").notNull(),
+    /** One sentence for the index card and the meta description. Optional:
+     *  the index falls back to the opening of the body. */
+    excerpt: text("excerpt"),
+    /** Markdown. Rendered at read time; see the header. */
+    body: text("body").notNull(),
+    /** Display string, no relation. Null prints nothing rather than
+     *  "Anonymous". */
+    author: text("author"),
+    /** NULL is a draft. The one gate. */
+    publishedAt: integer("published_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [index("blog_post_published_idx").on(table.publishedAt)],
+);
