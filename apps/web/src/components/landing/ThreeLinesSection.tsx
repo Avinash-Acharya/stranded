@@ -1,6 +1,6 @@
 "use client";
 
-import { FREE_PRO } from "@/lib/free-pro";
+import { Gauge, KeyRound, Plug, type LucideIcon } from "lucide-react";
 import { Reveal } from "./HarmonyComponents";
 
 const ACCENT = "var(--accent)";
@@ -21,35 +21,44 @@ const ACCENT = "var(--accent)";
 // what went was the height. It sits between the hero and the capability grid,
 // and a reader on the way to the features should cross it in one glance rather
 // than a screen and a half of scrolling.
-const LINES: { claim: string; because: string; conclusion?: boolean }[] = [
+const LINES: {
+  icon: LucideIcon;
+  claim: string;
+  because: string;
+  conclusion?: boolean;
+}[] = [
   {
+    icon: KeyRound,
     claim: "We don't buy your tokens.",
     because: "You bring your own model key.",
   },
   {
+    icon: Plug,
     claim: "We don't rent your connections.",
     because: "You connect to your tools directly.",
   },
   {
+    icon: Gauge,
     claim: "So there's nothing to meter.",
     because: "No units underneath us means no units on top of you.",
     conclusion: true,
   },
 ];
 
-// The offer rides on the bottom of this block rather than getting a
-// section, and it is one plan rather than a table of them - the pricing
-// section was deleted at the owner's request and 'no tier table anywhere
-// on /' still holds. What is here is a single strip: everyone is on Pro,
-// comped, here is what Pro is, here is the date it runs to.
+// WHAT THE SPANNING CELL HOLDS NOW (21 Sep 2026). It used to carry the
+// comped-Pro offer - a date, a tier and two ceilings, read from
+// lib/free-pro.ts. That is gone from this page at the owner's request; the
+// Terms still state it, and CtaSection's footnote still prints the date,
+// which is the one place on / a caveat about the offer belongs.
 //
-// It belongs on this block specifically. The three lines answer 'flat
-// until when?' structurally - there is nothing underneath us to meter -
-// and this answers the same question in a date. Anywhere else on the page
-// it would be a price claim with no argument attached to it.
-//
-// The date, the tier and both ceilings come from lib/free-pro.ts, which
-// /terms also reads, and a test there fails once the date has passed.
+// What replaced it is the sentence the three lines above imply and never
+// say: Stranded is a HARNESS, so it ships runtime primitives and nothing
+// else. Sign-in, metering, memory, schedules, approvals and the vault are
+// ours to run because every agent needs the same ones; what an agent can
+// actually reach is not ours to curate, and arrives over MCP on the
+// builder's own keys. It belongs on this block specifically - the three
+// lines explain why there is nothing to meter, and this explains why there
+// is nothing to wait for either.
 export function ThreeLinesSection() {
   return (
     <section
@@ -75,10 +84,17 @@ export function ThreeLinesSection() {
 
         <Reveal delay={100}>
           <div className="grid grid-cols-1 gap-px bg-ink/12 md:grid-cols-3">
-            {LINES.map(({ claim, because, conclusion }, i) => (
+            {LINES.map(({ icon: Icon, claim, because, conclusion }, i) => (
               <div key={claim} className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-                <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
-                  0{i + 1}
+                <span className="flex items-center justify-between gap-4">
+                  <Icon
+                    strokeWidth={1.25}
+                    className="h-7 w-7 shrink-0"
+                    style={conclusion ? { color: ACCENT } : undefined}
+                  />
+                  <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
+                    0{i + 1}
+                  </span>
                 </span>
 
                 <p
@@ -103,17 +119,18 @@ export function ThreeLinesSection() {
                   className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
                   style={{ color: ACCENT }}
                 >
-                  Free until {FREE_PRO.until}
+                  A harness, not a toolbox
                 </p>
                 <p className="mt-2 text-xl font-light leading-tight tracking-tight md:text-2xl">
-                  Everyone is on {FREE_PRO.tier}, comped.
+                  We run the runtime. You bring the capabilities.
                 </p>
               </div>
 
               <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
-                {FREE_PRO.maxAgents} agents and {FREE_PRO.maxMembers} people per team, all
-                seven triggers, one shared memory, your own model keys and your own MCP
-                servers. No card, and nothing to cancel.
+                Sign-in, metering, durable runs, memory, schedules, approvals and the vault
+                are ours, because every agent needs the same ones. What yours can actually
+                reach arrives over MCP on your own keys - so the list of tools is yours, and
+                it never waits on us to add one.
               </p>
             </div>
           </div>

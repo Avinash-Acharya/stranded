@@ -1,9 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { Circle, Square, Triangle } from "lucide-react";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { FREE_PRO } from "@/lib/free-pro";
 import { GeometricBg, Reveal } from "./HarmonyComponents";
+
+// The same three faces that open the page, closing it. They were the same
+// three lucide outlines the hero carried, and they moved together: if the
+// first mark on the page is the thing a customer meets on their dashboard,
+// the last one has to be as well, or the pair reads as two different
+// products. Same seeds, same order.
+const FACES = [
+  agentSeed("northwind", "lease-review"),
+  agentSeed("cadence", "weekly-digest"),
+  agentSeed("harbour", "inbox-triage"),
+];
 
 export function CtaSection() {
   return (
@@ -12,10 +24,16 @@ export function CtaSection() {
 
       <div className="relative z-10 flex flex-col items-center text-center">
         <Reveal>
-          <div className="mb-10 flex justify-center gap-4">
-            <Triangle className="h-4 w-4 stroke-band-foreground" strokeWidth={2} />
-            <Square className="h-4 w-4 stroke-band-foreground" strokeWidth={2} />
-            <Circle className="h-4 w-4 stroke-band-foreground" strokeWidth={2} />
+          <div className="mb-10 flex items-end justify-center gap-5 md:gap-7">
+            {FACES.map((seed, i) => (
+              <span
+                key={seed}
+                className="hero-float"
+                style={{ animationDelay: `${i * 1.4}s`, animationDuration: `${7 + i}s` }}
+              >
+                <LiveBlobatar seed={seed} size={48} className="md:h-[60px] md:w-[60px]" />
+              </span>
+            ))}
           </div>
         </Reveal>
 

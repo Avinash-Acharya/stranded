@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "motion/react";
 import { agentSeed, personSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
@@ -71,7 +71,7 @@ const PHASES: Phase[] = [
   { key: "settled", ms: 3_600, caption: 2 },
 ];
 
-const CAPTIONS: { title: string; body: string }[] = [
+const CAPTIONS: { title: string; body: ReactNode }[] = [
   {
     title: "Their sign-in, not yours",
     body: "Your customer gets an account, a dashboard, and every agent they bought from you on one page. You wrote none of it.",
@@ -82,8 +82,29 @@ const CAPTIONS: { title: string; body: string }[] = [
   },
   {
     title: "Your price, your processor",
-    body: "A run is metered against what they bought from you. The money goes to your gateway - we never touch it and take no cut.",
+    body: (
+      <>
+        A run is metered against what they bought from you. The money lands in your own
+        gateway - we never touch it.{" "}
+        <strong className="font-semibold text-ink">You keep 100% of the revenue</strong>,
+        because our cut is <strong className="font-semibold text-ink">0%</strong>.
+      </>
+    ),
   },
+];
+
+// THE NUMBERS, UNDER THE WINDOW. The captions argue; these state. Each one is
+// a fact the rest of the page already commits to somewhere - the cut, the
+// revenue share, the seven triggers, and the amount of billing, auth and
+// dashboard code the builder writes - so none of it can drift without a
+// second surface going wrong at the same time. No number here is a
+// projection, a benchmark or a customer count, which is the usual way a strip
+// like this starts lying.
+const NUMBERS: { value: string; label: string }[] = [
+  { value: "100%", label: "of the revenue is yours" },
+  { value: "0%", label: "taken by us, on any plan" },
+  { value: "7", label: "ways to wake an agent" },
+  { value: "0", label: "lines of billing code you write" },
 ];
 
 /** The answer, revealed a few characters a frame while the answering phase
@@ -180,7 +201,7 @@ export function CustomerDemoSection() {
       id="demo"
       className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-24 lg:px-8"
     >
-      <div className="mx-auto max-w-6xl">
+      <div className="mx-auto max-w-7xl">
         <Reveal>
           <div className="mb-8 flex flex-col gap-3 md:mb-12 md:flex-row md:items-baseline md:justify-between md:gap-10">
             <div className="flex items-center gap-3">
@@ -195,7 +216,13 @@ export function CustomerDemoSection() {
           </div>
         </Reveal>
 
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:gap-12">
+        {/* THE WINDOW IS THE ARGUMENT, so it gets the room (21 Sep 2026).
+            It was 1.55fr inside a max-w-6xl and the transcript read as a
+            thumbnail - the one block on the page somebody is meant to
+            actually look at was the smallest thing in its own section. The
+            captions beside it are three short paragraphs and do not need
+            more than they have. */}
+        <div className="grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-12">
           <Reveal>
             <div
               ref={frameRef}
@@ -215,11 +242,11 @@ export function CustomerDemoSection() {
                 </span>
               </div>
 
-              <div className="flex min-h-[22rem] md:min-h-[26rem]">
+              <div className="flex min-h-[26rem] md:min-h-[34rem]">
                 {/* THE SIDEBAR IS THE PITCH. Three agents from two operators,
                     lined up like a messaging app, because "your customer gets
                     their own dashboard" is a sentence and this is the thing. */}
-                <aside className="hidden w-48 shrink-0 flex-col border-r border-ink/15 sm:flex">
+                <aside className="hidden w-56 shrink-0 flex-col border-r border-ink/15 sm:flex">
                   <p className="px-3 pb-2 pt-3 font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-ink/40">
                     Your agents
                   </p>
@@ -277,7 +304,7 @@ export function CustomerDemoSection() {
                         asked ? "opacity-100" : "opacity-0",
                       )}
                     >
-                      <p className="max-w-[80%] rounded-lg rounded-br-xs bg-ink px-3.5 py-2.5 text-[12px] leading-relaxed text-paper md:text-[13px]">
+                      <p className="max-w-[80%] rounded-lg rounded-br-xs bg-ink px-3.5 py-2.5 text-[13px] leading-relaxed text-paper md:text-[15px]">
                         {QUESTION}
                       </p>
                     </div>
@@ -299,7 +326,7 @@ export function CustomerDemoSection() {
                     {answering && (
                       <div className="flex items-start gap-2">
                         <LiveBlobatar seed={seed} size={28} />
-                        <p className="max-w-[92%] text-[12px] leading-relaxed text-ink/80 md:text-[13px]">
+                        <p className="max-w-[92%] text-[13px] leading-relaxed text-ink/80 md:text-[15px]">
                           {/* The bolds are markdown in the real transcript;
                               here they are split rather than parsed, because
                               a markdown renderer on the landing page is a
@@ -371,6 +398,19 @@ export function CustomerDemoSection() {
         </div>
 
         <Reveal delay={250}>
+          <dl className="mt-8 grid grid-cols-2 gap-px bg-ink/12 md:grid-cols-4">
+            {NUMBERS.map((n) => (
+              <div key={n.label} className="bg-[var(--page-bg)] px-5 py-5 md:px-6 md:py-6">
+                <dt className="text-3xl font-thin leading-none tracking-tight tabular-nums md:text-4xl">
+                  {n.value}
+                </dt>
+                <dd className="mt-2 text-[12px] font-light leading-snug text-ink/50 md:text-[13px]">
+                  {n.label}
+                </dd>
+              </div>
+            ))}
+          </dl>
+
           <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.18em] text-ink/35">
             Illustration - a real screen, an invented conversation
           </p>

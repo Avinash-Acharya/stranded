@@ -24,8 +24,9 @@ export const metadata = {
 //
 // ACT ONE - the value, for somebody who already has an agent working:
 //
-//   hero      what your agent already has the moment it is hosted here:
-//             customers, logins, a paywall, receipts. One button.
+//   hero      the name at full size, the claim in one sentence under it:
+//             build and list commercial agents, keep 100% of the revenue.
+//             One button.
 //   demo      the customer's own dashboard, playing itself. The claim above
 //             is about a SCREEN, and a sentence is the worst way to make a
 //             claim about a screen. Nobody has to touch it.

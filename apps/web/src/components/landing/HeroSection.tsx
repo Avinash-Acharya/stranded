@@ -1,54 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Circle, Square, Triangle } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
 
-// THE HEADLINE IS THE VALUE, NOT THE MACHINERY (21 Sep 2026). It was "Your
-// agents / never ___" - sleep, meter you, forget, lock you in - which is four
-// claims about a harness, addressed to somebody who has not yet been told
-// what they would use it for. The page sells a commercial layer now: you
-// wrote an agent, and the two months between that agent and a customer paying
-// for it are already built.
+// THE HEADLINE IS THE NAME (21 Sep 2026, second pass).
 //
-// So the rotation is what the agent ALREADY HAS the moment it is hosted here,
-// one word per commercial rail: customers, logins, a paywall, receipts. Keep
-// them short - they share a centred line with the two above them.
-const ALREADY = ["customers.", "logins.", "a paywall.", "receipts."] as const;
-
-const ROTATE_MS = 2400;
-
-function RotatingWord() {
-  const [index, setIndex] = useState(0);
-  const reducedMotion = useReducedMotion();
-
-  useEffect(() => {
-    if (reducedMotion) return;
-    const id = setInterval(() => setIndex((v) => (v + 1) % ALREADY.length), ROTATE_MS);
-    return () => clearInterval(id);
-  }, [reducedMotion]);
-
-  // Uppercase has no descenders, so a box just under 1em clips nothing while
-  // still hiding the word sliding in from below and the last one leaving above.
-  return (
-    <span className="relative block h-[0.95em] w-full overflow-hidden">
-      <AnimatePresence initial={false}>
-        <motion.span
-          key={index}
-          className="absolute inset-x-0 block font-normal italic"
-          initial={{ y: "100%" }}
-          animate={{ y: "0%" }}
-          exit={{ y: "-100%" }}
-          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        >
-          {ALREADY[index]}
-        </motion.span>
-      </AnimatePresence>
-    </span>
-  );
-}
+// It was "Your agent / already has / ___" with the third line rotating
+// through customers, logins, a paywall, receipts. The rotation was the wrong
+// kind of clever: a visitor reads one frame of it, and the frame they land on
+// decides what the product sounds like. What replaced it is the plainest
+// thing a hero can say - the name, at full size - with the entire claim moved
+// into the sentence under it, where a reader can take it in one pass.
+//
+// THE GLYPH ROW IS THE PRODUCT'S OWN FACE. It was three lucide outlines
+// (triangle, square, circle) at 16px, which was a generic "modern brutalist"
+// tell and said nothing about what is being sold. These are the same
+// blobatars the app draws for every agent, on real `agentSeed` addresses, at
+// a size somebody actually sees - so the first mark on the page is the thing
+// a customer meets on their own dashboard. They float, gently and out of
+// phase (`.hero-float` in globals.css, stood down under reduced motion): the
+// package's own idle already breathes and blinks, and this is only the
+// drift that keeps the row from reading as three stickers.
+const FACES = [
+  agentSeed("northwind", "lease-review"),
+  agentSeed("cadence", "weekly-digest"),
+  agentSeed("harbour", "inbox-triage"),
+];
 
 export function HeroSection() {
   return (
@@ -72,29 +51,40 @@ export function HeroSection() {
         </Reveal>
 
         <Reveal delay={200}>
-          <div className="flex justify-center gap-4">
-            <Triangle className="h-4 w-4 stroke-ink" strokeWidth={2} />
-            <Square className="h-4 w-4 stroke-ink" strokeWidth={2} />
-            <Circle className="h-4 w-4 stroke-ink" strokeWidth={2} />
+          <div className="flex items-end justify-center gap-5 md:gap-8">
+            {FACES.map((seed, i) => (
+              <span
+                key={seed}
+                className="hero-float"
+                // Out of phase and at slightly different speeds, so the row
+                // drifts rather than marching. Inline because three values
+                // is not a stylesheet.
+                style={{ animationDelay: `${i * 1.4}s`, animationDuration: `${7 + i}s` }}
+              >
+                <LiveBlobatar seed={seed} size={56} className="md:h-[72px] md:w-[72px]" />
+              </span>
+            ))}
           </div>
         </Reveal>
 
         <Reveal delay={400} className="w-full">
-          {/* Scaled to the longest rotating word, not to a single short one. */}
-          <h1 className="mx-auto flex w-full max-w-4xl flex-col items-center text-[11vw] font-thin uppercase leading-[0.9] tracking-tight sm:text-[9vw] md:text-[7.5vw]">
-            <span className="block">Your agent</span>
-            <span className="block">already has</span>
-            <RotatingWord />
+          <h1 className="mx-auto flex w-full max-w-4xl flex-col items-center text-[15vw] font-thin uppercase leading-[0.85] tracking-tight md:text-[10vw]">
+            <span className="block">Stranded</span>
+            <span className="block font-normal italic">Agents</span>
           </h1>
         </Reveal>
 
         <Reveal delay={600}>
-          {/* The only body-weight sans above the fold — this is the line that
-              makes the hero legible as a product page rather than a poster. */}
+          {/* The only body-weight sans above the fold - this is the line that
+              makes the hero legible as a product page rather than a poster,
+              and since the headline stopped making the claim it is also the
+              only place the claim is made. Two marks, no more: what you do
+              (build and list, no code) and what you get (all of it). */}
           <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            You write what it does. Stranded gives it <Mark>sign-in, a paywall and a
-            dashboard for every customer</Mark> - on your own model key, through{" "}
-            <Mark>your own payment gateway</Mark>, with no cut taken.
+            Build and list your commercial vertical AI agents{" "}
+            <Mark>with no code</Mark> - and keep <Mark>100% of the revenue</Mark>. Every one
+            of them gets sign-in, a paywall and a dashboard for each customer, on your own
+            model key and through your own payment gateway.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">
@@ -122,7 +112,7 @@ export function HeroSection() {
         </Reveal>
       </div>
 
-      {/* Your model, your connections, flat price — the BYO and anti-meter
+      {/* Your model, your connections, flat price - the BYO and anti-meter
           points, stated once, quietly.
           Positioning lives on the Reveal itself: its translateY transform makes
           it a containing block, so an absolute child would anchor to it, not

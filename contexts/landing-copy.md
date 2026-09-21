@@ -29,15 +29,19 @@ Signed in: button `Open app`
 
 Badge: `Open beta`
 
-Headline — three lines, the third rotates every 2.4s:
+Glyph row: three **LiveBlobatar** faces at 56px (72px from `md`), on real
+`agentSeed` addresses, drifting 8px on `.hero-float` with a different delay and
+duration each. The lucide triangle/square/circle that used to sit here is gone
+from the hero and from the closing CTA, which carries the same three faces.
 
-> Your agent
-> already has
-> _customers._ / _logins._ / _a paywall._ / _receipts._
+Headline — two lines, nothing rotates:
+
+> STRANDED
+> _AGENTS_
 
 Sub-paragraph (**bold** = highlighted with `<Mark>`):
 
-> You write what it does. Stranded gives it **sign-in, a paywall and a dashboard for every customer** - on your own model key, through **your own payment gateway**, with no cut taken.
+> Build and list your commercial vertical AI agents **with no code** - and keep **100% of the revenue**. Every one of them gets sign-in, a paywall and a dashboard for each customer, on your own model key and through your own payment gateway.
 
 Buttons: `Start free` (/signup) · `See what your customer gets ↓` (#demo)
 
@@ -49,6 +53,11 @@ Footnote strip:
 
 ## 3. Customer demo — the self-playing window
 `components/landing/CustomerDemoSection.tsx` · anchor `#demo`
+
+The section runs at `max-w-7xl` rather than the page's `max-w-6xl`, the window
+takes `2fr` of the split beside the captions, and the frame is `26rem` tall
+(`34rem` from `md`). It is the one block on the page meant to be looked at
+rather than read.
 
 Eyebrow: `What your customer sees`
 Lead: `You write the agent. Everything else in this window already exists.`
@@ -87,7 +96,19 @@ Each lights up while the moment it describes plays.
 
 1. **Their sign-in, not yours** — Your customer gets an account, a dashboard, and every agent they bought from you on one page. You wrote none of it.
 2. **Their accounts, their data** — They connect their own Drive, their own inbox, their own calendar. The tokens sit in a per-customer vault that you never see and never hold.
-3. **Your price, your processor** — A run is metered against what they bought from you. The money goes to your gateway - we never touch it and take no cut.
+3. **Your price, your processor** — A run is metered against what they bought from you. The money lands in your own gateway - we never touch it. **You keep 100% of the revenue**, because our cut is **0%**.
+
+### The number strip, under the window
+
+Four cells. Every value is a fact another surface already commits to, so none
+of it can drift alone. No projection, no benchmark, no customer count.
+
+| | |
+| --- | --- |
+| `100%` | of the revenue is yours |
+| `0%` | taken by us, on any plan |
+| `7` | ways to wake an agent |
+| `0` | lines of billing code you write |
 
 Disclaimer under the window: `Illustration - a real screen, an invented conversation`
 
@@ -98,6 +119,11 @@ Disclaimer under the window: `Illustration - a real screen, an invented conversa
 
 Eyebrow: `What you are not building`
 Lead: `The agent was the interesting part. This is the two months after it.`
+
+Each cell carries a lucide glyph beside its week label — `LogIn`, `Receipt`,
+`LayoutDashboard`, `KeyRound` — naming which system it is about before the
+prose does. This block is four dense paragraphs in a row and is where a reader
+gives up.
 
 **Week 1-2 — Sign-in, for their customers**
 Google sign-in, sessions, an account page, and the part nobody budgets for: one customer's conversation, memory and files kept away from every other customer's.
@@ -125,15 +151,22 @@ Buttons: `Start free` (/signup) · `How it works ↓` (#model)
 Eyebrow: `Bring your own everything`
 Lead: `Everyone else meters because something underneath them meters them.`
 
+Each line carries a glyph: `KeyRound`, `Plug`, `Gauge`.
+
 01 **We don't buy your tokens.** — You bring your own model key.
 02 **We don't rent your connections.** — You connect to your tools directly.
 03 **So there's nothing to meter.** — No units underneath us means no units on top of you. _(the conclusion, so it carries the accent colour)_
 
-Spanning cell — **derived** from `lib/free-pro.ts`:
+Spanning cell:
 
-> Free until 30 September 2026
-> Everyone is on Pro, comped.
-> 5 agents and 10 people per team, all seven triggers, one shared memory, your own model keys and your own MCP servers. No card, and nothing to cancel.
+> A harness, not a toolbox
+> We run the runtime. You bring the capabilities.
+> Sign-in, metering, durable runs, memory, schedules, approvals and the vault are ours, because every agent needs the same ones. What yours can actually reach arrives over MCP on your own keys - so the list of tools is yours, and it never waits on us to add one.
+
+The comped-Pro block that used to sit here (a date, a tier, two ceilings, read
+from `lib/free-pro.ts`) is gone from this section. The **Terms** still state
+the offer and §10's footnote still prints the date — that footnote is the only
+place on `/` the offer appears now.
 
 ---
 
@@ -146,7 +179,7 @@ Headline: `Eleven things. / One screen.` — **derived**: the number word is cou
 Rule: a glyph, a title of two to four words, one sentence. A tile that needs a
 paragraph is a wrong tile.
 
-01 **One shared memory** — Every agent your team runs reads and writes **the same memory**. Facts, not transcripts — each carrying who decided it, when, and on which run.
+01 **Durable memory** — What an agent learns **outlives the run that learned it**, and every agent you run reads the same store. Facts, not transcripts — each carrying who decided it, when, and on which run.
 02 **It keeps working** — Hand off the forty-minute job and close the laptop. The run **outlives the session that started it**, and reports back when it lands.
 03 **Your model, your key** — Expensive model on the hard job, cheap one on the daily digest.
 04 **Any MCP server** — Not the integrations we picked — the ones you already use.
@@ -281,6 +314,9 @@ Under it: `BYOK for inference · Nothing rented for tools · No markup on either
 ## 10. Closing CTA
 `components/landing/CtaSection.tsx`
 
+Glyph row: the same three blobatars as the hero, at 48px (60px from `md`), on
+the same seeds and in the same order.
+
 Headline: `Your agent works. / Now let it get paid.`
 Paragraph: `One evening between the agent on your laptop and the first invoice.`
 Buttons: `Start free` (/signup) · `Log in` (/login)
@@ -307,3 +343,10 @@ Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of S
 - Mono uppercase is for eyebrows, labels, chips and code — never a sentence of prose.
 - A number in a headline is counted from data, never typed.
 - The demo conversation is invented and has to keep saying so.
+- A number on the page is one another surface already commits to. Never a
+  projection, a benchmark or a customer count.
+- The glyph rows in the hero and the CTA are the same three seeds. Change one
+  and change the other, or the page opens and closes on two products.
+- `/` is a harness pitch: we ship runtime primitives, the builder brings
+  capabilities over MCP on their own keys. Never write a line that implies we
+  add integrations.

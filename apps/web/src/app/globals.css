@@ -632,6 +632,31 @@ body {
   font-size: 0.8125em;
 }
 
+/* The hero's blobatar row (components/landing/HeroSection.tsx). A drift of
+   a few pixels, not a bounce: the faces already breathe and blink on the
+   package's own idle loop, and this only keeps the three of them from
+   sitting on one dead line. Each gets its own delay and duration inline, so
+   the row never marches in step. Reduced motion parks them - the row is
+   decorative, so there is nothing lost by holding it still. */
+@keyframes hero-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.hero-float {
+  display: inline-block;
+  animation: hero-float 7s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-float {
+    animation: none;
+  }
+}
+
 @keyframes ripple {
   0% {
     transform: scale(1);

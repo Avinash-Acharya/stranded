@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { KeyRound, LayoutDashboard, LogIn, Receipt, type LucideIcon } from "lucide-react";
 import { Reveal } from "./HarmonyComponents";
 
 // THE VALUE HALF ENDS HERE, AND SO DOES THE SALES PITCH (21 Sep 2026).
@@ -23,23 +24,32 @@ import { Reveal } from "./HarmonyComponents";
 // agent and the first person paying for it. The capability grid further down
 // is where features live.
 
-const SKIPPED: { title: string; body: string; weeks: string }[] = [
+// A GLYPH PER CELL, because this block is four dense paragraphs in a row
+// and it is the one place on the page a reader gives up (21 Sep 2026). The
+// icon is not decoration here - it names which of the four systems the cell
+// is about before the prose does, which is what lets somebody skim the block
+// and still come away with the argument.
+const SKIPPED: { icon: LucideIcon; title: string; body: string; weeks: string }[] = [
   {
+    icon: LogIn,
     weeks: "Week 1-2",
     title: "Sign-in, for their customers",
     body: "Google sign-in, sessions, an account page, and the part nobody budgets for: one customer's conversation, memory and files kept away from every other customer's.",
   },
   {
+    icon: Receipt,
     weeks: "Week 3-4",
     title: "A paywall you can change your mind about",
     body: "Tiers, a checkout link, a webhook that survives a retry, renewals matched to the right person, and a meter that refuses politely when it runs out.",
   },
   {
+    icon: LayoutDashboard,
     weeks: "Week 5-6",
     title: "A dashboard per customer",
     body: "Their runs, their balance, their connected accounts, their schedule. The screen you would still be styling a month after the agent worked.",
   },
   {
+    icon: KeyRound,
     weeks: "Week 7-8",
     title: "A vault for other people's accounts",
     body: "OAuth against a dozen vendors, tokens encrypted per customer, refreshes, revocations, and the audit trail you will want the first time somebody asks what the agent touched.",
@@ -71,8 +81,11 @@ export function ValueSection() {
           <ol className="grid grid-cols-1 gap-px bg-ink/12 md:grid-cols-2">
             {SKIPPED.map((s) => (
               <li key={s.title} className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-                <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/30">
-                  {s.weeks}
+                <span className="flex items-center gap-3">
+                  <s.icon strokeWidth={1.25} className="h-7 w-7 shrink-0 text-ink/70" />
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/30">
+                    {s.weeks}
+                  </span>
                 </span>
                 <p className="text-xl font-light leading-tight tracking-tight md:text-2xl">
                   {s.title}

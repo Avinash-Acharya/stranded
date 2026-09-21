@@ -162,11 +162,19 @@ interface Tile {
 const TILES: Tile[] = [
   {
     icon: Brain,
-    title: "One shared memory",
+    // DURABLE, NOT SHARED (21 Sep 2026). The tile was written for the
+    // internal-tool product, where the interesting thing about the store was
+    // that a team's agents all read it. A builder shipping an agent to
+    // customers cares about the other half: what it learns on Tuesday is
+    // still there on Friday, on a run nobody is watching. The store is
+    // unchanged - it is still one per team, and the team claim moved to the
+    // last tile, which is where a team belongs now.
+    title: "Durable memory",
     line: (
       <>
-        Every agent your team runs reads and writes <Mark>the same memory</Mark>. Facts, not
-        transcripts — each carrying who decided it, when, and on which run.
+        What an agent learns <Mark>outlives the run that learned it</Mark>, and every agent
+        you run reads the same store. Facts, not transcripts — each carrying who decided
+        it, when, and on which run.
       </>
     ),
     span: 3,
