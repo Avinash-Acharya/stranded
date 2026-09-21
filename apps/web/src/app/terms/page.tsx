@@ -98,6 +98,21 @@ export default function TermsOfServicePage() {
         endorsement by us, and we do not review or vet what a builder&rsquo;s agent does before
         it is published.
       </p>
+      <p>
+        <strong>Agents you build here are listed publicly.</strong> At the end of setting one
+        up you are shown a draft of its listing &mdash; its category, a description of what it
+        does, and what you say it costs &mdash; which you may edit in full before you submit
+        it. Submitting it publishes the agent to our public directory at{" "}
+        <code>{siteUrl}/directory</code> and to its own page, together with the instructions
+        you gave it and the tools it is able to reach, so that someone deciding whether to
+        trust it can see what it does. <strong>Nothing belonging to your customers is ever
+        part of a listing</strong> &mdash; not their conversations, not their identities and
+        not their connected accounts. A demo conversation appears on a listing only where you
+        have chosen specific messages from a conversation you had yourself. You may edit a
+        listing or unlist the agent at any time from its Listing tab; unlisting removes it
+        from the directory and from search, and the agent keeps working for anyone already
+        using it.
+      </p>
 
       <h2>2. Eligibility and Accounts</h2>
       <ul>

@@ -778,6 +778,30 @@ worth holding on to:
   re-checked in the OAuth callback, because the ten minutes a `state` is valid for is exactly
   the window in which a builder withdraws it.
 
+**Listing became automatic, and the agent writes the first draft (21 Sep 2026).**
+Everything elsewhere describing publishing as a decision a builder makes on the Listing tab
+describes the old shape. Pivot doc §12 put "automatic for all hosted agents" in Stage 2,
+gated on roughly twenty agents; it was brought forward, because the gate was circular - the
+directory needed agents, and agents only arrived in it if somebody went looking for a Publish
+button. Four things worth holding on to:
+
+- **The step is the last one in both creation flows and has no skip.** `/onboarding` and
+  `/agents/new` both render `AgentListingStep` after the connect step and before the
+  finish. Adding a third way to create an agent means adding it there too, or the rule
+  silently stops being true.
+- **`draftListing()` cannot fail.** It is one `generateObject` on the team's own key, and
+  every failure path - no credential, provider outage, refusal, malformed object - returns
+  `fallbackDraft`. A mandatory step that can error is a step that traps somebody inside a
+  wizard with no way forward and no way back.
+- **The instructions are fenced, and the task is restated after the fence.** A builder
+  writes their own instructions, so they are untrusted text going into a prompt exactly like
+  a fetched web page (KB §16). `listing-draft.test.ts` asserts the restatement comes after
+  the block, because the ordering is the whole defence.
+- **A demo stopped being required and the reason is not laziness.** A builder publishing at
+  the end of onboarding has never been a customer of themselves, so no transcript exists to
+  slice. The safety rule is untouched: `selectDemoTurns` still takes ids and returns text,
+  and a selection that was actually made and cannot be resolved is still refused.
+
 **Verifying Slack signatures does not reopen the no-HMAC webhook decision.** That decision is
 about a route accepting events from anything that can POST, where per-vendor HMAC is
 unachievable. Slack is one vendor with a published scheme. The trap in `agent-webhook.ts` is

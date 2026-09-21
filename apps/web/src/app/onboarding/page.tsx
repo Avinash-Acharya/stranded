@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { AgentConnectStep } from "@/components/app/agent-connect-step";
+import { AgentListingStep } from "@/components/app/agent-listing-step";
 import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { type ProposedTask } from "@/components/app/propose-config-card";
@@ -36,7 +37,13 @@ import { cn } from "@/lib/utils";
 // grants and every customer's own instance. The only place the real name can
 // be chosen is BEFORE the DO is addressed, which means before the chat step,
 // because the chat step talks to the agent.
-type Step = "llm" | "name" | "chat" | "connect" | "meet";
+// "listing" IS THE ONE STEP NOBODY MAY SKIP (21 Sep 2026). Publishing stopped
+// being a decision a builder makes later on a tab they have never opened: every
+// agent made here gets a public listing, and this is where its words are
+// settled. It sits after "connect" because the draft reads the agent's tools,
+// and before "meet" because "meet" is the celebration - nothing asks for work
+// after it.
+type Step = "llm" | "name" | "chat" | "connect" | "listing" | "meet";
 type StepperKey = "setup" | "meet";
 
 // The task row the "Meet your agent" card displays and can trigger, once a
@@ -449,8 +456,18 @@ export default function OnboardingPage() {
         {step === "connect" && (
           <AgentConnectStep
             agentName={primaryName ?? ""}
-            onDone={() => void enterMeetStep()}
+            onDone={() => setStep("listing")}
             onToolKeySaved={() => fireFunnelEvent("tool_key_pasted")}
+          />
+        )}
+
+        {step === "listing" && (
+          <AgentListingStep
+            agentName={primaryName ?? ""}
+            onDone={() => {
+              fireFunnelEvent("agent_listed");
+              void enterMeetStep();
+            }}
           />
         )}
 

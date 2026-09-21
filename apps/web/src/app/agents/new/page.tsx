@@ -7,6 +7,7 @@ import { ArrowLeft } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader } from "@/components/app/app-shell";
 import { AgentConnectStep } from "@/components/app/agent-connect-step";
+import { AgentListingStep } from "@/components/app/agent-listing-step";
 import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { type ProposedTask } from "@/components/app/propose-config-card";
@@ -37,11 +38,18 @@ import { cn } from "@/lib/utils";
 // *unlock*, and pushes everything that is merely useful into an InfoHint - so
 // the visible copy stays down to what someone needs to press the next button.
 
+// "Listing" IS THE FIFTH STEP AND NOBODY MAY SKIP IT (21 Sep 2026), the same
+// as onboarding's. Every agent made here gets a public listing, and a team's
+// SECOND agent is made here rather than in onboarding - leaving this flow
+// alone would have meant "every agent is listed" being true only of the first
+// one each team ever built, which is the sort of rule that quietly stops being
+// true and nobody notices.
 const STEPS: Step[] = [
   { id: "model", label: "Model" },
   { id: "name", label: "Name" },
   { id: "brief", label: "Brief" },
   { id: "tools", label: "Tools" },
+  { id: "listing", label: "Listing" },
 ];
 
 export default function NewAgentPage() {
@@ -74,7 +82,7 @@ export default function NewAgentPage() {
   const [selectedConfigId, setSelectedConfigId] = useState("");
   const [justSavedKey, setJustSavedKey] = useState(false);
 
-  const [step, setStep] = useState<"model" | "name" | "brief" | "tools">("model");
+  const [step, setStep] = useState<"model" | "name" | "brief" | "tools" | "listing">("model");
   const [newAgentName, setNewAgentName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -425,8 +433,12 @@ export default function NewAgentPage() {
               />
             )}
 
-            <AgentConnectStep agentName={createdAgentName} onDone={finish} />
+            <AgentConnectStep agentName={createdAgentName} onDone={() => setStep("listing")} />
           </div>
+        )}
+
+        {step === "listing" && createdAgentName && (
+          <AgentListingStep agentName={createdAgentName} onDone={finish} />
         )}
       </PageBody>
     </AppShell>

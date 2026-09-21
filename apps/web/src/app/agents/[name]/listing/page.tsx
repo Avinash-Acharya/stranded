@@ -187,11 +187,19 @@ function ListingTab({
       done: Boolean(pricingNote.trim()) || (listingQuery.data?.planCount ?? 0) > 0,
     },
     {
+      // OPTIONAL SINCE 21 SEP 2026, and it has to be. Publishing happens at
+      // the end of onboarding now, when there is no conversation to record -
+      // the builder has not been a customer of themselves yet - so a demo
+      // cannot be a condition of listing without making the mandatory step
+      // impossible. It stays on the list because a listing with one is worth
+      // more than a listing without, and the server takes it on exactly the
+      // same terms as before: ids in, text out, never a word from the browser.
       label: "A recorded conversation to show",
       done: demoIds.length > 0,
+      optional: true,
     },
   ];
-  const remaining = checklist.filter((c) => !c.done).length;
+  const remaining = checklist.filter((c) => !c.done && !c.optional).length;
 
   return (
     <div className="space-y-6">
@@ -392,6 +400,11 @@ function ListingTab({
               )}
               <span className={item.done ? "text-foreground/70" : "text-muted-foreground"}>
                 {item.label}
+                {item.optional && !item.done && (
+                  <span className="ml-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60">
+                    optional
+                  </span>
+                )}
               </span>
             </li>
           ))}

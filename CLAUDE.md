@@ -314,6 +314,25 @@ rules below — both closed, not up for reinterpretation.
   not on the builder's vault shelf. A customer can `resume` their own install after the hourly
   cap trips: the builder cannot reach that Durable Object, so without it one busy hour silences
   the agent in that workspace for good.
+- **Every agent made here is LISTED, and the agent writes its own listing**
+  (21 Sep 2026). Publishing stopped being opt-in: the last step of both creation flows
+  (`/onboarding` and `/agents/new`) asks the agent for a draft category, description and
+  pricing note, shows it to the builder to edit, and their submit publishes. **That step has
+  no skip link** - a directory that fills only when somebody remembers to open a tab they
+  have never opened is one that stays empty, and an empty directory reads as a dead platform.
+  Both flows carry it, because a team's SECOND agent is made in `/agents/new` and "every
+  agent is listed" must not quietly mean "the first one each team built". The draft is one
+  `generateObject` on the TEAM'S OWN KEY inside `draftListing()`, and it **can never throw**:
+  no key, an outage, a refusal and a malformed answer all return `fallbackDraft` (the agent's
+  own purpose, two empty boxes), because a step nobody can skip must not be a step that can
+  strand somebody. The agent's own instructions go into that prompt as **fenced quoted
+  material with the task restated after the block** (KB §16) - a builder controls that text.
+  **A demo is no longer a condition of publishing**: at the end of onboarding there is no
+  conversation to record, so the gate would make the mandatory step impossible. What did not
+  change is the rule that matters - ids in, text out, the browser never supplies a word of a
+  demo, and an active selection that fails to resolve is still a 400. Publishing by default
+  is disclosed twice, and both have to stay: in full on the step above the button, and in
+  **`/terms` §1** - weaken one and the other is a lie.
 - **`agent_listing` is the only D1 table read across teams**, and the exception proves the
   rule: "which agents could somebody use" spans every organization at once, which a Durable
   Object cannot answer without waking all of them, and it is keyed on a slug only D1 knows. It

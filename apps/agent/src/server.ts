@@ -26,9 +26,23 @@ import {
   withReadableMessage,
 } from "./llm-error";
 import { createWorkersAI } from "workers-ai-provider";
-import { asSchema, generateText, tool, wrapLanguageModel, type LanguageModel } from "ai";
+import {
+  asSchema,
+  generateObject,
+  generateText,
+  tool,
+  wrapLanguageModel,
+  type LanguageModel,
+} from "ai";
 import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
+import {
+  buildDraftPrompt,
+  fallbackDraft,
+  listingDraftSchema,
+  normaliseDraft,
+  type ListingDraft,
+} from "./listing-draft";
 import { getAgentByName, routeAgentEmail } from "agents";
 import type { Connection, ConnectionContext } from "agents";
 import type { AgentEmail } from "agents/email";
@@ -43,6 +57,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import {
   type AgentProfileRow,
   type AgentTaskRow,
+  agentPurpose,
   buildScheduledTasks,
   buildTaskMessageWithKnowledge,
   DEFAULT_ENABLED_VENDOR_IDS,
@@ -7303,6 +7318,57 @@ export class StrandedAgent extends Think<Env> {
   // awaits `onStart()`, which runs `_reconcileDeclaredScheduledTasks() ->
   // getScheduledTasks()` - which does create the tables - before anyone
   // could ever reach this edit route for that agent.
+  /**
+   * A first draft of this agent's public listing, written by this agent.
+   *
+   * ON THE AGENT DO rather than in `web` because this is the only side that
+   * can reach the team's model credential, and because the material it
+   * summarises - the instructions, the tool set - is already here. `web`
+   * holds neither and would need two extra round trips to borrow both.
+   *
+   * NOTHING IS WRITTEN. The draft goes back to the browser, the builder edits
+   * it, and their submit is what reaches `team_agents`. A model that invents a
+   * claim gets it deleted by the person whose name is on the listing, which is
+   * the only review that is worth anything.
+   *
+   * NEVER THROWS. Onboarding cannot continue past this step, so a step that
+   * can fail closed is a step that can strand somebody inside the wizard. No
+   * key, a provider outage, a refusal and a malformed answer all come back as
+   * the fallback: the agent's own purpose in the description, two empty boxes,
+   * and a form that works exactly as it would have anyway.
+   */
+  async draftListing(): Promise<ListingDraft> {
+    const team = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
+    const config = await this.getAgentEditConfig();
+    // Derived from the instructions rather than read off the registry row -
+    // `purpose` is not a stored column anywhere, it is `agentPurpose()` run
+    // over the instructions, and that is what the registry itself does.
+    const purpose = agentPurpose(config.instructions);
+    const fallback = fallbackDraft({ purpose });
+    try {
+      const resolved = resolveBYOK(await this.resolveLlmCredential(team));
+      if (!resolved) return fallback;
+      const { object } = await generateObject({
+        model: resolved.model,
+        providerOptions: resolved.providerOptions,
+        schema: listingDraftSchema,
+        prompt: buildDraftPrompt({
+          displayName: this.instanceRef.definitionName,
+          purpose,
+          instructions: config.instructions,
+          toolLabels: config.tools,
+        }),
+      });
+      const draft = normaliseDraft(object);
+      // An empty description is the one field worth rescuing: a listing whose
+      // description box opens blank asks the builder to write the hardest
+      // sentence from nothing, and the purpose is already a usable one.
+      return draft.description ? draft : { ...draft, description: fallback.description };
+    } catch {
+      return fallback;
+    }
+  }
+
   async getAgentEditConfig(): Promise<{
     instructions: string;
     tools: string[];
@@ -11656,6 +11722,37 @@ export default {
     // the live schedules - rather than from anything typed into a listing
     // form. That is the whole point: the published instructions are a claim,
     // and this is the check on it.
+    // A FIRST DRAFT OF THE LISTING, written by the agent (21 Sep 2026).
+    //
+    // Read-only and writes nothing. It costs one model call on the TEAM'S OWN
+    // KEY, which is why it is owner/admin like the tabs that spend that key
+    // elsewhere, and why nothing calls it on a page load - onboarding asks
+    // for it once, and the Listing tab asks only when somebody presses the
+    // button.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/listing-draft") &&
+      request.method === "POST"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "listing-draft") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      if (identity.role === "member") {
+        return Response.json({ error: "owner or admin required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      // Same rule as the config and disclosure routes: never address a name
+      // the registry does not currently call live, or a request becomes a way
+      // to conjure a Durable Object into existence.
+      if (!agentNamesForFanout(await team.listAgents()).includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      return Response.json({ draft: await agent.draftListing() });
+    }
+
     if (
       url.pathname.startsWith("/api/team/agent/") &&
       url.pathname.endsWith("/disclosure") &&

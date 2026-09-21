@@ -225,15 +225,25 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     teamSlug: slug,
     agentName: name,
   });
-  if (transcript.error && !body.draft) {
-    return Response.json({ error: transcript.error }, { status: 400 });
-  }
 
-  // Ids in, text out, always - the browser never supplies a word of this. A
-  // draft may carry no demo at all (there may be no conversation to record
-  // yet); a publish may not.
+  // A DEMO IS OPTIONAL, AND STOPPED BEING A CONDITION OF PUBLISHING
+  // (21 Sep 2026). It used to be required, which was defensible while
+  // publishing was a decision somebody made after using their own agent. It
+  // is not, now that every agent gets listed at the end of onboarding: at
+  // that moment there is no conversation to record, because the builder has
+  // not been a customer of themselves yet, and refusing to publish would
+  // make the mandatory step impossible to complete.
+  //
+  // WHAT DID NOT CHANGE IS THE RULE THAT MATTERS: ids in, text out. The
+  // browser still never supplies a word of a demo. A listing with none simply
+  // omits that band on the public page, which is honest - "no recorded
+  // conversation" is a true and readable state, and the Listing tab keeps
+  // asking for one.
   const selection = selectDemoTurns(transcript.turns, body.demoMessageIds ?? []);
-  if (!selection.ok && !body.draft) {
+  if (!selection.ok && (body.demoMessageIds?.length ?? 0) > 0) {
+    // Only an ACTIVE selection can fail now: somebody picked messages and the
+    // pick did not survive the re-read. Silently publishing without the demo
+    // they chose would be the one wrong answer here.
     return Response.json({ error: selection.error }, { status: 400 });
   }
   const demo = selection.ok ? selection.turns : [];
