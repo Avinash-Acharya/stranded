@@ -6,6 +6,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { thinking } from "blobatar/expression";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Skeleton, SkeletonEntries } from "@/components/ui/skeleton";
 import {
@@ -109,6 +112,16 @@ export function AgentTabShell({
         description={description}
         action={
           <div className="flex items-center gap-3">
+            {/* The agent this page is about, wearing what it is doing: the
+                stage badge beside it says WHICH tool, the face says that
+                something is running at all - which is the half a builder
+                catches out of the corner of their eye while editing a
+                setting on one of these tabs. */}
+            <LiveBlobatar
+              seed={agentSeed(org.slug, name)}
+              size={40}
+              pinned={summary?.currentStage ? thinking : undefined}
+            />
             {summary?.isPrimary && <Badge tone="neutral">Primary</Badge>}
             {summary?.currentStage && <Badge tone="wait">{summary.currentStage}</Badge>}
             <LinkButton href={agentChatHref(name)} variant="outline" size="sm">

@@ -876,7 +876,18 @@ export function AgentChat({
 
             {working && !streamingMessage && (
               <div className="bg-sunken px-5 py-4">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                {/* The face belongs on the row that says the agent is busy,
+                    not only on the one that has started answering - this row
+                    IS the answer until the first token lands, and it is the
+                    row somebody stares at for the whole of a multi-minute
+                    turn. `thinking` is the pose drawn with the two dots a
+                    blobatar already has. */}
+                <p className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <LiveBlobatar
+                    seed={agentSeed(teamSlug, agentName)}
+                    size={34}
+                    pinned={thinking}
+                  />
                   {title}
                 </p>
                 <p className="flex items-center gap-2 font-mono text-[13px] text-muted-foreground">

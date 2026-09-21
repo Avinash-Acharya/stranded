@@ -10,6 +10,10 @@ import {
 } from "@/components/app/propose-config-card";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { agentSeed, personSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { thinking } from "blobatar/expression";
+import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
 // Extracted from onboarding/page.tsx (was `OnboardingChat`, hardcoded to
@@ -55,6 +59,12 @@ export function AgentSetupChat({
   // armDeferredTasks.
   onConfigSaved: (agentName: string, tasks: ProposedTask[]) => void;
 }) {
+  // Only ever blobatar seeds. The agent being configured is addressed the
+  // same way it is everywhere else - by team and name - so the face a builder
+  // sets up here is the one their customers meet.
+  const orgSlug = authClient.useActiveOrganization().data?.slug ?? "";
+  const viewerEmail = authClient.useSession().data?.user?.email;
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"connecting" | "open" | "closed" | "error">("connecting");
@@ -311,7 +321,16 @@ export function AgentSetupChat({
                 key={m.id}
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <LiveBlobatar
+                    seed={
+                      m.role === "user"
+                        ? personSeed(viewerEmail ?? "you")
+                        : agentSeed(orgSlug, agentName)
+                    }
+                    size={34}
+                    motion="hover"
+                  />
                   {m.role}
                 </p>
                 <div className="text-sm leading-relaxed">
@@ -347,7 +366,8 @@ export function AgentSetupChat({
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <LiveBlobatar seed={agentSeed(orgSlug, agentName)} size={34} pinned={thinking} />
                   assistant
                 </p>
                 <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>

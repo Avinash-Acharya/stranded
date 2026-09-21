@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { agentTabHref } from "@/lib/agent-nav";
 import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { thinking } from "blobatar/expression";
 import {
   CONNECTIONS_OVERVIEW_QUERY_KEY,
   agentTriggers,
@@ -62,6 +63,11 @@ type AgentRow = {
   status: "active" | "archived" | "destroying";
   taskCount: number;
   scheduleSummary: string | null;
+  /** The tool this agent is inside right now, or null when it is idle. The
+   *  roster this graph is drawn from already carries it (the overview counts
+   *  "running now" from the same field); it is read here so the busy node can
+   *  wear the thinking face. */
+  currentStage?: string | null;
 };
 
 type AgentTaskRow = {
@@ -467,7 +473,11 @@ export function FleetGraph({
                       <LiveBlobatar
                         seed={agentSeed(teamSlug, a.name)}
                         size={40}
-                        motion="hover"
+                        // An agent mid-turn is the one thing on this diagram
+                        // worth moving on its own: everything else here is
+                        // structure, and this is the node that is busy.
+                        motion={a.currentStage ? "always" : "hover"}
+                        pinned={a.currentStage ? thinking : undefined}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

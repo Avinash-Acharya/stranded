@@ -1059,7 +1059,15 @@ export default function ChatClient() {
             ))}
             {showWaitingIndicator && (
               <div className="px-5 py-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                {/* See the streaming row above: this one is what a builder
+                    watches for the whole of a long turn, so it wears the
+                    thinking face rather than only a label. */}
+                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <LiveBlobatar
+                    seed={agentSeed(org.slug, agentName ?? "")}
+                    size={34}
+                    pinned={thinking}
+                  />
                   assistant
                 </p>
                 <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground/70">
