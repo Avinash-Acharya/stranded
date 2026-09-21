@@ -2328,13 +2328,25 @@ export class TeamDO extends Agent<Env> {
     return consumeRunRow(this.sql.bind(this), input);
   }
 
-  /**
-   * Put a run back after a turn failed outright. Scoped to the grant it came
-   * from, so this can never invent runs against a grant that was not spent.
+   /**
+   * Put a run back after a turn that was not billable - it errored, or the
+   * agent only talked (`runWasBillable`). Scoped to the grant it came from,
+   * so this can never invent runs against a grant that was not spent.
+   *
+   * RETURNS WHAT IS LEFT AFTERWARDS when told who to read it for, because the
+   * customer has already been shown the decremented number: `beforeTurn`
+   * broadcasts the balance on the way in, which is the only moment it is
+   * useful. Without this the screen says one fewer run than the customer
+   * actually holds until they send another message - and on the last run of a
+   * plan it says nothing is left when something is.
    */
-  async refundRun(grantKey: string): Promise<void> {
+  async refundRun(
+    grantKey: string,
+    who?: { endUserId: string; agentName: string },
+  ): Promise<AllowanceSummary | null> {
     this.ensureReady();
     refundRunRow(this.sql.bind(this), grantKey);
+    return who ? summariseAllowanceRows(this.sql.bind(this), who) : null;
   }
 
   /**

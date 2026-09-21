@@ -198,6 +198,16 @@ export function BalanceCard({
             )}
       </p>
 
+      {/* WHAT A RUN IS, said where the number is (21 Sep 2026). Without this
+          the meter looks like a message counter, and a customer who asks a
+          question and gets a question back reasonably believes they were
+          charged for it. They were not - see the agent's `runWasBillable`. */}
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
+        A run is counted when this agent actually does something for you - reads an account,
+        searches, writes, fetches. Talking to it is free: a reply that only answers in words
+        costs you nothing, and neither does a turn that fails.
+      </p>
+
       {allowance.planNames && allowance.planNames.length > 0 && (
         <p className="text-[13px] leading-relaxed text-muted-foreground">
           From {allowance.planNames.join(" + ")}.

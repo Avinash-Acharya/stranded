@@ -484,9 +484,14 @@ export function AppShell({
                   <TeamSwitcher
                     activeOrgId={org.id}
                     activeOrgName={org.name}
+                    activeOrgSlug={org.slug}
                     onNavigate={close}
                   />
-                  <AgentSwitcher activeAgent={activeAgent} onNavigate={close} />
+                  <AgentSwitcher
+                    teamSlug={org.slug}
+                    activeAgent={activeAgent}
+                    onNavigate={close}
+                  />
                   {/* Directly under the picker, so the address of the agent
                       being edited is true on every tab rather than on one card
                       of one page - see AgentPublicAddress. */}

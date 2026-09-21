@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Paperclip, X } from "lucide-react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
+import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
+import { authClient } from "@/lib/auth-client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -173,6 +175,11 @@ export function AgentChat({
   onBalance?: (balance: BalanceFrame) => void;
   allowAttachments?: boolean;
 }) {
+  // Only ever the seed for the customer's own blobatar in this transcript.
+  // The session is already loaded on every page that renders this shell, so
+  // this is a cache read rather than a request.
+  const viewerEmail = authClient.useSession().data?.user?.email;
+
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [gaveUp, setGaveUp] = useState(false);
   const [mintError, setMintError] = useState<string | null>(null);
@@ -763,6 +770,7 @@ export function AgentChat({
 
           {displayMessages.length === 0 && !mintError && (
             <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
+              <Blobatar seed={agentSeed(teamSlug, agentName)} size={64} className="mb-4" />
               <p className="mb-1 font-sans text-base font-semibold text-foreground">
                 Start a conversation with {title}
               </p>
@@ -781,7 +789,15 @@ export function AgentChat({
                     model; a customer is talking to a product somebody sold
                     them, and the label over its answers is that product's
                     name. */}
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <p className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <Blobatar
+                    seed={
+                      m.role === "user"
+                        ? personSeed(viewerEmail ?? "you")
+                        : agentSeed(teamSlug, agentName)
+                    }
+                    size={18}
+                  />
                   {m.role === "user" ? "You" : title}
                 </p>
                 {/* WHAT THEY ATTACHED, shown back to them. Without this a

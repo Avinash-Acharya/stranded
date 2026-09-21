@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Receipt, UserRound } from "lucide-react";
+import { Receipt } from "lucide-react";
+import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
 import type { PublicListing } from "@/lib/listings";
 
 // ONE AGENT, AS A TILE. Used by the directory grid and by the "More agents"
@@ -35,11 +36,14 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
       href={`/${listing.teamSlug}/${listing.agentName}`}
       className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:border-border-strong"
     >
-      <h3 className="text-[15px] font-medium leading-snug tracking-tight text-foreground">
-        {listing.displayName}
-      </h3>
+      <div className="flex items-center gap-2.5">
+        <Blobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={28} />
+        <h3 className="min-w-0 truncate text-[15px] font-medium leading-snug tracking-tight text-foreground">
+          {listing.displayName}
+        </h3>
+      </div>
       {blurb && (
-        <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
+        <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-muted-foreground">
           {blurb}
         </p>
       )}
@@ -47,7 +51,10 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
           metadata up even when one description is a line shorter. */}
       <div className="mt-4 flex-1" />
       <div className="space-y-1.5">
-        <Fact icon={<UserRound className="h-3.5 w-3.5" strokeWidth={1.5} />}>
+        {/* The operator's own blobatar where a generic person icon was: on a
+            grid, "who runs this" is the fact a reader scans down, and the
+            same face is beside their name on every listing they publish. */}
+        <Fact icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={14} />}>
           {listing.operatorName}
         </Fact>
         <Fact icon={<Receipt className="h-3.5 w-3.5" strokeWidth={1.5} />}>

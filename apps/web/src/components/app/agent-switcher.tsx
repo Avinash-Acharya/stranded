@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, ExternalLink, Plus } from "lucide-react";
 import { AGENT_STAGE_POLL_MS, TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { agentTabHref } from "@/lib/agent-nav";
+import { Blobatar, agentSeed } from "@/components/ui/blobatar";
 import { cn } from "@/lib/utils";
 
 // WHICH AGENT THE SIDEBAR IS ABOUT, directly under the org switcher, because
@@ -25,9 +26,14 @@ import { cn } from "@/lib/utils";
 // and merging them would mean a component whose two halves share only a
 // chevron.
 export function AgentSwitcher({
+  teamSlug,
   activeAgent,
   onNavigate,
 }: {
+  /** Only ever the blobatar seed here - an agent's face has to be the same
+   *  one its listing and its customers' dashboards draw, and those address
+   *  it as `<team>/<agent>`. */
+  teamSlug: string;
   /** The agent the sidebar is about (agent-nav.ts's `resolveActiveAgent`):
    *  the one in the path where there is one, and otherwise the last one
    *  selected, so a trip to Activity or Keys does not clear the selection.
@@ -72,10 +78,13 @@ export function AgentSwitcher({
         className="mx-3 mb-1.5 flex w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-[13px] font-semibold shadow-raise transition-colors hover:bg-muted justify-between"
       >
         <span className="flex min-w-0 items-center gap-2">
-          {/* A dot rather than the org switcher's initial-in-a-square: two
-              identical squares stacked would read as one control split in
-              half. Colour says live vs. mid-build, which is the only thing
-              worth a glyph here. */}
+          {/* The agent's own face, and the status dot kept beside it rather
+              than replaced by it (21 Sep 2026): the blobatar says WHICH
+              agent, the dot says whether it is live or mid-build, and those
+              are two different questions. Both are small enough to sit in a
+              240px sidebar together. */}
+          {activeAgent && <Blobatar seed={agentSeed(teamSlug, activeAgent)} size={20} />}
+          <span className={cn("truncate", !current && "text-muted-foreground/70")}>{label}</span>
           <span
             aria-hidden
             className={cn(
@@ -83,7 +92,6 @@ export function AgentSwitcher({
               current?.currentStage ? "bg-warn" : current ? "bg-ok" : "bg-border-strong",
             )}
           />
-          <span className={cn("truncate", !current && "text-muted-foreground/70")}>{label}</span>
         </span>
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
       </button>
@@ -101,7 +109,10 @@ export function AgentSwitcher({
                   active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span className="truncate">{a.displayName}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <Blobatar seed={agentSeed(teamSlug, a.name)} size={18} />
+                  <span className="truncate">{a.displayName}</span>
+                </span>
                 {active && <Check className="h-3 w-3 shrink-0" />}
               </button>
             );

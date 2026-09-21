@@ -86,7 +86,10 @@ rules below — both closed, not up for reinterpretation.
   publishing" ship as *nothing to build* (decided 15 Sep 2026 — no mail provider, no recurring
   bill). Adding a second provider reopens that abuse gate in the same commit. There is still no
   way to send mail anywhere in the codebase; keep it that way unless a feature actually needs it.
-- Light theme by default, dark supported, a toggle on every page. Never a literal
+- **Dark theme by default** (21 Sep 2026), light supported, a toggle on every page. The default
+  lives in `ThemeScript`, which tests the stored value for `"light"` rather than for `"dark"` -
+  an absent value is a first visit, and reading it as "not dark" is what made light the default
+  before. Never a literal
   `bg-white`/`text-black`/hex color — use the token system (`--page-bg`, `--ink`, `--paper`,
   shadcn's `bg-background`/`text-foreground`). Status color goes through `text-err`/
   `bg-ok-soft`/etc., never a `text-red-700 dark:text-red-400` literal.
@@ -104,6 +107,12 @@ rules below — both closed, not up for reinterpretation.
   button is still the inverted near-black/white slab, no brand fill; four hues total in the
   product (`--accent` + ok/warn/err). A prior attempt to "add more colour" was rejected on
   sight — full rationale in the reference file.
+- **A team, an agent and a person are drawn as a blobatar** (`components/ui/blobatar.tsx`,
+  21 Sep 2026) - nobody uploads an avatar here and nothing in this product ever will. Seed
+  through `teamSeed`/`agentSeed`/`personSeed` and never off a display name: a display name is
+  edited, and a face that changes when an agent is renamed is decoration that lies. `agentSeed`
+  is qualified by team because two operators may both run a `triage`, and on the directory grid
+  they sit in the same row.
 - Mono is for tokens/ids/codes/numbers, never for sentences — and a nav label, a button, a
   field label, a page title and a table header are all sentences. Every one of those was 10–11px
   uppercase JetBrains Mono until 19 Sep 2026, which is how a rule stated in this file for weeks
@@ -204,8 +213,15 @@ rules below — both closed, not up for reinterpretation.
   keeps the two halves agreeing on "remaining". **Check and decrement in ONE
   call** (`consumeRun`): asking "may I?" then acting on the answer is one free
   run per browser tab, against the builder's own model key. Taken up front in
-  `beforeTurn`, refunded in `onChatResponse` only on `status === "error"` -
-  **never on abort**, where the model call was already made and paid for.
+  `beforeTurn` and settled in `onChatResponse` by `runWasBillable`: **a run is a
+  turn in which the agent used a TOOL**. A turn answered in words alone is
+  refunded (21 Sep 2026 - billing a greeting bills the conversation about the
+  work rather than the work), an error is refunded, and an **abort is not** -
+  the model call was already made and paid for. Per-tool-call billing ("agent
+  steps") was rejected: one sentence can fan out into fifteen steps, and a unit
+  the buyer cannot count before spending it is not one they can choose between.
+  The refund re-broadcasts `stranded_balance`, because `beforeTurn` already
+  showed the customer the decremented number.
   Refusal is the `MockLanguageModelV4` idiom, parameterised on `everGranted`,
   because "your month ran out" and "you have not started" are a renewal prompt
   and a pricing page. **`team_agents.metered` has to be pushed, not derived**:

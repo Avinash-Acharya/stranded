@@ -17,14 +17,14 @@ function applyTheme(dark: boolean) {
   }
 }
 
-// Light is the default (ThemeScript sets the class before first paint) -
-// this button only ever flips a class that's already there, it doesn't own
-// the initial decision. Starts rendered as "light" to match the server-sent
-// markup and ThemeScript's own default; the effect below corrects it to
-// whatever ThemeScript actually landed on (a returning visitor who picked
-// dark) before the user can see or interact with it.
+// Dark is the default (21 Sep 2026; ThemeScript sets the class before first
+// paint) - this button only ever flips a class that's already there, it
+// doesn't own the initial decision. Starts rendered as "dark" to match
+// ThemeScript's own default; the effect below corrects it to whatever
+// ThemeScript actually landed on (a visitor who picked light) before the
+// user can see or interact with it.
 export function ThemeToggle({ className }: { className?: string }) {
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, setIsDark] = useState(true);
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));
@@ -63,7 +63,7 @@ export function ThemeToggle({ className }: { className?: string }) {
  * half the page) as readily as on a plain background.
  */
 export function ThemeToggleIcon({ className }: { className?: string }) {
-  const [isDark, setIsDark] = useState(false);
+  const [isDark, setIsDark] = useState(true);
 
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
+import { Blobatar, teamSeed } from "@/components/ui/blobatar";
 import { cn } from "@/lib/utils";
 
 // BACK IN THE SIDEBAR (19 Sep 2026), and the switch is now data rather than a
@@ -32,15 +33,10 @@ import { cn } from "@/lib/utils";
 // TeamSwitcher's own single-team branch back when the switcher was behind a
 // flag; kept separate because AppShell has no org-count of its own and this is
 // what TeamSwitcher returns for that case anyway.
-export function TeamLabel({ name }: { name: string }) {
+export function TeamLabel({ name, slug }: { name: string; slug: string }) {
   return (
     <p className="mx-3 mb-1.5 flex items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-[13px] font-semibold shadow-raise">
-      <span
-        aria-hidden
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-foreground text-[10px] font-bold text-background"
-      >
-        {name.trim().charAt(0).toUpperCase()}
-      </span>
+      <Blobatar seed={teamSeed(slug)} size={20} />
       <span className="truncate">{name}</span>
     </p>
   );
@@ -63,10 +59,15 @@ export function TeamLabel({ name }: { name: string }) {
 export function TeamSwitcher({
   activeOrgId,
   activeOrgName,
+  activeOrgSlug,
   onNavigate,
 }: {
   activeOrgId: string;
   activeOrgName: string;
+  /** The seed for this team's blobatar, and the same slug its public agent
+   *  URLs carry - so the face beside the name here is the face a customer
+   *  sees on the directory. */
+  activeOrgSlug: string;
   onNavigate?: () => void;
 }) {
   const { data: orgs } = authClient.useListOrganizations();
@@ -109,7 +110,7 @@ export function TeamSwitcher({
   // Nothing to switch between and nothing to create: keep the plain label
   // the sidebar had before rather than a control that does nothing.
   if (orgs && orgs.length < 2 && canCreate === false) {
-    return <TeamLabel name={activeOrgName} />;
+    return <TeamLabel name={activeOrgName} slug={activeOrgSlug} />;
   }
 
   async function onSwitch(organizationId: string) {
@@ -136,15 +137,11 @@ export function TeamSwitcher({
         className="mx-3 mb-1.5 flex w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-left text-[13px] font-semibold shadow-raise transition-colors hover:bg-muted justify-between"
       >
         <span className="flex min-w-0 items-center gap-2">
-          {/* A team is now identifiable at a glance by its initial, which is
-              the only thing that fits in a 240px sidebar and still tells two
-              similarly-named teams apart. */}
-          <span
-            aria-hidden
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-foreground text-[10px] font-bold text-background"
-          >
-            {activeOrgName.trim().charAt(0).toUpperCase()}
-          </span>
+          {/* A team is identifiable at a glance by its own blobatar (21 Sep
+              2026). The initial it replaced told two teams apart only when
+              they started with different letters, and "Acme" vs "Apex" in a
+              240px sidebar is exactly the case it was there for. */}
+          <Blobatar seed={teamSeed(activeOrgSlug)} size={20} />
           <span className="truncate">{activeOrgName}</span>
         </span>
         <ChevronDown className={cn("h-3 w-3 shrink-0 transition-transform", open && "rotate-180")} />
@@ -164,7 +161,10 @@ export function TeamSwitcher({
                   active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <span className="truncate">{o.name}</span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <Blobatar seed={teamSeed(o.slug)} size={18} />
+                  <span className="truncate">{o.name}</span>
+                </span>
                 {switchingId === o.id ? (
                   <span className="shrink-0 normal-case tracking-normal">…</span>
                 ) : (

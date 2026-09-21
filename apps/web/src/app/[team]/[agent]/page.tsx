@@ -15,7 +15,6 @@ import {
   Server,
   Tag,
   TriangleAlert,
-  UserRound,
 } from "lucide-react";
 import { hasOperatorRunServer } from "@/lib/disclosure";
 import { createAuth } from "@/lib/auth";
@@ -25,6 +24,7 @@ import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans } from "./load-listing";
+import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { getOwnListing, listPublishedListings, type PublicListing } from "@/lib/listings";
@@ -351,9 +351,16 @@ function Listing({
       <section className="px-5 py-12 md:py-16">
         <div className="mx-auto grid w-full max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_220px]">
           <div>
-            <h1 className="mb-4 font-sans text-[32px] font-bold leading-tight tracking-tight sm:text-[40px]">
-              {listing.displayName}
-            </h1>
+            {/* The agent's face at the size a profile header earns, beside
+                the one place its name is set large. Same seed as every other
+                surface, so the creature a customer met on the directory is
+                the one that answers them in the chat. */}
+            <div className="mb-4 flex items-center gap-4">
+              <Blobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={56} />
+              <h1 className="min-w-0 font-sans text-[32px] font-bold leading-tight tracking-tight sm:text-[40px]">
+                {listing.displayName}
+              </h1>
+            </div>
             {listing.summary && (
               <p className="max-w-xl text-base leading-relaxed text-foreground/80">
                 {listing.summary}
@@ -376,7 +383,7 @@ function Listing({
               because that is the question a stranger asks first. */}
           <dl className="flex flex-col gap-4 border-t border-border pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-1">
             <RailFact
-              icon={<UserRound className="h-3.5 w-3.5" strokeWidth={1.5} />}
+              icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={14} />}
               label="Run by"
               value={listing.operatorName}
             />
@@ -863,7 +870,14 @@ function Pricing({
           </div>
         ))}
       </div>
+      {/* What the unit on those tiers actually means, before anybody buys
+          one (21 Sep 2026). A price per "run" reads as a price per message
+          until it is said otherwise. */}
       <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+        A run is counted when the agent does something — reads an account, searches, writes,
+        fetches. Answering you in words is free, and so is a turn that fails.
+      </p>
+      <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Billed by {listing.operatorName} through their own payment provider — Stranded never
         holds your card and takes no cut.{" "}
         <Link href={chatHref} className="underline underline-offset-2 hover:text-foreground">

@@ -1,0 +1,67 @@
+import { blobatarUri } from "blobatar/uri";
+import { cn } from "@/lib/utils";
+
+// A FACE FOR SOMETHING THAT HAS NO PICTURE (21 Sep 2026).
+//
+// Nobody uploads an avatar here - there is no upload anywhere in this
+// product and there is not going to be one - so a team, an agent and a
+// customer were all being drawn as either an initial in a square or nothing
+// at all. A deterministic blobatar is the same creature everywhere the same
+// name appears, costs no request and stores nothing.
+//
+// `blobatar/uri` RATHER THAN `@blobatar/react`. The React adapter is a
+// client component (it calls useMemo), and half the call sites here - the
+// directory grid, a listing page, the customer dashboard - are server
+// components. `blobatarUri` is a pure string function, so one component
+// works in both worlds and no page grows a "use client" boundary it did not
+// already have.
+//
+// THE SEED IS AN ADDRESS, NOT A DISPLAY NAME (see the helpers below). A
+// display name is edited; a blobatar that changes when somebody renames
+// their agent is not an identity, it is decoration that lies.
+
+/** A team, addressed by the slug that is already in its public URL. */
+export const teamSeed = (teamSlug: string) => `stranded:team:${teamSlug}`;
+
+/** One agent. Qualified by team, because `triage` belongs to whoever
+ *  registered it and two operators may both have one - on the directory grid
+ *  they sit in the same row. */
+export const agentSeed = (teamSlug: string, agentName: string) =>
+  `stranded:agent:${teamSlug}/${agentName}`;
+
+/** A person. The email is what every surface here already holds for the
+ *  signed-in account, and Google is the only sign-in method, so it is stable
+ *  for as long as the account is. */
+export const personSeed = (email: string) => `stranded:user:${email.trim().toLowerCase()}`;
+
+export function Blobatar({
+  seed,
+  size = 24,
+  title,
+  className,
+}: {
+  /** One of the three helpers above, never a raw display name. */
+  seed: string;
+  size?: number;
+  /** Only when the blobatar is the ONLY thing naming who it is for. Every
+   *  call site here prints the name beside it, so the default is decorative
+   *  and silent to a screen reader rather than saying the name twice. */
+  title?: string;
+  className?: string;
+}) {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={blobatarUri(seed, { background: "circle" })}
+      width={size}
+      height={size}
+      alt={title ?? ""}
+      aria-hidden={title ? undefined : true}
+      // Round is allowed here by the radius rule - an avatar is one of the
+      // two things that may be (CLAUDE.md). The ring is what keeps a pale
+      // blobatar from dissolving into a pale card.
+      className={cn("shrink-0 rounded-full ring-1 ring-border", className)}
+      style={{ width: size, height: size }}
+    />
+  );
+}

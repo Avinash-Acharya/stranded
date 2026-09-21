@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Menu, X, type LucideIcon } from "lucide-react";
 import { ThemeToggle } from "@/components/app/theme-toggle";
+import { Blobatar, personSeed } from "@/components/ui/blobatar";
 import { cn } from "@/lib/utils";
 
 // The chrome, extracted (15 Sep 2026) so the product has ONE shell and two
@@ -254,8 +255,9 @@ export function NavShell({
 
         <div className="border-t border-border p-4">
           {email && (
-            <p className="mb-2.5 truncate px-1 text-[12px] text-muted-foreground">
-              {email}
+            <p className="mb-2.5 flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
+              <Blobatar seed={personSeed(email)} size={18} />
+              <span className="truncate">{email}</span>
             </p>
           )}
           <ThemeToggle className="mb-2" />
@@ -375,13 +377,9 @@ export function NavShell({
           {email && (
             /* Decorative: the address itself is in the sidebar foot, two
                inches away and readable. This is the "which account am I in"
-               glance, not the answer. */
-            <span
-              aria-hidden
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-foreground text-[11px] font-semibold text-background"
-            >
-              {email.trim().slice(0, 2).toUpperCase()}
-            </span>
+               glance, not the answer - and two initials answered it badly,
+               because everyone on a team domain shares them. */
+            <Blobatar seed={personSeed(email)} size={28} />
           )}
         </header>
 

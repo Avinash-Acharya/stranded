@@ -6,6 +6,7 @@ import { Bot, CalendarClock, Receipt, Store, Terminal, Users } from "lucide-reac
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
+import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -183,6 +184,7 @@ function TeamSection({ team }: { team: MyTeam }) {
       <SectionHeader
         label={
           <>
+            <Blobatar seed={teamSeed(team.slug)} size={20} />
             {team.name}
             {/* Who runs these, stated on the page and not only in the Terms.
                 Our domain and our certificate are otherwise the only signal a
@@ -236,9 +238,12 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
   return (
     <Card hover className="flex flex-col p-5">
       <div className="mb-2 flex items-start justify-between gap-3">
-        <h3 className="min-w-0 truncate text-base font-semibold text-foreground">
-          {agent.displayName}
-        </h3>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Blobatar seed={agentSeed(team.slug, agent.name)} size={28} />
+          <h3 className="min-w-0 truncate text-base font-semibold text-foreground">
+            {agent.displayName}
+          </h3>
+        </div>
         {agent.suspended ? (
           // Said plainly, with no reason attached - a customer whose agent
           // stopped answering deserves to know that is why, and the operator's

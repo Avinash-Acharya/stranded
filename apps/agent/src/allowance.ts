@@ -271,10 +271,52 @@ export function consumeRun(
 }
 
 /**
+ * WHAT COUNTS AS A RUN (21 Sep 2026). The question this answers is "the
+ * customer said hi - do they pay for that?", and the answer is no.
+ *
+ * A RUN IS A TURN IN WHICH THE AGENT DID SOMETHING. "Something" is a tool
+ * call: reading a mailbox, searching the knowledge base, opening a page,
+ * writing a row. A turn that only produced sentences - a greeting, a
+ * clarifying question, "what can you do?", the agent asking which invoice
+ * was meant - costs the builder a little inference and costs the customer
+ * nothing. Billing those was billing for the conversation ABOUT the work
+ * rather than for the work, which is the complaint that produced this
+ * function; it is also what makes a twenty-run plan feel like eight, because
+ * half of a customer's turns are setup for the other half.
+ *
+ * WHY NOT BILL PER TOOL CALL INSTEAD (the "agent steps" model). The number
+ * would become unpredictable in the direction that hurts: one sentence from
+ * a customer can fan out into fifteen steps, and a plan whose unit the buyer
+ * cannot count before spending it is not a plan they can choose between. A
+ * turn is the unit they already understand - they typed it - and the
+ * builder's exposure to a runaway turn is bounded by the loop policy rather
+ * than by the meter.
+ *
+ * ABORT STILL COSTS. The model was called and the provider was paid; a
+ * refund there is free inference for anybody willing to press stop. An ERROR
+ * still does not cost, unchanged - that is our bug, not their turn.
+ *
+ * ponytail: the ceiling is that unlimited toolless chat is free against the
+ * builder's model key. What bounds it is the per-team trigger budget every
+ * chat turn already passes through (`recordTriggerFire`), not this function.
+ * If a builder is ever drained by conversation alone, the fix is a cheaper
+ * model for toolless turns, not billing for greetings.
+ */
+export function runWasBillable(
+  status: "completed" | "error" | "aborted",
+  usedTool: boolean,
+): boolean {
+  if (status === "error") return false;
+  if (status === "aborted") return true;
+  return usedTool;
+}
+
+/**
  * Put a consumed run back, into the grant it came out of.
  *
- * Called when a turn fails outright - the customer asked, the agent broke, and
- * charging for that is charging for our own bug. Deliberately NOT called when a
+ * Called when a turn was not billable - see `runWasBillable` for the two
+ * cases: the agent broke (charging for that is charging for our own bug), or
+ * it only talked and never reached for a tool. Deliberately NOT called when a
  * turn is aborted: the model call was already made and the builder has already
  * paid for those tokens, so refunding there would hand out free inference to
  * anybody willing to press stop.

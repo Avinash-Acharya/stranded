@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, PageHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
+import { Blobatar, agentSeed, personSeed } from "@/components/ui/blobatar";
 import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose-config-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -792,6 +793,20 @@ export default function ChatClient() {
     return "user";
   }
 
+  // The face beside that label. Seeded on the EMAIL wherever the sender is a
+  // real member, never on the label itself: a member shows as their username
+  // here and as their email in /org, and a person whose face changed between
+  // two screens would not be an identity.
+  function senderBlobSeed(m: ChatMessage): string {
+    const senderId = m.metadata?.senderId;
+    const member = senderId
+      ? teamMembers.find((tm) => tm.userId === senderId)
+      : teamMembers.length === 1
+        ? teamMembers[0]
+        : undefined;
+    return personSeed(member?.email ?? senderLabel(m));
+  }
+
   // No chat interface and no connection at all until an agent is actually
   // chosen - replaces /agents' own per-row "Chat ->" link (KB open decision
   // #19) entirely; picking which agent to talk to now happens only here.
@@ -939,7 +954,15 @@ export default function ChatClient() {
                 key={m.id}
                 className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
               >
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                  <Blobatar
+                    seed={
+                      m.role === "user"
+                        ? senderBlobSeed(m)
+                        : agentSeed(org.slug, agentName ?? "")
+                    }
+                    size={18}
+                  />
                   {m.role === "user" ? senderLabel(m) : m.role}
                 </p>
                 {/* Prose keeps a measure even though the row does not: the

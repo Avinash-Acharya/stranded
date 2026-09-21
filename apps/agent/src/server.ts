@@ -75,7 +75,7 @@ import {
   type EndUserTaskInput,
   MAX_END_USER_TASKS,
 } from "./end-user-schedules";
-import { isLowBalance } from "./allowance";
+import { isLowBalance, runWasBillable } from "./allowance";
 import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
   MAX_TRANSCRIPT_TURNS,
@@ -3072,6 +3072,16 @@ export class StrandedAgent extends Think<Env> {
   // one that can fail.
   private _consumedGrantKey: string | undefined;
 
+  // Did this turn actually DO anything? Set by `beforeToolCall` - so it
+  // counts every tool the model reached for, including the dynamic ones an
+  // MCP server contributes - and read-and-cleared by onChatResponse, which
+  // settles the meter. Same single-execution argument as the two fields
+  // above; and if it were ever lost the failure is a customer NOT being
+  // charged, which is the right way round.
+  //
+  // See `runWasBillable` for why a turn of pure conversation is free.
+  private _turnUsedTool = false;
+
   // Knowledge ingestion (Tier 1, pivot doc §9): the passages this turn's
   // `search_knowledge` calls returned, accumulated by the tool's own execute
   // and read-and-cleared by onChatResponse. Exactly the `_turnUsage` pattern
@@ -5471,6 +5481,11 @@ export class StrandedAgent extends Think<Env> {
   }
 
   async beforeToolCall(ctx: ToolCallContext): Promise<void> {
+    // The meter's definition of work, recorded before the tool can fail: a
+    // customer whose mailbox read came back empty still had their mailbox
+    // read, and a tool that throws has already cost the provider call that
+    // decided to call it.
+    this._turnUsedTool = true;
     await this.pushStage(stageLabelForTool(ctx.toolName));
   }
 
@@ -7160,10 +7175,33 @@ export class StrandedAgent extends Think<Env> {
     // already paid the provider for - refunding there would hand free
     // inference to anyone willing to press it.
     const consumedGrantKey = this._consumedGrantKey;
+    const usedTool = this._turnUsedTool;
     this._consumedGrantKey = undefined;
-    if (consumedGrantKey && result.status === "error") {
+    this._turnUsedTool = false;
+    if (consumedGrantKey && !runWasBillable(result.status, usedTool)) {
       const refundTeam = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
-      await refundTeam.refundRun(consumedGrantKey);
+      const left = await refundTeam.refundRun(consumedGrantKey, {
+        endUserId: this.instanceRef.endUserId!,
+        agentName: this.instanceRef.definitionName,
+      });
+      // The number on screen is the one beforeTurn broadcast on the way in,
+      // which is now one too low. Correct it over the same socket rather than
+      // leaving the customer to discover on their next message that they were
+      // not charged for the last one. Same frame, same shape - the client
+      // already handles it.
+      if (left) {
+        this.broadcast(
+          JSON.stringify({
+            type: "stranded_balance",
+            remaining: left.remaining,
+            granted: left.granted,
+            low: isLowBalance(left.remaining, left.granted),
+            out: left.remaining <= 0,
+            everGranted: left.everGranted,
+            resetsAt: left.resetsAt,
+          }),
+        );
+      }
     }
 
     if (result.status === "aborted") return;
