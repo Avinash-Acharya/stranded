@@ -651,6 +651,19 @@ export const agentListing = sqliteTable(
      *  browser supplied - see lib/listing-demo.ts. */
     demo: text("demo").notNull(),
     demoRecordedAt: integer("demo_recorded_at", { mode: "timestamp_ms" }),
+    /** THE AGENT'S OWN INSTRUCTIONS, published (21 Sep 2026). The builder's
+     *  CLAIM about what this agent does, in their own words, and a thing no
+     *  competitor in this category publishes. Nullable because every listing
+     *  written before this column existed has none, and a listing missing its
+     *  instructions should read as "not captured yet" rather than as an empty
+     *  prompt. */
+    instructions: text("instructions"),
+    /** JSON `AgentDisclosure` - the machine-generated TRUTH the instructions
+     *  above are checked against: which servers this agent reaches, who runs
+     *  each one, what it is switched on for. Derived on the agent Worker from
+     *  rows the agent actually runs on, never from anything typed into the
+     *  listing form. See apps/agent/src/disclosure.ts. */
+    disclosure: text("disclosure"),
     /** NULL means "not listed": either never published, or taken down. The
      *  agent still works and its customers still have it - publishing governs
      *  the directory and the public page, never access. */

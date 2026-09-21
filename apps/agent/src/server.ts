@@ -201,6 +201,7 @@ import {
   findBucketACredentialProvider,
   resolveBucketACredential,
 } from "./tools/bucket-a-credentials";
+import { buildDisclosure, type KnownServer } from "./disclosure";
 import {
   findVendorMcpServer,
   vendorMcpServers,
@@ -10927,6 +10928,90 @@ export default {
      * /api/team/approvals' fan-out above. `agentNamesForFanout` is what
      * keeps a `destroying` agent from being resurrected by the read.
      */
+    // WHAT THIS AGENT ACTUALLY HOLDS (21 Sep 2026) - the machine-generated
+    // half of a listing, and the trust doc's §5 control.
+    //
+    // READ BY `web` AT PUBLISH TIME and snapshotted onto `agent_listing`, the
+    // same way the demo transcript is. A live read from the public page would
+    // wake this team's Durable Objects for every passer-by, which is the
+    // exact thing `/<team>/<agent>` was changed to stop doing.
+    //
+    // NOT ROLE-GATED BEYOND THE TEAM TOKEN, because every field here is bound
+    // for a public page by design. The gate that matters is `web`'s: only the
+    // publish route asks for this, and only for an agent of the team its own
+    // token names.
+    //
+    // THE BUILDER CANNOT WRITE AROUND IT. Every field is derived from rows
+    // the agent actually runs on - the connected servers, the enabled tools,
+    // the live schedules - rather than from anything typed into a listing
+    // form. That is the whole point: the published instructions are a claim,
+    // and this is the check on it.
+    if (
+      url.pathname.startsWith("/api/team/agent/") &&
+      url.pathname.endsWith("/disclosure") &&
+      request.method === "GET"
+    ) {
+      const segments = url.pathname.slice("/api/team/agent/".length).split("/");
+      const name = decodeURIComponent(segments[0] ?? "");
+      if (!name || segments.length !== 2 || segments[1] !== "disclosure") {
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      const rows = await team.listAgents();
+      // Same rule the config route states: never address a name the registry
+      // does not currently call live, or a GET becomes a way to conjure a
+      // Durable Object into existence.
+      if (!agentNamesForFanout(rows).includes(name)) {
+        return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
+      }
+      const row = rows.find((r) => r.name === name);
+      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
+      await ensureDynamicVendorsLoaded(env);
+      const customRows = await team.listCustomMcpServers();
+      // THE CLASSIFICATION, and the only line in this route that decides
+      // anything. A catalog vendor was listed by Stranded, so the customer's
+      // sign-in is with that vendor. A custom row is a URL this team pasted,
+      // which Stranded neither runs nor vets - see disclosure.ts.
+      const knownServers: KnownServer[] = [
+        ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
+          id: v.id,
+          label: v.label,
+          url: v.url,
+          origin: "platform" as const,
+        })),
+        ...customRows.map((c) => ({
+          id: c.id,
+          label: c.label,
+          url: c.url,
+          origin: "operator" as const,
+        })),
+      ];
+      const summaryRpc = agent as unknown as {
+        getConnectionSummary(): Promise<AgentConnectionSummary>;
+      };
+      const [summary, config] = await Promise.all([
+        summaryRpc.getConnectionSummary(),
+        agent.getAgentEditConfig(),
+      ]);
+      return Response.json({
+        instructions: config.instructions,
+        disclosure: buildDisclosure({
+          connectedVendorIds: summary.vendors
+            .filter((v) => v.state === "connected" || v.state === "ready")
+            .map((v) => v.id),
+          knownServers,
+          tools: summary.tools,
+          tasks: config.tasks,
+          webhookEnabled: summary.webhook.configured && summary.webhook.enabled,
+          emailEnabled: summary.email.configured && summary.email.enabled,
+          slackEnabled: summary.slack.connected && summary.slack.enabled,
+          endUserMcp: row?.end_user_mcp === 1,
+          browserAccess: config.browserAccess,
+          sandbox: config.sandboxAccess,
+        }),
+      });
+    }
+
     if (url.pathname === "/api/team/connections/overview" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       const rows = await team.listAgents();

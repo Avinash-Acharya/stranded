@@ -3,6 +3,7 @@ import { mintAgentToken } from "@/lib/agent-token";
 import { mintEndUserTeamToken } from "@/lib/end-user-token";
 import { resolveTeamSlugById } from "@/lib/team-lookup";
 import { selectDemoTurns, type TranscriptTurn } from "@/lib/listing-demo";
+import { parseDisclosure, type AgentDisclosure } from "@/lib/disclosure";
 import { getOwnListing, unpublishListing, upsertListing } from "@/lib/listings";
 import { listPlans } from "@/lib/plans";
 
@@ -88,6 +89,47 @@ async function readRegistry(
       pricingNote: config.pricingNote ?? null,
     },
   };
+}
+
+/**
+ * The machine-generated half of the listing, read off the agent Worker.
+ *
+ * SNAPSHOTTED AT PUBLISH, not read live by the public page, for the reason
+ * `/<team>/<agent>` was changed to stop opening a WebSocket for passers-by: a
+ * live read would wake this team's Durable Objects on every visit. The cost
+ * is that a listing's capability list is as old as its last publish, which is
+ * the same trade the demo transcript already makes and is dated on the page
+ * in the same way.
+ *
+ * A FAILURE IS NEVER FATAL TO PUBLISHING. If the agent Worker cannot be
+ * reached, the listing goes out without this section rather than not at all -
+ * and the page renders the absence as "not captured" instead of inventing an
+ * agent that reaches nothing, which is the one wrong thing it could say.
+ */
+async function readDisclosure(
+  env: CloudflareEnv,
+  token: string,
+  name: string,
+): Promise<{ instructions: string | null; disclosure: AgentDisclosure | null }> {
+  try {
+    const res = await env.AGENT.fetch(
+      `https://agent/api/team/agent/${encodeURIComponent(name)}/disclosure`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!res.ok) return { instructions: null, disclosure: null };
+    const body = (await res.json()) as { instructions?: unknown; disclosure?: unknown };
+    return {
+      instructions: typeof body.instructions === "string" ? body.instructions : null,
+      // Through the same parser the read path uses, so a shape this route
+      // never anticipated is dropped here rather than stored and thrown on by
+      // a public page.
+      disclosure: parseDisclosure(
+        body.disclosure === undefined ? null : JSON.stringify(body.disclosure),
+      ),
+    };
+  } catch {
+    return { instructions: null, disclosure: null };
+  }
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ name: string }> }) {
@@ -196,6 +238,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   }
   const demo = selection.ok ? selection.turns : [];
 
+  const disclosed = await readDisclosure(env, minted.token, name);
+
   await upsertListing(env.DB, {
     organizationId: minted.teamId,
     agentName: name,
@@ -205,6 +249,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     purpose: agent.purpose,
     pricingNote: copy.pricingNote,
     demo,
+    instructions: disclosed.instructions,
+    disclosure: disclosed.disclosure,
     publishedAt: body.draft ? null : new Date(),
   });
 

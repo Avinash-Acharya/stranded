@@ -12,9 +12,12 @@ import {
   Lock,
   MessageSquare,
   Receipt,
+  Server,
   Tag,
+  TriangleAlert,
   UserRound,
 } from "lucide-react";
+import { hasOperatorRunServer } from "@/lib/disclosure";
 import { createAuth } from "@/lib/auth";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
@@ -412,6 +415,18 @@ function Listing({
         </Band>
       )}
 
+      {listing.disclosure && (
+        <Band>
+          <Reaches listing={listing} />
+        </Band>
+      )}
+
+      {listing.instructions?.trim() && (
+        <Band className="bg-sunken">
+          <Instructions listing={listing} />
+        </Band>
+      )}
+
       {listing.demo.length > 0 && (
         <Band>
           <Demo listing={listing} />
@@ -427,10 +442,20 @@ function Listing({
       <Band>
         <BandTitle>What you should know</BandTitle>
         <div className="grid grid-cols-1 gap-px overflow-hidden rounded-md border border-border bg-border sm:grid-cols-3">
+          {/* TWO VERSIONS, BECAUSE THE TRUE ONE DEPENDS ON THE AGENT. This
+              said flatly that the operator never sees a connected account -
+              true of a credential Stranded stores, and false where the agent
+              reaches a service through a server the operator runs. Which of
+              those applies is exactly what the disclosure band above knows,
+              so the claim is now made from that rather than from a hope. */}
           <Fact
             icon={<Lock className="h-4 w-4" strokeWidth={1.5} />}
             title="Your accounts stay yours"
-            body={`If this agent needs to sign in somewhere as you, you connect that account yourself and ${listing.operatorName} never sees it. Disconnect it and Stranded throws the access away.`}
+            body={
+              hasOperatorRunServer(listing.disclosure)
+                ? `Accounts Stranded stores for you are yours alone - ${listing.operatorName} never sees those. But this agent also reaches a server they run, and an account connected through it is reached by their software. Revoke at the service itself to be certain.`
+                : `If this agent needs to sign in somewhere as you, you connect that account yourself and ${listing.operatorName} never sees it. Disconnect it and Stranded throws the access away.`
+            }
           />
           <Fact
             icon={<KeyRound className="h-4 w-4" strokeWidth={1.5} />}
@@ -507,6 +532,176 @@ function RailFact({
 // Every turn below was really produced by this agent, on the customer path,
 // and the publish route is what guarantees that - the builder picks which
 // messages, never what they say (lib/listing-demo.ts).
+/**
+ * WHAT THIS AGENT CAN ACTUALLY REACH, and who is on the other end.
+ *
+ * MACHINE-GENERATED, and that is the point. Everything else on this page is
+ * the operator's words - the summary, the purpose, the instructions below.
+ * This band is derived from the rows the agent runs on, snapshotted when they
+ * pressed Publish, and it is the only thing here they cannot write around.
+ *
+ * THE WARNING IS THE WHOLE FEATURE. A connection to a vendor Stranded listed
+ * and a connection to a server the operator runs themselves look identical in
+ * every other surface of this product, and they are not the same risk: in the
+ * second case the sign-in happens with the operator's server, so they may hold
+ * a live grant to your account that disconnecting at Stranded does not touch.
+ * A visitor reading one line on this page should be able to tell which kind
+ * they are about to sign in to.
+ */
+function Reaches({ listing }: { listing: PublicListing }) {
+  const disclosure = listing.disclosure;
+  if (!disclosure) return null;
+  const flagged = hasOperatorRunServer(disclosure);
+  const captured = listing.publishedAt
+    ? new Date(listing.publishedAt).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      })
+    : null;
+
+  return (
+    <>
+      <BandTitle>What it can reach</BandTitle>
+
+      {disclosure.connections.length > 0 ? (
+        <ul className="mb-6 max-w-2xl space-y-px overflow-hidden rounded-md border border-border bg-border">
+          {disclosure.connections.map((connection) => (
+            <li key={connection.id} className="bg-paper px-4 py-3">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="text-[15px] font-medium">{connection.label}</span>
+                {connection.host && (
+                  <span className="font-mono text-[12px] text-foreground/60">
+                    {connection.host}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[13px] text-foreground/70">
+                {connection.origin === "platform" ? (
+                  <>Listed by Stranded. You sign in to this service yourself.</>
+                ) : (
+                  <>
+                    <span className="font-medium text-err">
+                      Operated by {listing.operatorName}, not by Stranded.
+                    </span>{" "}
+                    Your account is reached through their own server.
+                  </>
+                )}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mb-6 max-w-2xl text-[15px] leading-relaxed text-foreground/80">
+          Nothing outside Stranded. This agent reaches no other service.
+        </p>
+      )}
+
+      {flagged && (
+        <div className="mb-6 flex max-w-2xl gap-3 rounded-md border-2 border-err px-4 py-3">
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-err" strokeWidth={1.5} />
+          <p className="text-[13px] leading-relaxed">
+            <strong className="font-medium">This operator runs their own server.</strong>{" "}
+            Accounts you connect through it are reached by software {listing.operatorName}
+            controls and Stranded does not vet. Disconnecting here stops Stranded calling it;
+            only the service&rsquo;s own settings page revokes what that server holds.
+          </p>
+        </div>
+      )}
+
+      <dl className="grid max-w-2xl grid-cols-1 gap-x-8 gap-y-3 text-[13px] sm:grid-cols-2">
+        <div>
+          <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+            Can be started by
+          </dt>
+          <dd className="mt-1">{disclosure.triggers.join(", ")}</dd>
+        </div>
+        {disclosure.schedules.length > 0 && (
+          <div>
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+              Runs on its own
+            </dt>
+            <dd className="mt-1 space-y-0.5">
+              {disclosure.schedules.map((schedule) => (
+                <div key={schedule.name}>
+                  {schedule.name}{" "}
+                  <span className="font-mono text-[12px] text-foreground/60">
+                    {schedule.schedule}
+                  </span>
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
+        {disclosure.tools.length > 0 && (
+          <div>
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+              Built-in tools
+            </dt>
+            <dd className="mt-1 font-mono text-[12px]">{disclosure.tools.join(", ")}</dd>
+          </div>
+        )}
+        {disclosure.browserAccess !== "off" && (
+          <div>
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+              Open web
+            </dt>
+            <dd className="mt-1">
+              {disclosure.browserAccess === "drive"
+                ? "Can open pages and click through them"
+                : "Can read pages"}
+            </dd>
+          </div>
+        )}
+        {disclosure.sandbox && (
+          <div>
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+              Code execution
+            </dt>
+            <dd className="mt-1">Runs code in a sandbox with no network access</dd>
+          </div>
+        )}
+      </dl>
+
+      {captured && (
+        <p className="mt-6 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/50">
+          <Server className="h-3.5 w-3.5" strokeWidth={1.5} />
+          Read from the agent itself on {captured}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * THE OPERATOR'S INSTRUCTIONS, PUBLISHED (21 Sep 2026).
+ *
+ * Nobody else in this category does this - not Pickaxe, not MindStudio, not
+ * Stammer. The objection is that it gives the product away, and for a real
+ * vertical agent it does not: the value is in the knowledge base, the
+ * connections and the model choice, and reading a legal-intake agent's prompt
+ * does not hand you the firm's precedent library. Where the prompt IS most of
+ * the product, publishing selects against that, which is the intended effect.
+ *
+ * A CLAIM, NOT A GUARANTEE, and the page says so in those words. The band
+ * above is the check on it.
+ */
+function Instructions({ listing }: { listing: PublicListing }) {
+  if (!listing.instructions?.trim()) return null;
+  return (
+    <>
+      <BandTitle>What it was told to do</BandTitle>
+      <p className="mb-5 max-w-2xl text-[13px] leading-relaxed text-foreground/60">
+        The operator&rsquo;s own instructions to this agent, published in full. They say what it
+        is meant to do; the section above says what it can actually reach.
+      </p>
+      <pre className="max-w-2xl overflow-x-auto whitespace-pre-wrap rounded-md border border-border bg-paper px-4 py-4 font-mono text-[12px] leading-relaxed text-foreground/85">
+        {listing.instructions}
+      </pre>
+    </>
+  );
+}
+
 function Demo({ listing }: { listing: PublicListing }) {
   const recorded = listing.demoRecordedAt
     ? new Date(listing.demoRecordedAt).toLocaleDateString(undefined, {

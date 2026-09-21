@@ -397,6 +397,20 @@ function ListingTab({
           ))}
         </ul>
 
+        {/* SAID BEFORE THE BUTTON, NOT AFTER (21 Sep 2026). Publishing now
+            puts this agent's INSTRUCTIONS on its public page, in full, plus a
+            machine-generated list of what it reaches and who runs each server.
+            A builder discovering that from the live page would be the worst
+            possible way to learn it, so it is stated here, above the control
+            that does it. */}
+        <p className="mb-4 rounded-md border border-border bg-sunken px-3 py-2 text-[13px] leading-relaxed text-muted-foreground">
+          Publishing also puts your agent&rsquo;s <strong className="font-medium">instructions</strong>{" "}
+          on its public page, together with a list of what it connects to and which of those
+          servers you run yourself. That list is read from the agent, not written here, and it
+          is what a stranger weighs before signing in. Scheduled-task prompts and anything you
+          have pasted as a credential are never published.
+        </p>
+
         {drifted.length > 0 && (
           <p className="mb-4 flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />

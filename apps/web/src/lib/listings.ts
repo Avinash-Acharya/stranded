@@ -2,6 +2,7 @@ import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { parseDemo, type TranscriptTurn } from "./listing-demo";
+import { parseDisclosure, type AgentDisclosure } from "./disclosure";
 
 // READS AND WRITES OF THE PUBLIC LISTING INDEX - see `agent_listing` in
 // schema.ts for why this one table lives in D1 rather than on a Durable
@@ -37,6 +38,13 @@ export type PublicListing = {
   pricingNote: string | null;
   demo: TranscriptTurn[];
   demoRecordedAt: string | null;
+  /** The agent's own instructions, as published. Null on a listing written
+   *  before the column existed - "not captured yet", not "no instructions". */
+  instructions: string | null;
+  /** What the agent actually reaches, machine-generated. Null for the same
+   *  reason, and rendered as absent rather than as an agent with nothing
+   *  connected - those are very different claims. */
+  disclosure: AgentDisclosure | null;
   publishedAt: string | null;
 };
 
@@ -49,6 +57,8 @@ type Row = {
   pricingNote: string | null;
   demo: string;
   demoRecordedAt: Date | null;
+  instructions: string | null;
+  disclosure: string | null;
   publishedAt: Date | null;
   teamSlug: string | null;
   operatorName: string;
@@ -70,6 +80,8 @@ function toPublic(row: Row): PublicListing {
     pricingNote: row.pricingNote,
     demo: parseDemo(row.demo),
     demoRecordedAt: row.demoRecordedAt?.toISOString() ?? null,
+    instructions: row.instructions,
+    disclosure: parseDisclosure(row.disclosure),
     publishedAt: row.publishedAt?.toISOString() ?? null,
   };
 }
@@ -83,6 +95,8 @@ const SELECTION = {
   pricingNote: schema.agentListing.pricingNote,
   demo: schema.agentListing.demo,
   demoRecordedAt: schema.agentListing.demoRecordedAt,
+  instructions: schema.agentListing.instructions,
+  disclosure: schema.agentListing.disclosure,
   publishedAt: schema.agentListing.publishedAt,
   teamSlug: schema.organization.slug,
   operatorName: schema.organization.name,
@@ -229,6 +243,8 @@ export async function upsertListing(
     purpose: string | null;
     pricingNote: string | null;
     demo: TranscriptTurn[];
+    instructions: string | null;
+    disclosure: AgentDisclosure | null;
     publishedAt: Date | null;
   },
 ): Promise<void> {
@@ -249,6 +265,11 @@ export async function upsertListing(
     // own timestamps and a conversation can be older than the decision to
     // publish it, which is the thing a reader wants dated.
     demoRecordedAt: now,
+    instructions: input.instructions,
+    // Stored as text so the column is one thing rather than nine, and read
+    // back through a parser that tolerates a shape written by an older
+    // deploy - see `parseDisclosure`.
+    disclosure: input.disclosure ? JSON.stringify(input.disclosure) : null,
     publishedAt: input.publishedAt,
     updatedAt: now,
   };
