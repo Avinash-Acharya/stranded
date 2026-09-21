@@ -21,13 +21,13 @@ describe("sanitizeProperties", () => {
         kind: "scheduled",
         durationMs: 1234,
         isError: false,
-        toolNames: ["recall", "get_activity"],
+        toolNames: ["search_knowledge", "get_activity"],
       }),
     ).toEqual({
       kind: "scheduled",
       durationMs: 1234,
       isError: false,
-      toolNames: ["recall", "get_activity"],
+      toolNames: ["search_knowledge", "get_activity"],
     });
   });
 

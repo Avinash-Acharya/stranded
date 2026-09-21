@@ -672,9 +672,10 @@ export default function OrgPage() {
               actually is: your own coding agent reaching into this workspace.
               Nobody using a published agent ever touches it. */}
           <p className="mb-2 text-[13px] leading-relaxed text-foreground/70">
-            Reach this workspace from your own coding agent — what your agents have
-            learned, what they have been doing, and running one on demand. This is for
-            building; it is not part of what the people using your agents see.
+            Reach this workspace from your own coding agent — search what you have
+            loaded into an agent&rsquo;s knowledge base, see what your agents have been
+            doing, and run one on demand. This is for building; it is not part of what
+            the people using your agents see.
           </p>
           <p className="mb-5 text-[13px] leading-relaxed text-muted-foreground">
             Pick your tool — the steps change, the endpoint doesn&rsquo;t.

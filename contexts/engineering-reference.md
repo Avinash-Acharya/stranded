@@ -778,6 +778,39 @@ worth holding on to:
   re-checked in the OAuth callback, because the ten minutes a `state` is valid for is exactly
   the window in which a builder withdraws it.
 
+**The inbound MCP server caught up with the pivot (21 Sep 2026).** The
+builder's endpoint (`/api/mcp/t/<slug>`) still led with `recall`, a search over
+the team's shared memory. That was the old product. The app dropped `/memory`
+from the sidebar when it was rebuilt around one agent at a time - app-shell.tsx
+says so in as many words, and points at the per-agent knowledge base as what
+replaced it - but the tool set nobody had reread went on advertising it. Two
+things are worth keeping from the fix:
+
+- **The replacement is the same name and the same store as the agent's own
+  tool.** `search_knowledge` on the MCP server reads `TeamDO.searchAgentKnowledge`
+  and renders through `renderKnowledgeHits`, which is exactly what
+  `tools/search-knowledge.ts` does mid-turn. A builder in their editor and their
+  agent in a run are now looking at one index through one name. The KB §16 frame
+  comes along for free, which matters more here than it does in a turn: the
+  caller is a model in somebody's editor, and the passages are a document that
+  may have been fetched rather than written.
+- **The `agent_default` fallback was a live bug, not just a stale string.** Every
+  name-optional route in the product moved to `primaryAgentName` on 15 Sep 2026
+  when builders started naming their own primary; this file was missed. The
+  symptom was not a stray Durable Object - the registry check immediately below
+  it caught the invented name - but a flat "Unknown or unavailable agent
+  'agent_default'" on every `run_agent` and `get_task` that omitted the name, on
+  every team created since. The three handlers now share one `rejectUnknown`,
+  mirroring the end-user server's helper of the same name, and it takes
+  `string | null` so a team with no usable primary gets a sentence instead of a
+  guess.
+
+`mcp-server.ts` cannot be unit-tested here (it takes a live Team DO stub and an
+ExecutionContext, and there is no `@cloudflare/vitest-pool-workers` in this
+repo), so `mcp-server.test.ts` scans its source - the `web-links.test.ts` idiom,
+for the same reason: the values are assembled inside a closure at request time,
+which is precisely why nothing was checking them.
+
 **The price, the docs, the FAQ, the blog and customer documents (21 Sep 2026).**
 One pass, five surfaces, and four of them were asked for as one instruction. What is
 worth keeping:

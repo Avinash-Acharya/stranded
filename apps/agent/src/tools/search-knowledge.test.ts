@@ -15,12 +15,14 @@ describe("searchKnowledgeTool", () => {
     expect(Object.keys(tools)).toEqual(["search_knowledge"]);
   });
 
-  // The model picks between three read tools that all sound like "search".
-  // If the description does not say which is which, it picks wrong.
-  it("distinguishes itself from recall and search_history in its description", () => {
+  // The model picks between read tools that all sound like "search". If the
+  // description does not say which is which, it picks wrong.
+  it("distinguishes itself from search_history in its description", () => {
     const description = searchKnowledgeTool(async () => []).search_knowledge.description ?? "";
-    expect(description).toContain("recall");
     expect(description).toContain("search_history");
+    // `recall` is gone from the product (21 Sep 2026). Naming a tool the
+    // agent does not have is worse than naming none.
+    expect(description).not.toContain("recall");
   });
 
   it("passes the query through and renders the hits", async () => {

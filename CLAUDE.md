@@ -314,6 +314,22 @@ rules below — both closed, not up for reinterpretation.
   not on the builder's vault shelf. A customer can `resume` their own install after the hourly
   cap trips: the builder cannot reach that Durable Object, so without it one busy hour silences
   the agent in that workspace for good.
+- **The builder's inbound MCP server offers `search_knowledge`, and an omitted
+  `agentName` means the REGISTRY'S primary** (21 Sep 2026). Its first tool was
+  `recall`, which searched the team's shared memory - the pre-pivot product. Team
+  memory is not what this does any more: `/memory` came off the sidebar when the app
+  was rebuilt around one agent at a time, and the per-agent knowledge base replaced
+  it. The endpoint kept advertising the old thing for a week, so a builder connecting
+  their editor was handed a tool for a feature that is gone, sitting where the one
+  they want should be. It is deliberately the SAME NAME and the same Vectorize index
+  as the agent's own `search_knowledge` tool - the editor reads exactly what the agent
+  reads. The second half is the same file's other bug: `agentName` fell back to the
+  literal `agent_default`, which the registry check one line below then rejected on
+  every team whose builder named their own primary. It goes through
+  `primaryAgentName` now, like every other name-optional route, and `null` stays
+  `null` rather than becoming a string `getAgentByName` would lazily create a Durable
+  Object for. `mcp-server.test.ts` scans the source for both, because the values are
+  built inside a closure at request time and nothing else can see them.
 - **A customer's DOCUMENT never travels as a file part, and the conversion IS the
   gate** (21 Sep 2026). An image rides inline in the chat frame and is stripped at
   `beforeTurn` when `end_user_uploads` is off. A document cannot: a DO WebSocket frame

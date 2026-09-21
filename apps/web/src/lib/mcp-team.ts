@@ -99,7 +99,7 @@ export function selectMcpTeam(input: {
   }
 
   // Several teams and nothing to break the tie. Refusing is right - silently
-  // picking one would attach a terminal to the wrong team's memory, which is
+  // picking one would attach a terminal to the wrong team's agents, which is
   // the single worst failure this product can have - but the refusal has to
   // hand back the exact URLs that do work.
   return {

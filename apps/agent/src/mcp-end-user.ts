@@ -17,12 +17,13 @@ import type { TeamDO } from "./team";
 // the reasons are not stylistic:
 //
 //   - The tools are genuinely different, not a subset. The builder's server
-//     exposes `recall` (this team's shared memory), `get_activity` (every
-//     agent's turns, with their text) and `run_agent` (which for a member
-//     writes an approval row). None of those are things a customer may see or
-//     do - team memory is the operator's, the activity log carries other
-//     people's conversations, and there is no approval relationship between a
-//     customer and a team they are not in.
+//     exposes `search_knowledge` (any of their agents' ingested documents),
+//     `get_activity` (every agent's turns, with their text) and `run_agent`
+//     (which for a member writes an approval row). None of those are things a
+//     customer may see or do - a knowledge base is the operator's reference
+//     material, the activity log carries other people's conversations, and
+//     there is no approval relationship between a customer and a team they are
+//     not in.
 //   - The identity types are disjoint by construction (`identity.ts`'s two
 //     strict inverses). A single server taking `Identity | EndUserIdentity`
 //     would put a `typeof` branch between a customer and a team's memory, and
