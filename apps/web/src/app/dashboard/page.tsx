@@ -184,7 +184,7 @@ function TeamSection({ team }: { team: MyTeam }) {
       <SectionHeader
         label={
           <>
-            <Blobatar seed={teamSeed(team.slug)} size={20} />
+            <Blobatar seed={teamSeed(team.slug)} size={26} />
             {team.name}
             {/* Who runs these, stated on the page and not only in the Terms.
                 Our domain and our certificate are otherwise the only signal a
@@ -239,7 +239,7 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
     <Card hover className="flex flex-col p-5">
       <div className="mb-2 flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Blobatar seed={agentSeed(team.slug, agent.name)} size={28} />
+          <Blobatar seed={agentSeed(team.slug, agent.name)} size={40} />
           <h3 className="min-w-0 truncate text-base font-semibold text-foreground">
             {agent.displayName}
           </h3>

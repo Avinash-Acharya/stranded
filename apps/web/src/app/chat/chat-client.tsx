@@ -962,7 +962,7 @@ export default function ChatClient() {
                         ? senderBlobSeed(m)
                         : agentSeed(org.slug, agentName ?? "")
                     }
-                    size={18}
+                    size={26}
                     // `thinking` for as long as this turn is open, and only on
                     // the message being streamed - a finished answer whose
                     // face is still pondering reads as an agent stuck on it.

@@ -88,7 +88,7 @@ export function AgentSwitcher({
           {activeAgent && (
             <LiveBlobatar
               seed={agentSeed(teamSlug, activeAgent)}
-              size={20}
+              size={28}
               // Same thing the warn dot beside it says, said with a face: an
               // agent mid-build is an agent thinking. Pinned, so this one
               // stops cycling for as long as that is true.
@@ -121,7 +121,7 @@ export function AgentSwitcher({
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Blobatar seed={agentSeed(teamSlug, a.name)} size={18} />
+                  <Blobatar seed={agentSeed(teamSlug, a.name)} size={24} />
                   <span className="truncate">{a.displayName}</span>
                 </span>
                 {active && <Check className="h-3 w-3 shrink-0" />}

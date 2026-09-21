@@ -37,7 +37,7 @@ export const personSeed = (email: string) => `stranded:user:${email.trim().toLow
 
 export function Blobatar({
   seed,
-  size = 24,
+  size = 32,
   title,
   expression,
   className,
@@ -59,15 +59,17 @@ export function Blobatar({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={blobatarUri(seed, { background: "circle", expression })}
+      src={blobatarUri(seed, { expression })}
       width={size}
       height={size}
       alt={title ?? ""}
       aria-hidden={title ? undefined : true}
-      // Round is allowed here by the radius rule - an avatar is one of the
-      // two things that may be (CLAUDE.md). The ring is what keeps a pale
-      // blobatar from dissolving into a pale card.
-      className={cn("shrink-0 rounded-full ring-1 ring-border", className)}
+      // NO BACKDROP AND NO FRAME (21 Sep 2026). The body IS the avatar -
+      // blobatar's own default - and a disc behind it turned every face into
+      // a chip of pale grey that fought the dark theme. Nothing to clip
+      // either: a sun's rays and a nub's bumps sit outside the body circle,
+      // and `rounded-full` was cutting them off.
+      className={cn("shrink-0", className)}
       style={{ width: size, height: size }}
     />
   );

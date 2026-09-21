@@ -777,7 +777,7 @@ export function AgentChat({
                   is away, before there is a transcript row to carry it. */}
               <LiveBlobatar
                 seed={agentSeed(teamSlug, agentName)}
-                size={64}
+                size={96}
                 pinned={working ? thinking : undefined}
                 className="mb-4"
               />
@@ -806,11 +806,11 @@ export function AgentChat({
                       an earlier answer is finished, and a transcript of faces
                       all pondering says the agent is stuck. */}
                   {m.role === "user" ? (
-                    <Blobatar seed={personSeed(viewerEmail ?? "you")} size={18} />
+                    <Blobatar seed={personSeed(viewerEmail ?? "you")} size={26} />
                   ) : (
                     <Blobatar
                       seed={agentSeed(teamSlug, agentName)}
-                      size={18}
+                      size={26}
                       expression={m === streamingMessage && working ? thinking : undefined}
                     />
                   )}

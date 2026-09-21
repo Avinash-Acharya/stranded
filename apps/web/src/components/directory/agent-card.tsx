@@ -37,7 +37,7 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
       className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:border-border-strong"
     >
       <div className="flex items-center gap-2.5">
-        <Blobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={28} />
+        <Blobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={40} />
         <h3 className="min-w-0 truncate text-[15px] font-medium leading-snug tracking-tight text-foreground">
           {listing.displayName}
         </h3>
@@ -54,7 +54,7 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
         {/* The operator's own blobatar where a generic person icon was: on a
             grid, "who runs this" is the fact a reader scans down, and the
             same face is beside their name on every listing they publish. */}
-        <Fact icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={14} />}>
+        <Fact icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={20} />}>
           {listing.operatorName}
         </Fact>
         <Fact icon={<Receipt className="h-3.5 w-3.5" strokeWidth={1.5} />}>

@@ -256,7 +256,7 @@ export function NavShell({
         <div className="border-t border-border p-4">
           {email && (
             <p className="mb-2.5 flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
-              <Blobatar seed={personSeed(email)} size={18} />
+              <Blobatar seed={personSeed(email)} size={24} />
               <span className="truncate">{email}</span>
             </p>
           )}
@@ -379,7 +379,7 @@ export function NavShell({
                inches away and readable. This is the "which account am I in"
                glance, not the answer - and two initials answered it badly,
                because everyone on a team domain shares them. */
-            <Blobatar seed={personSeed(email)} size={28} />
+            <Blobatar seed={personSeed(email)} size={34} />
           )}
         </header>
 

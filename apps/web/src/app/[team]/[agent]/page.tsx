@@ -357,7 +357,7 @@ function Listing({
                 surface, so the creature a customer met on the directory is
                 the one that answers them in the chat. */}
             <div className="mb-4 flex items-center gap-4">
-              <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={56} />
+              <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={88} />
               <h1 className="min-w-0 font-sans text-[32px] font-bold leading-tight tracking-tight sm:text-[40px]">
                 {listing.displayName}
               </h1>
@@ -384,7 +384,7 @@ function Listing({
               because that is the question a stranger asks first. */}
           <dl className="flex flex-col gap-4 border-t border-border pt-6 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-1">
             <RailFact
-              icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={14} />}
+              icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={20} />}
               label="Run by"
               value={listing.operatorName}
             />
