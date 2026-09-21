@@ -184,6 +184,18 @@ export interface AgentProfileRow {
    * propose_config.
    */
   sandbox_access: number;
+  /**
+   * WHICH HOSTS THIS AGENT MAY OPEN ON THE OPEN WEB (21 Sep 2026). A JSON
+   * array of hostnames; empty or absent means unrestricted.
+   *
+   * Same security posture as `browser_access` beside it, and for a sharper
+   * version of the same reason: this is the leash on the grant that column
+   * hands out, so an agent able to edit it is an agent that can read a
+   * hostile page and then widen its own reach on the strength of what the
+   * page said (KB §16). Absent from `AgentProfileWrite`, never patchable
+   * through applyConfigPatch or propose_config.
+   */
+  egress_hosts: string | null;
 }
 
 /**
@@ -209,7 +221,11 @@ export interface AgentProfileRow {
  */
 export type AgentProfileWrite = Omit<
   AgentProfileRow,
-  "end_user_schedules" | "end_user_uploads" | "browser_access" | "sandbox_access"
+  | "end_user_schedules"
+  | "end_user_uploads"
+  | "browser_access"
+  | "sandbox_access"
+  | "egress_hosts"
 >;
 
 /** Whether this agent's customers may manage their own schedules. Defaults

@@ -1,4 +1,5 @@
 import type { ToolSet } from "ai";
+import { isEgressAllowed } from "./egress";
 
 /**
  * MAY THIS AGENT LOOK AT THE WEB, AND HOW HARD (18 Sep 2026)?
@@ -151,6 +152,54 @@ export function withBrowserCeiling(
               kind === "read"
                 ? `This agent has used its page reads for today (${BROWSER_READS_PER_DAY}). Answer from what you already have, and say that you could not open anything new.`
                 : `This agent has used its browser sessions for today (${BROWSER_DRIVES_PER_DAY}). Answer from what you already have, and say that you could not drive a browser.`,
+          };
+        }
+        return original(input, options);
+      },
+    } as typeof definition;
+  }
+  return wrapped;
+}
+
+/**
+ * Refuse a page the builder has not declared (21 Sep 2026).
+ *
+ * WRAPS THE READ RUNG ONLY. The quick actions take a `url` argument, which is
+ * a thing that can be checked; `browser_execute` takes TypeScript, and a
+ * navigation inside code we do not parse cannot be. See egress.ts - the list
+ * is enforced where it can be, `drive` is honest about being unrestricted,
+ * and the agent's listing says which applies.
+ *
+ * AN EMPTY LIST IS A NO-OP, so this costs nothing for every agent that has
+ * not opted in, and applying the wrapper unconditionally is cheaper to reason
+ * about than deciding whether to apply it.
+ *
+ * REFUSES AS A TOOL RESULT, not as a throw. A thrown error becomes a failed
+ * tool call, marks the connection suspect and reads to the model as "broken";
+ * a returned refusal tells it the truth - this page is not one this agent may
+ * open - which it can say to the person who asked.
+ */
+export function withEgressAllowlist(tools: ToolSet, hosts: string[]): ToolSet {
+  if (hosts.length === 0) return tools;
+  const wrapped: ToolSet = {};
+  for (const [name, definition] of Object.entries(tools)) {
+    const original = definition.execute;
+    if (typeof original !== "function") {
+      wrapped[name] = definition;
+      continue;
+    }
+    wrapped[name] = {
+      ...definition,
+      execute: async (input: never, options: never) => {
+        const target = (input as { url?: unknown } | null)?.url;
+        // No URL means inline HTML, which the SDK also accepts and which
+        // reaches nothing. Nothing to allow or refuse.
+        if (typeof target === "string" && !isEgressAllowed(target, hosts)) {
+          return {
+            error: "host_not_allowed",
+            message:
+              `This agent may only open pages on: ${hosts.join(", ")}. ` +
+              "Say that you could not open that address, and do not try another way to reach it.",
           };
         }
         return original(input, options);

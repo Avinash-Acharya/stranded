@@ -647,9 +647,23 @@ function Reaches({ listing }: { listing: PublicListing }) {
               Open web
             </dt>
             <dd className="mt-1">
-              {disclosure.browserAccess === "drive"
-                ? "Can open pages and click through them"
-                : "Can read pages"}
+              {/* THE ALLOWLIST, WHERE THERE IS ONE, AND THE TRUTH WHERE THERE
+                  IS NOT. A driven agent cannot be allowlisted at all - the
+                  model writes the navigation - so it says "any website"
+                  rather than showing a list nothing enforces. */}
+              {disclosure.browserAccess === "drive" ? (
+                "Can open any website and click through it"
+              ) : disclosure.egressHosts.length > 0 ? (
+                <>
+                  Can read pages on{" "}
+                  <span className="font-mono text-[12px]">
+                    {disclosure.egressHosts.join(", ")}
+                  </span>{" "}
+                  and nowhere else
+                </>
+              ) : (
+                "Can read pages on any website"
+              )}
             </dd>
           </div>
         )}

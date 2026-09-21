@@ -202,6 +202,7 @@ import {
   resolveBucketACredential,
 } from "./tools/bucket-a-credentials";
 import { buildDisclosure, type KnownServer } from "./disclosure";
+import { parseEgressHosts, validateEgressHosts } from "./egress";
 import {
   findVendorMcpServer,
   vendorMcpServers,
@@ -3266,6 +3267,15 @@ export class StrandedAgent extends Think<Env> {
       // Column already exists - expected on every call after the first.
     }
     try {
+      // NULL rather than '[]' as the default, and they mean the same thing to
+      // `parseEgressHosts`: unrestricted. A column defaulting to "deny
+      // everything" would switch off every agent that browses today, on
+      // deploy, with no warning - see egress.ts.
+      this.sql`ALTER TABLE agent_profile ADD COLUMN egress_hosts TEXT`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN sandbox_access INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
@@ -6171,6 +6181,25 @@ export class StrandedAgent extends Think<Env> {
     return browserAccessFromRow(this.getAgentProfileRow());
   }
 
+  /** The hosts this agent may open, or an empty list for unrestricted. */
+  private egressHosts(): string[] {
+    return parseEgressHosts(this.getAgentProfileRow()?.egress_hosts);
+  }
+
+  /**
+   * Set the browser allowlist. A HUMAN-ONLY GRANT, for the sharper version of
+   * the reason `setBrowserAccess` gives: this is the leash on that grant, and
+   * an agent that could widen its own leash after reading a page is the whole
+   * of KB §16 in one method.
+   */
+  async setEgressHosts(hosts: string[]): Promise<void> {
+    this.ensureAgentProfileReady();
+    // Stored as NULL when empty so "unrestricted" has one spelling in the
+    // column rather than two.
+    const value = hosts.length > 0 ? JSON.stringify(hosts) : null;
+    this.sql`UPDATE agent_profile SET egress_hosts = ${value} WHERE id = 1`;
+  }
+
   /** Whether this instance's customers may attach an image. Resolves against
    *  the DEFINITION's profile on an end-user instance, the same way the
    *  schedules grant does - it is never a property of the customer's own DO. */
@@ -6588,6 +6617,7 @@ export class StrandedAgent extends Think<Env> {
     // applyConfigPatch, so no amount of hostile page content can widen it.
     const browserTools = browserToolsFor({
       access: this.browserAccessLevel(),
+      allowedHosts: this.egressHosts(),
       browser: this.env.BROWSER,
       loader: this.env.LOADER,
       ctx: this.ctx,
@@ -6798,6 +6828,8 @@ export class StrandedAgent extends Think<Env> {
      *  browser-access.ts for what each rung costs, and whose bill it
      *  lands on. */
     browserAccess: BrowserAccess;
+    /** Hosts this agent may open. Empty means unrestricted - see egress.ts. */
+    egressHosts: string[];
     /** Has the builder switched code execution on for this agent? The
      *  builder's half of the gate. */
     sandboxAccess: boolean;
@@ -6807,6 +6839,7 @@ export class StrandedAgent extends Think<Env> {
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
       browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
+      egressHosts: parseEgressHosts(this.getAgentProfileRow()?.egress_hosts),
       sandboxAccess: sandboxAccessFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
@@ -9067,6 +9100,7 @@ export default {
           // browser `propose_config` can ask for, and the thing asking
           // would be a model that had just read a web page.
           browserAccess?: string;
+          allowedHosts?: unknown;
           // The fifth (18 Sep 2026): may this agent run code? Only half a
           // grant on its own - the team's add-on is the other half and is
           // an operator switch. Same reason as every field above for not
@@ -9187,6 +9221,20 @@ export default {
           access === "off"
             ? "browser access off"
             : `browser access set to ${access}`,
+        );
+      }
+      if (body.allowedHosts !== undefined) {
+        // Validated rather than trusted, same as the rung above it: a
+        // malformed entry silently dropped would be an allowlist a builder
+        // believes is narrower than it is, which is the one way this feature
+        // can be worse than not having it.
+        const parsed = validateEgressHosts(body.allowedHosts);
+        if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+        await agent.setEgressHosts(parsed.hosts);
+        changeParts.push(
+          parsed.hosts.length === 0
+            ? "browser allowlist cleared"
+            : `browser allowlist set to ${parsed.hosts.join(", ")}`,
         );
       }
       if (typeof body.sandboxAccess === "boolean") {
@@ -11050,6 +11098,7 @@ export default {
           slackEnabled: summary.slack.connected && summary.slack.enabled,
           endUserMcp: row?.end_user_mcp === 1,
           browserAccess: config.browserAccess,
+          egressHosts: config.egressHosts,
           sandbox: config.sandboxAccess,
         }),
       });

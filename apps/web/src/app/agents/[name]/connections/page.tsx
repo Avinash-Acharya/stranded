@@ -55,6 +55,7 @@ export default function AgentConnectionsPage() {
           <BrowserAccessCard
             agentName={ctx.name}
             access={ctx.config.browserAccess ?? "off"}
+            allowedHosts={ctx.config.egressHosts ?? []}
             canManage={ctx.canManage}
             onSaved={ctx.invalidate}
           />

@@ -32,6 +32,7 @@ const BASE = {
   slackEnabled: false,
   endUserMcp: false,
   browserAccess: "off" as const,
+  egressHosts: [] as string[],
   sandbox: false,
 };
 
@@ -120,5 +121,30 @@ describe("buildDisclosure", () => {
     });
     expect(JSON.stringify(d)).not.toContain("prompt");
     expect(d.schedules[0]).toEqual({ name: "Morning", schedule: "0 8 * * *", timezone: "UTC" });
+  });
+});
+
+describe("the browser allowlist on a listing", () => {
+  it("is published on the read rung, sorted", () => {
+    const d = buildDisclosure({
+      ...BASE,
+      connectedVendorIds: [],
+      browserAccess: "read",
+      egressHosts: ["zeta.example", "alpha.example"],
+    });
+    expect(d.egressHosts).toEqual(["alpha.example", "zeta.example"]);
+  });
+
+  it("is EMPTY on the driven rung, however many hosts were declared", () => {
+    // `drive` cannot be allowlisted - the model writes the navigation inside
+    // TypeScript - so publishing a list there would advertise a restriction
+    // nothing enforces. That is worse than publishing none.
+    const d = buildDisclosure({
+      ...BASE,
+      connectedVendorIds: [],
+      browserAccess: "drive",
+      egressHosts: ["alpha.example"],
+    });
+    expect(d.egressHosts).toEqual([]);
   });
 });

@@ -14,6 +14,7 @@ describe("parseDisclosure", () => {
       schedules: [{ name: "Morning", schedule: "0 8 * * *", timezone: "UTC" }],
       triggers: ["Chat", "Schedule"],
       browserAccess: "read",
+      egressHosts: ["example.com"],
       sandbox: true,
     });
     expect(parseDisclosure(raw)).toEqual({
@@ -22,6 +23,7 @@ describe("parseDisclosure", () => {
       schedules: [{ name: "Morning", schedule: "0 8 * * *", timezone: "UTC" }],
       triggers: ["Chat", "Schedule"],
       browserAccess: "read",
+      egressHosts: ["example.com"],
       sandbox: true,
     });
   });
@@ -62,5 +64,20 @@ describe("parseDisclosure", () => {
     // Absent is not the same as safe, but the page renders the whole band as
     // missing in that case rather than drawing an unwarranted warning.
     expect(hasOperatorRunServer(null)).toBe(false);
+  });
+});
+
+describe("the browser allowlist in a snapshot", () => {
+  it("is empty for a listing published before the field existed", () => {
+    // Absent means unrestricted, which is what the page says in words. It
+    // must never read as "restricted to nothing".
+    expect(parseDisclosure(JSON.stringify({ browserAccess: "read" }))?.egressHosts).toEqual([]);
+  });
+
+  it("drops anything in the list that is not text", () => {
+    const parsed = parseDisclosure(
+      JSON.stringify({ egressHosts: ["example.com", 7, null] }),
+    );
+    expect(parsed?.egressHosts).toEqual(["example.com"]);
   });
 });

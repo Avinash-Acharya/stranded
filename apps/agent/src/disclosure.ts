@@ -62,6 +62,10 @@ export interface AgentDisclosure {
   /** Which of the seven triggers can start a run on this agent. */
   triggers: string[];
   browserAccess: "off" | "read" | "drive";
+  /** Hosts the agent may open, when the builder has declared any. Empty means
+   *  it can open anything - which the listing says in those words rather than
+   *  by showing an empty list. */
+  egressHosts: string[];
   sandbox: boolean;
 }
 
@@ -110,6 +114,7 @@ export function buildDisclosure(input: {
   slackEnabled: boolean;
   endUserMcp: boolean;
   browserAccess: "off" | "read" | "drive";
+  egressHosts: string[];
   sandbox: boolean;
 }): AgentDisclosure {
   const byId = new Map(input.knownServers.map((s) => [s.id, s]));
@@ -154,6 +159,11 @@ export function buildDisclosure(input: {
       .map((t) => ({ name: t.name, schedule: t.schedule, timezone: t.timezone })),
     triggers,
     browserAccess: input.browserAccess,
+    // ONLY MEANINGFUL ON THE `read` RUNG. `drive` cannot be allowlisted - the
+    // model writes the navigation inside TypeScript - so carrying the list on
+    // a driven agent would publish a restriction that is not enforced. See
+    // egress.ts.
+    egressHosts: input.browserAccess === "read" ? [...input.egressHosts].sort() : [],
     sandbox: input.sandbox,
   };
 }

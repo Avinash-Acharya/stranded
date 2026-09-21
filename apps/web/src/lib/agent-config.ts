@@ -63,6 +63,8 @@ export type AgentConfigResponse = {
    *  rendered without the UI being updated to say what it costs. Read
    *  defensively anyway: an older Worker answers without the field. */
   browserAccess: "off" | "read" | "drive";
+  /** Hosts this agent may open on the `read` rung. Empty means anywhere. */
+  egressHosts: string[];
   /** Has the builder switched code execution on for this agent (18 Sep
    *  2026)? Half a grant on its own - see `sandboxAddon`. */
   sandboxAccess: boolean;

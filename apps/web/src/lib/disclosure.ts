@@ -33,6 +33,9 @@ export interface AgentDisclosure {
   schedules: DisclosedSchedule[];
   triggers: string[];
   browserAccess: "off" | "read" | "drive";
+  /** Hosts the agent may open. Empty means unrestricted, which the page says
+   *  in words rather than by rendering nothing. */
+  egressHosts: string[];
   sandbox: boolean;
 }
 
@@ -88,6 +91,9 @@ export function parseDisclosure(raw: string | null): AgentDisclosure | null {
       source.browserAccess === "read" || source.browserAccess === "drive"
         ? source.browserAccess
         : "off",
+    egressHosts: Array.isArray(source.egressHosts)
+      ? source.egressHosts.filter((h): h is string => typeof h === "string")
+      : [],
     sandbox: source.sandbox === true,
   };
 }

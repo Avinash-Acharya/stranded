@@ -67,19 +67,41 @@ const RUNGS: Array<{ value: Rung; title: string; blurb: string; note?: string }>
 export function BrowserAccessCard({
   agentName,
   access,
+  allowedHosts,
   canManage,
   onSaved,
 }: {
   agentName: string;
   access: Rung;
+  /** Hosts this agent may open. Empty means anywhere. */
+  allowedHosts: string[];
   canManage: boolean;
   /** Re-read the agent config, so the tab and this control cannot disagree
    *  after a write. */
   onSaved: () => void;
 }) {
   const [value, setValue] = useState<Rung>(access);
+  const [hosts, setHosts] = useState(allowedHosts.join("\n"));
+  const [savingHosts, setSavingHosts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function saveHosts() {
+    setSavingHosts(true);
+    setError(null);
+    const result = await patchAgentConfig(agentName, {
+      allowedHosts: hosts
+        .split(/[\n,]/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    });
+    setSavingHosts(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    onSaved();
+  }
 
   async function choose(next: Rung) {
     if (next === value) return;
@@ -150,6 +172,46 @@ export function BrowserAccessCard({
           </label>
         ))}
       </fieldset>
+
+      {/* THE ALLOWLIST, and it appears only on the rung where it is real.
+          On `read` every page the agent opens arrives as a `url` argument
+          this platform can check before the request is made. On `drive` the
+          model writes the navigation inside TypeScript, so there is nothing
+          to check - offering the field there would be a promise nothing
+          keeps, which is worse than not offering it. The agent Worker's
+          egress.ts carries the full reasoning. */}
+      {value === "read" && (
+        <div className="mt-5 border-t border-border pt-4">
+          <label
+            htmlFor={`allowed-hosts-${agentName}`}
+            className="block text-[13px] font-semibold text-foreground"
+          >
+            Only these sites
+          </label>
+          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+            One domain per line. Subdomains are included, so <code>example.com</code> also allows
+            <code> docs.example.com</code>. Leave it empty and the agent can read any page.
+            Anything you list here is shown on the agent&rsquo;s public page, where it is the
+            strongest thing a stranger can be told about its reach.
+          </p>
+          <textarea
+            id={`allowed-hosts-${agentName}`}
+            className="mt-3 h-24 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-[12px] leading-relaxed"
+            placeholder="example.com&#10;docs.example.org"
+            value={hosts}
+            disabled={!canManage || savingHosts}
+            onChange={(event) => setHosts(event.target.value)}
+          />
+          <button
+            type="button"
+            className="mt-2 rounded-md border border-border px-3 py-1.5 text-[13px] hover:bg-muted disabled:opacity-60"
+            disabled={!canManage || savingHosts}
+            onClick={() => saveHosts()}
+          >
+            {savingHosts ? "Saving\u2026" : "Save list"}
+          </button>
+        </div>
+      )}
 
       {/* The safety sentence, and it belongs here rather than in a doc.
           Anything an agent reads off the web is somebody else's text, and

@@ -4,6 +4,7 @@ import type { BrowserBinding, QuickActionBinding } from "agents/browser";
 import {
   QUICK_ACTION_TOOLS,
   withBrowserCeiling,
+  withEgressAllowlist,
   type BrowserAccess,
 } from "./browser-access";
 
@@ -41,12 +42,20 @@ export function browserToolsFor(options: {
   loader: WorkerLoader | undefined;
   ctx: DurableObjectState;
   take: (kind: "read" | "drive") => Promise<boolean>;
+  /** Hosts this agent may open. Empty means unrestricted - see egress.ts. */
+  allowedHosts: string[];
 }): ToolSet {
-  const { access, browser, loader, ctx, take } = options;
+  const { access, browser, loader, ctx, take, allowedHosts } = options;
   if (access === "off" || !browser) return {};
 
+  // THE ALLOWLIST GOES INSIDE THE CEILING, so a refused host does not spend
+  // one of the day's page reads. Being told "not that address" should not
+  // cost the same as opening a page.
   const read = withBrowserCeiling(
-    createQuickActionTools({ browser, actions: [...QUICK_ACTION_TOOLS] }),
+    withEgressAllowlist(
+      createQuickActionTools({ browser, actions: [...QUICK_ACTION_TOOLS] }),
+      allowedHosts,
+    ),
     "read",
     () => take("read"),
   );
@@ -57,6 +66,10 @@ export function browserToolsFor(options: {
   // driving half, rather than losing both or gaining an unsandboxed one.
   if (access !== "drive" || !loader) return read;
 
+  // `drive` IS NOT ALLOWLISTED, and cannot be - the model writes the
+  // navigation, inside TypeScript, and there is no argument to inspect. The
+  // listing says so rather than this pretending otherwise. See egress.ts.
+  //
   // `quickActions: false` because we already built them above, with their
   // own ceiling. Left at the default they would be created a second time,
   // unleashed, and silently shadow the counted copies.
