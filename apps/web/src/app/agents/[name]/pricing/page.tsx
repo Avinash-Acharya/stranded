@@ -242,7 +242,7 @@ function HowThisWorks() {
       <ul className="mt-3 space-y-2 text-[13px] leading-relaxed text-muted-foreground">
         <li>
           <strong className="text-foreground">You take the money.</strong> Paste the checkout
-          link from your own processor — Stripe, Razorpay, anything. We never hold a key to it,
+          link from your own Stripe account. We never hold a key to it,
           never charge a card, and take no cut.
         </li>
         <li>
@@ -407,7 +407,7 @@ function TierCard({
           hint={
             minor === 0
               ? "Free tiers do not need one."
-              : "From your own processor. A Stripe Payment Link, a Razorpay page — whatever takes the money."
+              : "A Stripe Payment Link from your own account — the page that actually takes the money."
           }
         >
           <Input

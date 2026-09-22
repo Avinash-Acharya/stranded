@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { attachMandate, disarmAutoTopup } from "@/lib/auto-topup";
 import { syncBillingCredit } from "@/lib/billing";
-import { verifyDodoWebhook } from "@/lib/dodo";
+import { creditableCents, verifyDodoWebhook } from "@/lib/dodo";
 import { recordWalletEntry } from "@/lib/wallet";
 
 // LAYER 1's WEBHOOK (21 Sep 2026) - Dodo telling us a builder paid US.
@@ -100,8 +100,14 @@ export async function POST(request: Request) {
     return done("applied", "auto top-up disarmed");
   }
 
-  if (typeof event.amountCents !== "number" || event.amountCents <= 0) {
-    return done("ignored", "payment carried no positive amount");
+  // NOT `event.amountCents` - that is the buyer's currency, tax included, and
+  // reading it as US cents credited a ₹1,759.67 charge as $1,759.67. See
+  // `creditableCents`, which is where the arithmetic and the reasoning live.
+  const creditCents = creditableCents(event);
+  if (creditCents === null) {
+    // 200: a retry cannot add the settlement fields, and a payment we cannot
+    // price in dollars is a human's problem rather than a delivery failure.
+    return done("unmatched", "could not price the payment in USD");
   }
 
   // THE ORGANIZATION IS NOT CHECKED AGAINST D1, deliberately, and the reason
@@ -114,7 +120,7 @@ export async function POST(request: Request) {
   // anyway, and the insert failing is the right outcome for that.
   const credited = await recordWalletEntry(env.DB, {
     organizationId: event.organizationId,
-    amountCents: event.amountCents,
+    amountCents: creditCents,
     kind: "topup",
     note: event.paymentId ? `Dodo payment ${event.paymentId}` : "Dodo top-up",
     // The PAYMENT, not the delivery - see the header. Falls back to the

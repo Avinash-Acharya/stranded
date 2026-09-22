@@ -1,8 +1,10 @@
 import { ImageResponse } from "next/og";
+import { blobatar } from "blobatar/blob";
 import { headers } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getPublishedListing } from "@/lib/listings";
 import { listPlansBySlug, planFromLabel } from "@/lib/plans";
+import { agentSeed } from "@/components/ui/blobatar";
 import { loadListing } from "./load-listing";
 
 // THE CARD A SHARED LISTING LINK UNFURLS INTO (17 Sep 2026).
@@ -119,6 +121,33 @@ function clamp(text: string, max: number): string {
   return `${kept.trimEnd()}…`;
 }
 
+/**
+ * THE AGENT'S FACE, AS A BASE64 SVG DATA URI (22 Sep 2026).
+ *
+ * The card named the agent and said what it cost, but two agents unfurled
+ * into two pieces of the same grey typography - and the face is the one
+ * thing on this product that already tells them apart at a glance, in the
+ * sidebar, on the directory grid and at the top of the listing itself. A
+ * link preview that drops it is the only place the agent appears without it.
+ *
+ * `blobatar/blob` RATHER THAN `blobatar/uri`, which every other call site
+ * uses. `blobatarUri` percent-encodes, and satori's data-URI reader is only
+ * dependable on the base64 form - so the markup is taken raw here and
+ * encoded the way satori wants. Same seed as everywhere else
+ * (`agentSeed`), so this is the same creature the page draws, not a second
+ * one that happens to look similar.
+ *
+ * Rendered from the TEAM SLUG AND AGENT NAME IN THE URL even though nothing
+ * else on this card may come from there - and that is not a hole in the rule
+ * above. A blobatar is a hash of its seed: it carries no text, so there is
+ * no arbitrary string to render, and it is only ever drawn on a card that a
+ * published listing already filled in.
+ */
+function faceUri(teamSlug: string, agentName: string): string {
+  const svg = blobatar(agentSeed(teamSlug, agentName), { size: 512 });
+  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf-8").toString("base64")}`;
+}
+
 export default async function Image({
   params,
 }: {
@@ -230,11 +259,12 @@ export default async function Image({
           <div style={{ display: "flex" }}>DIRECTORY</div>
         </div>
 
-        <div style={{ display: "flex", flexDirection: "column" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 56 }}>
+        <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
           <div
             style={{
               display: "flex",
-              fontSize: title.length > 26 ? 66 : 86,
+              fontSize: title.length > 26 ? 60 : 78,
               lineHeight: 1.04,
               letterSpacing: -2,
             }}
@@ -251,7 +281,7 @@ export default async function Image({
               style={{
                 display: "flex",
                 marginTop: 26,
-                maxWidth: 950,
+                maxWidth: 620,
                 fontSize: 27,
                 lineHeight: 1.45,
                 color: "#3d3d3d",
@@ -259,6 +289,11 @@ export default async function Image({
             >
               {clamp(blurb, 150)}
             </div>
+          )}
+        </div>
+          {listing && (
+            /* eslint-disable-next-line @next/next/no-img-element */
+            <img src={faceUri(team, agent)} width={300} height={300} alt="" />
           )}
         </div>
 

@@ -278,9 +278,18 @@ export interface DodoEvent {
   id: string;
   type: string;
   organizationId: string | null;
-  /** Settled amount in minor units, as Dodo converted it. */
+  /** The amount CHARGED, in the buyer's own currency and minor units, tax
+   *  included. Almost never the number to credit - see `creditableCents`. */
   amountCents: number | null;
   currency: string | null;
+  /** Tax inside `amountCents`, same currency. */
+  taxCents: number | null;
+  /** What Dodo settles to US, in `settlementCurrency`. This is the pair that
+   *  matters: the wallet is denominated in USD and a buyer may pay in any
+   *  currency Dodo supports. */
+  settlementAmountCents: number | null;
+  settlementTaxCents: number | null;
+  settlementCurrency: string | null;
   paymentId: string | null;
   /** Set on the subscription events, and on a payment made against a mandate.
    *  The handle `chargeOnDemand` needs, and the thing an arming has to store
@@ -363,8 +372,59 @@ export async function verifyDodoWebhook(params: {
       organizationId: typeof metadata.organizationId === "string" ? metadata.organizationId : null,
       amountCents: typeof data.total_amount === "number" ? data.total_amount : null,
       currency: typeof data.currency === "string" ? data.currency : null,
+      taxCents: typeof data.tax === "number" ? data.tax : null,
+      settlementAmountCents:
+        typeof data.settlement_amount === "number" ? data.settlement_amount : null,
+      settlementTaxCents:
+        typeof data.settlement_tax === "number" ? data.settlement_tax : null,
+      settlementCurrency:
+        typeof data.settlement_currency === "string" ? data.settlement_currency : null,
       paymentId: typeof data.payment_id === "string" ? data.payment_id : null,
       subscriptionId: typeof data.subscription_id === "string" ? data.subscription_id : null,
     },
   };
+}
+
+/**
+ * HOW MANY US CENTS OF WALLET ONE PAYMENT BUYS, or null when that cannot be
+ * told from the event.
+ *
+ * FOUND BY PAYING FOR ONE (22 Sep 2026), which is the only reason it was
+ * found at all. A $15.00 top-up paid from India was billed as ₹1,759.67 and
+ * credited 175,967 cents - a hundred and seventeen times what was bought -
+ * because this read `total_amount` and the wallet is denominated in USD.
+ * Every test until then paid in dollars, so every test passed.
+ *
+ * TWO THINGS ARE WRONG WITH `total_amount` AND BOTH MATTER:
+ *
+ *   - IT IS IN THE BUYER'S CURRENCY. Dodo is merchant of record, so they
+ *     price in whatever the buyer sees and settle to us in ours. `currency`
+ *     is right there on the event and was being ignored.
+ *   - IT INCLUDES TAX. GST, VAT and sales tax are collected by Dodo and
+ *     remitted to a government; none of it is service we owe the builder, so
+ *     crediting it would put the buyer's tax authority on our balance sheet
+ *     as deferred revenue.
+ *
+ * So the answer is the SETTLEMENT pair, net of settlement tax - what actually
+ * reaches us, in the currency the wallet is kept in. On the payment that
+ * exposed this: settlement_amount 1770, settlement_tax 270, settlement
+ * currency USD, net 1500 - exactly the $15.00 asked for, arrived at from the
+ * event alone.
+ *
+ * The same-currency fallback exists because the settlement fields are not
+ * documented as guaranteed on every event shape, and a USD payment's own
+ * total minus its own tax is the identical number. Anything else RETURNS
+ * NULL and the route parks it: a payment we cannot price is one a human
+ * should look at, and guessing here writes money into a ledger.
+ */
+export function creditableCents(event: DodoEvent): number | null {
+  if (event.settlementCurrency === "USD" && typeof event.settlementAmountCents === "number") {
+    const net = event.settlementAmountCents - (event.settlementTaxCents ?? 0);
+    return net > 0 ? net : null;
+  }
+  if (event.currency === "USD" && typeof event.amountCents === "number") {
+    const net = event.amountCents - (event.taxCents ?? 0);
+    return net > 0 ? net : null;
+  }
+  return null;
 }

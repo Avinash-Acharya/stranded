@@ -99,10 +99,29 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
         }
       />
 
+      {/* STRIPE'S OWN WORDMARK, IN STRIPE'S OWN BLURPLE (22 Sep 2026). The
+          card names one processor and only one, so the name is drawn the way
+          its owner draws it rather than set in our typeface - a builder
+          scanning this page for "where do I plug my payments in" finds a mark
+          they already recognise before they read a word. It is the official
+          small wordmark asset, unmodified and on no background of ours, which
+          is what Stripe's brand terms ask for; blurple therefore arrives in
+          the image and NOT as a fifth hue in the token system (CLAUDE.md:
+          four hues, `--accent` plus ok/warn/err). Nothing else on this page
+          borrows the colour. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/logos/stripe.png"
+        alt="Stripe"
+        width={72}
+        height={30}
+        className="mt-3 h-[30px] w-auto"
+      />
+
       <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
-        Stripe tells us when somebody pays you, so we can give them the runs they bought. We
-        never call Stripe back, hold no key to your account, and cannot move your money — this
-        is a one-way message from them to us.
+        Stripe is the one processor Stranded reads. It tells us when somebody pays you, so we
+        can give them the runs they bought. We never call Stripe back, hold no key to your
+        account, and cannot move your money — this is a one-way message from them to us.
       </p>
 
       {!endpoint && (

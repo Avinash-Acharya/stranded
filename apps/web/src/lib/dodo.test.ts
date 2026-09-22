@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { keyMaterial, parseWebhookSignature, verifyDodoWebhook } from "./dodo";
+import { creditableCents, keyMaterial, parseWebhookSignature, verifyDodoWebhook } from "./dodo";
+import type { DodoEvent } from "./dodo";
 
 // THE SIGNATURE IS THE ENTIRE AUTHENTICATION on Layer 1's webhook - there is
 // no path secret and no endpoint id in front of it, unlike Layer 2's route -
@@ -93,6 +94,10 @@ describe("verifyDodoWebhook", () => {
       organizationId: "org_abc",
       amountCents: 2000,
       currency: "USD",
+      taxCents: null,
+      settlementAmountCents: null,
+      settlementTaxCents: null,
+      settlementCurrency: null,
       paymentId: "pay_123",
       subscriptionId: null,
     });
@@ -228,5 +233,59 @@ describe("the mandate events", () => {
       now: NOW,
     });
     expect(result.ok === true && result.event?.type).toBe("subscription.cancelled");
+  });
+});
+
+// WHAT ONE PAYMENT IS WORTH IN WALLET, which is not what the buyer was
+// charged. Every case here is from a real test-mode payment made on 22 Sep
+// 2026: a $15.00 top-up bought from India, billed ₹1,759.67, settled $17.70
+// with $2.70 of that being tax.
+describe("creditableCents", () => {
+  const event = (over: Partial<DodoEvent> = {}): DodoEvent => ({
+    id: "msg_1",
+    type: "payment.succeeded",
+    organizationId: "org_abc",
+    amountCents: null,
+    currency: null,
+    taxCents: null,
+    settlementAmountCents: null,
+    settlementTaxCents: null,
+    settlementCurrency: null,
+    paymentId: "pay_123",
+    subscriptionId: null,
+    ...over,
+  });
+
+  it("credits the settlement net of tax, never the foreign total", () => {
+    expect(
+      creditableCents(
+        event({
+          amountCents: 175_967,
+          currency: "INR",
+          taxCents: 25_810,
+          settlementAmountCents: 1770,
+          settlementTaxCents: 270,
+          settlementCurrency: "USD",
+        }),
+      ),
+    ).toBe(1500);
+  });
+
+  it("falls back to the charge itself when it was already in dollars", () => {
+    expect(creditableCents(event({ amountCents: 2000, currency: "USD", taxCents: 200 }))).toBe(
+      1800,
+    );
+  });
+
+  it("refuses rather than guesses when nothing on the event is in dollars", () => {
+    expect(creditableCents(event({ amountCents: 175_967, currency: "INR" }))).toBeNull();
+  });
+
+  it("refuses a settlement that is entirely tax", () => {
+    expect(
+      creditableCents(
+        event({ settlementAmountCents: 270, settlementTaxCents: 270, settlementCurrency: "USD" }),
+      ),
+    ).toBeNull();
   });
 });
