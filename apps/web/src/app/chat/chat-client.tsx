@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowUp } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -16,8 +17,8 @@ import { ProposeConfigCard, type ProposedConfig } from "@/components/app/propose
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { SkeletonCardGrid } from "@/components/ui/skeleton";
+import { formatElapsed, TurnSteps, useTurnSteps } from "@/components/app/turn-steps";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { cn } from "@/lib/utils";
 
@@ -86,14 +87,6 @@ const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 5_000, 10_000, 15_000];
 // agent that was archived or destroyed will never accept a connection again,
 // and silently retrying it forever is how a tab burns a laptop battery.
 const MAX_RECONNECT_ATTEMPTS = RECONNECT_DELAYS_MS.length;
-
-function formatElapsed(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
 
 // Open decision #19, closed: which agent DO this tab talks to travels as
 // `?agent=<name>` (set by /agents/:name's "Open chat" link, or a card in
@@ -204,6 +197,7 @@ export default function ChatClient() {
   // own "load earlier" click the next time the agent replies).
   const [visibleCount, setVisibleCount] = useState(VISIBLE_MESSAGE_WINDOW);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   // Whether the viewport was already at (or very near) the bottom before
   // the transcript grew - only auto-follow new content when the user hasn't
   // scrolled away to read history, same "stick to bottom" convention
@@ -252,6 +246,11 @@ export default function ChatClient() {
     explicitAgentParam ??
     (!agentsLoaded ? null : selectableAgents.length === 1 ? selectableAgents[0].name : null);
   agentNameRef.current = agentName;
+
+  // Every stage this turn has been through, rather than only the current one
+  // - see turn-steps.tsx. Cleared by the next turn starting, so the account
+  // of the work survives the answer landing on top of it.
+  const steps = useTurnSteps(stage, turnStartedAt, agentName ?? undefined);
 
   const agentDisplayName = agents.find((a) => a.name === agentName)?.displayName ?? null;
 
@@ -651,8 +650,36 @@ export default function ChatClient() {
     const text = input.trim();
     if (!text) return;
     setInput("");
+    // A send is always an intent to watch the answer, whatever was being
+    // read a moment ago.
+    stickToBottomRef.current = true;
     await sendText(text);
   }
+
+  // Enter sends, Shift+Enter is a newline - the convention every chat client
+  // shares, and the reason this box is a textarea and no longer a one-line
+  // <input> that could not hold a second paragraph at all. `isComposing` is
+  // the IME guard: without it, pressing Enter to accept a Japanese or Chinese
+  // candidate sends a half-typed message.
+  function onComposerKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      const text = input.trim();
+      if (!text) return;
+      setInput("");
+      stickToBottomRef.current = true;
+      void sendText(text);
+    }
+  }
+
+  // Grows with the text to a cap, then scrolls. Reset to `auto` first, or the
+  // box can only ever get taller as somebody deletes.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+  }, [input]);
 
   // Wipes the one shared transcript every team member sees in this agent's
   // chat (not a private per-user view) - same "shared, hard to undo" class
@@ -748,14 +775,6 @@ export default function ChatClient() {
     if (!el) return;
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   }
-
-  // A turn whose only content so far is a tool call (e.g. the framework's
-  // set_context) must still show the waiting indicator, not hide it the
-  // instant that first chunk arrives with no text in it yet (the root cause
-  // of the "looks stalled" bug - see stage's own comment above) - and once
-  // `streamingMessage` itself has visible content, its own bubble (above)
-  // has taken over, so the indicator has to stop rendering a second one.
-  const showWaitingIndicator = awaitingReply && !streamingVisible;
 
   if (sessionPending || orgPending) return null;
   if (!session) {
@@ -864,58 +883,74 @@ export default function ChatClient() {
     // path - the shell keeps the sidebar on it rather than emptying the picker
     // the moment somebody opens a chat.
     <AppShell agent={agentName}>
-      <PageHeader
-        eyebrow="Live"
-        title={agentDisplayName ?? "Chat"}
-        action={
-          <div className="flex items-center gap-3">
-            {selectableAgents.length > 1 && (
-              <Button variant="outline" size="sm" onClick={() => router.push("/chat")}>
-                Switch agent
-              </Button>
+      {/* NO PageHeader (23 Sep 2026). The page's title WAS the agent, drawn
+          as a 20px line of text with a "Live" eyebrow over it and the
+          connection state as a lowercase badge beside it - a settings-page
+          header on the one screen that is a conversation. The header is the
+          agent itself now: its face at a size somebody can actually read, its
+          name, and the team it belongs to. */}
+      <div className="mx-auto flex h-[calc(100vh-9rem)] w-full max-w-5xl flex-col xl:max-w-6xl 2xl:max-w-7xl">
+      <Card className="mb-3 flex flex-1 flex-col overflow-hidden">
+        <div className="flex items-center gap-4 border-b border-border px-5 py-4">
+          <LiveBlobatar
+            seed={agentSeed(org.slug, agentName)}
+            size={64}
+            pinned={awaitingReply ? thinking : undefined}
+          />
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate font-sans text-lg font-semibold leading-tight tracking-tight">
+              {agentDisplayName ?? agentName}
+            </h1>
+            {awaitingReply ? (
+              <p className="mt-1 flex items-center gap-1.5 truncate text-[12px] leading-tight text-muted-foreground">
+                <span
+                  aria-hidden
+                  className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
+                />
+                <span className="truncate">{stage ?? "Thinking…"}</span>
+                {turnStartedAt !== null && (
+                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
+                    {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
+                  </span>
+                )}
+              </p>
+            ) : (
+              /* WHOSE AGENT THIS IS. The team name is prose and the agent's
+                 registry name is an id, so only the second is mono. */
+              <p className="mt-1 truncate text-[12px] leading-tight text-muted-foreground">
+                {org.name || org.slug} · <span className="font-mono">{agentName}</span>
+              </p>
             )}
-            {canClearChat && displayMessages.length > 0 && (
-              <Button variant="outline" size="sm" disabled={clearing} onClick={clearChat}>
-                {clearing ? "Clearing…" : "Clear chat"}
-              </Button>
-            )}
-            <Badge tone={STATUS_TONE[status]}>{status}</Badge>
           </div>
-        }
-      />
+          {/* The socket matters exactly when it is broken: a badge reading
+              "open" 99% of the time spends the best row on the page saying
+              nothing. The strip below still appears in full when there is
+              something to say. */}
+          {status !== "open" && <Badge tone={STATUS_TONE[status]}>{status}</Badge>}
+          {selectableAgents.length > 1 && (
+            <Button variant="outline" size="sm" onClick={() => router.push("/chat")}>
+              Switch agent
+            </Button>
+          )}
+          {canClearChat && displayMessages.length > 0 && (
+            <Button variant="outline" size="sm" disabled={clearing} onClick={clearChat}>
+              {clearing ? "Clearing…" : "Clear chat"}
+            </Button>
+          )}
+        </div>
 
-      {/* Was max-w-4xl (896px), which on a large display left the transcript a
-          slim column down the middle of an otherwise empty page - reported as
-          "too slim for larger screens". Messages here are full-width rows, not
-          bubbles, so the container width is what tool output and code fences
-          get to use, and a wrapped code fence is the thing that actually costs
-          someone time.
-          Stepped rather than uncapped: prose is capped separately at 90ch on
-          the markdown block below, so widening this helps wide content without
-          turning a paragraph into a 200-character line. */}
-      <div className="mx-auto flex h-[calc(100vh-13rem)] w-full max-w-5xl flex-col xl:max-w-6xl 2xl:max-w-7xl">
-      <Card className="mb-4 flex flex-1 flex-col overflow-hidden">
-        {status === "open" && displayMessages.length === 0 && (
-          <p className="p-6 text-sm text-muted-foreground">
-            No messages yet — if you haven&apos;t connected an LLM key,{" "}
-            <a href="/onboarding" className="underline">
-              add one
-            </a>{" "}
-            first.
-          </p>
-        )}
         {/* Was a bare "couldn't connect" paragraph shown only for `error`,
             with no way to act on it but a page reload - and nothing at all
             for a plain `closed`, which is what an idle-dropped socket
             actually produces. This covers every not-open state, says which
             one it is, and always offers the one thing that helps. */}
         {status !== "open" && status !== "connecting" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-strong/15 bg-foreground/[0.03] px-5 py-3">
-            <p className="text-[13px] leading-relaxed text-foreground/80">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-line bg-warn-soft px-5 py-2.5">
+            <p className="text-[13px] leading-relaxed text-warn">
               {status === "reconnecting"
                 ? "Connection dropped — reconnecting…"
                 : gaveUpReconnecting
-                  ? "Still can't reach this agent. It may have been deleted."
+                  ? "Still cannot reach this agent. It may have been deleted."
                   : "Not connected."}
             </p>
             <div className="flex items-center gap-3">
@@ -923,21 +958,19 @@ export default function ChatClient() {
                 Retry now
               </Button>
               {gaveUpReconnecting && (
-                <Link
-                  href="/overview"
-                  className="text-[13px] underline-offset-4 hover:underline"
-                >
+                <Link href="/overview" className="text-[13px] underline-offset-4 hover:underline">
                   Overview
                 </Link>
               )}
             </div>
           </div>
         )}
+
         {/* Chat load/scroll UX: this inner pane, not the page, scrolls - a
             fixed-height viewport is what makes both loadEarlier's scroll-
             preservation math and the stick-to-bottom auto-follow above
-            well-defined (same contained-scroll-pane shape WhatsApp/ChatGPT
-            use, rather than the whole page growing forever). */}
+            well-defined (the same contained-scroll-pane shape every chat
+            client uses, rather than the whole page growing forever). */}
         <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
           {hasEarlierMessages && (
             <div className="border-b border-border p-3 text-center">
@@ -950,153 +983,156 @@ export default function ChatClient() {
               </button>
             </div>
           )}
-          <div className="divide-y divide-border">
-            {windowedMessages.map((m) => (
-              <div
-                key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
-              >
-                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  {/* `thinking`, and the ambient idle with it, for as long
-                      as this turn is open - and only on the message being
-                      streamed: a finished answer whose face is still
-                      pondering reads as an agent stuck on it. Every other row
-                      idles on hover, so a long transcript is not a hundred
-                      live animations. */}
-                  <LiveBlobatar
-                    seed={
-                      m.role === "user"
-                        ? senderBlobSeed(m)
-                        : agentSeed(org.slug, agentName ?? "")
-                    }
-                    size={34}
-                    pinned={
-                      m.role !== "user" && m === streamingMessage && awaitingReply
-                        ? thinking
-                        : undefined
-                    }
-                  />
-                  {m.role === "user" ? senderLabel(m) : m.role}
-                </p>
-                {/* Prose keeps a measure even though the row does not: the
-                    container above is deliberately wide for code and tool
-                    output, and an unbounded <p> at that width is unreadable.
-                    A <pre> inside scrolls on its own rather than being
-                    squeezed by this cap. */}
-                <div className="max-w-[90ch] text-sm leading-relaxed">
-                  <ChatMarkdown
-                    text={m.parts
-                      .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                      .map((p) => p.text)
-                      .join("")}
-                  />
-                </div>
-                {m.parts.map((p, i) => {
-                  if (
-                    p.type === "tool-propose_config" &&
-                    p.state === "output-available" &&
-                    !(p.output as { incomplete?: boolean } | undefined)?.incomplete
-                  ) {
-                    return (
-                      <ProposeConfigCard
-                        key={p.toolCallId ?? i}
-                        input={(p.output ?? p.input) as ProposedConfig}
-                        currentAgentName={agentName}
-                        toolCallId={p.toolCallId}
-                        appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
-                        onError={sendText}
-                      />
-                    );
-                  }
-                  return null;
-                })}
-                {/* Stage-visibility bug fix: makes a turn that included a
-                    memory write (the framework's own set_context tool, see
-                    stage's own comment above) visible in the finished
-                    transcript, not just as a live spinner that's since
-                    disappeared - this is the case that used to render as a
-                    blank assistant bubble. One indicator per message, not
-                    one per tool call: the model can (and did) call
-                    set_context more than once in a single turn, and stacking
-                    several `inline-block` pills with no gap between them
-                    rendered as illegible run-together boxes. */}
-                {m.parts.some(
-                  (p) => p.type === "tool-set_context" && p.state === "output-available",
-                ) && (
-                  <p className="rounded-lg mt-2 block w-fit border border-border bg-foreground/[0.03] px-2 py-1 text-[13px] text-foreground/70">
-                    Updated memory
-                  </p>
-                )}
-                {/* "Looks stuck mid-turn" bug: once any text (or a finished
-                    tool call) had streamed in, showWaitingIndicator below
-                    switched off for the rest of the turn - correct for not
-                    stacking a second "assistant" bubble on top of this one,
-                    but it also meant a model that streams a little text,
-                    then goes quiet for a multi-step tool call, left this
-                    bubble sitting motionless with zero sign anything was
-                    still happening. Only this message (the live streaming
-                    one, matched by reference) gets this trailing line, and
-                    only while the turn is still open - it disappears the
-                    instant `cf_agent_chat_messages` lands, same as the
-                    indicator above. */}
-                {m === streamingMessage && awaitingReply && (
-                  <p className="mt-2 flex items-center gap-2 font-mono text-[11px] text-muted-foreground/60">
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/50" />
-                    {stage ?? "Still working…"}
-                    {turnStartedAt !== null && (
-                      <span className="tabular-nums">
-                        {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
-                      </span>
+
+          {status === "open" && displayMessages.length === 0 && (
+            <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
+              <LiveBlobatar
+                seed={agentSeed(org.slug, agentName)}
+                size={128}
+                pinned={awaitingReply ? thinking : undefined}
+                className="mb-4"
+              />
+              <p className="mb-1 font-sans text-lg font-semibold">
+                {agentDisplayName ?? agentName}
+              </p>
+              <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
+                Tell it what the job is, in your own words. If you have not connected an LLM key,{" "}
+                <a href="/onboarding" className="underline underline-offset-2">
+                  add one
+                </a>{" "}
+                first.
+              </p>
+            </div>
+          )}
+
+          {/* BUBBLES, AND A SIDE EACH (23 Sep 2026). What was here was a stack
+              of full-width rows separated by hairlines, each labelled in 11px
+              uppercase mono with the literal role string - "assistant" - and
+              the assistant's rows tinted. Nothing about it said
+              "conversation", and the label said the model's word for itself
+              rather than the agent's name.
+
+              The agent's answer keeps a bubble but not a narrow one: an answer
+              carries code fences and tables, so it is `w-fit` up to 80ch and
+              its own <pre> scrolls inside it. */}
+          <div className="flex flex-col gap-5 px-4 py-5 md:px-5">
+            {windowedMessages.map((m) => {
+              const text = m.parts
+                .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                .map((p) => p.text)
+                .join("");
+              if (m.role === "user") {
+                // On a one-person team every message on this side is the
+                // reader's own and a name over it is noise. On a real team -
+                // or for the scheduler's synthetic prompt - it is the only
+                // thing that says who spoke.
+                const named =
+                  teamMembers.length > 1 || m.metadata?.senderId === SCHEDULER_SENDER_ID;
+                return (
+                  <div key={m.id} className="flex flex-col items-end gap-1">
+                    {named && (
+                      <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted-foreground">
+                        <LiveBlobatar seed={senderBlobSeed(m)} size={18} />
+                        <span className="truncate">{senderLabel(m)}</span>
+                      </div>
                     )}
-                  </p>
-                )}
-              </div>
-            ))}
-            {showWaitingIndicator && (
-              <div className="px-5 py-4">
-                {/* See the streaming row above: this one is what a builder
-                    watches for the whole of a long turn, so it wears the
-                    thinking face rather than only a label. */}
-                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                    <div className="max-w-[85%] rounded-lg rounded-br-xs bg-accent px-3.5 py-2.5 text-sm leading-relaxed text-white">
+                      <ChatMarkdown text={text} />
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={m.id} className="flex items-start gap-3">
+                  {/* `thinking`, and the ambient idle with it, only on the
+                      message being streamed: a finished answer whose face is
+                      still pondering reads as an agent stuck on it. */}
                   <LiveBlobatar
-                    seed={agentSeed(org.slug, agentName ?? "")}
+                    seed={agentSeed(org.slug, agentName)}
                     size={34}
-                    pinned={thinking}
+                    pinned={m === streamingMessage && awaitingReply ? thinking : undefined}
                   />
-                  assistant
-                </p>
-                <p className="flex items-center gap-2 font-mono text-sm text-muted-foreground/70">
-                  {/* A moving dot, so a stalled render and a slow model
-                      don't look identical. */}
-                  <span className="inline-block h-2 w-2 animate-pulse bg-muted0" />
-                  {stage ?? "Thinking…"}
-                  {turnStartedAt !== null && (
-                    <span className="tabular-nums text-muted-foreground/60">
-                      {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
-                    </span>
+                  <div className="min-w-0 flex-1">
+                    {text.trim() && (
+                      <div className="w-fit max-w-full rounded-lg rounded-bl-xs border border-border bg-sunken px-3.5 py-2.5 text-sm leading-relaxed lg:max-w-[80ch]">
+                        <ChatMarkdown text={text} />
+                      </div>
+                    )}
+                    {m.parts.map((p, i) => {
+                      if (
+                        p.type === "tool-propose_config" &&
+                        p.state === "output-available" &&
+                        !(p.output as { incomplete?: boolean } | undefined)?.incomplete
+                      ) {
+                        return (
+                          <ProposeConfigCard
+                            key={p.toolCallId ?? i}
+                            input={(p.output ?? p.input) as ProposedConfig}
+                            currentAgentName={agentName}
+                            toolCallId={p.toolCallId}
+                            appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
+                            onError={sendText}
+                          />
+                        );
+                      }
+                      return null;
+                    })}
+                    {/* Makes a turn that included a memory write (the
+                        framework's own set_context tool) visible in the
+                        finished transcript. One indicator per message, not one
+                        per tool call: the model can call set_context more than
+                        once in a single turn. */}
+                    {m.parts.some(
+                      (p) => p.type === "tool-set_context" && p.state === "output-available",
+                    ) && (
+                      <p className="mt-2 block w-fit rounded-md border border-border bg-sunken px-2 py-1 text-[12px] text-muted-foreground">
+                        Updated memory
+                      </p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* THE WORK, IN SEQUENCE. One block for the whole turn rather than
+                a line inside each message: the steps belong to the turn, not
+                to whichever chunk happened to arrive first, and keeping them
+                in one place is what lets the trail stay on screen after the
+                answer lands instead of being wiped by it. */}
+            {(awaitingReply || (steps.length > 0 && displayMessages.length > 0)) && (
+              <div className="flex items-start gap-3">
+                <LiveBlobatar
+                  seed={agentSeed(org.slug, agentName)}
+                  size={34}
+                  pinned={awaitingReply ? thinking : undefined}
+                  className={awaitingReply ? undefined : "opacity-50"}
+                />
+                <div className="min-w-0 flex-1 pt-1.5">
+                  <TurnSteps
+                    steps={steps}
+                    working={awaitingReply}
+                    stage={stage}
+                    turnStartedAt={turnStartedAt}
+                    now={nowTick}
+                  />
+                  {/* Long turns are real (a cold DO, a slow provider, a tool
+                      round-trip), and the honest thing is to say so rather
+                      than let the person conclude it has hung. */}
+                  {awaitingReply && turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                      Still working — long tool calls and cold starts can take a minute.
+                    </p>
                   )}
-                </p>
-                {/* Long turns are real (a cold DO, a slow provider, a tool
-                    round-trip), and the honest thing is to say so rather
-                    than let the person conclude it has hung. */}
-                {turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
-                  <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground/60">
-                    Still working — long tool calls and cold starts can take a minute.
-                  </p>
-                )}
+                </div>
               </div>
             )}
+
             {/* A failed turn used to leave the transcript looking untouched.
                 Rendered in the scroll flow, after the last message, so it
                 reads as the answer to what was just sent. */}
             {turnError && (
-              <div className="px-5 py-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-err">
-                  failed
-                </p>
-                <p className="text-sm leading-relaxed text-err">
-                  {turnError}
-                </p>
+              <div className="rounded-lg border border-err-line bg-err-soft px-4 py-3">
+                <p className="text-sm leading-relaxed text-err">{turnError}</p>
                 <button
                   type="button"
                   onClick={() => setTurnError(null)}
@@ -1110,33 +1146,59 @@ export default function ChatClient() {
         </div>
       </Card>
 
-      <form onSubmit={send} className="flex gap-3">
-        <Input
+      {/* ONE FIELD, NOT A ROW OF CONTROLS. The same composer the customer's
+          chat settled on: type in the middle, send as a round button on the
+          right that lights up when there is something to send. Enter sends,
+          Shift+Enter is a newline - this was a one-line <input> that could not
+          hold a second paragraph at all. */}
+      <form
+        onSubmit={send}
+        className={cn(
+          "flex items-end gap-1.5 rounded-lg border border-border-strong bg-card p-1.5",
+          "transition-colors focus-within:border-foreground",
+        )}
+      >
+        <textarea
+          ref={textareaRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
+          onKeyDown={onComposerKeyDown}
+          rows={1}
           autoComplete="off"
-          // Task 9 brief item 1: "empty-state chat copy offers a couple of
-          // example jobs as placeholder text only - never a second
-          // selectable canned template." Shown only while the transcript is
-          // empty; once a conversation exists the generic placeholder is
-          // enough context.
+          // Empty-state chat copy offers a couple of example jobs as
+          // placeholder text only - never a second selectable canned template.
+          // Once a conversation exists the generic placeholder is enough.
           placeholder={
             displayMessages.length === 0
               ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
-              : "Send a message…"
+              : `Message ${agentDisplayName ?? agentName}…`
           }
-          className="flex-1"
+          aria-label={`Message ${agentDisplayName ?? agentName}`}
+          className={cn(
+            "min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2",
+            "font-sans text-sm leading-relaxed text-foreground placeholder:text-muted-foreground",
+            "outline-none",
+          )}
         />
-        {/* Idle-reconnect fix: no longer gated on `status === "open"` - send()
-            now reconnects an idle-closed socket itself before sending, so
-            disabling here would just be a dead end requiring a page reload. */}
+        {/* Never disabled on a closed socket: sendText() reconnects first, so
+            disabling here would be a dead end needing a page reload. */}
         <button
           type="submit"
-          className="rounded-lg border border-foreground bg-foreground px-5 text-[13px] font-medium text-background shadow-raise transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={!input.trim()}
+          aria-label="Send"
+          title="Send"
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+            "bg-foreground text-background hover:opacity-90",
+            "disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
+          )}
         >
-          Send
+          <ArrowUp className="h-4 w-4" aria-hidden />
         </button>
       </form>
+      <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted-foreground">
+        Enter to send, Shift + Enter for a new line
+      </p>
       </div>
     </AppShell>
   );

@@ -5,6 +5,7 @@ import { ArrowUp, FileText, Paperclip, Settings, X } from "lucide-react";
 import Link from "next/link";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
+import { formatElapsed, TurnSteps, useTurnSteps } from "@/components/app/turn-steps";
 import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
@@ -135,14 +136,6 @@ const VISIBLE_MESSAGE_WINDOW = 40;
  *  point reads as a hang. */
 const LONG_TURN_MS = 30_000;
 
-function formatElapsed(ms: number): string {
-  const total = Math.floor(ms / 1000);
-  if (total < 60) return `${total}s`;
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
-}
-
 /** A document the server has already converted. `text` is the fenced block
  *  `wrapDocument` produced on the agent side - this component never builds
  *  that wrapper and must not start, or the fencing that makes a stranger's
@@ -239,6 +232,10 @@ export function AgentChat({
   const [stage, setStage] = useState<string | null>(null);
   const [turnStartedAt, setTurnStartedAt] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  // Every stage this turn has been through, not only the one it is on - see
+  // turn-steps.tsx. A customer watching a multi-minute turn could not tell
+  // what the agent had already done, because each label overwrote the last.
+  const steps = useTurnSteps(stage, turnStartedAt, `${teamSlug}/${agentName}`);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
@@ -838,11 +835,11 @@ export function AgentChat({
         <div className="flex items-center gap-3 border-b border-border px-4 py-2.5">
           <LiveBlobatar
             seed={agentSeed(teamSlug, agentName)}
-            size={38}
+            size={52}
             pinned={working ? thinking : undefined}
           />
           <div className="min-w-0 flex-1">
-            <p className="truncate font-sans text-sm font-semibold leading-tight text-foreground">
+            <p className="truncate font-sans text-base font-semibold leading-tight text-foreground">
               {title}
             </p>
             {working ? (
@@ -988,50 +985,37 @@ export function AgentChat({
                           .join("")}
                       />
                     </div>
-                    {/* A turn that streams a little text and then goes quiet
-                        for a multi-step tool call used to leave this row
-                        motionless with no sign anything was still happening. */}
-                    {m === streamingMessage && working && (
-                      <p className="mt-2 flex items-center gap-2 text-[12px] text-muted-foreground/70">
-                        <span
-                          aria-hidden
-                          className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/60"
-                        />
-                        {stage ?? "Still working..."}
-                        {turnStartedAt !== null && (
-                          <span className="font-mono tabular-nums">{formatElapsed(elapsed)}</span>
-                        )}
-                      </p>
-                    )}
                   </div>
                 </div>
               ),
             )}
 
-            {working && !streamingMessage && (
-              /* This row IS the answer until the first token lands, and it is
-                 what somebody stares at for the whole of a multi-minute turn.
-                 The face wears `thinking` - the two-dot loader drawn with the
-                 two dots a blobatar already has. */
+            {(working || (steps.length > 0 && displayMessages.length > 0)) && (
+              /* WHAT IT IS DOING, IN SEQUENCE. This row IS the answer until
+                 the first token lands, and it is what somebody stares at for
+                 the whole of a multi-minute turn - so it accumulates the
+                 steps rather than replacing one with the next, and the trail
+                 stays after the answer arrives instead of vanishing with it.
+                 The face wears `thinking` while the turn is open. */
               <div className="flex items-start gap-3">
-                <LiveBlobatar seed={agentSeed(teamSlug, agentName)} size={34} pinned={thinking} />
+                <LiveBlobatar
+                  seed={agentSeed(teamSlug, agentName)}
+                  size={34}
+                  pinned={working ? thinking : undefined}
+                  className={working ? undefined : "opacity-50"}
+                />
                 <div className="min-w-0 flex-1 pt-1.5">
-                  <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-                    <span
-                      aria-hidden
-                      className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
-                    />
-                    {liveLabel}
-                    {turnStartedAt !== null && (
-                      <span className="font-mono tabular-nums text-muted-foreground/70">
-                        {formatElapsed(elapsed)}
-                      </span>
-                    )}
-                  </p>
+                  <TurnSteps
+                    steps={steps}
+                    working={working}
+                    stage={stage}
+                    turnStartedAt={turnStartedAt}
+                    now={nowTick}
+                  />
                   {/* Long turns are real - a cold Durable Object, a slow
                       provider, a tool round-trip - and the honest thing is to
                       say so rather than let somebody conclude it has hung. */}
-                  {elapsed > LONG_TURN_MS && (
+                  {working && elapsed > LONG_TURN_MS && (
                     <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
                       Still working. This agent can take a while on jobs that involve other
                       services - you can leave this page and come back.
