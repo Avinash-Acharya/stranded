@@ -78,7 +78,8 @@ function makeDb(): DatabaseSync {
       metered          INTEGER NOT NULL DEFAULT 0,
       end_user_schedules INTEGER NOT NULL DEFAULT 0,
       end_user_uploads INTEGER NOT NULL DEFAULT 0,
-      end_user_install INTEGER NOT NULL DEFAULT 0
+      end_user_install INTEGER NOT NULL DEFAULT 0,
+        end_user_webhooks INTEGER NOT NULL DEFAULT 0
     )
   `);
   return db;

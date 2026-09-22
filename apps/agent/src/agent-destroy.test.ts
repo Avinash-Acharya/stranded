@@ -179,7 +179,8 @@ function makeRegistryDb(): DatabaseSync {
       metered          INTEGER NOT NULL DEFAULT 0,
       end_user_schedules INTEGER NOT NULL DEFAULT 0,
       end_user_uploads INTEGER NOT NULL DEFAULT 0,
-      end_user_install INTEGER NOT NULL DEFAULT 0
+      end_user_install INTEGER NOT NULL DEFAULT 0,
+        end_user_webhooks INTEGER NOT NULL DEFAULT 0
     )
   `);
   // Same DDL as team.ts's ensureReady() - end-user auth (14 Sep 2026).
@@ -586,6 +587,7 @@ describe("retry-destroy for a row stuck in 'destroying' (Task 4)", () => {
         end_user_schedules: 0,
         end_user_uploads: 0,
         end_user_install: 0,
+      end_user_webhooks: 0,
       },
     ];
     expect(planRetryDestroy(rows, PRIMARY_AGENT_NAME).ok).toBe(true);

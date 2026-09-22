@@ -49,6 +49,10 @@ type AgentRow = {
    *  answers without the field at all, and an absent grant must read as "not
    *  offered" rather than as `undefined` reaching a `?` check somewhere. */
   installEnabled?: boolean;
+  /** Whether this operator lets customers arm their own webhook on this
+   *  agent. Optional for the same reason `installEnabled` is: an agent
+   *  Worker deployed before 22 Sep 2026 answers without the field. */
+  webhooksEnabled?: boolean;
   runCount: number;
   errorCount: number;
   lastRunAt: string | null;
@@ -97,6 +101,7 @@ export async function GET(request: Request) {
               // agent Worker answers without the field, and "not offered" is
               // the only safe reading of its absence.
               installEnabled: agent.installEnabled === true,
+              webhooksEnabled: agent.webhooksEnabled === true,
               // Reported, and nothing is enforced on it anywhere yet - see
               // listEntitlements. The dashboard says so in those words rather
               // than drawing a badge that implies a subscription exists.

@@ -13,7 +13,8 @@ import {
 } from "./customer-nav";
 
 /** Every segment a customer's dashboard can route to, whatever was granted. */
-const EVERY_SEGMENT = customerAgentTabs({ schedules: true, install: false, metered: true, editor: true }).map(
+const EVERY_SEGMENT = customerAgentTabs({ schedules: true, install: false,
+      webhooks: false, metered: true, editor: true }).map(
   (tab) => tab.segment,
 );
 
@@ -32,7 +33,8 @@ describe("customerAgentHref", () => {
     // A grant must never change where somebody lands. Chat is the only row
     // here anybody came for, and an operator switching on schedules must not
     // move the front door.
-    expect(customerAgentTabs({ schedules: true, install: false, metered: true, editor: true })[0]!.segment).toBe("chat");
+    expect(customerAgentTabs({ schedules: true, install: false,
+      webhooks: false, metered: true, editor: true })[0]!.segment).toBe("chat");
   });
 });
 
@@ -43,18 +45,21 @@ describe("which rows a customer gets", () => {
   // who cannot act on it, and it is what the schedules section refused to
   // draw long before there was a tab.
   it("draws neither optional row when the operator granted nothing", () => {
-    const segments = customerAgentTabs({ schedules: false, install: false, metered: false, editor: false }).map(
+    const segments = customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: false }).map(
       (t) => t.segment,
     );
     expect(segments).toEqual(["chat", "setup", "activity", "about"]);
   });
 
   it("draws Triggers when the operator granted customer schedules", () => {
-    expect(customerAgentTabs({ schedules: true, install: false, metered: false, editor: false }).map((t) => t.segment)).toContain(
+    expect(customerAgentTabs({ schedules: true, install: false,
+      webhooks: false, metered: false, editor: false }).map((t) => t.segment)).toContain(
       "schedule",
     );
     expect(
-      customerAgentTabs({ schedules: false, install: false, metered: false, editor: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: false }).map((t) => t.segment),
     ).not.toContain("schedule");
   });
 
@@ -66,6 +71,7 @@ describe("which rows a customer gets", () => {
     const tabs = customerAgentTabs({
       schedules: false,
       install: true,
+      webhooks: false,
       metered: false,
       editor: false,
     });
@@ -76,11 +82,13 @@ describe("which rows a customer gets", () => {
   it("draws Billing only on an agent that charges", () => {
     // An agent with no declared tier has no balance, nothing to buy and
     // nothing to renew. A Billing row on it is a bill nobody is sending.
-    expect(customerAgentTabs({ schedules: false, install: false, metered: true, editor: false }).map((t) => t.segment)).toContain(
+    expect(customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: true, editor: false }).map((t) => t.segment)).toContain(
       "billing",
     );
     expect(
-      customerAgentTabs({ schedules: false, install: false, metered: false, editor: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: false }).map((t) => t.segment),
     ).not.toContain("billing");
   });
 
@@ -89,10 +97,12 @@ describe("which rows a customer gets", () => {
     // from the editor, and a Developer tab on the other four leads to a
     // command whose server cannot reach the agent whose page it was on.
     expect(
-      customerAgentTabs({ schedules: false, install: false, metered: false, editor: true }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: true }).map((t) => t.segment),
     ).toContain("developer");
     expect(
-      customerAgentTabs({ schedules: false, install: false, metered: false, editor: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: false }).map((t) => t.segment),
     ).not.toContain("developer");
   });
 
@@ -108,7 +118,8 @@ describe("which rows a customer gets", () => {
     // The optional rows slot in rather than append, so turning one on does
     // not reshuffle the four a customer already knew the position of.
     expect(
-      customerAgentTabs({ schedules: true, install: false, metered: true, editor: true }).map((t) => t.segment),
+      customerAgentTabs({ schedules: true, install: false,
+      webhooks: false, metered: true, editor: true }).map((t) => t.segment),
     ).toEqual(["chat", "setup", "schedule", "activity", "billing", "developer", "about"]);
   });
 
@@ -118,7 +129,8 @@ describe("which rows a customer gets", () => {
     // sidebar settling, a row that appears and then vanishes is a feature
     // being taken away in front of somebody.
     expect(CUSTOMER_AGENT_TABS.map((t) => t.segment)).toEqual(
-      customerAgentTabs({ schedules: false, install: false, metered: false, editor: false }).map((t) => t.segment),
+      customerAgentTabs({ schedules: false, install: false,
+      webhooks: false, metered: false, editor: false }).map((t) => t.segment),
     );
   });
 });
@@ -196,7 +208,8 @@ describe("what is left outside the agent's own tabs", () => {
     // all of them, is the ambiguity that made the builder's old team-wide
     // "Connections" silently address the primary agent and nothing else.
     const tabLabels = new Set(
-      customerAgentTabs({ schedules: true, install: false, metered: true, editor: true }).map((t) =>
+      customerAgentTabs({ schedules: true, install: false,
+      webhooks: false, metered: true, editor: true }).map((t) =>
         t.label.toLowerCase(),
       ),
     );

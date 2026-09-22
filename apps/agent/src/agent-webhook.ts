@@ -381,6 +381,52 @@ export function webhookUrl(publicBase: string, teamId: string, agentName: string
 }
 
 /**
+ * A CUSTOMER'S OWN HOOK ON THEIR OWN INSTANCE (22 Sep 2026).
+ *
+ * `/hook/<teamId>/<agentName>/u/<routeToken>`, and the last segment is a
+ * ROUTE TOKEN rather than the customer's `end_user.id`. That is the whole
+ * design, and it is the same trick the per-agent Slack event URL already
+ * plays:
+ *
+ * - IT SELECTS A DURABLE OBJECT AND AUTHORIZES NOTHING. The token is looked
+ *   up in a table on the DEFINITION's own DO, which already exists and which
+ *   this Worker addresses today. An unknown token is a dead end with nothing
+ *   created. Putting the `end_user.id` in the path instead would make an
+ *   unauthenticated URL a way to CONJURE an instance Durable Object - they
+ *   have no "does this one exist" call - for any id a stranger cares to
+ *   type, which is precisely what `claimEndUserInstance` exists to stop.
+ * - IT NAMES NOBODY. `end_user.id` is scoped per operator so two builders
+ *   cannot compare notes and discover a shared customer; it has no business
+ *   in a string pasted into a third party's dashboard.
+ * - THE SECRET IS STILL THE CREDENTIAL. The token gets a delivery to the
+ *   right instance; `handleWebhook` then does the constant-time compare
+ *   against that instance's own secret, unchanged.
+ *
+ * `u` matches END_USER_MARKER in the Durable Object key and the `/u/` in the
+ * customer's MCP endpoint - one letter for "this belongs to one customer",
+ * used everywhere that distinction is drawn.
+ */
+export const END_USER_HOOK_SEGMENT = "u";
+
+/* The token itself is minted by `generateWebhookSecret` above. A route token
+   and a secret want exactly the same properties - unguessable, URL-safe,
+   never typed by hand - so a second generator would be a second thing to get
+   the entropy wrong in. */
+
+export function endUserWebhookPath(teamId: string, agentName: string, routeToken: string): string {
+  return `${webhookPath(teamId, agentName)}/${END_USER_HOOK_SEGMENT}/${encodeURIComponent(routeToken)}`;
+}
+
+export function endUserWebhookUrl(
+  publicBase: string,
+  teamId: string,
+  agentName: string,
+  routeToken: string,
+): string {
+  return `${publicBase.replace(/\/$/, "")}${endUserWebhookPath(teamId, agentName, routeToken)}`;
+}
+
+/**
  * The per-team cap on full exports (pivot doc §10, "Offboarding").
  *
  * Its own counter for the same reason `KNOWLEDGE_INGESTS_PER_HOUR` is: this

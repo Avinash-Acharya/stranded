@@ -820,6 +820,16 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // May this agent's CUSTOMERS arm their own inbound webhook (22 Sep
+    // 2026)? A mirror of `agent_profile.end_user_webhooks`, drawn on rather
+    // than obeyed - see `TeamAgentRow.end_user_webhooks`. Same idempotent
+    // ALTER as its siblings, and reconciled on the builder's own config save
+    // rather than by a migration that would wake every agent DO.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN end_user_webhooks INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Build order item 4's other half: agent metadata (category,
     // description, pricing note) for the eventual listing page (stage 2).
     // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
@@ -2496,6 +2506,18 @@ export class TeamDO extends Agent<Env> {
   async setAgentEndUserInstall(name: string, enabled: boolean): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentEndUserInstall(this.sql.bind(this), name, enabled);
+  }
+
+  /**
+   * Mirror the builder's customer-webhook grant onto the registry. Written in
+   * the same request that writes the profile, so the two can only disagree if
+   * half that request failed.
+   *
+   * Never read as a permission - see `TeamAgentRow.end_user_webhooks`.
+   */
+  async setAgentEndUserWebhooks(name: string, enabled: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentEndUserWebhooks(this.sql.bind(this), name, enabled);
   }
 
   /**

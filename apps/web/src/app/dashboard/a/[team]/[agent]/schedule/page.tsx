@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EndUserSchedules } from "@/components/app/end-user-schedules";
 import { EndUserSlack } from "@/components/app/end-user-slack";
+import { EndUserWebhook } from "@/components/app/end-user-webhook";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
 
@@ -28,6 +29,11 @@ import { customerAgentHref } from "@/lib/customer-nav";
 // which honours the original rule rather than reversing it: the rule was
 // never "hide the feature", it was "never draw a control that leads to *your
 // operator does not offer this*".
+//
+// THE CUSTOMER'S OWN WEBHOOK JOINED IT the same day - the third half, and the
+// only one whose other end is a machine rather than a person. It is gated on
+// `end_user_webhooks`, the fifth capability grant, and it draws itself or
+// nothing exactly as the Slack card does.
 //
 // IT BECAME "TRIGGERS" ON 22 SEP 2026, and picked up the Slack install, which
 // had been sitting at the foot of Connections underneath that same unbounded
@@ -72,7 +78,11 @@ export default function CustomerAgentTriggersPage() {
   // would bounce every visitor during the first request, including the ones
   // whose operator does offer this.
   const notOffered =
-    !isPending && agent !== undefined && !agent.schedulesEnabled && !agent.installEnabled;
+    !isPending &&
+    agent !== undefined &&
+    !agent.schedulesEnabled &&
+    !agent.installEnabled &&
+    !agent.webhooksEnabled;
   useEffect(() => {
     if (notOffered) router.replace(customerAgentHref(team, agentName));
   }, [notOffered, router, team, agentName]);
@@ -95,9 +105,11 @@ export default function CustomerAgentTriggersPage() {
           </Card>
         )}
 
-        {/* Asks its own endpoint and draws nothing when this operator has no
-            app or has not opened the install up - so it is unconditional
-            here, and the tab itself is what the grant gates. */}
+        {/* Both ask their own endpoint and draw nothing when this operator
+            has not granted them - so they are unconditional here, and the
+            tab itself is what decides whether anybody arrives. */}
+        <EndUserWebhook team={team} agent={agentName} />
+
         <EndUserSlack team={team} agent={agentName} />
       </PageBody>
     </CustomerAgentShell>

@@ -164,6 +164,21 @@ export interface TeamAgentRow {
    */
   end_user_schedules: number; // SQLite boolean: 0 or 1
   /**
+   * MIRROR of `agent_profile.end_user_webhooks` (22 Sep 2026): may a customer
+   * of this agent arm an inbound webhook on their own instance?
+   *
+   * Everything said about `end_user_schedules` above applies word for word -
+   * a display hint, never a permission. The enforcement is two places
+   * neither of which reads this: `issueEndUserHookRoute` refuses to mint a
+   * URL without the real grant, and `handleWebhook` re-reads it at fire time
+   * so a revocation stops an armed hook.
+   *
+   * It is here for the same one reason the others are: the customer's
+   * Triggers tab decides whether to exist for EVERY agent of an operator at
+   * once, and asking each definition's Durable Object is a wake per row.
+   */
+  end_user_webhooks: number; // SQLite boolean: 0 or 1
+  /**
    * MIRROR of `agent_profile.end_user_uploads` (18 Sep 2026): may a customer
    * of this agent attach an image?
    *
@@ -205,7 +220,7 @@ export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
            suspended_at, suspended_reason, end_user_mcp, metered, end_user_schedules,
-           end_user_uploads, end_user_install
+           end_user_uploads, end_user_install, end_user_webhooks
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -413,6 +428,25 @@ export function setAgentEndUserUploads(
   sql`
     UPDATE team_agents
     SET end_user_uploads = ${enabled ? 1 : 0},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * Mirror "this agent lets its customers arm their own webhook" onto the
+ * registry - see TeamAgentRow.end_user_webhooks. Same shape and same rules as
+ * `setAgentEndUserSchedules` above, and written from the same place: the
+ * builder's config save.
+ */
+export function setAgentEndUserWebhooks(
+  sql: SqlTaggedTemplate,
+  name: string,
+  enabled: boolean,
+): void {
+  sql`
+    UPDATE team_agents
+    SET end_user_webhooks = ${enabled ? 1 : 0},
         updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;

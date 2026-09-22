@@ -69,10 +69,11 @@ export function useAgentPlans(team: string, agent: string) {
       );
       const body = (await res.json().catch(() => ({}))) as {
         plans?: PurchasablePlan[];
+        portalUrl?: string | null;
         error?: string;
       };
       if (!res.ok || body.error) throw new Error(body.error ?? "Could not read the pricing.");
-      return body.plans ?? [];
+      return { plans: body.plans ?? [], portalUrl: body.portalUrl ?? null };
     },
     // A pricing read failing must not take the rest of the page with it: what
     // the caller falls back to is the operator's own sentence about cost,

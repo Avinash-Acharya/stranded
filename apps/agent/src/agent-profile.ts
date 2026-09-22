@@ -130,6 +130,25 @@ export interface AgentProfileRow {
   // could propose this could widen its own customers' powers, which is the
   // KB §16 line exactly.
   end_user_schedules: number;
+  // SQLite boolean (0/1): may a CUSTOMER of this agent arm an inbound webhook
+  // on their OWN instance (22 Sep 2026)?
+  //
+  // THE SHARPEST OF THESE GRANTS, and the reason it is off by default and
+  // written only by a human. The other customer capabilities are things the
+  // customer does while they are here: a schedule they typed, an image they
+  // attached, an editor they connected. This one hands an ADDRESS to a
+  // machine that is not theirs, and that machine can then spend the
+  // builder's model key, unattended, at up to HOOK_FIRES_PER_HOUR, against
+  // an agent holding that customer's connected accounts. The secret bounds
+  // who may fire it; only the builder can say whether the door exists.
+  //
+  // Same security posture as `end_user_schedules` directly above: absent
+  // from `AgentProfileWrite`, never patchable through applyConfigPatch or
+  // propose_config, written only by the dedicated setEndUserWebhooks RPC a
+  // human's toggle calls, and RE-READ AT FIRE TIME (handleWebhook refreshes
+  // the definition's profile before it accepts anything) so revoking stops
+  // hooks that are already armed rather than only new ones.
+  end_user_webhooks: number;
   // SQLite boolean (0/1): may a CUSTOMER of this agent attach an image to a
   // message?
   //
@@ -222,6 +241,7 @@ export interface AgentProfileRow {
 export type AgentProfileWrite = Omit<
   AgentProfileRow,
   | "end_user_schedules"
+  | "end_user_webhooks"
   | "end_user_uploads"
   | "browser_access"
   | "sandbox_access"
@@ -233,6 +253,13 @@ export type AgentProfileWrite = Omit<
  *  column's own DEFAULT gives. */
 export function endUserSchedulesFromRow(row: Pick<AgentProfileRow, "end_user_schedules"> | null) {
   return row?.end_user_schedules === 1;
+}
+
+/** Whether this agent's customers may arm a webhook on their own instance.
+ *  Defaults closed for a row that predates the column - and closed is the
+ *  only safe default for a grant whose subject is an unauthenticated URL. */
+export function endUserWebhooksFromRow(row: Pick<AgentProfileRow, "end_user_webhooks"> | null) {
+  return row?.end_user_webhooks === 1;
 }
 
 /** Whether this agent's customers may attach an image to a message. Defaults

@@ -53,6 +53,9 @@ export type CustomerAgentGrants = {
    *  customer install (`end_user_install` - both halves, see
    *  `TeamAgentRow.end_user_install`). */
   install: boolean;
+  /** The operator lets customers arm their own inbound webhook
+   *  (`end_user_webhooks`). */
+  webhooks: boolean;
   /** The operator has declared at least one price tier (`metered`). */
   metered: boolean;
   /** The operator offers THIS agent over MCP (`end_user_mcp`), so there is a
@@ -124,10 +127,15 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
     // was. One is a page about time and the other about a workspace, but the
     // QUESTION is one question, which is what a tab is for.
     //
-    // Drawn when the operator offers EITHER, and the page renders only the
-    // halves they granted - so the rule is unchanged: never a row leading to
-    // "your operator does not offer this".
-    ...(grants.schedules || grants.install
+    // A THIRD HALF ON 22 SEP 2026: the customer's own inbound webhook, the
+    // one way in whose other end is a machine rather than a person. Same
+    // rule, same tab - "what makes this thing run on its own" is still one
+    // question.
+    //
+    // Drawn when the operator offers ANY of them, and the page renders only
+    // the halves they granted - so the rule is unchanged: never a row leading
+    // to "your operator does not offer this".
+    ...(grants.schedules || grants.install || grants.webhooks
       ? [{ segment: "schedule", label: "Triggers", icon: Zap }]
       : []),
     { segment: "activity", label: "Activity", icon: Activity },
@@ -149,6 +157,7 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
 export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = customerAgentTabs({
   schedules: false,
   install: false,
+  webhooks: false,
   metered: false,
   editor: false,
 });

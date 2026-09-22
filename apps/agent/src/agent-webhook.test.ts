@@ -12,6 +12,9 @@ import {
   readPresentedSecret,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
   timingSafeEqual,
+  END_USER_HOOK_SEGMENT,
+  endUserWebhookPath,
+  endUserWebhookUrl,
   webhookPath,
   webhookSourceLabel,
   webhookUrl,
@@ -321,5 +324,44 @@ describe("webhookPath / webhookUrl", () => {
   it("does not double a trailing slash on the base", () => {
     expect(webhookUrl("https://agent.example/", "t", "a")).toBe("https://agent.example/hook/t/a");
     expect(webhookUrl("https://agent.example", "t", "a")).toBe("https://agent.example/hook/t/a");
+  });
+});
+
+describe("endUserWebhookPath / endUserWebhookUrl", () => {
+  it("hangs off the builder's own path, with the marker between", () => {
+    expect(endUserWebhookPath("team_1", "triage", "tok")).toBe("/hook/team_1/triage/u/tok");
+  });
+
+  it("carries the route token and never an end-user id", () => {
+    // The whole point of the token: this segment is looked up on the
+    // definition's DO, so nothing about the customer is in the URL and an
+    // unknown value creates no Durable Object.
+    const path = endUserWebhookPath("team_1", "triage", "rt_abc");
+    expect(path).not.toContain("eu_");
+    expect(path.split("/").at(-1)).toBe("rt_abc");
+  });
+
+  it("encodes every segment, the token included", () => {
+    expect(endUserWebhookPath("team/1", "a b", "to/ken")).toBe("/hook/team%2F1/a%20b/u/to%2Fken");
+  });
+
+  it("does not double a trailing slash on the base", () => {
+    expect(endUserWebhookUrl("https://agent.example/", "t", "a", "k")).toBe(
+      "https://agent.example/hook/t/a/u/k",
+    );
+    expect(endUserWebhookUrl("https://agent.example", "t", "a", "k")).toBe(
+      "https://agent.example/hook/t/a/u/k",
+    );
+  });
+
+  it("is distinguishable from the builder's hook by segment count alone", () => {
+    // What the router branches on. A builder's hook is two segments after
+    // `/hook/`; a customer's is four with `u` third, and nothing else may be
+    // read as either.
+    const builder = webhookPath("t", "a").slice("/hook/".length).split("/");
+    const customer = endUserWebhookPath("t", "a", "k").slice("/hook/".length).split("/");
+    expect(builder).toHaveLength(2);
+    expect(customer).toHaveLength(4);
+    expect(customer[2]).toBe(END_USER_HOOK_SEGMENT);
   });
 });

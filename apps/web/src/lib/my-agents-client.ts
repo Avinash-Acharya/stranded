@@ -66,6 +66,14 @@ export type MyAgent = {
    *  whether the Triggers tab is drawn; the install callback re-reads the
    *  real grant, because a consent screen can be open while it is withdrawn. */
   installEnabled: boolean;
+  /** May this person arm an inbound webhook on their own copy of this agent
+   *  (22 Sep 2026)?
+   *
+   *  A HINT, NEVER A PERMISSION, like its siblings above. It decides whether
+   *  the Triggers tab is drawn and whether the section inside it appears;
+   *  `issueEndUserHookRoute` refuses to mint a URL without the real grant,
+   *  and `handleWebhook` re-reads it before every delivery. */
+  webhooksEnabled: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;

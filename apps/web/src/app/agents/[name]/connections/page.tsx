@@ -91,7 +91,7 @@ export default function AgentConnectionsPage() {
               onSaved={ctx.invalidate}
             />
           )}
-          <Card className="p-6">
+          <Card className="mb-6 p-6">
             <SectionHeader label="Mailbox" icon={Inbox} />
             <MailboxTool agentName={ctx.name} canManage={ctx.canManage} />
           </Card>

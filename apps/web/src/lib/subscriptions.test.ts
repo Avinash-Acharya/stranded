@@ -21,6 +21,7 @@ function row(over: Partial<SubscriptionRow>): SubscriptionRow {
     renewsAt: "2026-10-01T00:00:00.000Z",
     cancelled: false,
     paymentFailed: false,
+    portalUrl: null,
     ...over,
   };
 }

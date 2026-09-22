@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, Receipt } from "lucide-react";
+import { AlertTriangle, CalendarClock, ExternalLink, Receipt } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { LocalTime } from "@/components/app/local-time";
@@ -178,6 +178,8 @@ export default function SubscriptionsPage() {
               Nothing here renews on a timer. A new period exists because your next payment
               arrived, so a date below is when the runs you have already paid for run out — and
               cancelling with an operator never takes away what you have already bought.
+              Cancel takes you to that operator&apos;s own billing portal, where you sign in
+              with the email you paid from.
             </p>
           </>
         )}
@@ -241,6 +243,13 @@ function SubscriptionCard({ row }: { row: SubscriptionRow }) {
           </Badge>
         )}
         {row.cancelled && <Badge tone="neutral">Cancelled</Badge>}
+        {/* TWO DIFFERENT PLACES, AND THEY ARE NOT INTERCHANGEABLE.
+            "Manage" is ours - what is left, what the tiers are, how to buy
+            more. "Cancel" leaves the product entirely, for this operator's
+            own Stripe, because the money is theirs and we hold no key to it.
+            Drawn only when they have pasted a portal link: a dead "Cancel"
+            is worse than none, and pointing somebody at a page that cannot
+            exist is how a chargeback starts. */}
         <LinkButton
           href={customerAgentHref(row.teamSlug, row.agentName, "billing")}
           variant="outline"
@@ -248,6 +257,18 @@ function SubscriptionCard({ row }: { row: SubscriptionRow }) {
         >
           Manage
         </LinkButton>
+        {row.portalUrl && (
+          <LinkButton
+            href={row.portalUrl}
+            variant="ghost"
+            size="sm"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Cancel
+            <ExternalLink className="h-3 w-3" strokeWidth={1.5} aria-hidden />
+          </LinkButton>
+        )}
       </div>
     </Card>
   );

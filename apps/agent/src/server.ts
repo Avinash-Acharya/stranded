@@ -66,6 +66,7 @@ import {
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   endUserSchedulesFromRow,
+  endUserWebhooksFromRow,
   endUserUploadsFromRow,
   estimateTokens,
   extractSearchKeywords,
@@ -106,6 +107,8 @@ import {
 } from "./listing-demo";
 import {
   buildWebhookMessage,
+  END_USER_HOOK_SEGMENT,
+  endUserWebhookUrl,
   evaluateRateWindow,
   extractEventId,
   forwardableHeaders,
@@ -1978,6 +1981,10 @@ async function handleEndUserApiRequest(
             // real grant, because a consent screen can be open while it is
             // withdrawn.
             installEnabled: row.end_user_install === 1,
+            // A HINT, NEVER A PERMISSION. `issueEndUserHookRoute` refuses to
+            // mint a URL without the real grant, and `handleWebhook` re-reads
+            // it before every delivery.
+            webhooksEnabled: row.end_user_webhooks === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -2400,6 +2407,76 @@ async function handleEndUserApiRequest(
       filename: result.filename,
       text: result.text,
       truncated: result.truncated,
+    });
+  }
+
+  // THIS CUSTOMER'S OWN WEBHOOK, ON THEIR OWN INSTANCE (22 Sep 2026).
+  //
+  // GET reads it, POST does one of three things to it. One route and one RPC
+  // for both, because the page needs the grant, the URL and the secret to
+  // render at all - and every answer here carries all three, so a caller
+  // never round-trips to discover it was not allowed.
+  //
+  // THE ROUTE TOKEN IS MINTED ON THE DEFINITION and passed to the instance.
+  // It has to be: the unauthenticated `/hook/` router resolves it there,
+  // because that Durable Object already exists and addressing the instance
+  // to ask would CREATE one for any token a stranger typed. `issueEndUserHookRoute`
+  // refuses to mint one at all without the builder's real grant, so a
+  // customer of an operator who offers nothing gets `allowed: false` and no
+  // token was written anywhere.
+  //
+  // NEITHER CHECK IS THE SECURITY BOUNDARY. That is `handleWebhook`, which
+  // re-reads the grant before it accepts a delivery, compares the secret in
+  // constant time against this instance's own row, and is bounded by the same
+  // per-hook window, team counter and per-instance run cap the builder's own
+  // hook answers to. These two only decide whether a URL is drawn.
+  if (route === "webhook" && (request.method === "GET" || request.method === "POST")) {
+    const action =
+      request.method === "GET"
+        ? ("read" as const)
+        : (
+            await request
+              .json<{ action?: string }>()
+              .catch(() => ({}) as { action?: string })
+          ).action ?? "read";
+    if (!["read", "rotate", "enable", "disable"].includes(action)) {
+      return Response.json({ error: "unknown action" }, { status: 400 });
+    }
+
+    const definition = await getAgentByName(
+      env.StrandedAgent,
+      instanceKeyFor(ownerInstance(identity.teamId, agentName)),
+    );
+    const route_ = await definition.issueEndUserHookRoute(identity.endUserId);
+    if (!route_.allowed || !route_.token) {
+      return Response.json({ agentName, allowed: false });
+    }
+
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const result = await agent.endUserWebhook({
+      action: action as "read" | "rotate" | "enable" | "disable",
+      routeToken: route_.token,
+    });
+    if (!result.allowed || !result.settings) {
+      return Response.json({ agentName, allowed: false });
+    }
+    const settings = result.settings;
+    return Response.json({
+      agentName,
+      allowed: true,
+      configured: settings.configured,
+      enabled: settings.enabled,
+      url: settings.url,
+      // The secret travels to the person who owns the hook and nobody else -
+      // it is theirs to paste into whatever is going to call it, exactly as
+      // the builder's own Triggers tab shows theirs.
+      secret: settings.secret,
+      lastFiredAt: settings.lastFiredAt,
+      fireCount: settings.fireCount,
+      trippedAt: settings.trippedAt,
+      tripReason: settings.tripReason,
+      hourlyLimit: settings.hourlyLimit,
+      deliveries: settings.deliveries,
     });
   }
 
@@ -3505,6 +3582,14 @@ export class StrandedAgent extends Think<Env> {
         -- applyConfigPatch/propose_config, or an agent could widen its own
         -- customers' powers by proposing it.
         end_user_schedules INTEGER NOT NULL DEFAULT 0,
+        -- Whether a CUSTOMER of this agent may arm an inbound webhook on
+        -- their OWN instance (22 Sep 2026). Off by default, and the default
+        -- is the decision more than for any grant beside it: this one hands
+        -- an unauthenticated URL to a machine that is not the builder's, and
+        -- a delivery through it spends the builder's model key unattended.
+        -- Human-written, never patchable, and re-read at fire time so
+        -- revoking stops hooks that are already armed.
+        end_user_webhooks  INTEGER NOT NULL DEFAULT 0,
         -- Whether a CUSTOMER of this agent may attach an image to a message
         -- (18 Sep 2026). Off by default, and the default is the decision
         -- twice over: an image is tokens on the BUILDER's model key every
@@ -3566,6 +3651,11 @@ export class StrandedAgent extends Think<Env> {
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_schedules INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_webhooks INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
     }
@@ -4544,6 +4634,26 @@ export class StrandedAgent extends Think<Env> {
    * not get a prompt 2xx will retry, which is how one push becomes three runs.
    */
   async handleWebhook(delivery: WebhookDelivery): Promise<WebhookResult> {
+    // THE GRANT, RE-READ AT FIRE TIME (22 Sep 2026), on a customer's
+    // instance only. A builder's own hook is their own business; a
+    // customer's exists because the builder granted it, and the same rule
+    // `runEndUserTask` follows applies here - revoking has to stop hooks
+    // that are already armed, not only stop new ones being made. Refreshed
+    // rather than read from whatever this DO last cached, because a DO that
+    // has been awake since before the revocation would otherwise keep
+    // spending on a permission that no longer exists.
+    //
+    // Before the secret check and before anything is logged: a withdrawn
+    // grant is not this delivery's fault and should not fill the customer's
+    // delivery list, and an unauthenticated caller learns the same
+    // "unauthorized" either way.
+    if (this.instanceRef.endUserId !== null) {
+      this.ensureAgentProfileReady();
+      await this.refreshDefinitionProfile();
+      if (!this.endUserWebhooksAllowed()) {
+        return { ok: false, status: 401, error: "unauthorized" };
+      }
+    }
     const row = this.getWebhookRow();
     // Same response for "no hook here" and "wrong secret". A distinguishable
     // 404 would make this endpoint an oracle for which team/agent pairs
@@ -4660,6 +4770,144 @@ export class StrandedAgent extends Think<Env> {
     );
     this.logDelivery(delivery, 202, "accepted");
     return { ok: true, status: 202, submissionId: submission.submissionId };
+  }
+
+  /**
+   * A customer's own webhook, read and written in one call.
+   *
+   * ONE METHOD FOR FOUR VERBS, like `listEndUserTasks`/`replaceEndUserTasks`
+   * next door: the page needs the grant and the settings to render at all,
+   * so every verb answers with both and a caller never has to make two round
+   * trips to find out it was not allowed to make the first.
+   *
+   * THE GRANT IS RE-READ HERE, not trusted from whenever the page loaded -
+   * `refreshDefinitionProfile()` pulls the builder's current answer first, so
+   * a revocation stops accepting writes immediately rather than at the next
+   * eviction of this Durable Object.
+   *
+   * The `routeToken` is passed in rather than looked up: it lives on the
+   * DEFINITION's DO and the caller has already asked for it, so fetching it
+   * again from here would be a Durable Object calling another one to learn
+   * something it was just told.
+   */
+  async endUserWebhook(input: {
+    action: "read" | "rotate" | "enable" | "disable";
+    routeToken: string;
+  }): Promise<{ allowed: boolean; settings: WebhookSettings | null }> {
+    this.assertEndUserInstance("endUserWebhook");
+    this.ensureAgentProfileReady();
+    await this.refreshDefinitionProfile();
+    if (!this.endUserWebhooksAllowed()) return { allowed: false, settings: null };
+
+    if (input.action === "rotate") await this.rotateWebhookSecret();
+    else if (input.action === "enable") await this.setWebhookEnabled(true);
+    else if (input.action === "disable") await this.setWebhookEnabled(false);
+
+    const settings = await this.getWebhookSettings();
+    return {
+      allowed: true,
+      // The URL is the one thing the shared reader cannot get right: it
+      // builds the DEFINITION's address, which is the builder's hook and not
+      // this person's. Everything else on the row - secret, window, delivery
+      // log - is already this instance's own.
+      settings: {
+        ...settings,
+        url: endUserWebhookUrl(
+          this.env.AGENT_PUBLIC_URL,
+          this.instanceRef.teamId,
+          this.instanceRef.definitionName,
+          input.routeToken,
+        ),
+      },
+    };
+  }
+
+  // ------------------------------------------- a customer's own webhook
+  //
+  // THE ROUTE TABLE LIVES ON THE DEFINITION, and everything else about a
+  // customer's hook lives on the customer's own instance. That split is the
+  // whole feature.
+  //
+  // The instance holds the secret, the enabled flag, the hourly window, the
+  // dedupe table and the delivery log - all of it the `agent_webhook` rows
+  // this class already has, unchanged, because an end-user instance is the
+  // same class with a different key. So a customer's hook is not a second
+  // webhook implementation; it is the existing one running on their DO.
+  //
+  // What could NOT live there is the lookup. `/hook/<team>/<agent>/u/<token>`
+  // arrives unauthenticated, and resolving it has to happen somewhere that
+  // already exists - addressing the instance to ask whether it exists would
+  // CREATE it, for any token a stranger typed. The definition's DO is
+  // addressed by the existing `/hook/` route today, so it is the one place
+  // that can answer without conjuring anything.
+  private endUserHookRoutesReady = false;
+  private ensureEndUserHookRoutesReady(): void {
+    if (this.endUserHookRoutesReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS agent_end_user_hooks (
+        -- The path segment. Unguessable, and it authorizes nothing: the
+        -- secret checked inside handleWebhook is still the credential.
+        token       TEXT PRIMARY KEY,
+        -- One route per customer, so re-opening the page hands back the same
+        -- URL rather than quietly orphaning the one already pasted into
+        -- somebody's CI config.
+        end_user_id TEXT NOT NULL UNIQUE,
+        created_at  TEXT NOT NULL
+      )
+    `;
+    this.endUserHookRoutesReady = true;
+  }
+
+  /**
+   * This customer's route token, minted on first ask.
+   *
+   * GATED ON THE BUILDER'S GRANT, read from this definition's own profile
+   * rather than a mirror - the definition IS the authority, so there is
+   * nothing to refresh. Returning `allowed: false` rather than throwing
+   * lets the caller draw "your operator does not offer this" without a
+   * failed request in the console.
+   *
+   * IDEMPOTENT. A customer who opens the page twice gets one token, and a
+   * builder who revokes and re-grants does not invalidate a URL that is
+   * already in use somewhere they cannot see.
+   */
+  async issueEndUserHookRoute(
+    endUserId: string,
+  ): Promise<{ allowed: boolean; token: string | null }> {
+    this.ensureAgentProfileReady();
+    if (!this.endUserWebhooksAllowed()) return { allowed: false, token: null };
+    this.ensureEndUserHookRoutesReady();
+    const existing = this.sql<{ token: string }>`
+      SELECT token FROM agent_end_user_hooks WHERE end_user_id = ${endUserId}
+    `[0];
+    if (existing) return { allowed: true, token: existing.token };
+    const token = generateWebhookSecret();
+    this.sql`
+      INSERT INTO agent_end_user_hooks (token, end_user_id, created_at)
+      VALUES (${token}, ${endUserId}, ${new Date().toISOString()})
+    `;
+    return { allowed: true, token };
+  }
+
+  /**
+   * Which instance a route token belongs to, for the unauthenticated router.
+   *
+   * NULL CREATES NOTHING and says nothing about why - an unknown token and a
+   * token whose grant was withdrawn are the same answer here, because the
+   * caller is a stranger. The grant is re-checked on the instance itself
+   * before a delivery is accepted, which is the check that has to be right.
+   */
+  async resolveEndUserHookRoute(token: string): Promise<string | null> {
+    this.ensureEndUserHookRoutesReady();
+    const row = this.sql<{ end_user_id: string }>`
+      SELECT end_user_id FROM agent_end_user_hooks WHERE token = ${token}
+    `[0];
+    if (!row) return null;
+    return instanceKeyFor({
+      teamId: this.instanceRef.teamId,
+      definitionName: this.instanceRef.definitionName,
+      endUserId: row.end_user_id,
+    });
   }
 
   /** Bounded, self-pruning record of what arrived and what we did with it. */
@@ -6848,6 +7096,52 @@ export class StrandedAgent extends Think<Env> {
   }
 
   /**
+   * Grant or revoke this agent's customers the right to arm a webhook on
+   * their own instance (22 Sep 2026).
+   *
+   * A NARROW UPDATE for the same reason `setEndUserSchedules` is one, and a
+   * sharper one: this grant's subject is an unauthenticated URL, so a config
+   * save carrying a stale copy could re-open a door a builder had shut.
+   *
+   * Human-only. An agent able to propose this could read a hostile page, be
+   * told to ask for a webhook, and end up with a stranger holding a way to
+   * make it run (KB §16).
+   *
+   * Revoking leaves each customer's hook row alone rather than deleting it -
+   * the same call `setEndUserSchedules` makes. `handleWebhook` re-reads the
+   * grant before it accepts a delivery, so an armed hook stops firing
+   * immediately and comes back intact if the builder changes their mind.
+   */
+  async setEndUserWebhooks(enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    const current = this.getAgentProfileRow();
+    if (!current) {
+      writeAgentProfile(this.sql.bind(this), {
+        id: 1,
+        name: this.instanceRef.definitionName,
+        instructions: "",
+        tools: JSON.stringify(DEFAULT_PROFILE_TOOL_IDS),
+        enabled_vendors: JSON.stringify(DEFAULT_ENABLED_VENDOR_IDS),
+        model_override: null,
+        updated_at: new Date().toISOString(),
+        disabled_mcp_tools: "{}",
+        recommended_connections: "[]",
+        configured_at: null,
+      });
+    }
+    this.sql`
+      UPDATE agent_profile SET end_user_webhooks = ${enabled ? 1 : 0} WHERE id = 1
+    `;
+  }
+
+  /** Whether this instance's customers may arm their own webhook. Resolves
+   *  against the DEFINITION's profile on an end-user instance, exactly like
+   *  `endUserSchedulesAllowed` - never a property of the customer's own DO. */
+  private endUserWebhooksAllowed(): boolean {
+    return endUserWebhooksFromRow(this.getAgentProfileRow());
+  }
+
+  /**
    * Grant or revoke this agent's customers the right to attach an image.
    *
    * A NARROW UPDATE for the same reason `setEndUserSchedules` is one:
@@ -7771,6 +8065,9 @@ export class StrandedAgent extends Think<Env> {
      *  instances. A capability the builder grants, off by default - see
      *  `end_user_schedules` on AgentProfileRow. */
     endUserSchedules: boolean;
+    /** May a customer of this agent arm their own inbound webhook? See
+     *  `end_user_webhooks` on AgentProfileRow. */
+    endUserWebhooks: boolean;
     /** Whether this agent's CUSTOMERS may attach an image to a message. A
      *  capability the builder grants, off by default - see
      *  `end_user_uploads` on AgentProfileRow. */
@@ -7789,6 +8086,7 @@ export class StrandedAgent extends Think<Env> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
+      endUserWebhooks: endUserWebhooksFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
       browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
       egressHosts: parseEgressHosts(this.getAgentProfileRow()?.egress_hosts),
@@ -9104,12 +9402,22 @@ export default {
       if (request.method !== "POST") {
         return new Response("Method not allowed", { status: 405, headers: { allow: "POST" } });
       }
+      // TWO SHAPES. `/hook/<team>/<agent>` is the builder's own hook, and
+      // `/hook/<team>/<agent>/u/<token>` is one of their customers' - see
+      // `endUserWebhookPath` for why the last segment is a route token
+      // rather than the customer's id. The route token is resolved on the
+      // DEFINITION's Durable Object below, AFTER the limiters and the body
+      // cap, so an unknown token costs the same as a wrong secret does today
+      // and creates nothing.
       const segments = url.pathname.slice("/hook/".length).split("/");
-      if (segments.length !== 2 || !segments[0] || !segments[1]) {
+      const isEndUserHook =
+        segments.length === 4 && segments[2] === END_USER_HOOK_SEGMENT && Boolean(segments[3]);
+      if ((segments.length !== 2 && !isEndUserHook) || !segments[0] || !segments[1]) {
         return new Response("Not found", { status: 404 });
       }
       const teamId = decodeURIComponent(segments[0]);
       const agentName = decodeURIComponent(segments[1]);
+      const hookRouteToken = isEndUserHook ? decodeURIComponent(segments[3]!) : null;
 
       // Edge limiter, before the body is read and before any DO is addressed.
       // Keyed per hook rather than per IP: the thing being protected is one
@@ -9176,7 +9484,21 @@ export default {
         return new Response("Payload too large", { status: 413 });
       }
 
-      const agent = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
+      // The definition's own Durable Object either way. For the builder's
+      // hook it is also the one that handles the delivery; for a customer's
+      // it is only the address book, and the handler is the instance it
+      // names. Unknown token is the same "unauthorized" a wrong secret gets
+      // - a distinguishable answer would make this an oracle for which of
+      // an operator's customers have a hook.
+      const definition = await getAgentByName(env.StrandedAgent, `${teamId}:${agentName}`);
+      let agent = definition;
+      if (hookRouteToken !== null) {
+        const instanceKey = await definition.resolveEndUserHookRoute(hookRouteToken);
+        if (!instanceKey) {
+          return Response.json({ error: "unauthorized" }, { status: 401 });
+        }
+        agent = await getAgentByName(env.StrandedAgent, instanceKey);
+      }
       const result = await agent.handleWebhook({
         secret: readPresentedSecret(request.headers, url),
         eventId: extractEventId(request.headers, rawBody),
@@ -10123,6 +10445,13 @@ export default {
         if (mirrorRow && (mirrorRow.end_user_uploads === 1) !== config.endUserUploads) {
           await team.setAgentEndUserUploads(name, config.endUserUploads).catch(() => {});
         }
+        // And the customer-webhook grant (22 Sep 2026), same repair for the
+        // same reason: the column defaults to 0 on every agent that predates
+        // it, and the builder opening the Triggers tab is what fixes the
+        // mirror rather than a migration that wakes every agent DO.
+        if (mirrorRow && (mirrorRow.end_user_webhooks === 1) !== config.endUserWebhooks) {
+          await team.setAgentEndUserWebhooks(name, config.endUserWebhooks).catch(() => {});
+        }
         // Build order item 4's listing metadata - lives on the registry
         // (team_agents), not this agent's own DO, so it comes from the
         // listAgents() row already fetched above rather than a second RPC.
@@ -10178,6 +10507,10 @@ export default {
           // may make it do (KB §16). Written through the dedicated
           // setEndUserSchedules RPC below, exactly like llmCredentialId.
           endUserSchedules?: boolean;
+          // The customer-webhook grant (22 Sep 2026). Its own field for
+          // exactly the reason endUserSchedules is - absent from
+          // AgentProfileWrite, so it can only arrive through its own setter.
+          endUserWebhooks?: boolean;
           // The builder's other customer-facing grant (16 Sep 2026): may this
           // agent's CUSTOMERS reach it from their editor over inbound MCP?
           // Its own field for exactly the reason endUserSchedules is - a
@@ -10290,6 +10623,15 @@ export default {
         // ability to schedule work on their key, and who did it.
         changeParts.push(
           body.endUserSchedules ? "customer schedules enabled" : "customer schedules disabled",
+        );
+      }
+      if (typeof body.endUserWebhooks === "boolean") {
+        await agent.setEndUserWebhooks(body.endUserWebhooks);
+        // The mirror second, never first - same ordering and the same
+        // reasoning as the schedules pair above.
+        await team.setAgentEndUserWebhooks(name, body.endUserWebhooks);
+        changeParts.push(
+          body.endUserWebhooks ? "customer webhooks enabled" : "customer webhooks disabled",
         );
       }
       if (typeof body.endUserUploads === "boolean") {

@@ -2,6 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createAuth } from "@/lib/auth";
 import { findEndUserTeamBySlug } from "@/lib/my-agents";
 import { checkoutHref, listPlans, type AgentPlan } from "@/lib/plans";
+import { getPortalUrl } from "@/lib/processor";
 
 // WHAT THIS CUSTOMER CAN BUY, AND THE LINK THAT BUYS IT.
 //
@@ -42,11 +43,18 @@ export async function GET(request: Request) {
   });
   if (!relationship) return Response.json({ error: "not a customer of this team" }, { status: 404 });
 
-  const plans = await listPlans(env.DB, {
-    organizationId: relationship.organizationId,
-    agentName: agent,
-  });
+  const [plans, portalUrl] = await Promise.all([
+    listPlans(env.DB, {
+      organizationId: relationship.organizationId,
+      agentName: agent,
+    }),
+    // WHERE TO CANCEL, alongside where to buy. Rides on this request rather
+    // than getting its own: the two are the same question asked in opposite
+    // directions, and nobody opens a billing page to read only one of them.
+    getPortalUrl(env.DB, { organizationId: relationship.organizationId, provider: "stripe" }),
+  ]);
   return Response.json({
+    portalUrl,
     plans: plans.map((plan: AgentPlan) => ({
       ...plan,
       // The one field the client actually acts on. Null for a free tier, which

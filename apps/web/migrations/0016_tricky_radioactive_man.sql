@@ -1,0 +1,1 @@
+ALTER TABLE `processor_endpoint` ADD `portal_url` text;

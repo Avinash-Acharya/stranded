@@ -23,7 +23,7 @@ import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
-import { loadListing, loadPlans, loadReviews } from "./load-listing";
+import { loadListing, loadPlans, loadReviews, requestOrigin } from "./load-listing";
 import { readReviewSummaries } from "@/lib/reviews";
 import { AgentReviewForm } from "@/components/app/agent-review-form";
 import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/blobatar";
@@ -175,7 +175,39 @@ export async function generateMetadata({
   const listing = await loadListing(decodeURIComponent(team), decodeURIComponent(agent)).catch(
     () => null,
   );
-  if (!listing) return { title: "Agent — Stranded" };
+  // Every absolute URL below hangs off the host this request arrived on, not
+  // off the canonical one - see `requestOrigin`. Without it a preview link
+  // unfurls into a card fetched from production.
+  const metadataBase = new URL(await requestOrigin());
+
+  // NOTHING PUBLISHED STILL NEEDS ITS OWN CARD, and this branch used to
+  // return a bare title. A bare title is not neutral: Next MERGES a page's
+  // metadata into the root layout's, so leaving `openGraph` out kept the
+  // whole site-wide card - the product's headline, the product's blurb, and
+  // `og:url` pointing at stranded.page - stapled to this agent's generated
+  // image. That is what a builder sees when they paste an unpublished agent
+  // into Slack and report that the preview "is not working": it works, and
+  // it is advertising the wrong thing. So the card is declared here in full,
+  // and `noindex` because there is nothing public at this address yet.
+  if (!listing) {
+    const title = "Agent — Stranded";
+    const description =
+      "This agent has not been listed yet. Its operator publishes it from their own dashboard.";
+    return {
+      metadataBase,
+      title,
+      description,
+      robots: { index: false, follow: false },
+      openGraph: {
+        type: "website",
+        siteName: "Stranded",
+        url: `/${encodeURIComponent(decodeURIComponent(team))}/${encodeURIComponent(decodeURIComponent(agent))}`,
+        title,
+        description,
+      },
+      twitter: { card: "summary_large_image", title, description },
+    };
+  }
 
   const title = `${listing.displayName} — by ${listing.operatorName}`;
   const description =
@@ -185,10 +217,11 @@ export async function generateMetadata({
   const canonical = `/${listing.teamSlug}/${listing.agentName}`;
 
   return {
+    metadataBase,
     title: `${title}, on Stranded`,
     description,
-    // Absolute via the root layout's `metadataBase` - a relative canonical is
-    // silently ignored by every crawler that matters.
+    // Absolute via `metadataBase` - a relative canonical is silently ignored
+    // by every crawler that matters.
     alternates: { canonical },
     openGraph: {
       type: "website",
@@ -197,6 +230,11 @@ export async function generateMetadata({
       title,
       description,
     },
+    // Declared WITHOUT `images`, deliberately. The root layout sets
+    // `twitter.images` to the site-wide /og.png, and Next overwrites the
+    // whole `twitter` object rather than merging its keys - so redeclaring it
+    // here is what drops that image and lets the file-based
+    // `opengraph-image` fill `twitter:image` with this agent's own card.
     twitter: { card: "summary_large_image", title, description },
   };
 }

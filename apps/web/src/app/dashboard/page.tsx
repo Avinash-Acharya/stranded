@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { Bot, CalendarClock, Receipt, Store, Terminal, Users } from "lucide-react";
+import { Bot, CalendarClock, Receipt, Store, Terminal, Users, Webhook } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
@@ -268,6 +268,7 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
           relationship rather than a row in a list. */}
       {(agent.schedulesEnabled ||
         agent.installEnabled ||
+        agent.webhooksEnabled ||
         agent.mcpEnabled ||
         agent.metered) && (
         <div className="mb-4 flex flex-wrap gap-1.5">
@@ -278,6 +279,7 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
           {agent.installEnabled && (
             <Offer mark={<BrandMark brand="slack" className="h-3 w-3 shrink-0" />}>Slack</Offer>
           )}
+          {agent.webhooksEnabled && <Offer icon={Webhook}>Webhook</Offer>}
           {agent.mcpEnabled && <Offer icon={Terminal}>Editor access</Offer>}
           {agent.metered && <Offer icon={Receipt}>Paid plan</Offer>}
         </div>

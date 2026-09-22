@@ -9,6 +9,10 @@ import { hashToken, randomToken, sealSecret, timingSafeEqual } from "./secret-bo
 // paste it into their Stripe dashboard, Stripe shows them a signing secret,
 // they paste that back. Nothing else is exchanged, ever, in either direction.
 
+/** Long enough for a Stripe portal link with a query string, short enough
+ *  that the column is not a paste bin. */
+export const MAX_PORTAL_URL = 500;
+
 export type EndpointSummary = {
   id: string;
   provider: string;
@@ -18,6 +22,9 @@ export type EndpointSummary = {
    *  read back out to anybody, including its owner - if they lose it they
    *  roll it at Stripe and paste the new one. */
   hasSigningSecret: boolean;
+  /** Where a customer of this team goes to cancel, change their card or read
+   *  an invoice. Null until the builder pastes it. */
+  portalUrl: string | null;
   lastEventAt: string | null;
   lastErrorAt: string | null;
   lastError: string | null;
@@ -54,6 +61,7 @@ export async function getEndpoint(
     // looks complete would be pasted into Stripe and silently 404.
     url: publicUrl(params.baseUrl, row.id, "•".repeat(12)),
     hasSigningSecret: Boolean(row.signingSecretCiphertext),
+    portalUrl: row.portalUrl,
     lastEventAt: row.lastEventAt?.toISOString() ?? null,
     lastErrorAt: row.lastErrorAt?.toISOString() ?? null,
     lastError: row.lastError,
@@ -101,6 +109,7 @@ export async function createEndpoint(
       provider: params.provider,
       url: "",
       hasSigningSecret: false,
+      portalUrl: null,
       lastEventAt: null,
       lastErrorAt: null,
       lastError: null,
@@ -138,6 +147,92 @@ export async function saveSigningSecret(
         eq(schema.processorEndpoint.provider, params.provider),
       ),
     );
+}
+
+/**
+ * Just the portal link, for the customer-facing side.
+ *
+ * A read of its own rather than `getEndpoint`, because that one renders a
+ * webhook URL - a credential - and this answers a route any signed-in
+ * customer of the team may call. A missing endpoint and a builder who has
+ * pasted nothing are the same answer here: null, and no Cancel link drawn.
+ */
+export async function getPortalUrl(
+  d1: D1Database,
+  params: { organizationId: string; provider: string },
+): Promise<string | null> {
+  const db = drizzle(d1, { schema });
+  const [row] = await db
+    .select({ portalUrl: schema.processorEndpoint.portalUrl })
+    .from(schema.processorEndpoint)
+    .where(
+      and(
+        eq(schema.processorEndpoint.organizationId, params.organizationId),
+        eq(schema.processorEndpoint.provider, params.provider),
+      ),
+    )
+    .limit(1);
+  return row?.portalUrl ?? null;
+}
+
+/**
+ * What may be stored as a portal link: the normalised URL, `null` to clear
+ * it, or `false` for "refuse this".
+ *
+ * PURE, AND SPLIT OUT SO IT CAN BE TESTED. This string is rendered as an
+ * `href` on a page other people read, so a `javascript:` or `data:` value
+ * pasted into the builder's box would be a stored script running in a
+ * customer's browser - the same hole the blog's markdown-not-HTML rule
+ * exists to close. https only, nothing else, and an empty string clears.
+ */
+export function normalisePortalUrl(raw: string): string | null | false {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return null;
+  if (trimmed.length > MAX_PORTAL_URL) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  // `protocol`, not a prefix check on the raw string: leading whitespace and
+  // odd-but-legal spellings both parse to something a `startsWith` would
+  // disagree with the browser about.
+  if (parsed.protocol !== "https:") return false;
+  return parsed.toString();
+}
+
+/**
+ * Save, or clear, the customer portal link.
+ *
+ * VALIDATED HERE RATHER THAN TRUSTED, because this string is rendered as an
+ * `href` on a page other people read. Anything that is not an https URL is
+ * refused outright - a `javascript:` or `data:` value pasted into this box
+ * would otherwise be a stored script running in a customer's browser, which
+ * is the same shape of hole the blog's markdown-not-HTML rule exists to
+ * close. An empty string clears it, so a builder who pastes the wrong thing
+ * can take it back down without deleting their whole endpoint.
+ *
+ * Returns false when the value is refused, so the caller answers 400 rather
+ * than silently storing nothing.
+ */
+export async function savePortalUrl(
+  d1: D1Database,
+  params: { organizationId: string; provider: string; portalUrl: string },
+): Promise<boolean> {
+  const value = normalisePortalUrl(params.portalUrl);
+  if (value === false) return false;
+  const db = drizzle(d1, { schema });
+  await db
+    .update(schema.processorEndpoint)
+    .set({ portalUrl: value, updatedAt: new Date() })
+    .where(
+      and(
+        eq(schema.processorEndpoint.organizationId, params.organizationId),
+        eq(schema.processorEndpoint.provider, params.provider),
+      ),
+    );
+  return true;
 }
 
 export async function deleteEndpoint(

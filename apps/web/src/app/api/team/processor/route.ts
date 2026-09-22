@@ -5,6 +5,7 @@ import {
   createEndpoint,
   deleteEndpoint,
   getEndpoint,
+  savePortalUrl,
   saveSigningSecret,
 } from "@/lib/processor";
 
@@ -57,6 +58,7 @@ export async function POST(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;
     signingSecret?: string;
+    portalUrl?: string;
   };
 
   // Two verbs, one route, distinguished by an explicit action - the same
@@ -95,6 +97,32 @@ export async function POST(request: Request) {
       signingSecret: secret,
       encryptionKey: env.WEBHOOK_KEY,
     });
+    return Response.json({ ok: true });
+  }
+
+  // The customer portal link. Not a secret and shown back in full, unlike
+  // the two strings above - see the column's own note for why it is safe to
+  // hand to every customer of this team.
+  if (body.action === "portal") {
+    const existing = await getEndpoint(env.DB, {
+      organizationId: minted.teamId,
+      provider: PROVIDER,
+      baseUrl: env.BETTER_AUTH_URL,
+    });
+    if (!existing) {
+      return Response.json({ error: "Create the endpoint first." }, { status: 400 });
+    }
+    const saved = await savePortalUrl(env.DB, {
+      organizationId: minted.teamId,
+      provider: PROVIDER,
+      portalUrl: body.portalUrl ?? "",
+    });
+    if (!saved) {
+      return Response.json(
+        { error: "That must be an https link — copy it from Stripe's customer portal settings." },
+        { status: 400 },
+      );
+    }
     return Response.json({ ok: true });
   }
 

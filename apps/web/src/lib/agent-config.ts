@@ -44,6 +44,11 @@ export type AgentConfigResponse = {
    *  instances. A capability the builder grants - see `end_user_schedules` in
    *  the agent Worker. */
   endUserSchedules: boolean;
+  /** Whether this agent's CUSTOMERS may arm an inbound webhook on their own
+   *  instance (22 Sep 2026). The sharpest of these grants: its subject is an
+   *  unauthenticated URL held by a machine that is not the builder's - see
+   *  `end_user_webhooks` in the agent Worker. */
+  endUserWebhooks: boolean;
   /** Whether this agent's CUSTOMERS may reach it from their editor over the
    *  inbound MCP endpoint. The builder's other capability grant, off by
    *  default - see `end_user_mcp` on the team registry. */

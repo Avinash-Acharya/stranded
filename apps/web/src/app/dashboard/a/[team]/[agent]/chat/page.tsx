@@ -208,6 +208,7 @@ export default function CustomerAgentChatPage() {
             grants={{
               schedules: agent?.schedulesEnabled === true,
               install: agent?.installEnabled === true,
+              webhooks: agent?.webhooksEnabled === true,
               metered: agent?.metered === true,
               editor: agent?.mcpEnabled === true,
             }}

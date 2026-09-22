@@ -6,7 +6,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useTopUp } from "@/components/app/top-up";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { ExternalLink } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   BalanceCard,
@@ -57,7 +59,9 @@ export default function CustomerAgentBillingPage() {
     if (notCharged) router.replace(customerAgentHref(team, agentName, "about"));
   }, [notCharged, router, team, agentName]);
 
-  const { data: plans } = useAgentPlans(team, agentName);
+  const { data: pricing } = useAgentPlans(team, agentName);
+  const plans = pricing?.plans;
+  const portalUrl = pricing?.portalUrl ?? null;
   const { data: allowance } = useAgentAllowance(team, agentName, agent?.metered === true);
 
   // Offered here whenever the balance is low OR gone - unlike the chat strip,
@@ -120,6 +124,36 @@ export default function CustomerAgentBillingPage() {
                 card, takes no cut, and cannot refund you — that is theirs to do.
               </p>
             </Card>
+
+            {/* CANCELLING IS SOMEWHERE WE POINT, NOT SOMETHING WE DO.
+                Drawn only when this operator has pasted their portal link:
+                a Cancel button that leads nowhere is worse than none, and
+                the next place a customer looks is their bank. Its own card
+                rather than a line in the one below, because somebody who
+                came here to leave should not have to read about periods to
+                find the way out. */}
+            {portalUrl && (
+              <Card className="space-y-3 p-6">
+                <SectionHeader label="Cancel or change your card" icon={ExternalLink} />
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                  {operator} handles this on their own billing portal — sign in there with the
+                  email you paid from. Cancelling stops the next payment; the runs you have
+                  already bought stay until they run out.
+                </p>
+                <div>
+                  <LinkButton
+                    href={portalUrl}
+                    variant="outline"
+                    size="sm"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Open {operator}&apos;s billing portal
+                    <ExternalLink className="h-3 w-3" strokeWidth={1.5} aria-hidden />
+                  </LinkButton>
+                </div>
+              </Card>
+            )}
 
             <Card className="space-y-3 p-6">
               <SectionHeader label="How a period works" />

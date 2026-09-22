@@ -27,6 +27,7 @@ type Endpoint = {
   provider: string;
   url: string;
   hasSigningSecret: boolean;
+  portalUrl: string | null;
   lastEventAt: string | null;
   lastErrorAt: string | null;
   lastError: string | null;
@@ -49,6 +50,7 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
   const queryClient = useQueryClient();
   const [freshUrl, setFreshUrl] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
+  const [portal, setPortal] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const query = useQuery({
@@ -62,7 +64,11 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
   });
 
   const act = useMutation({
-    mutationFn: async (input: { action: "create" | "secret"; signingSecret?: string }) => {
+    mutationFn: async (input: {
+      action: "create" | "secret" | "portal";
+      signingSecret?: string;
+      portalUrl?: string;
+    }) => {
       const res = await fetch("/api/team/processor", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -78,6 +84,9 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
     onSuccess: (body) => {
       if (body.endpoint?.fullUrl) setFreshUrl(body.endpoint.fullUrl);
       setSecret("");
+      // Back to "whatever the server now holds", so the box stops being a
+      // local draft the moment it has been saved.
+      setPortal(null);
       void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
     },
   });
@@ -172,7 +181,7 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
             <p className="font-mono text-[12px] text-muted-foreground">{endpoint.url}</p>
           )}
 
-          <Steps hasSecret={endpoint.hasSigningSecret} />
+          <Steps hasSecret={endpoint.hasSigningSecret} hasPortal={Boolean(endpoint.portalUrl)} />
 
           <Field
             label="Signing secret"
@@ -200,6 +209,46 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
               </Button>
             </div>
           </Field>
+
+          {/* WHERE A CUSTOMER GOES TO CANCEL (22 Sep 2026).
+              Optional in the schema and effectively required in practice:
+              without it the only exit a customer can find is their bank, and
+              a chargeback costs this builder the money and the fee. The
+              third step above says so. */}
+          <Field
+            label="Customer portal link"
+            hint="Stripe → Settings → Billing → Customer portal → share a link. Your customers use it to cancel, change card, or get an invoice — we cannot do any of that for them."
+          >
+            <div className="flex gap-2">
+              <Input
+                value={portal ?? endpoint.portalUrl ?? ""}
+                type="url"
+                inputMode="url"
+                disabled={!canManage || act.isPending}
+                placeholder="https://billing.stripe.com/p/login/..."
+                onChange={(e) => setPortal(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!canManage || portal === null || act.isPending}
+                onClick={() => act.mutate({ action: "portal", portalUrl: portal ?? "" })}
+              >
+                Save
+              </Button>
+            </div>
+          </Field>
+
+          {!endpoint.portalUrl && (
+            <p className="flex items-start gap-2 rounded-md border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+              <span>
+                Without this, your customers have no way to cancel. Stranded holds no key to
+                your Stripe and cannot cancel anything for them, so the next place they look
+                is their bank.
+              </span>
+            </p>
+          )}
 
           {endpoint.lastError && (
             <p className="flex items-start gap-2 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
@@ -248,18 +297,25 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
  *  than linked, because a builder doing this has our page and their dashboard
  *  side by side and the cost of guessing is a payment that silently does
  *  nothing. */
-function Steps({ hasSecret }: { hasSecret: boolean }) {
+function Steps({ hasSecret, hasPortal }: { hasSecret: boolean; hasPortal: boolean }) {
   const steps = [
     "In Stripe, open Webhooks and add an endpoint with the URL above.",
     "Choose these events: checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.deleted.",
     "Reveal the signing secret Stripe shows you, and paste it below.",
+    "In Billing → Customer portal, turn on cancellation and copy the login link into the box below it.",
   ];
   return (
     <ol className="space-y-1.5 text-[13px] leading-relaxed text-muted-foreground">
       {steps.map((step, index) => (
         <li key={step} className="flex gap-2">
           <span className="font-mono text-[11px] text-muted-foreground/70">{index + 1}.</span>
-          <span className={index === 2 && hasSecret ? "line-through opacity-60" : undefined}>
+          <span
+            className={
+              (index === 2 && hasSecret) || (index === 3 && hasPortal)
+                ? "line-through opacity-60"
+                : undefined
+            }
+          >
             {step}
           </span>
         </li>

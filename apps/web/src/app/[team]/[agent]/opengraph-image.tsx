@@ -1,11 +1,10 @@
 import { ImageResponse } from "next/og";
 import { blobatar } from "blobatar/blob";
-import { headers } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getPublishedListing } from "@/lib/listings";
 import { listPlansBySlug, planFromLabel } from "@/lib/plans";
 import { agentSeed } from "@/components/ui/blobatar";
-import { loadListing } from "./load-listing";
+import { loadListing, requestOrigin } from "./load-listing";
 
 // THE CARD A SHARED LISTING LINK UNFURLS INTO (17 Sep 2026).
 //
@@ -86,18 +85,6 @@ export async function generateImageMetadata({
         : "An agent on Stranded",
     },
   ];
-}
-
-/** Where this Worker is answering from, so the font fetch below is same-host
- *  in production, on preview and against a local dev server without any of
- *  the three being configured. `x-forwarded-proto` is what a Cloudflare edge
- *  sets; the http fallback is for `wrangler dev`. */
-async function origin(): Promise<string> {
-  const h = await headers();
-  const host = h.get("host") ?? "stranded.page";
-  const local = host.startsWith("localhost") || host.startsWith("127.");
-  const proto = h.get("x-forwarded-proto") ?? (local ? "http" : "https");
-  return `${proto}://${host}`;
 }
 
 async function loadFont(base: string, file: string): Promise<ArrayBuffer | null> {
@@ -186,7 +173,7 @@ export default async function Image({
       })()
     : null;
 
-  const base = await origin();
+  const base = await requestOrigin();
   const [sans, mono] = await Promise.all([
     loadFont(base, "inter-400.woff"),
     loadFont(base, "mono-700.woff"),

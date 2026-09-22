@@ -113,6 +113,13 @@
       "when": 1790083305773,
       "tag": "0015_freezing_stellaris",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1790095928956,
+      "tag": "0016_tricky_radioactive_man",
+      "breakpoints": true
     }
   ]
 }

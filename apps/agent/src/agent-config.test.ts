@@ -131,6 +131,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     // Closed by default, exactly as the column's own DEFAULT is - a test row
     // that granted it would be testing a state no agent starts in.
     end_user_schedules: 0,
+    end_user_webhooks: 0,
     ...overrides,
   };
 }

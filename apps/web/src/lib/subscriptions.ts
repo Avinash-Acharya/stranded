@@ -42,6 +42,13 @@ export type SubscriptionRow = {
   renewsAt: string | null;
   cancelled: boolean;
   paymentFailed: boolean;
+  /** THE ONLY EXIT (22 Sep 2026). This operator's own Stripe customer
+   *  portal, or null when they have not pasted one. Stranded holds no key to
+   *  anybody's processor, so cancelling is somewhere we can point rather than
+   *  something we can do - and a customer who cannot find the door reaches
+   *  for their bank instead. Not a secret: the portal mails a one-time code
+   *  to whatever address is typed into it, so the link authenticates nobody. */
+  portalUrl: string | null;
 };
 
 export type SubscriptionSort = "renewal" | "price-high" | "price-low" | "operator";
@@ -133,6 +140,7 @@ type QueryRow = {
   priceAmount: number | null;
   currency: string | null;
   period: string | null;
+  portalUrl: string | null;
 };
 
 /**
@@ -171,6 +179,10 @@ export async function listSubscriptions(
       priceAmount: schema.agentPlan.priceAmount,
       currency: schema.agentPlan.currency,
       period: schema.agentPlan.period,
+      // LEFT-joined by ORGANIZATION, not by plan: the portal belongs to the
+      // builder's Stripe account, so every agent an operator sells shares one
+      // - the same reason `processor_endpoint` is keyed per team.
+      portalUrl: schema.processorEndpoint.portalUrl,
     })
     .from(schema.endUserEntitlementEvent)
     .innerJoin(schema.endUser, eq(schema.endUser.id, schema.endUserEntitlementEvent.endUserId))
@@ -179,6 +191,10 @@ export async function listSubscriptions(
     // carry no `plan_id`. Those are real entitlements with no price attached,
     // and dropping them would hide an agent somebody actually holds.
     .leftJoin(schema.agentPlan, eq(schema.agentPlan.id, schema.endUserEntitlementEvent.planId))
+    .leftJoin(
+      schema.processorEndpoint,
+      eq(schema.processorEndpoint.organizationId, schema.endUser.organizationId),
+    )
     // Bounded by this person's own ids, never a scan of an append-only table.
     .where(inArray(schema.endUserEntitlementEvent.endUserId, endUserIds));
 
@@ -222,6 +238,7 @@ export async function listSubscriptions(
       renewsAt: balance.resetsAt,
       cancelled: balance.cancelled,
       paymentFailed: balance.paymentFailed,
+      portalUrl: first.portalUrl,
     });
   }
   return sortSubscriptions(out, "renewal");

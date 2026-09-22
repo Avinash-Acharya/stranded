@@ -925,6 +925,24 @@ export const processorEndpoint = sqliteTable(
      *  hashed because HMAC verification needs the real bytes back. */
     signingSecretCiphertext: text("signing_secret_ciphertext"),
     signingSecretIv: text("signing_secret_iv"),
+    /** THE BUILDER'S CUSTOMER PORTAL LOGIN LINK (22 Sep 2026) - Stripe's
+     *  no-code portal, one URL per account, pasted here the same way the
+     *  webhook URL is pasted there.
+     *
+     *  IT IS THE ONLY CANCEL PATH THIS PRODUCT CAN HAVE. Stranded holds no
+     *  API key for anybody's processor and initiates nothing, so "cancel my
+     *  subscription" is not a button we are able to build - and a customer
+     *  who cannot find the exit reaches for a chargeback, which costs the
+     *  builder the money AND the fee. A link is the whole of what we can
+     *  offer, and it is enough: the portal cancels, updates the card and
+     *  prints past invoices, all on the builder's own account.
+     *
+     *  NOT A SECRET, unlike everything else on this row. The portal asks for
+     *  an email and mails a one-time code, so the link alone authenticates
+     *  nobody - which is what makes it safe to hand to every customer of
+     *  this team. Stored in the clear because it is shown back, edited, and
+     *  pasted into a page a customer reads. */
+    portalUrl: text("portal_url"),
     /** Last time anything arrived, and the last thing that went wrong. Both
      *  shown to the builder, because "I pasted the URL and nothing happened"
      *  is otherwise unanswerable without reading logs they cannot see. */

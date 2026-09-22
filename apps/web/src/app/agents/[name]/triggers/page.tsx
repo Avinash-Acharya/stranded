@@ -3,6 +3,7 @@
 import { AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { EmailTrigger } from "@/components/app/email-trigger";
+import { EndUserWebhookToggle } from "@/components/app/end-user-webhook-toggle";
 import { SlackTrigger } from "@/components/app/slack-trigger";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
 import { BrandMark } from "@/components/ui/brand-mark";
@@ -31,6 +32,16 @@ export default function AgentTriggersPage() {
           <Card className="p-6">
             <SectionHeader label="Webhook" icon={Webhook} />
             <WebhookTrigger agentName={ctx.name} canManage={ctx.canManage} />
+            {/* The same trigger, pointed at a customer's own instance rather
+                than this one - so it belongs in this card, under the rate
+                window that bounds what it costs, rather than in a card of
+                its own somewhere else. */}
+            <EndUserWebhookToggle
+              agentName={ctx.name}
+              enabled={ctx.config.endUserWebhooks}
+              canManage={ctx.canManage}
+              onSaved={ctx.invalidate}
+            />
           </Card>
 
           {/* Last of the three, and the only one with setup before it works:
