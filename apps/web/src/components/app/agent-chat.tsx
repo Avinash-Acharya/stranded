@@ -166,6 +166,7 @@ export function AgentChat({
    *  different request to a different route. Keeping the two apart is also
    *  what stops a chat transport growing a dependency on the pricing table. */
   onBalance,
+  onAgentChanged,
   /** THE OPERATOR'S UPLOAD GRANT (`end_user_uploads`, 18 Sep 2026). False
    *  draws no paperclip at all, which is the nav rule this product follows
    *  everywhere: never a control leading to "your operator does not offer
@@ -194,6 +195,11 @@ export function AgentChat({
   title: string;
   onAgentInfo?: (info: { displayName: string; purpose: string | null }) => void;
   onBalance?: (balance: BalanceFrame) => void;
+  /** The operator edited this agent's instructions or vendor grant while
+   *  this tab was open. Carries no payload: the strip that draws it re-reads
+   *  `/api/me/changes`, which is the same list a customer who was offline
+   *  sees, so there is one source of truth for what the notice says. */
+  onAgentChanged?: () => void;
   allowAttachments?: boolean;
   operator?: string;
   grants?: CustomerAgentGrants;
@@ -257,6 +263,8 @@ export function AgentChat({
   // Same ref treatment and the same reason.
   const onBalanceRef = useRef(onBalance);
   onBalanceRef.current = onBalance;
+  const onAgentChangedRef = useRef(onAgentChanged);
+  onAgentChangedRef.current = onAgentChanged;
 
   /** Closes out a turn, wherever it ended. One function so the three exits -
    *  a finished transcript, a stream error, a give-up - cannot leave the
@@ -356,6 +364,15 @@ export function AgentChat({
             resetsAt: typeof msg.resetsAt === "number" ? msg.resetsAt : null,
           });
         }
+        return;
+      }
+      // THE OPERATOR CHANGED THE AGENT UNDER THIS CONVERSATION (22 Sep 2026).
+      // Broadcast by the instance Durable Object as it picks the new config
+      // up - see definition-changes.ts. Nothing from the frame is rendered:
+      // it is a prod to refetch, so the words a customer reads always come
+      // from the stored notice rather than from a socket message.
+      if (msg.type === "stranded_agent_changed") {
+        onAgentChangedRef.current?.();
         return;
       }
       if (msg.type === "cf_agent_chat_messages") {

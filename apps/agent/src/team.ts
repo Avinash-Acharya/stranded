@@ -1615,6 +1615,67 @@ export class TeamDO extends Agent<Env> {
   }
 
   /**
+   * MAY THE BUILDER CHANGE THIS AGENT'S INSTRUCTIONS OR VENDOR GRANT RIGHT
+   * NOW (22 Sep 2026)? True consumes one of the window's allowance.
+   *
+   * WHY A LIMIT ON A BUILDER EDITING THEIR OWN AGENT AT ALL. Every one of
+   * those edits lands on somebody else's running instance, against accounts
+   * that somebody else connected - and each one produces a notice on their
+   * dashboard (definition-changes.ts). Unbounded, that is two bad shapes at
+   * once: a customer trained to ignore a security notice because it fires
+   * twenty times an hour, and an operator able to flip a grant on and off
+   * faster than anybody watching could read it.
+   *
+   * ONLY ONCE THE AGENT HAS CUSTOMERS, and that is the whole reason this is
+   * not simply a counter. A builder iterating on their own prompt is the
+   * normal way this product is used - the setup chat rewrites instructions
+   * several times in a minute - and throttling that would be throttling the
+   * thing we sell. An agent with no end-user instance has nobody to surprise,
+   * so it is not limited at all.
+   *
+   * A SEPARATE COUNTER FROM `recordTriggerFire`, for the reason the
+   * neighbouring ones give: that budget meters SPEND, and an edit costs no
+   * tokens. Sharing it would mean a builder's twentieth prompt tweak ate a
+   * customer's message.
+   *
+   * PER AGENT, not per team: a team running five agents has five independent
+   * sets of customers, and one busy agent must not freeze the others.
+   */
+  async recordConfigChange(agentName: string): Promise<boolean> {
+    this.ensureReady();
+    const CONFIG_CHANGES_PER_HOUR = 10;
+    const HOUR_MS = 60 * 60 * 1000;
+    const customers = this.sql<{ n: number }>`
+      SELECT COUNT(*) AS n FROM agent_instances
+      WHERE definition_name = ${agentName} AND end_user_id IS NOT NULL
+    `[0];
+    if (!customers || customers.n === 0) return true;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS config_change_rate (
+        definition_name   TEXT PRIMARY KEY,
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM config_change_rate WHERE definition_name = ${agentName}
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      CONFIG_CHANGES_PER_HOUR,
+      HOUR_MS,
+    );
+    this.sql`
+      INSERT INTO config_change_rate (definition_name, window_started_at, count)
+      VALUES (${agentName}, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(definition_name) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  /**
    * Does this team hold the sandbox add-on? Read on every turn that might
    * offer code execution, so it is a single indexed row read on a Durable
    * Object the turn has already woken.

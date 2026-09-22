@@ -4,6 +4,7 @@ import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ExternalLink, Receipt, Terminal } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
+import { AgentChangeHistory } from "@/components/app/agent-change-notice";
 import { PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -206,6 +207,14 @@ export default function CustomerAgentAboutPage() {
                   ? "You can attach an image to a message — a screenshot, a photo of a document, a chart. Pictures are shrunk in your own browser before they are sent, and they live in this conversation only."
                   : "This agent takes words, not pictures. Whether it can read an image depends on the model its operator chose, so it is theirs to switch on."}
               </p>
+            </Card>
+
+            {/* The permanent record behind the dismissible strip on the
+                conversation. Same rows, `seen` ignored - "has this agent
+                changed since I signed up?" has to stay answerable after
+                somebody has clicked the X. */}
+            <Card className="space-y-3 p-6">
+              <AgentChangeHistory team={team} agent={agentName} />
             </Card>
 
             <Card className="space-y-3 p-6">

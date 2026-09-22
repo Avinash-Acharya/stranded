@@ -2,11 +2,15 @@
 
 import { useState } from "react";
 import { useParams } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { AgentChat, type BalanceFrame } from "@/components/app/agent-chat";
 import { LowBalanceStrip, useTopUp } from "@/components/app/top-up";
+import {
+  AgentChangeStrip,
+  agentChangesKey,
+} from "@/components/app/agent-change-notice";
 import { LinkButton } from "@/components/ui/button";
 import {
   MY_AGENTS_QUERY_KEY,
@@ -42,6 +46,7 @@ export default function CustomerAgentChatPage() {
   const team = params.team;
   const agentName = params.agent;
 
+  const queryClient = useQueryClient();
   const { data: teams } = useQuery({ queryKey: MY_AGENTS_QUERY_KEY, queryFn: fetchMyAgents });
   const agent = teams?.find((t) => t.slug === team)?.agents.find((a) => a.name === agentName);
 
@@ -160,6 +165,13 @@ export default function CustomerAgentChatPage() {
           </div>
         )}
 
+        {/* ABOVE THE BALANCE WARNING, AND THAT ORDER IS DELIBERATE. "The
+            operator changed what this agent may do with your accounts" is a
+            question about consent; "you are running low on runs" is a
+            question about money. Somebody with both on screen should read the
+            first one first. */}
+        {!agent?.suspended && <AgentChangeStrip team={team} agent={agentName} />}
+
         {/* Below the setup prompt and above the transcript. A customer with
             both problems has to solve the accounts one first - an agent with
             no data to work on is not worth buying runs for. */}
@@ -176,6 +188,12 @@ export default function CustomerAgentChatPage() {
             agentName={agentName}
             title={agent?.displayName ?? agentName}
             onBalance={setLive}
+            // The live half of the change notice. The frame says only "it
+            // moved"; the strip re-reads the stored list, so the wording a
+            // customer sees never comes off a socket.
+            onAgentChanged={() => {
+              void queryClient.invalidateQueries({ queryKey: agentChangesKey(team, agentName) });
+            }}
             // The operator's upload grant, off the roster read this page
             // already makes. A hint only - the agent re-reads the real grant
             // on every turn and strips anything that arrives without it.

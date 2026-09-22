@@ -205,6 +205,13 @@ import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-
 import { claimEndUserInstance } from "./end-user-instance";
 import { shouldRebuildPrompt } from "./session-instructions";
 import {
+  changedFields,
+  describeChanges,
+  snapshotOf,
+  type DefinitionChangeKind,
+  type DefinitionSnapshot,
+} from "./definition-changes";
+import {
   endUserConnections,
   endUserMayConnect,
   pendingConnectionCount,
@@ -2148,6 +2155,37 @@ async function handleEndUserApiRequest(
     return Response.json({ agentName, turns: await rpc.getInstanceTranscript() });
   }
 
+  // WHAT THE OPERATOR CHANGED SINCE THIS CUSTOMER LAST LOOKED (22 Sep 2026).
+  //
+  // Reads the caller's OWN instance, like every route here - the notices are
+  // written on that Durable Object as it picks up the new config, so there is
+  // nothing to scope and nothing a parameter could redirect. A customer who
+  // has never opened this agent has an instance with no notices, which is the
+  // correct answer rather than an error.
+  if (route === "changes" && request.method === "GET") {
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      listDefinitionChanges(limit?: number): Promise<unknown[]>;
+    };
+    return Response.json({ agentName, changes: await rpc.listDefinitionChanges() });
+  }
+
+  // Dismissal. `throughId` rather than "mark all", so a notice that arrives
+  // while the strip is on screen is not silently dismissed by a click aimed
+  // at the one before it.
+  if (route === "changes/seen" && request.method === "POST") {
+    const { throughId } = await request.json<{ throughId?: unknown }>();
+    if (typeof throughId !== "number" || !Number.isInteger(throughId)) {
+      return Response.json({ error: "throughId must be an integer" }, { status: 400 });
+    }
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      markDefinitionChangesSeen(throughId: number): Promise<void>;
+    };
+    await rpc.markDefinitionChangesSeen(throughId);
+    return Response.json({ ok: true });
+  }
+
   if (route === "connections" && request.method === "GET") {
     const inputs = await endUserConnectionInputs(env, team, instance);
     const connections = endUserConnections(inputs);
@@ -3820,9 +3858,139 @@ export class StrandedAgent extends Think<Env> {
         instanceKeyFor(ownerInstance(this.instanceRef.teamId, this.instanceRef.definitionName)),
       );
       this._definitionProfile = await owner.getDefinitionProfile();
+      this.noticeDefinitionChange();
     } catch {
       // Keep this wake's previous value (or `undefined`) - see above.
     }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // THE CUSTOMER'S CHANGE NOTICE (22 Sep 2026). See definition-changes.ts for
+  // why this is a security control rather than a changelog, and which two
+  // fields it watches.
+  //
+  // HERE, AND NOWHERE ELSE, because this is the one function through which an
+  // end-user instance learns anything at all about the definition's config -
+  // every read in this file goes through `getAgentProfileRow()`, which on an
+  // instance returns only what the line above just fetched. A check bolted
+  // onto the chat path would miss the same change arriving on a schedule, a
+  // Slack message or a webhook; a check here cannot.
+  //
+  // THE COMPARISON HAS TO BE DURABLE, and that is not a detail. The profile
+  // itself is deliberately in-memory and per-wake, so comparing against a
+  // field would compare against `undefined` on every fresh wake and report
+  // nothing, forever - the identical bug that froze every agent's
+  // instructions until 15 Sep 2026 (session-instructions.ts). The snapshot
+  // lives in this instance's own SQLite next to the notices it produces.
+  //
+  // NOTHING IN HERE MAY THROW. It runs inside the turn path's config
+  // refresh, whose whole contract is that a failure degrades rather than
+  // kills the turn, and a customer losing one notice is a smaller harm than
+  // a customer losing their answer.
+  private definitionChangesReady = false;
+
+  private ensureDefinitionChangesReady(): void {
+    if (this.definitionChangesReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS definition_snapshot (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        instructions TEXT NOT NULL,
+        connections  TEXT NOT NULL,
+        taken_at     TEXT NOT NULL
+      )
+    `;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS definition_change (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        kinds      TEXT NOT NULL,
+        summary    TEXT NOT NULL,
+        noticed_at TEXT NOT NULL,
+        seen       INTEGER NOT NULL DEFAULT 0
+      )
+    `;
+    this.definitionChangesReady = true;
+  }
+
+  private readDefinitionSnapshot(): DefinitionSnapshot | null {
+    this.ensureDefinitionChangesReady();
+    const row = this.sql<{ instructions: string; connections: string }>`
+      SELECT instructions, connections FROM definition_snapshot WHERE id = 1
+    `[0];
+    return row ? { instructions: row.instructions, connections: row.connections } : null;
+  }
+
+  private noticeDefinitionChange(): void {
+    try {
+      const next = snapshotOf(this._definitionProfile ?? null);
+      const previous = this.readDefinitionSnapshot();
+      const kinds = changedFields(previous, next);
+      const now = new Date().toISOString();
+      // The snapshot advances whether or not anything changed, and BEFORE the
+      // notice is written: a save that fails after this point costs one lost
+      // notice, where a save that fails before it would re-announce the same
+      // change on every turn until the customer's next visit.
+      this.sql`
+        INSERT INTO definition_snapshot (id, instructions, connections, taken_at)
+        VALUES (1, ${next.instructions}, ${next.connections}, ${now})
+        ON CONFLICT(id) DO UPDATE SET
+          instructions = ${next.instructions},
+          connections = ${next.connections},
+          taken_at = ${now}
+      `;
+      if (kinds.length === 0) return;
+      const summary = describeChanges(kinds);
+      this.sql`
+        INSERT INTO definition_change (kinds, summary, noticed_at)
+        VALUES (${JSON.stringify(kinds)}, ${summary}, ${now})
+      `;
+      // STORED FIRST, THEN BROADCAST. A frame reaches whoever has the chat
+      // open right now; the row is what reaches the customer who was asleep,
+      // which is the case the notice actually exists for. Doing it in this
+      // order means a broadcast that throws cannot lose the durable half.
+      this.broadcast(
+        JSON.stringify({ type: "stranded_agent_changed", kinds, summary, noticedAt: now }),
+      );
+    } catch (error) {
+      console.warn(
+        `[stranded] could not record a definition change on ` +
+          `${this.instanceRef.definitionName}: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+  }
+
+  /** What this customer has not been told yet, newest first. Read by their
+   *  own dashboard through `/api/end-user/changes`; there is no team-side
+   *  caller, because these are notices TO a customer rather than a log the
+   *  builder keeps. */
+  async listDefinitionChanges(
+    limit = 20,
+  ): Promise<{ id: number; kinds: DefinitionChangeKind[]; summary: string; noticedAt: string; seen: boolean }[]> {
+    this.ensureDefinitionChangesReady();
+    const rows = this.sql<{
+      id: number;
+      kinds: string;
+      summary: string;
+      noticed_at: string;
+      seen: number;
+    }>`
+      SELECT id, kinds, summary, noticed_at, seen FROM definition_change
+      ORDER BY id DESC LIMIT ${Math.max(1, Math.min(limit, 100))}
+    `;
+    return rows.map((row) => ({
+      id: row.id,
+      kinds: JSON.parse(row.kinds) as DefinitionChangeKind[],
+      summary: row.summary,
+      noticedAt: row.noticed_at,
+      seen: row.seen === 1,
+    }));
+  }
+
+  /** Dismissal, which marks every notice up to `throughId` read rather than
+   *  deleting anything - a customer who dismissed the strip must still be
+   *  able to find "what changed and when" on the agent's About tab. */
+  async markDefinitionChangesSeen(throughId: number): Promise<void> {
+    this.ensureDefinitionChangesReady();
+    this.sql`UPDATE definition_change SET seen = 1 WHERE id <= ${throughId}`;
   }
 
   // Reads the row fresh on every call - but note what that does and does not
@@ -6478,6 +6646,42 @@ export class StrandedAgent extends Think<Env> {
   // enabled_vendors is ever written. Never reachable from a tool or a
   // propose_config patch (KB §16's security line - see enabled_vendors'
   // own doc comment on AgentProfileRow).
+  /**
+   * The churn gate. Returns the refusal to hand back, or `null` to proceed.
+   *
+   * INSTRUCTIONS ONLY, THOUGH `definition-changes.ts` WATCHES TWO FIELDS, and
+   * the asymmetry is deliberate rather than an omission. A vendor CONNECT is
+   * finished at the vendor before this Worker ever hears about it - refusing
+   * here would leave a live OAuth grant with the switch off, which is a
+   * broken state rather than a rate limit. A vendor DISCONNECT is a builder
+   * revoking their agent's reach, and a limit that can delay a revocation is
+   * a limit that is occasionally a security hole. So the vendor grant is
+   * announced to customers but never throttled, and the field a builder can
+   * rewrite freely and instantly is the one with a ceiling on it.
+   *
+   * FAILS OPEN. The counter lives on TeamDO, and a builder who cannot reach
+   * their own team Durable Object should not thereby be locked out of editing
+   * their agent - the harm this prevents is noise, and refusing a legitimate
+   * edit over an RPC hiccup is a worse trade.
+   */
+  private async configChangeAllowed(): Promise<ApplyConfigPatchResult | null> {
+    if (this.instanceRef.endUserId !== null) return null;
+    try {
+      const team = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
+      const allowed = await team.recordConfigChange(this.instanceRef.definitionName);
+      if (allowed) return null;
+      return {
+        ok: false,
+        error:
+          "This agent's instructions and connections have changed several times in the last " +
+          "hour. Every change is announced to the people using it, so there is a limit on how " +
+          "often it can move. Try again shortly.",
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async setVendorEnabled(vendorId: string, enabled: boolean): Promise<void> {
     this.ensureAgentProfileReady();
     const current = this.getAgentProfileRow();
@@ -7724,6 +7928,15 @@ export class StrandedAgent extends Think<Env> {
   // from there, not duplicated here.
   async applyConfigPatch(patch: ConfigPatchBody): Promise<ApplyConfigPatchResult> {
     this.ensureAgentProfileReady();
+    // CHURN GATE (22 Sep 2026). Only a write that touches the profile - the
+    // instructions - is limited, and only once this agent has customers; a
+    // schedule edit or a rename is nobody else's business and is not counted.
+    // See TeamDO.recordConfigChange for why a builder iterating on their own
+    // prompt is deliberately untouched by this.
+    if (patch.profile) {
+      const gate = await this.configChangeAllowed();
+      if (gate) return gate;
+    }
     const result = await applyAgentConfigPatch(
       {
         sql: this.sql.bind(this),
