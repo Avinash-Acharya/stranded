@@ -778,6 +778,54 @@ worth holding on to:
   re-checked in the OAuth callback, because the ten minutes a `state` is valid for is exactly
   the window in which a builder withdraws it.
 
+**The landing page's act two caught up with the pivot (22 Sep 2026).** The
+hero and the demo were rewritten the day before; everything below them was
+still the internal-tools product's argument, and three blocks were still
+selling team memory a day after the MCP endpoint stopped offering it.
+
+- **The capability grid is gone.** Eleven tiles, five with their own artwork,
+  led by "Durable memory" and going on to five agents per team, one team's
+  isolated memory, and chatting to any of them in the browser. Nothing in it
+  was wrong when it was written; all of it was answering "what can an internal
+  agent do for your team". What it got right survives elsewhere - BYOK and MCP
+  in the three lines, the vault and per-customer isolation in `skip`,
+  approvals and handoff in `triggers`, the terminal in `connect` - so removing
+  it cost the page no claim. `#features` came out of the navbar and the footer
+  with it, because a nav link to a section that no longer exists is a scroll
+  to nowhere.
+- **Nothing on `/` names team memory any more.** The Connect paragraph and its
+  terminal both promised "your team's memory" as the thing that turns up in
+  the session; the Triggers headline read "One memory behind them"; the
+  builder demo proposed a `memory / shared with the team` row; the three-lines
+  cell listed memory among the primitives we run. All four are the knowledge
+  base or the agent now. The terminal block also names the four tools rather
+  than counting them ("29 tools available"), so the promise can be checked
+  against `mcp-server.ts`.
+- **Two blocks were making one argument.** The three captions beside the demo
+  window and the four cells of "what you are not building" covered the same
+  three systems - their sign-in, their vault, your processor - in the same
+  order, one scroll apart. Split by job rather than by topic: a caption says
+  what is on screen at that second, and the weeks belong to the section below.
+- **`SectionHead`** (HarmonyComponents) replaced two hand-rolled spellings of
+  the eyebrow block, each with its own margins and breakpoints. Consistency
+  that lives in seven copies is consistency nobody can hold; scrolling the
+  page compares all of them at once.
+- **The pricing block lost two of its three facts**, neither for space. The $5
+  welcome credit is not something the page offers any more at the owner's
+  call - `WELCOME_CREDIT_CENTS` still exists and still lands in a new team's
+  wallet, so if that stays true the offer belongs where a signed-up builder
+  reads it. And "0% of what your customers pay you" was the fourth telling of
+  one fact on one page. The conclusion moved to the top of the block, ahead of
+  the number: the fear a visitor arrives with is that a price exists before a
+  customer does, and answering it first makes the number below read as
+  information.
+
+**The unit on the pricing block is RUNS, and a request to call it hours is a
+request to change the meter.** `consumeRun` decrements once per turn that used
+a tool and nothing in the product measures a customer's hours, so an
+hours-shaped sentence on `/` would be a number no invoice could produce. If the
+unit should change it changes in `lib/pricing.ts` and `billable-runs.ts` first.
+
 **The inbound MCP server caught up with the pivot (21 Sep 2026).** The
 builder's endpoint (`/api/mcp/t/<slug>`) still led with `recall`, a search over
 the team's shared memory. That was the old product. The app dropped `/memory`

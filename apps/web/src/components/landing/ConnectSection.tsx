@@ -1,7 +1,7 @@
 "use client";
 
 import { BrandMark, type BrandMarkName } from "@/components/ui/brand-mark";
-import { Mark, Reveal } from "./HarmonyComponents";
+import { Mark, Reveal, SectionHead } from "./HarmonyComponents";
 
 // The real endpoint, not a mockup. This block previously showed
 // `mcp.stranded.example/mcp/t/acme` — a host that does not exist and a path
@@ -31,14 +31,18 @@ const CLIENTS: [BrandMarkName, string][] = [
 const MCP_HOST = "stranded.page";
 const MCP_PATH = "/api/mcp/t/acme";
 
-// This section lost its OUT column in Sep 2026. It listed open server / your
-// own token / OAuth beside a paragraph about the tool layer — the same three
-// rows, in the same order, that the "Any MCP server" tile in the capability
-// grid now carries two screens above. Where two elements make the same point,
-// the stronger one stays and the other goes; the grid tile is stronger because
-// it sits with the other ten capabilities. What is left here is the half the
-// grid cannot say: the command you actually type, and the fact that adoption
-// costs one line in a terminal you already have open.
+// This section lost its OUT column in Sep 2026 - open server / your own
+// token / OAuth, beside a paragraph about the tool layer. What is left is the
+// half that block could not say: the command you actually type, and the fact
+// that adoption costs one line in a terminal you already have open.
+//
+// AND IT STOPPED OFFERING TEAM MEMORY (22 Sep 2026). The paragraph and the
+// terminal both promised "your team's memory" as the thing that turns up in
+// the session, which was the pre-pivot product - `/memory` came off the
+// sidebar when the app was rebuilt around one agent at a time. What the
+// endpoint actually serves is four tools over this team's agents, and they
+// are named here rather than counted: `mcp-server.ts` registers exactly
+// these, so a reader can check the promise against the thing.
 export function ConnectSection() {
   return (
     <section
@@ -48,24 +52,24 @@ export function ConnectSection() {
       <div className="mx-auto max-w-6xl">
         <div className="grid gap-10 md:grid-cols-2 md:items-center md:gap-16">
           <Reveal>
-            <div className="mb-4 flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                How it reaches you
-              </span>
-            </div>
-
-            <h2 className="mb-6 text-4xl font-thin uppercase leading-[0.95] tracking-tight md:text-6xl">
-              You don&rsquo;t come to us.
-              <br />
-              <span className="font-normal italic">We show up in your terminal.</span>
-            </h2>
-
-            <p className="max-w-md text-base font-light leading-relaxed text-ink/65 md:text-lg">
-              One line, once, into the terminal you already have open.{" "}
-              <Mark>Your team&rsquo;s memory</Mark> and <Mark>every agent it runs</Mark> turn
-              up as tools in that session.
-            </p>
+            <SectionHead
+              eyebrow="How it reaches you"
+              headline={
+                <>
+                  You don&rsquo;t come to us.
+                  <br />
+                  <span className="font-normal italic">We show up in your terminal.</span>
+                </>
+              }
+              lead={
+                <>
+                  One line, once, into the terminal you already have open.{" "}
+                  <Mark>Every agent on your team</Mark> and{" "}
+                  <Mark>the knowledge you loaded into it</Mark> turn up as tools in that
+                  session.
+                </>
+              }
+            />
 
             <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
               {CLIENTS.map(([brand, label]) => (
@@ -94,18 +98,14 @@ export function ConnectSection() {
                 <span className="text-band-foreground/40">{"    "}</span>https://{MCP_HOST}
                 {MCP_PATH}
                 {"\n\n"}
-                <span className="text-band-foreground/50">
-                  ✓ connected · team memory attached
-                </span>
+                <span className="text-band-foreground/50">✓ connected · 3 agents</span>
                 {"\n"}
-                <span className="text-band-foreground/50">✓ 3 agents · 29 tools available</span>
+                <span className="text-band-foreground/50">
+                  ✓ search_knowledge · get_activity · run_agent · get_task
+                </span>
               </pre>
             </div>
 
-            <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground md:text-[11px]">
-              BYOK for inference <span className="mx-2 text-ink/25">·</span> Nothing rented for
-              tools <span className="mx-2 text-ink/25">·</span> No markup on either
-            </p>
           </Reveal>
         </div>
       </div>

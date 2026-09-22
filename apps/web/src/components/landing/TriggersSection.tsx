@@ -2,17 +2,22 @@
 
 import { Mail, MessageSquare, ShieldCheck, Terminal, Timer, Webhook, type LucideIcon } from "lucide-react";
 import { BrandMark, type BrandMarkName } from "@/components/ui/brand-mark";
-import { Reveal } from "./HarmonyComponents";
-
-const ACCENT = "var(--accent)";
+import { Reveal, SectionHead } from "./HarmonyComponents";
 
 // This is the old WorkflowSection, cut down and turned the right way up. It
 // used to open with two headline lines and a 45-word paragraph and keep the
 // trigger list — the most concrete thing on the whole page — in eighth
-// position, below a comparison table. The triggers now lead, because "what
-// wakes it" is the question a visitor is actually holding, and the
-// before/after table follows as the argument for people who already run a
-// workflow tool.
+// position, below a comparison table. The triggers lead now, because "what
+// wakes it" is the question a visitor is actually holding.
+//
+// THE COMPARISON TABLE AND THE BAND UNDER IT CAME OUT ON 22 SEP 2026. Four
+// rows of "your workflow today" against "the same trigger on Stranded", and
+// a closing band promising judgement plus one memory underneath. Both were
+// addressed to a reader who runs Zapier and is being talked out of it -
+// which is the internal-tools buyer this page had before the pivot, not
+// somebody choosing where to SELL an agent. The last row of the table and
+// the last line of the band also both sold team memory, which is no longer
+// what this product keeps.
 //
 // All seven triggers exist in the code and all seven work in production as of
 // 6 Sep 2026. Email and Slack were the last two, and each needed a manual step
@@ -40,47 +45,27 @@ const TRIGGERS: { icon?: LucideIcon; brand?: BrandMarkName; name: string; how: s
   { icon: ShieldCheck, name: "An approval", how: "the run resumes where it parked" },
 ];
 
-// Left column is the workflow someone already runs; right is the same trigger
-// on Stranded. Cloudflare's own framing is the source of the distinction — a
-// workflow is linear and deterministic and runs to completion, an agent is
-// non-linear and decides its own steps
-// (developers.cloudflare.com/agents/concepts/workflows + /what-are-agents).
-//
-// Row order is closed and deliberate. Cost goes first: event-triggered work is
-// the worst thing to buy on a meter, because the customer does not control how
-// often the events fire, and it is the best thing to buy flat for exactly the
-// same reason. The row after it concedes that nothing already built has to
-// change, so everything below reads as addition rather than a rewrite.
-const CHANGES: [string, string][] = [
-  [
-    "Costs you per fire — and you don't pick how often events fire",
-    "Costs the same in a quiet week and a bad one",
-  ],
-  ["Fires on your trigger, runs your steps", "Same trigger, same steps"],
-  ["Breaks when the input doesn't match", "Handles the case you didn't plan for"],
-  ["Forgets everything between runs", "Remembers what your team decided last time"],
-];
-
 export function TriggersSection() {
   return (
     <section id="triggers" className="border-b border-ink/15 bg-[var(--page-bg)] text-ink">
       <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6 md:py-28 lg:px-8">
         <Reveal>
-          <div className="mb-4 flex items-center gap-3">
-            <span className="h-1 w-1 bg-ink" />
-            <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-              What wakes an agent
-            </span>
-          </div>
-
-          {/* One step down from the capability headline, for the same reason
-              ConnectSection's is: the second line is much longer and sets to
-              three ragged lines at 7xl. */}
-          <h2 className="mb-10 max-w-4xl text-4xl font-thin uppercase leading-[0.95] tracking-tight md:mb-14 md:text-6xl">
-            Seven ways in.
-            <br />
-            <span className="font-normal italic">One memory behind them.</span>
-          </h2>
+          {/* "One agent behind them" rather than "one memory behind them"
+              (22 Sep 2026): the seven doors all open onto the same agent, on
+              the same instructions, with the same tools and the same
+              knowledge base. Memory was the old answer to the same
+              sentence. */}
+          <SectionHead
+            eyebrow="What wakes an agent"
+            headline={
+              <>
+                Seven ways in.
+                <br />
+                <span className="font-normal italic">One agent behind them.</span>
+              </>
+            }
+            className="mb-10 md:mb-14"
+          />
         </Reveal>
 
         <Reveal delay={100}>
@@ -125,81 +110,6 @@ export function TriggersSection() {
             </div>
           </div>
         </Reveal>
-
-        <Reveal delay={200}>
-          <div className="mt-16 md:mt-24">
-            <div className="mb-4 flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                Already building workflows?
-              </span>
-            </div>
-
-            {/* Was a headline pair plus a 45-word paragraph. The table below
-                makes the argument in four rows; this only has to frame it. */}
-            <p className="mb-8 max-w-2xl text-xl font-light leading-snug tracking-tight md:mb-10 md:text-3xl">
-              Keep your trigger.{" "}
-              <span className="italic text-ink/55">Change what happens after it.</span>
-            </p>
-
-            <div className="overflow-hidden rounded-lg border border-ink/15 bg-paper">
-              <div className="hidden grid-cols-2 border-b border-ink/15 font-mono text-[10px] uppercase tracking-[0.2em] md:grid">
-                <span className="border-r border-ink/15 px-5 py-3 text-ink/40">
-                  Your workflow today
-                </span>
-                <span className="bg-band px-5 py-3 text-band-foreground">
-                  The same trigger on Stranded
-                </span>
-              </div>
-
-              {CHANGES.map(([before, after]) => (
-                <div
-                  key={after}
-                  className="grid border-b border-ink/15 last:border-b-0 md:grid-cols-2"
-                >
-                  <div className="border-b border-ink/15 px-5 py-4 md:border-b-0 md:border-r md:border-ink/15">
-                    <span className="mb-1 block font-mono text-[9px] uppercase tracking-[0.2em] text-ink/30 md:hidden">
-                      Today
-                    </span>
-                    <p className="text-[15px] font-light leading-snug text-ink/45">{before}</p>
-                  </div>
-                  <div className="px-5 py-4">
-                    <span
-                      className="mb-1 block font-mono text-[9px] uppercase tracking-[0.2em] md:hidden"
-                      style={{ color: ACCENT }}
-                    >
-                      On Stranded
-                    </span>
-                    <p className="text-[15px] font-light leading-snug text-ink md:text-base">
-                      {after}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </Reveal>
-      </div>
-
-      {/* One of two inverted bands left on the page. These are what give the
-          mix-blend-difference navbar something to invert against. */}
-      <div className="bg-band px-6 py-14 text-band-foreground md:px-12 md:py-20">
-        <div className="mx-auto max-w-4xl">
-          <Reveal>
-            {/* font-light, not font-thin: reversed out of black, a 100-weight
-                sans loses its strokes and picks up heavy subpixel colour
-                fringing at this size. Light-on-dark needs the optical weight
-                back. Still true after the Lato -> Inter swap (Sep 2026) —
-                Inter's thin is if anything finer. */}
-            <p className="text-2xl font-light leading-snug md:text-4xl">
-              Deterministic where you want it.{" "}
-              <span className="font-normal italic">Judgement where you need it.</span>
-            </p>
-            <p className="mt-8 font-mono text-[11px] uppercase leading-relaxed tracking-[0.2em] text-band-foreground/65 md:text-xs">
-              Stranded runs both — one flat price, one memory underneath.
-            </p>
-          </Reveal>
-        </div>
       </div>
     </section>
   );

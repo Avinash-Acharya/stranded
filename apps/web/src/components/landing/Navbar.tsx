@@ -13,7 +13,10 @@ import { cn } from "@/lib/utils";
 // share this navbar but do not contain these sections.
 const SECTION_LINKS = [
   { href: "/#demo", label: "See it" },
-  { href: "/#features", label: "Features" },
+  // "Features" used to sit here and point at `#features`, the capability
+  // grid, which came out of the page on 22 Sep 2026 (see app/page.tsx). A
+  // link that scrolls nowhere is worse than one destination fewer.
+  { href: "/#skip", label: "Why" },
   { href: "/#build", label: "Build" },
   { href: "/#triggers", label: "Triggers" },
   { href: "/#connect", label: "Connect" },

@@ -19,8 +19,8 @@ export function Footer() {
 
         <div className="flex flex-col gap-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">
           <span className="mb-2 font-bold text-ink">Product</span>
-          <Link href="/#features" className="transition-colors duration-200 hover:text-ink">
-            Features
+          <Link href="/#demo" className="transition-colors duration-200 hover:text-ink">
+            See it
           </Link>
           <Link href="/#triggers" className="transition-colors duration-200 hover:text-ink">
             Triggers

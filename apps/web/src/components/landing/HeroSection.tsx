@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { agentSeed } from "@/components/ui/blobatar";
+import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
 
@@ -23,10 +23,18 @@ import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
 // phase (`.hero-float` in globals.css, stood down under reduced motion): the
 // package's own idle already breathes and blinks, and this is only the
 // drift that keeps the row from reading as three stickers.
+//
+// AND THEY WEAR THE OLD SHAPES (22 Sep 2026). blobatar's vocabulary has a
+// triangle, a boxy and a round in it, so the row can be the same three
+// silhouettes the page has always opened on and still be the product's own
+// mark rather than a stock icon set. The shape is pinned rather than seeded
+// because that is the one thing about these three faces that is a
+// composition decision - see SHAPE_TRAIT, and note that nothing in the app
+// may do this.
 const FACES = [
-  agentSeed("northwind", "lease-review"),
-  agentSeed("cadence", "weekly-digest"),
-  agentSeed("harbour", "inbox-triage"),
+  { seed: agentSeed("northwind", "lease-review"), traits: SHAPE_TRAIT.triangle },
+  { seed: agentSeed("cadence", "weekly-digest"), traits: SHAPE_TRAIT.boxy },
+  { seed: agentSeed("harbour", "inbox-triage"), traits: SHAPE_TRAIT.round },
 ];
 
 export function HeroSection() {
@@ -52,7 +60,7 @@ export function HeroSection() {
 
         <Reveal delay={200}>
           <div className="flex items-end justify-center gap-5 md:gap-8">
-            {FACES.map((seed, i) => (
+            {FACES.map(({ seed, traits }, i) => (
               <span
                 key={seed}
                 className="hero-float"
@@ -61,7 +69,12 @@ export function HeroSection() {
                 // is not a stylesheet.
                 style={{ animationDelay: `${i * 1.4}s`, animationDuration: `${7 + i}s` }}
               >
-                <LiveBlobatar seed={seed} size={56} className="md:h-[72px] md:w-[72px]" />
+                <LiveBlobatar
+                  seed={seed}
+                  traits={traits}
+                  size={56}
+                  className="md:h-[72px] md:w-[72px]"
+                />
               </span>
             ))}
           </div>
@@ -79,12 +92,16 @@ export function HeroSection() {
               makes the hero legible as a product page rather than a poster,
               and since the headline stopped making the claim it is also the
               only place the claim is made. Two marks, no more: what you do
-              (build and list, no code) and what you get (all of it). */}
+              (build and list, no code) and what you get (all of it).
+              CUT TO ONE SENTENCE (22 Sep 2026): the second half listed
+              sign-in, paywall, dashboard, model key and gateway, which is
+              act one's job - the window two screens down SHOWS the first
+              three, and §4 prices them. A hero that also lists them is the
+              page making its argument twice before the reader has scrolled
+              once. */}
           <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            Build and list your commercial vertical AI agents{" "}
-            <Mark>with no code</Mark> - and keep <Mark>100% of the revenue</Mark>. Every one
-            of them gets sign-in, a paywall and a dashboard for each customer, on your own
-            model key and through your own payment gateway.
+            Build and list your commercial vertical AI agents <Mark>with no code</Mark> while
+            you keep <Mark>100% of the revenue</Mark>.
           </p>
 
           <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">

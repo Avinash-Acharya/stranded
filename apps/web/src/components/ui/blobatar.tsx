@@ -35,6 +35,26 @@ export const agentSeed = (teamSlug: string, agentName: string) =>
  *  for as long as the account is. */
 export const personSeed = (email: string) => `stranded:user:${email.trim().toLowerCase()}`;
 
+// PINNING A SILHOUETTE, WHICH ONLY THE LANDING PAGE MAY DO (22 Sep 2026).
+//
+// The package picks a shape from the seed - that is what makes a blobatar an
+// identity - and `traits: { shape }` overrides it with the 0-1 position the
+// hash would otherwise have produced. Anywhere the face stands for a real
+// team, agent or person, overriding it would be drawing the wrong creature,
+// so nothing in the app does. The hero and the closing CTA are the exception:
+// their three faces are a MARK rather than three particular agents, and the
+// mark they replaced was a triangle, a square and a circle.
+//
+// The positions are the upper edges of blobatar's own weighted bands
+// (node_modules/blobatar/src/styles/blob.ts): round < 0.22, organic < 0.48,
+// boxy < 0.6, ... triangle < 1. Read there, not remembered - the table is
+// frozen per major, so these are stable until blobatar 3.
+export const SHAPE_TRAIT = {
+  round: { shape: 0.11 },
+  boxy: { shape: 0.54 },
+  triangle: { shape: 0.99 },
+} as const;
+
 export function Blobatar({
   seed,
   size = 32,

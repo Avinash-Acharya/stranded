@@ -1,7 +1,7 @@
 "use client";
 
 import { Gauge, KeyRound, Plug, type LucideIcon } from "lucide-react";
-import { Reveal } from "./HarmonyComponents";
+import { Reveal, SectionHead } from "./HarmonyComponents";
 
 const ACCENT = "var(--accent)";
 
@@ -18,9 +18,8 @@ const ACCENT = "var(--accent)";
 //
 // Compressed Sep 2026 from a py-40 section with a 7xl headline and three
 // full-width rows into a three-up strip. The copy is closed and unchanged;
-// what went was the height. It sits between the hero and the capability grid,
-// and a reader on the way to the features should cross it in one glance rather
-// than a screen and a half of scrolling.
+// what went was the height. It opens act two and hands straight off to the
+// price, which is the question "there is nothing to meter" raises.
 const LINES: {
   icon: LucideIcon;
   claim: string;
@@ -67,19 +66,16 @@ export function ThreeLinesSection() {
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
-          <div className="mb-6 flex flex-col gap-2 md:mb-8 md:flex-row md:items-baseline md:justify-between md:gap-8">
-            <div className="flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                Bring your own everything
-              </span>
-            </div>
-
-            <p className="text-base font-light leading-snug text-ink/55 md:max-w-md md:text-right">
-              Everyone else meters because something underneath them meters{" "}
-              <span className="italic">them</span>.
-            </p>
-          </div>
+          <SectionHead
+            eyebrow="Bring your own everything"
+            lead={
+              <>
+                Everyone else meters because something underneath them meters{" "}
+                <span className="italic">them</span>.
+              </>
+            }
+            className="mb-6 md:mb-8"
+          />
         </Reveal>
 
         <Reveal delay={100}>
@@ -127,10 +123,10 @@ export function ThreeLinesSection() {
               </div>
 
               <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
-                Sign-in, metering, durable runs, memory, schedules, approvals and the vault
-                are ours, because every agent needs the same ones. What yours can actually
-                reach arrives over MCP on your own keys - so the list of tools is yours, and
-                it never waits on us to add one.
+                Sign-in, metering, durable runs, knowledge, schedules, approvals and the
+                vault are ours, because every agent needs the same ones. What yours can
+                actually reach arrives over MCP on your own keys - so the list of tools is
+                yours, and it never waits on us to add one.
               </p>
             </div>
           </div>

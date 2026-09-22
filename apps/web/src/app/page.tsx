@@ -4,7 +4,6 @@ import { CustomerDemoSection } from "@/components/landing/CustomerDemoSection";
 import { ValueSection } from "@/components/landing/ValueSection";
 import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
 import { PricingSection } from "@/components/landing/PricingSection";
-import { CapabilitiesSection } from "@/components/landing/CapabilitiesSection";
 import { BuilderSection } from "@/components/landing/BuilderSection";
 import { TriggersSection } from "@/components/landing/TriggersSection";
 import { ConnectSection } from "@/components/landing/ConnectSection";
@@ -40,11 +39,21 @@ export const metadata = {
 //
 //   three lines   why the flat price holds: nothing under us meters us
 //   pricing       and here is the price, now that its shape is explained
-//   capabilities  every capability at a glance, in one grid
 //   build         you describe the job, the agent proposes its own config
-//   triggers      what wakes an agent, and the workflow before/after
+//   triggers      what wakes an agent
 //   connect       the one line you type
 //   cta           the same button as act one, at the end of the argument
+//
+// THE CAPABILITY GRID CAME OUT ON 22 SEP 2026. Eleven tiles, five of them
+// carrying their own artwork, opening on "Durable memory" - a feature the
+// product stopped keeping at the pivot - and going on to list five agents
+// per team, one team's isolated memory, and chatting to any of them in the
+// browser. It was the pre-pivot product's whole argument, restated as a
+// grid, two screens below a hero that now sells something else. What it got
+// right is said elsewhere already: BYOK and MCP in the three lines, the
+// vault and the per-customer isolation in `skip`, approvals and handoff in
+// `triggers`, the terminal in `connect`. `#features` went with it - a nav
+// link to a section that no longer exists is a scroll to nowhere.
 //
 // THERE IS A PRICING SECTION NOW (21 Sep 2026), and it sits immediately after
 // the three lines rather than anywhere else on the page. The three lines end
@@ -67,7 +76,6 @@ export default function Home() {
         <ValueSection />
         <ThreeLinesSection />
         <PricingSection />
-        <CapabilitiesSection />
         <BuilderSection />
         <TriggersSection />
         <ConnectSection />

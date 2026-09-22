@@ -10,17 +10,25 @@ Meta description: `Host your AI agent and get sign-in, a paywall, a per-customer
 (`apps/web/src/app/page.tsx`)
 
 The order is the argument: **act one** sells the value (hero, demo, skip),
-**act two** sells the machinery (model, features, build, triggers, connect, cta).
+**act two** sells the machinery (model, pricing, build, triggers, connect, cta).
+
+**Every section opens the same way** (22 Sep 2026): `SectionHead` in
+`HarmonyComponents.tsx` — a 1px square, a mono eyebrow, an optional display
+headline, an optional light lead. There were two hand-rolled spellings of that
+block with different margins and breakpoints; there is one now, and a new
+section uses it rather than a fourth variant.
 
 ---
 
 ## 1. Navbar
 `components/landing/Navbar.tsx`
 
-Links: `See it` (#demo) · `Features` (#features) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Pricing` (#pricing) · `Directory` (/directory) · `Docs` (/docs)
+Links: `See it` (#demo) · `Why` (#skip) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Pricing` (#pricing) · `Directory` (/directory) · `Docs` (/docs)
 
 Signed out: `Log in` · button `Sign up`
 Signed in: button `Open app`
+
+`Features` (#features) is gone with the section it pointed at — see §6.
 
 ---
 
@@ -31,8 +39,14 @@ Badge: `Open beta`
 
 Glyph row: three **LiveBlobatar** faces at 56px (72px from `md`), on real
 `agentSeed` addresses, drifting 8px on `.hero-float` with a different delay and
-duration each. The lucide triangle/square/circle that used to sit here is gone
-from the hero and from the closing CTA, which carries the same three faces.
+duration each.
+
+**They wear the old shapes** (22 Sep 2026): triangle, boxy, round, in that
+order, pinned through `SHAPE_TRAIT` in `components/ui/blobatar.tsx`. blobatar's
+vocabulary contains all three, so the row is still the product's own face and
+still the three silhouettes the page has always opened on. Pinning a shape is
+the landing page's privilege alone — anywhere a face stands for a real team,
+agent or person it comes entirely from the seed.
 
 Headline — two lines, nothing rotates:
 
@@ -41,7 +55,11 @@ Headline — two lines, nothing rotates:
 
 Sub-paragraph (**bold** = highlighted with `<Mark>`):
 
-> Build and list your commercial vertical AI agents **with no code** - and keep **100% of the revenue**. Every one of them gets sign-in, a paywall and a dashboard for each customer, on your own model key and through your own payment gateway.
+> Build and list your commercial vertical AI agents **with no code** while you keep **100% of the revenue**.
+
+One sentence, not two. The half that listed sign-in, a paywall, a dashboard,
+the model key and the gateway is act one's job — the window two screens down
+*shows* the first three and §4 prices them.
 
 Buttons: `Start free` (/signup) · `See what your customer gets ↓` (#demo)
 
@@ -92,11 +110,17 @@ Composer placeholder: `Message Lease review...`
 
 ### The three captions beside it
 
+**A caption narrates the window. It does not argue** (22 Sep 2026). These were
+three paragraphs making the same three points §4 makes at length — their
+sign-in, their vault, your processor, in that order, in both places, one scroll
+apart. They say what is on screen at this second now; the cost of building any
+of it belongs to §4 and only to §4.
+
 Each lights up while the moment it describes plays.
 
-1. **Their sign-in, not yours** — Your customer gets an account, a dashboard, and every agent they bought from you on one page. You wrote none of it.
-2. **Their accounts, their data** — They connect their own Drive, their own inbox, their own calendar. The tokens sit in a per-customer vault that you never see and never hold.
-3. **Your price, your processor** — A run is metered against what they bought from you. The money lands in your own gateway - we never touch it. **You keep 100% of the revenue**, because our cut is **0%**.
+1. **Their sign-in, not yours** — Signed in as themselves, looking at every agent they bought - from you and from anyone else.
+2. **Their accounts, their data** — It is reading their Drive, on a token in **a per-customer vault you never see and never hold**.
+3. **Your price, your processor** — One run came off their balance. What they paid for it never passed through us.
 
 ### The number strip, under the window
 
@@ -108,7 +132,7 @@ of it can drift alone. No projection, no benchmark, no customer count.
 | `100%` | of the revenue is yours |
 | `0%` | taken by us, on any plan |
 | `7` | ways to wake an agent |
-| `0` | lines of billing code you write |
+| `0` | lines of code you write |
 
 Disclaimer under the window: `Illustration - a real screen, an invented conversation`
 
@@ -120,10 +144,16 @@ Disclaimer under the window: `Illustration - a real screen, an invented conversa
 Eyebrow: `What you are not building`
 Lead: `The agent was the interesting part. This is the two months after it.`
 
+**The week strip** (22 Sep 2026): eight cells, `W1`–`W8`, with an accent rule
+struck through them and `Eight weeks · none of them yours` beside it. Every
+other section on the page has something to look at and this one had four
+paragraphs and a button — which is also the block the notes already flagged as
+where a reader gives up. Eight because the four cells below are two weeks each
+and a reader counts them.
+
 Each cell carries a lucide glyph beside its week label — `LogIn`, `Receipt`,
 `LayoutDashboard`, `KeyRound` — naming which system it is about before the
-prose does. This block is four dense paragraphs in a row and is where a reader
-gives up.
+prose does.
 
 **Week 1-2 — Sign-in, for their customers**
 Google sign-in, sessions, an account page, and the part nobody budgets for: one customer's conversation, memory and files kept away from every other customer's.
@@ -161,12 +191,14 @@ Spanning cell:
 
 > A harness, not a toolbox
 > We run the runtime. You bring the capabilities.
-> Sign-in, metering, durable runs, memory, schedules, approvals and the vault are ours, because every agent needs the same ones. What yours can actually reach arrives over MCP on your own keys - so the list of tools is yours, and it never waits on us to add one.
+> Sign-in, metering, durable runs, knowledge, schedules, approvals and the vault are ours, because every agent needs the same ones. What yours can actually reach arrives over MCP on your own keys - so the list of tools is yours, and it never waits on us to add one.
 
-The comped-Pro block that used to sit here (a date, a tier, two ceilings, read
-from `lib/free-pro.ts`) is gone from this section. The **Terms** still state
-the offer and §10's footnote still prints the date — that footnote is the only
-place on `/` the offer appears now.
+"knowledge", not "memory" (22 Sep 2026) — the per-agent knowledge base is the
+store this product keeps.
+
+The comped-Pro offer does not appear on `/` at all now: it was in this section,
+then only in §10's footnote, and that footnote came out on 22 Sep 2026. **The
+Terms are the one place it is stated.**
 
 ---
 
@@ -179,22 +211,37 @@ meter", which is the question this is the answer to.
 Eyebrow: `What Stranded costs`
 Lead: `One number. No tiers, no seats, no minimum.`
 
-The number, at display size, accent colour, with the unit tiny beside it:
-
-> **$2**  `/ active user / month`
-> Counted once for each person who actually ran your agent that month. Not per seat, not per token, not per tool you connect.
-
-Three facts beside it, glyphs `Boxes`, `Gift`, `Globe`:
-
-01 **10,000 runs a month, included** — Then $0.01 a run. Two agents on a tight schedule sit inside it, so most months never reach this line at all.
-02 **$5 in the wallet on day one** — Credit, not a trial. It is spent the same way every later dollar is, and nothing expires it.
-03 **0% of what your customers pay you** — They pay you through your own processor. We hold no key to it, take no cut, and never see the money.
-
-Spanning conclusion:
+**The conclusion leads** (22 Sep 2026). It used to close the block, under the
+price and three facts, which is the wrong order for the one thing a visitor is
+afraid of — that a price exists before a customer does.
 
 > Nothing up front
 > You pay nothing until somebody turns up.
 > The bill is a count of people, so a month with no customers has no bill - and the included runs cover the months you spend building. Nobody buys capacity here and hopes to fill it. A cost only exists once a customer does, which is the same customer paying you, in full, on your own gateway.
+
+Then two cells. `01` is the number, at display size, accent colour, with the
+unit tiny beside it:
+
+> **$2**  `/ active user / month`
+> Counted once for each person who actually ran your agent that month. Not per seat, not per token, not per tool you connect.
+
+`02` is the allowance, set as a claim rather than a footnote, glyph `Boxes`:
+
+> **10,000 runs a month**, included on every team.
+> A run is one turn in which your agent actually used a tool - a question answered in words alone is free. Two agents on a ten-minute schedule, running all month, still sit inside this. Past it, $0.01 a run.
+
+**Two cells came out on 22 Sep 2026**, neither for space:
+
+- *"$5 in the wallet on day one"* — the page does not offer a credit any more.
+  `WELCOME_CREDIT_CENTS` still exists and new teams still get it, so while that
+  stays true the offer belongs somewhere a signed-up builder reads.
+- *"0% of what your customers pay you"* — the page's fourth telling of one
+  fact. The hero says it, the captions say it, the number strip says it twice.
+
+**The unit is RUNS and may not be written as hours.** `consumeRun` in the agent
+Worker decrements once per turn that used a tool; nothing anywhere measures a
+customer's hours. Changing the unit is a change to `lib/pricing.ts` and
+`billable-runs.ts` first, and this sentence follows it.
 
 Add-ons row, two cells:
 
@@ -216,49 +263,18 @@ condition a price on.
 
 ---
 
-## 6. Capabilities
-`components/landing/CapabilitiesSection.tsx` · anchor `#features`
+## 6. Capabilities — REMOVED (22 Sep 2026)
 
-Eyebrow: `The whole product`
-Headline: `Eleven things. / One screen.` — **derived**: the number word is counted from the tile list, never typed.
+Eleven tiles, five of them carrying their own artwork, opening on "Durable
+memory" — a feature the product stopped keeping at the pivot — and going on to
+list five agents per team, one team's isolated memory, and chatting to any of
+them in the browser. It was the pre-pivot product's whole argument, restated as
+a grid, two screens below a hero that now sells something else.
 
-Rule: a glyph, a title of two to four words, one sentence. A tile that needs a
-paragraph is a wrong tile.
-
-01 **Durable memory** — What an agent learns **outlives the run that learned it**, and every agent you run reads the same store. Facts, not transcripts — each carrying who decided it, when, and on which run.
-02 **It keeps working** — Hand off the forty-minute job and close the laptop. The run **outlives the session that started it**, and reports back when it lands.
-03 **Your model, your key** — Expensive model on the hard job, cheap one on the daily digest.
-04 **Any MCP server** — Not the integrations we picked — the ones you already use.
-05 **Hands for the long job** — Claude Code, Cursor and Codex hand work off over one MCP url.
-06 **Approvals** — A run stops before anything with consequences, waits days on a person, then picks up exactly where it parked.
-07 **Everything written down** — Every run, tool call and failure lands in one activity log — including the ones that used to fail quietly.
-08 **A fleet, not a bot** — Five agents per team, each with its own prompt, model, schedule and slice of the tools.
-09 **Chat with any of them** — Open an agent in the browser and talk to it. Same memory, same tools, same permissions.
-10 **Keys in a vault** — Model keys and tool tokens are encrypted per team, and never copied into an agent.
-11 **A team, not a login** — Invite the people you work with. One team's memory is one isolated store — nothing crosses between them.
-
-### Artwork inside five of the tiles
-
-**01, memory rows**
-- Refunds over $500 need Dana's sign-off — `dana · 12 aug · agent: support`
-- Staging DB is read-only since the migration — `priya · 03 sep · agent: migrations`
-- Ship notes go in the release thread, not email — `sam · 06 sep · agent: releases`
-- Note: `+ four write rules keep it from filling up with noise`
-
-**02, the clock**
-`09:12  handed off · agent "migrations"` / `09:12  you closed the terminal` (struck through) / `09:27  waiting on the staging snapshot` / `09:41  still running · 29 min in` / `09:53  done · 2 warnings, reported back`
-Note: `+ nothing to keep open · nothing to babysit`
-
-**03, providers** — Anthropic `your key` / OpenAI `your key` / OpenRouter `your key` / OpenAI-compatible `your endpoint`
-Note: `+ no markup · nothing held behind a tier`
-Providers only, never a model id — an id is stale the week after it ships.
-
-**04, MCP** — Open server `paste a URL` / Your own token `a URL and a token` / OAuth `click Connect` / acme-internal `in no app directory`
-Note: `+ connected once · available to every agent`
-
-**05, handoff**
-`you › claude code: port billing off the old schema` / `claude code › stranded: run the dry-run` / `stranded: queued · close the terminal` / `stranded › claude code: clean. 2 warnings.`
-Note: `+ one url · no agent to build first`
+What it got right is said elsewhere already: BYOK and MCP in §5, the vault and
+the per-customer isolation in §4, approvals and handoff in §8, the terminal in
+§9. The `#features` anchor went with it, out of the navbar and the footer —
+a nav link to a section that does not exist is a scroll to nowhere.
 
 ---
 
@@ -270,7 +286,11 @@ Headline: `Describe it once. / It configures itself.`
 
 Paragraph:
 
-> Tell it what you need in **plain English**. It comes back with its own name, model, schedule and the tools it wants — you read the proposal and **click Create**. There is no form to fill in first, and every line of it stays editable afterwards.
+> Paste your model key, then tell it what you need in **plain English**. It comes back with its own name, schedule and the tools it wants — you read the proposal and **click Create**. That is the whole form, and every line of it stays editable afterwards.
+
+"There is no form to fill in first" was not true (22 Sep 2026) — a builder
+pastes a model key before anything can be drafted, and a page that promises no
+setup and then asks for some has spent the credit it was buying.
 
 ### The looping demo
 
@@ -286,7 +306,11 @@ Card header: `Proposed configuration` → `Agent`; status `draft` → `live`
 | model | your key · anthropic |
 | wakes | every day · 09:00 |
 | tools | github · your mcp server |
-| memory | shared with the team |
+| listed | engineering · public directory |
+
+The last row was `memory / shared with the team` until 22 Sep 2026. Team memory
+is not what this keeps, and every agent made here is listed as the last step of
+both creation flows — so the row now shows a real thing the proposal produces.
 
 Button: `Create agent` → `Running · nothing else to set up`
 
@@ -296,7 +320,10 @@ Button: `Create agent` → `Running · nothing else to set up`
 `components/landing/TriggersSection.tsx` · anchor `#triggers`
 
 Eyebrow: `What wakes an agent`
-Headline: `Seven ways in. / One memory behind them.`
+Headline: `Seven ways in. / One agent behind them.`
+
+"One agent", not "one memory" (22 Sep 2026): the seven doors open onto the same
+agent, on the same instructions, tools and knowledge base.
 
 1. **Schedule** — nightly, hourly, every 10 min
 2. **Webhook** — the one you already point somewhere
@@ -311,23 +338,13 @@ Eighth cell, inverted:
 > Two nobody else has
 > Another AI can wake your agent, and an approval is itself a trigger — a run parks for days, then picks up where it stopped.
 
-### The comparison table
-
-Eyebrow: `Already building workflows?`
-Lead: `Keep your trigger. Change what happens after it.`
-
-| Your workflow today | The same trigger on Stranded |
-| --- | --- |
-| Costs you per fire — and you don't pick how often events fire | Costs the same in a quiet week and a bad one |
-| Fires on your trigger, runs your steps | Same trigger, same steps |
-| Breaks when the input doesn't match | Handles the case you didn't plan for |
-| Forgets everything between runs | Remembers what your team decided last time |
-
-### Inverted band closing the section
-
-> Deterministic where you want it. _Judgement where you need it._
->
-> Stranded runs both — one flat price, one memory underneath.
+**The comparison table and the band under it came out on 22 Sep 2026.** Four
+rows of "your workflow today" against "the same trigger on Stranded", and a
+closing band promising judgement plus one memory underneath. Both addressed a
+reader who runs Zapier and is being talked out of it — the internal-tools buyer
+this page had before the pivot, not somebody choosing where to *sell* an agent.
+The last row of the table and the last line of the band also both sold team
+memory.
 
 ---
 
@@ -339,7 +356,7 @@ Headline: `You don't come to us. / We show up in your terminal.`
 
 Paragraph:
 
-> One line, once, into the terminal you already have open. **Your team's memory** and **every agent it runs** turn up as tools in that session.
+> One line, once, into the terminal you already have open. **Every agent on your team** and **the knowledge you loaded into it** turn up as tools in that session.
 
 Client row: Claude Code · Cursor · Codex · `+ anything that speaks MCP`
 
@@ -349,11 +366,17 @@ Terminal block:
 $ claude mcp add stranded --transport http
     https://stranded.page/api/mcp/t/acme
 
-✓ connected · team memory attached
-✓ 3 agents · 29 tools available
+✓ connected · 3 agents
+✓ search_knowledge · get_activity · run_agent · get_task
 ```
 
-Under it: `BYOK for inference · Nothing rented for tools · No markup on either`
+**No team memory anywhere in this block** (22 Sep 2026). Both the paragraph and
+the terminal promised it, and the endpoint stopped offering it the day before
+(`mcp-server.ts`). The four tools are named rather than counted, so a reader
+can check the promise against the thing.
+
+The `BYOK for inference · Nothing rented for tools · No markup on either` strip
+under the terminal is gone — §5 is three cells of exactly that.
 
 ---
 
@@ -361,12 +384,15 @@ Under it: `BYOK for inference · Nothing rented for tools · No markup on either
 `components/landing/CtaSection.tsx`
 
 Glyph row: the same three blobatars as the hero, at 48px (60px from `md`), on
-the same seeds and in the same order.
+the same seeds, in the same order, with the same pinned shapes.
 
 Headline: `Your agent works. / Now let it get paid.`
-Paragraph: `One evening between the agent on your laptop and the first invoice.`
+Paragraph: `The agent on your laptop is already good enough for somebody to pay for.`
 Buttons: `Start free` (/signup) · `Log in` (/login)
-Footnote — **derived**: `Free Pro until 30 Sep 2026 · No card · Your keys, your gateway`
+
+The old paragraph described a schedule ("one evening between the agent on your
+laptop and the first invoice"); this one describes the reader. The comped-Pro
+footnote under the buttons is gone — see §5.
 
 ---
 
@@ -375,7 +401,7 @@ Footnote — **derived**: `Free Pro until 30 Sep 2026 · No card · Your keys, y
 
 Wordmark headline: `Persistent / by design`
 
-**Product**: Features · Triggers · Connect · Directory · Pricing · Contact
+**Product**: See it · Triggers · Connect · Directory · Pricing · Contact
 **Learn**: Docs · FAQ · Blog
 **Account**: Log in · Sign up
 Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of Service
@@ -385,6 +411,11 @@ Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of S
 ## Copy rules that govern edits here
 
 - Value before machinery. Act one may not grow a feature list; act two may not grow a sales line.
+- **One block owns one argument.** The demo captions narrate, §4 prices, §5b
+  explains the price. When two blocks make the same point one scroll apart, the
+  page is arguing with itself about which one the reader should believe.
+- Every section opens with `SectionHead`. A new spelling of that block is a
+  fourth variant of something that took two rounds to get down to one.
 - No pricing TABLE anywhere on `/`, and there are no tiers to put in one.
   §5b is the one place the price appears, it is one number, and every figure
   in it is imported from `lib/pricing.ts`.
@@ -394,8 +425,11 @@ Bottom: `© 2026 Stranded. All rights reserved.` · Privacy Policy · Terms of S
 - The demo conversation is invented and has to keep saying so.
 - A number on the page is one another surface already commits to. Never a
   projection, a benchmark or a customer count.
-- The glyph rows in the hero and the CTA are the same three seeds. Change one
-  and change the other, or the page opens and closes on two products.
+- The glyph rows in the hero and the CTA are the same three seeds and the same
+  three pinned shapes. Change one and change the other, or the page opens and
+  closes on two products.
 - `/` is a harness pitch: we ship runtime primitives, the builder brings
   capabilities over MCP on their own keys. Never write a line that implies we
   add integrations.
+- **Nothing on `/` may name team memory.** It is not what this product keeps.
+  The per-agent knowledge base is.

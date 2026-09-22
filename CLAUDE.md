@@ -31,10 +31,13 @@ running agent may *do*, involves no end user, and has never executed in either e
 Treat it as a gap; pivot doc §4 still claims it against Pickaxe. **The landing page was rewritten to the pivot on
 21 Sep 2026** and is now two acts: value first (what your agent already has, the customer's
 own dashboard playing itself, the two months you are not building, one button), then the
-machinery it used to open on. Every other customer-facing surface was already correct
+machinery it used to open on. **Act two was cut to fit on 22 Sep 2026** — the eleven-tile
+capability grid (which opened on "Durable memory"), the workflow-comparison table, and
+every remaining promise of team memory are gone, and every section now opens with one
+shared `SectionHead`. Every other customer-facing surface was already correct
 (checked 15 Sep 2026, not assumed: `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP
-tool descriptions). Full detail:
-`contexts/engineering-reference.md` → "What the pivot does to this codebase".
+tool descriptions). Full detail: `contexts/landing-copy.md`, which is the page word for
+word, and `contexts/engineering-reference.md` → "What the pivot does to this codebase".
 
 ## Commands (run from an app directory)
 
@@ -350,7 +353,8 @@ rules below — both closed, not up for reinterpretation.
   vision-model caveat, and the toggle says so.
 - **The price on `/` is imported from `lib/pricing.ts`, and the word is ACTIVE, never
   PAYING** (21 Sep 2026). `PricingSection` names Stranded's own price for the first
-  time - $2 per active end user, 10,000 runs included, $0.01 after, $5 welcome credit -
+  time - $2 per active end user, 10,000 runs included, $0.01 after (the $5 welcome
+  credit came off the page on 22 Sep 2026; `WELCOME_CREDIT_CENTS` still grants it) -
   and every figure is read from the module the builder's bill is computed from, so a
   founder changing the price changes the page by changing it. "Paying" is not a fact we
   can observe: money never flows through us, so everything we know about who paid a

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { KeyRound, LayoutDashboard, LogIn, Receipt, type LucideIcon } from "lucide-react";
-import { Reveal } from "./HarmonyComponents";
+import { Reveal, SectionHead } from "./HarmonyComponents";
 
 // THE VALUE HALF ENDS HERE, AND SO DOES THE SALES PITCH (21 Sep 2026).
 //
@@ -21,14 +21,22 @@ import { Reveal } from "./HarmonyComponents";
 // WHAT THIS SECTION IS NOT: a feature list. Every row is a thing the builder
 // would otherwise WRITE, priced in the only unit that matters to somebody
 // with an agent already working on their laptop - the weeks between that
-// agent and the first person paying for it. The capability grid further down
-// is where features live.
+// agent and the first person paying for it.
+//
+// AND IT IS THE ONLY BLOCK THAT MAY MAKE THE COST ARGUMENT (22 Sep 2026).
+// The three captions beside the demo window above used to make it too, in
+// the same order, one scroll away. They narrate the window now; the weeks
+// are here.
 
 // A GLYPH PER CELL, because this block is four dense paragraphs in a row
 // and it is the one place on the page a reader gives up (21 Sep 2026). The
 // icon is not decoration here - it names which of the four systems the cell
 // is about before the prose does, which is what lets somebody skim the block
 // and still come away with the argument.
+/** The strip above the cells. Eight, because the four cells below are two
+ *  weeks each and the two have to add up - a reader counts them. */
+const WEEKS = ["W1", "W2", "W3", "W4", "W5", "W6", "W7", "W8"];
+
 const SKIPPED: { icon: LucideIcon; title: string; body: string; weeks: string }[] = [
   {
     icon: LogIn,
@@ -64,15 +72,45 @@ export function ValueSection() {
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
-          <div className="mb-8 flex flex-col gap-3 md:mb-12 md:flex-row md:items-baseline md:justify-between md:gap-10">
-            <div className="flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                What you are not building
-              </span>
+          <SectionHead
+            eyebrow="What you are not building"
+            lead="The agent was the interesting part. This is the two months after it."
+            className="mb-8 md:mb-10"
+          />
+        </Reveal>
+
+        {/* THE ONE PICTURE IN A BLOCK OF PROSE (22 Sep 2026). Every other
+            section on the page has something to look at - a window playing
+            itself, a proposal filling in, a terminal, a price at display
+            size - and this one had four paragraphs and a button. It is also
+            the block the notes already flag as where a reader gives up.
+            
+            Eight weeks, struck through: the argument in one glance, before
+            the four cells spend their words on which week is which. The rule
+            is the accent's, which is the same colour the page spends on a
+            conclusion everywhere else. */}
+        <Reveal delay={50}>
+          <div className="mb-8 flex flex-col gap-4 md:mb-12 md:flex-row md:items-center md:gap-8">
+            <div className="relative flex min-w-0 flex-1 gap-px bg-ink/12">
+              {WEEKS.map((w) => (
+                <span
+                  key={w}
+                  className="flex h-10 flex-1 items-center justify-center bg-ink/[0.05] font-mono text-[9px] uppercase tracking-[0.1em] text-ink/35 md:h-12 md:text-[10px]"
+                >
+                  {w}
+                </span>
+              ))}
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2"
+                style={{ background: "var(--accent)" }}
+              />
             </div>
-            <p className="text-lg font-light leading-snug tracking-tight md:max-w-xl md:text-right md:text-xl">
-              The agent was the interesting part. This is the two months after it.
+
+            <p className="shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-ink/45 md:text-[11px]">
+              Eight weeks
+              <span className="mx-2 text-ink/20">·</span>
+              none of them yours
             </p>
           </div>
         </Reveal>

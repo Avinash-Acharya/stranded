@@ -86,6 +86,7 @@ export function LiveBlobatar({
   seed,
   size = 36,
   pinned,
+  traits,
   title,
   className,
 }: {
@@ -95,6 +96,11 @@ export function LiveBlobatar({
    *  set nothing cycles, and clearing it drops the face back into small talk
    *  from wherever the rotation had got to. */
   pinned?: Expression;
+  /** Trait positions the seed does not get to decide - in practice only
+   *  `SHAPE_TRAIT`, and only on the landing page. See the note beside it in
+   *  `blobatar.tsx`: a face that stands for a real agent must come entirely
+   *  from that agent's address. */
+  traits?: Record<string, number | number[]>;
   title?: string;
   className?: string;
 }) {
@@ -145,6 +151,7 @@ export function LiveBlobatar({
       // exactly the report: expressions changing, nothing alive. It also
       // never moves at all on a touch screen, where there is no hover.
       animate="always"
+      traits={traits}
       title={title}
       expression={pinned ?? SMALL_TALK[(start + step) % SMALL_TALK.length]}
       className={cn("shrink-0 overflow-visible", className)}

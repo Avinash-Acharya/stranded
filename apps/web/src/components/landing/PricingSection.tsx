@@ -1,12 +1,11 @@
 "use client";
 
-import { Boxes, Container, Gift, Globe } from "lucide-react";
-import { Reveal } from "./HarmonyComponents";
+import { Boxes, Container, Globe } from "lucide-react";
+import { Reveal, SectionHead } from "./HarmonyComponents";
 import {
   INCLUDED_RUNS_PER_MONTH,
   PRICE_PER_ACTIVE_END_USER_CENTS,
   PRICE_PER_RUN_CENTS,
-  WELCOME_CREDIT_CENTS,
 } from "@/lib/pricing";
 
 const ACCENT = "var(--accent)";
@@ -15,9 +14,17 @@ const ACCENT = "var(--accent)";
 //
 // There deliberately was no pricing section until today, and the reason given
 // was that a table of tiers is not what this page is for. That is still true
-// and this is not a table of tiers - there are no tiers. It is one number,
-// one included allowance and one welcome credit, which is the whole of what
-// `lib/pricing.ts` implements.
+// and this is not a table of tiers - there are no tiers. It is one number
+// and one included allowance.
+//
+// TWO CELLS CAME OUT ON 22 SEP 2026, and neither for space. The welcome
+// credit is not something this page offers any more, at the owner's call -
+// `WELCOME_CREDIT_CENTS` still exists and new teams still get it, so while
+// that stays true the offer belongs somewhere a signed-up builder reads
+// rather than in the pitch. And "0% of what your customers pay you" was the
+// page's fourth telling of one fact: the hero says it, the demo captions say
+// it, and the number strip says it twice over. A fact repeated four times
+// reads as the only fact there is.
 //
 // EVERY NUMBER HERE IS IMPORTED, never typed. The landing copy rules say a
 // number on this page has to be one another surface commits to, and the
@@ -42,27 +49,7 @@ const ACCENT = "var(--accent)";
 // price on. Do not upgrade the claim.
 const perUser = (PRICE_PER_ACTIVE_END_USER_CENTS / 100).toFixed(0);
 const perRun = (PRICE_PER_RUN_CENTS / 100).toFixed(2);
-const welcome = (WELCOME_CREDIT_CENTS / 100).toFixed(0);
-
-const FACTS: { icon: typeof Gift; claim: string; because: string }[] = [
-  {
-    icon: Boxes,
-    claim: `${INCLUDED_RUNS_PER_MONTH.toLocaleString("en-US")} runs a month, included`,
-    because: `Then $${perRun} a run. Two agents on a tight schedule sit inside it, so most months never reach this line at all.`,
-  },
-  {
-    icon: Gift,
-    claim: `$${welcome} in the wallet on day one`,
-    because:
-      "Credit, not a trial. It is spent the same way every later dollar is, and nothing expires it.",
-  },
-  {
-    icon: Globe,
-    claim: "0% of what your customers pay you",
-    because:
-      "They pay you through your own processor. We hold no key to it, take no cut, and never see the money.",
-  },
-];
+const includedRuns = INCLUDED_RUNS_PER_MONTH.toLocaleString("en-US");
 
 export function PricingSection() {
   return (
@@ -72,16 +59,37 @@ export function PricingSection() {
     >
       <div className="mx-auto max-w-6xl">
         <Reveal>
-          <div className="mb-6 flex flex-col gap-2 md:mb-8 md:flex-row md:items-baseline md:justify-between md:gap-8">
-            <div className="flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                What Stranded costs
-              </span>
+          <SectionHead
+            eyebrow="What Stranded costs"
+            lead="One number. No tiers, no seats, no minimum."
+            className="mb-6 md:mb-8"
+          />
+        </Reveal>
+
+        {/* THE CONCLUSION LEADS (22 Sep 2026). It used to close the block,
+            under the price and three facts, which is the wrong order for the
+            one thing a visitor is actually afraid of: that a price exists
+            before a customer does. Answer that first and the number below it
+            is read as information rather than as a bill. */}
+        <Reveal delay={50}>
+          <div className="mb-6 flex flex-col gap-4 border-t border-ink/15 pt-6 md:mb-8 md:flex-row md:items-baseline md:justify-between md:gap-10">
+            <div>
+              <p
+                className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
+                style={{ color: ACCENT }}
+              >
+                Nothing up front
+              </p>
+              <p className="mt-2 text-xl font-light leading-tight tracking-tight md:text-2xl">
+                You pay nothing until somebody turns up.
+              </p>
             </div>
 
-            <p className="text-base font-light leading-snug text-ink/55 md:max-w-md md:text-right">
-              One number. No tiers, no seats, no minimum.
+            <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
+              The bill is a count of people, so a month with no customers has no bill - and
+              the included runs cover the months you spend building. Nobody buys capacity
+              here and hopes to fill it. A cost only exists once a customer does, which is
+              the same customer paying you, in full, on your own gateway.
             </p>
           </div>
         </Reveal>
@@ -117,39 +125,31 @@ export function PricingSection() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-px bg-ink/12 sm:grid-cols-3 lg:grid-cols-1">
-              {FACTS.map(({ icon: Icon, claim, because }) => (
-                <div key={claim} className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-                  <Icon strokeWidth={1.25} className="h-7 w-7 shrink-0" />
-                  <p className="text-xl font-light leading-tight tracking-tight">{claim}</p>
-                  <p className="mt-auto text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                    {because}
-                  </p>
-                </div>
-              ))}
-            </div>
+            {/* THE ALLOWANCE, set as a claim rather than as a footnote to
+                the price: it is the second number on this page a builder has
+                to be able to hold. It counts RUNS because that is what the
+                meter counts - `consumeRun` in the agent Worker decrements
+                once per turn that used a tool, and nothing anywhere measures
+                a customer's hours. If that unit ever changes it changes in
+                `lib/pricing.ts` and `billable-runs.ts` first, and this
+                sentence follows it. */}
+            <div className="flex flex-col justify-center gap-3 bg-[var(--page-bg)] p-5 md:p-7">
+              <span className="flex items-center justify-between gap-4">
+                <Boxes strokeWidth={1.25} className="h-7 w-7 shrink-0" />
+                <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
+                  02
+                </span>
+              </span>
 
-            {/* The conclusion, spanning, so it shares the block's hairline
-                rather than arriving as another box under it - the same shape
-                ThreeLinesSection's fourth cell uses. */}
-            <div className="flex flex-col gap-4 bg-[var(--page-bg)] p-5 lg:col-span-2 md:flex-row md:items-baseline md:justify-between md:gap-10 md:p-7">
-              <div>
-                <p
-                  className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
-                  style={{ color: ACCENT }}
-                >
-                  Nothing up front
-                </p>
-                <p className="mt-2 text-xl font-light leading-tight tracking-tight md:text-2xl">
-                  You pay nothing until somebody turns up.
-                </p>
-              </div>
+              <p className="text-2xl font-light leading-tight tracking-tight md:text-3xl">
+                <strong className="font-medium">{includedRuns} runs a month</strong>, included
+                on every team.
+              </p>
 
-              <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
-                The bill is a count of people, so a month with no customers has no bill - and
-                the included runs cover the months you spend building. Nobody buys capacity
-                here and hopes to fill it. A cost only exists once a customer does, which is
-                the same customer paying you, in full, on your own gateway.
+              <p className="text-[13px] font-light leading-snug text-ink/50 md:text-sm">
+                A run is one turn in which your agent actually used a tool - a question
+                answered in words alone is free. Two agents on a ten-minute schedule, running
+                all month, still sit inside this. Past it, ${perRun} a run.
               </p>
             </div>
 

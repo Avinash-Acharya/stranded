@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { agentSeed } from "@/components/ui/blobatar";
+import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { FREE_PRO } from "@/lib/free-pro";
 import { GeometricBg, Reveal } from "./HarmonyComponents";
 
 // The same three faces that open the page, closing it. They were the same
@@ -12,9 +11,9 @@ import { GeometricBg, Reveal } from "./HarmonyComponents";
 // the last one has to be as well, or the pair reads as two different
 // products. Same seeds, same order.
 const FACES = [
-  agentSeed("northwind", "lease-review"),
-  agentSeed("cadence", "weekly-digest"),
-  agentSeed("harbour", "inbox-triage"),
+  { seed: agentSeed("northwind", "lease-review"), traits: SHAPE_TRAIT.triangle },
+  { seed: agentSeed("cadence", "weekly-digest"), traits: SHAPE_TRAIT.boxy },
+  { seed: agentSeed("harbour", "inbox-triage"), traits: SHAPE_TRAIT.round },
 ];
 
 export function CtaSection() {
@@ -25,13 +24,18 @@ export function CtaSection() {
       <div className="relative z-10 flex flex-col items-center text-center">
         <Reveal>
           <div className="mb-10 flex items-end justify-center gap-5 md:gap-7">
-            {FACES.map((seed, i) => (
+            {FACES.map(({ seed, traits }, i) => (
               <span
                 key={seed}
                 className="hero-float"
                 style={{ animationDelay: `${i * 1.4}s`, animationDuration: `${7 + i}s` }}
               >
-                <LiveBlobatar seed={seed} size={48} className="md:h-[60px] md:w-[60px]" />
+                <LiveBlobatar
+                  seed={seed}
+                  traits={traits}
+                  size={48}
+                  className="md:h-[60px] md:w-[60px]"
+                />
               </span>
             ))}
           </div>
@@ -52,8 +56,13 @@ export function CtaSection() {
         </Reveal>
 
         <Reveal delay={300}>
+          {/* Closer to home than "one evening between the agent on your
+              laptop and the first invoice" (22 Sep 2026), which described a
+              schedule. This describes the reader: they already did the hard
+              part, on their own time, and the thing standing between it and
+              a customer is not more work. */}
           <p className="mx-auto mt-8 max-w-md text-lg font-light text-band-foreground/60 md:text-xl">
-            One evening between the agent on your laptop and the first invoice.
+            The agent on your laptop is already good enough for somebody to pay for.
           </p>
 
           <div className="mt-12 flex w-full flex-col items-center gap-6 md:flex-row md:justify-center md:gap-10">
@@ -70,18 +79,6 @@ export function CtaSection() {
               Log in
             </Link>
           </div>
-        </Reveal>
-
-        <Reveal delay={450}>
-          <p className="mt-14 font-mono text-[9px] uppercase tracking-[0.2em] text-band-foreground/35 md:text-[11px] md:tracking-[0.3em]">
-            {/* Was "Free forever for one person", which described the free
-                tier - 1 agent, 1 person - and nothing writes that tier: every
-                account is created on Pro (plan.ts's DEFAULT_PLAN). It undersold
-                the product to the one reader who had got this far. */}
-            Free {FREE_PRO.tier} until {FREE_PRO.untilShort}{" "}
-            <span className="mx-2 text-band-foreground/20">·</span> No card
-            <span className="mx-2 text-band-foreground/20">·</span> Your keys, your gateway
-          </p>
         </Reveal>
       </div>
     </section>

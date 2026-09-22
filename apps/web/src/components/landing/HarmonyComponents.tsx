@@ -58,6 +58,84 @@ export function Reveal({
 }
 
 /**
+ * HOW EVERY SECTION ON `/` OPENS (22 Sep 2026).
+ *
+ * There were two spellings of the same block and no rule about which a
+ * section got. Four of them (demo, skip, model, pricing) ran an eyebrow on
+ * the left and a light lead paragraph pushed right; three (build, triggers,
+ * connect) ran the eyebrow over a display headline, left-aligned, with no
+ * lead at all. Every one had its own margins, its own breakpoint and its own
+ * copy of the 1px accent square, so "consistent" was something a reader had
+ * to take on faith between two sections that were never compared side by
+ * side. Scrolling the page compares all of them.
+ *
+ * So the two spellings become one component with an optional headline: a
+ * section states what it is (the eyebrow), optionally says it at display
+ * size (the headline), and optionally answers in one light line (the lead).
+ * The spacing below the block is the section's own business, because the
+ * thing underneath is sometimes a hairline grid and sometimes a two-column
+ * split - `className` takes that margin.
+ *
+ * `accent` is for the one section whose square is the accent rather than
+ * ink: the customer demo, which is the page's centrepiece and the only
+ * block act one points at.
+ */
+export function SectionHead({
+  eyebrow,
+  headline,
+  lead,
+  accent = false,
+  className = "",
+}: {
+  eyebrow: string;
+  /** Display type, two lines, the second italic - pass it as a fragment. */
+  headline?: ReactNode;
+  lead?: ReactNode;
+  accent?: boolean;
+  className?: string;
+}) {
+  return (
+    <div className={className}>
+      {/* When there is a headline the eyebrow sits over it and the lead goes
+          underneath; when there is not, the lead moves up beside the eyebrow
+          so the block stays one line tall instead of two. */}
+      <div
+        className={
+          headline
+            ? "flex items-center gap-3"
+            : "flex flex-col gap-2 md:flex-row md:items-baseline md:justify-between md:gap-8"
+        }
+      >
+        <div className="flex items-center gap-3">
+          <span className={`h-1 w-1 ${accent ? "bg-[var(--accent)]" : "bg-ink"}`} />
+          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
+            {eyebrow}
+          </span>
+        </div>
+
+        {!headline && lead && (
+          <p className="text-base font-light leading-snug text-ink/55 md:max-w-md md:text-right md:text-lg">
+            {lead}
+          </p>
+        )}
+      </div>
+
+      {headline && (
+        <h2 className="mt-4 max-w-4xl text-4xl font-thin uppercase leading-[0.95] tracking-tight md:text-6xl">
+          {headline}
+        </h2>
+      )}
+
+      {headline && lead && (
+        <p className="mt-6 max-w-md text-base font-light leading-relaxed text-ink/65 md:text-lg">
+          {lead}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * A highlighter swipe under a phrase, drawn when the phrase scrolls into
  * view. The page is monochrome by design and the reader was skimming past
  * the nouns that are the actual product - "your team", "one memory", "a

@@ -5,7 +5,7 @@ import { useReducedMotion } from "motion/react";
 import { agentSeed, personSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { thinking } from "blobatar/expression";
-import { Reveal } from "./HarmonyComponents";
+import { Reveal, SectionHead } from "./HarmonyComponents";
 import { cn } from "@/lib/utils";
 
 // THE PRODUCT, PLAYED RATHER THAN DESCRIBED (21 Sep 2026).
@@ -71,25 +71,39 @@ const PHASES: Phase[] = [
   { key: "settled", ms: 3_600, caption: 2 },
 ];
 
+// A CAPTION NARRATES THE WINDOW. IT DOES NOT ARGUE (22 Sep 2026).
+//
+// These three were three paragraphs making the same three points the section
+// below (`ValueSection`, "what you are not building") makes at length: their
+// sign-in, their vault, your processor - in that order, in both places, one
+// scroll apart. Two blocks saying one thing is the page arguing with itself
+// about which of them the reader is meant to believe.
+//
+// So the split is by JOB rather than by topic. These say what is on screen
+// at this second, in one line, because a caption whose moment has passed is
+// a caption nobody finishes. The cost of building any of it - the weeks, the
+// systems, the part nobody budgets for - belongs to the section below, and
+// only to it.
 const CAPTIONS: { title: string; body: ReactNode }[] = [
   {
     title: "Their sign-in, not yours",
-    body: "Your customer gets an account, a dashboard, and every agent they bought from you on one page. You wrote none of it.",
+    body: "Signed in as themselves, looking at every agent they bought - from you and from anyone else.",
   },
   {
     title: "Their accounts, their data",
-    body: "They connect their own Drive, their own inbox, their own calendar. The tokens sit in a per-customer vault that you never see and never hold.",
+    body: (
+      <>
+        It is reading their Drive, on a token in{" "}
+        <strong className="font-semibold text-ink">
+          a per-customer vault you never see and never hold
+        </strong>
+        .
+      </>
+    ),
   },
   {
     title: "Your price, your processor",
-    body: (
-      <>
-        A run is metered against what they bought from you. The money lands in your own
-        gateway - we never touch it.{" "}
-        <strong className="font-semibold text-ink">You keep 100% of the revenue</strong>,
-        because our cut is <strong className="font-semibold text-ink">0%</strong>.
-      </>
-    ),
+    body: "One run came off their balance. What they paid for it never passed through us.",
   },
 ];
 
@@ -104,7 +118,7 @@ const NUMBERS: { value: string; label: string }[] = [
   { value: "100%", label: "of the revenue is yours" },
   { value: "0%", label: "taken by us, on any plan" },
   { value: "7", label: "ways to wake an agent" },
-  { value: "0", label: "lines of billing code you write" },
+  { value: "0", label: "lines of code you write" },
 ];
 
 /** The answer, revealed a few characters a frame while the answering phase
@@ -203,17 +217,12 @@ export function CustomerDemoSection() {
     >
       <div className="mx-auto max-w-7xl">
         <Reveal>
-          <div className="mb-8 flex flex-col gap-3 md:mb-12 md:flex-row md:items-baseline md:justify-between md:gap-10">
-            <div className="flex items-center gap-3">
-              <span className="h-1 w-1 bg-[var(--accent)]" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                What your customer sees
-              </span>
-            </div>
-            <p className="text-lg font-light leading-snug tracking-tight md:max-w-xl md:text-right md:text-xl">
-              You write the agent. Everything else in this window already exists.
-            </p>
-          </div>
+          <SectionHead
+            accent
+            eyebrow="What your customer sees"
+            lead="You write the agent. Everything else in this window already exists."
+            className="mb-8 md:mb-12"
+          />
         </Reveal>
 
         {/* THE WINDOW IS THE ARGUMENT, so it gets the room (21 Sep 2026).

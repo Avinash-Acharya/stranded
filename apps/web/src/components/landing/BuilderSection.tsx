@@ -2,20 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { useReducedMotion } from "motion/react";
-import { Mark, Reveal, useReveal } from "./HarmonyComponents";
+import { Mark, Reveal, SectionHead, useReveal } from "./HarmonyComponents";
 
 // "Say what you need, get an agent" was the one thing this product does that
-// the page never showed (Sep 2026). The capability grid says what an agent
-// can do and the connect block says how it reaches your terminal, but the
-// step between them - the setup chat, where you describe a job and the agent
-// comes back with its own name, model, schedule and tool list for you to
-// confirm - existed only in the app. A visitor's fair assumption from
-// everything else on the page is that five agents means five forms.
+// the page never showed (Sep 2026). The setup chat - where you describe a job
+// and the agent comes back with its own name, model, schedule and tool list
+// for you to confirm - existed only in the app, and a visitor's fair
+// assumption from everything else on the page is that five agents means five
+// forms.
 //
 // It is a demo rather than a sentence because the sentence is the part
-// nobody believes. The section sits after the capabilities and before the
-// triggers on purpose: the grid raises "that sounds like a lot of setup" and
-// this is the answer to it, before the page moves on to what wakes the thing.
+// nobody believes. The section sits between the price and the triggers: a
+// reader who has just been told what this costs is the one asking how much
+// setup it buys.
 //
 // Two rules from the landing-page notes govern what this is allowed to be:
 //
@@ -25,7 +24,10 @@ import { Mark, Reveal, useReveal } from "./HarmonyComponents";
 //     finished state on first paint rather than an empty box.
 //   - Every value in it is real. The rows are what the product actually
 //     produces: a name, a BYOK model, a schedule (the floor is 10 minutes,
-//     so a daily job is well inside it), MCP tools, team memory. There is
+//     so a daily job is well inside it), MCP tools, and a directory listing -
+//     which replaced a "memory: shared with the team" row on 22 Sep 2026,
+//     because team memory is not what this keeps any more and every agent
+//     made here is listed as the last step of both creation flows. There is
 //     deliberately no "approval before it comments" row - approvals gate
 //     whether an agent may run for a member, never what a running agent is
 //     about to do, and the terms say so out loud.
@@ -33,13 +35,13 @@ import { Mark, Reveal, useReveal } from "./HarmonyComponents";
 const PROMPT = "check our github issues each morning and flag anything that looks like a regression";
 
 // Ordered as a person reads a proposal: what is it called, what does it
-// think with, when does it wake, what can it touch, what does it remember.
+// think with, when does it wake, what can it touch, and where it shows up.
 const ROWS: [string, string][] = [
   ["name", "issue_triage"],
   ["model", "your key · anthropic"],
   ["wakes", "every day · 09:00"],
   ["tools", "github · your mcp server"],
-  ["memory", "shared with the team"],
+  ["listed", "engineering · public directory"],
 ];
 
 type Stage = "typing" | "thinking" | "config" | "create" | "live";
@@ -213,25 +215,29 @@ export function BuilderSection() {
       <div className="mx-auto max-w-6xl">
         <div className="grid gap-10 md:grid-cols-2 md:items-center md:gap-16">
           <Reveal>
-            <div className="mb-4 flex items-center gap-3">
-              <span className="h-1 w-1 bg-ink" />
-              <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-                How you make one
-              </span>
-            </div>
-
-            <h2 className="mb-6 text-4xl font-thin uppercase leading-[0.95] tracking-tight md:text-6xl">
-              Describe it once.
-              <br />
-              <span className="font-normal italic">It configures itself.</span>
-            </h2>
-
-            <p className="max-w-md text-base font-light leading-relaxed text-ink/65 md:text-lg">
-              Tell it what you need in <Mark>plain English</Mark>. It comes back with its own
-              name, model, schedule and the tools it wants — you read the proposal and{" "}
-              <Mark>click Create</Mark>. There is no form to fill in first, and every line of it
-              stays editable afterwards.
-            </p>
+            {/* "There is no form to fill in first" was not true (22 Sep
+                2026) - a builder pastes a model key before anything can be
+                drafted, and a page that promises no setup and then asks for
+                one has spent the credit it was buying. The honest version is
+                better anyway: one field, and the agent writes the rest. */}
+            <SectionHead
+              eyebrow="How you make one"
+              headline={
+                <>
+                  Describe it once.
+                  <br />
+                  <span className="font-normal italic">It configures itself.</span>
+                </>
+              }
+              lead={
+                <>
+                  Paste your model key, then tell it what you need in <Mark>plain English</Mark>
+                  . It comes back with its own name, schedule and the tools it wants — you read
+                  the proposal and <Mark>click Create</Mark>. That is the whole form, and every
+                  line of it stays editable afterwards.
+                </>
+              }
+            />
           </Reveal>
 
           <Reveal delay={150} className="min-w-0">
