@@ -179,6 +179,25 @@ export interface TeamAgentRow {
    * cosmetic, which is the property that makes a mirror safe.
    */
   end_user_uploads: number; // SQLite boolean: 0 or 1
+  /**
+   * MIRROR of the agent's Slack app settings (22 Sep 2026): has this builder
+   * registered a Slack app for this agent AND switched on the customer
+   * install?
+   *
+   * Two facts collapsed into one boolean on purpose. The customer-visible
+   * question is "can I put this agent in my own Slack", and that is only yes
+   * when both halves hold - a grant with no app behind it is a button that
+   * cannot work, and an app with the grant off is the builder's own
+   * workspace, which is not this customer's business.
+   *
+   * It is on this table for the reason every mirror here is: the customer's
+   * dashboard decides whether to draw a Triggers row for EVERY agent of an
+   * operator at once, and asking the definition's own Durable Object per
+   * agent is a wake per row. A display hint and never a permission - the
+   * install callback re-reads the real grant, because a consent screen can
+   * be open while it is withdrawn.
+   */
+  end_user_install: number; // SQLite boolean: 0 or 1
 }
 
 export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
@@ -186,7 +205,7 @@ export function listAgents(sql: SqlTaggedTemplate): TeamAgentRow[] {
     SELECT name, display_name, is_primary, status, task_count, schedule_summary, current_stage, purpose,
            created_by, created_at, updated_at, category, description, pricing_note,
            suspended_at, suspended_reason, end_user_mcp, metered, end_user_schedules,
-           end_user_uploads
+           end_user_uploads, end_user_install
     FROM team_agents
     ORDER BY created_at ASC
   `;
@@ -394,6 +413,25 @@ export function setAgentEndUserUploads(
   sql`
     UPDATE team_agents
     SET end_user_uploads = ${enabled ? 1 : 0},
+        updated_at = ${new Date().toISOString()}
+    WHERE name = ${name}
+  `;
+}
+
+/**
+ * Mirror "this agent offers a Slack install to its customers" onto the
+ * registry - see TeamAgentRow.end_user_install. Same shape and same rules as
+ * `setAgentEndUserSchedules` above, and written from the same place: the
+ * builder saving their Slack app settings.
+ */
+export function setAgentEndUserInstall(
+  sql: SqlTaggedTemplate,
+  name: string,
+  enabled: boolean,
+): void {
+  sql`
+    UPDATE team_agents
+    SET end_user_install = ${enabled ? 1 : 0},
         updated_at = ${new Date().toISOString()}
     WHERE name = ${name}
   `;

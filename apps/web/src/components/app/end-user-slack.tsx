@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { BrandMark } from "@/components/ui/brand-mark";
 import { LocalTime } from "@/components/app/local-time";
 import { SectionHeader } from "@/components/app/app-shell";
+import { Card } from "@/components/ui/card";
 
 // The customer's own Slack workspace, for one agent (21 Sep 2026).
 //
@@ -77,9 +78,17 @@ export function EndUserSlack({ team, agent }: { team: string; agent: string }) {
   if (!data || !data.offered) return null;
 
   return (
-    <section className="mb-10">
+    // A Card since 22 Sep 2026, to sit beside the Schedule card on the
+    // Triggers tab it moved to. It was a bare <section> when it lived at the
+    // foot of Connections under a list of account rows.
+    <Card className="p-6">
       <SectionHeader
-        label="Slack"
+        label={
+          <>
+            <BrandMark brand="slack" className="h-4 w-4" />
+            Slack
+          </>
+        }
         action={
           data.connected ? (
             <Badge tone={data.enabled ? "ok" : "neutral"} dot={data.enabled}>
@@ -169,6 +178,6 @@ export function EndUserSlack({ team, agent }: { team: string; agent: string }) {
           )}
         </div>
       )}
-    </section>
+    </Card>
   );
 }

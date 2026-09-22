@@ -1,9 +1,12 @@
 "use client";
 
+import { Inbox } from "lucide-react";
 import { AgentTabShell } from "@/components/app/agent-tab";
+import { SectionHeader } from "@/components/app/app-shell";
 import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
 import { BrowserAccessCard } from "@/components/app/browser-access-card";
 import { EndUserMcpToggle } from "@/components/app/end-user-mcp-toggle";
+import { MailboxTool } from "@/components/app/mailbox-tool";
 import { SandboxAccessCard } from "@/components/app/sandbox-access-card";
 import { VendorConnections } from "@/components/app/vendor-connections";
 import { Card } from "@/components/ui/card";
@@ -20,6 +23,20 @@ import { Card } from "@/components/ui/card";
 //
 // The org-wide `/connections` route is now "Keys" and holds model keys only,
 // which is the other half of the same de-ambiguation.
+//
+// THE IMAP MAILBOX MOVED HERE FROM TRIGGERS (22 Sep 2026), and the move is a
+// correction of a taxonomy, not a tidy-up. It sat under the Email card on the
+// Triggers tab on the argument that the two halves of email belong together -
+// one arrives, one is polled, both read-only. True, and still the wrong page:
+// a trigger is something that STARTS a run, and a mailbox the agent reads
+// during a run starts nothing. It is an account the agent signs into, which
+// is what every other card on this page is. The pairing it lost is worth less
+// than the rule it was breaking - a builder looking for "what can this agent
+// reach" had to know that one of the answers was filed under how it wakes up.
+//
+// Its two scopes are unchanged and still genuinely different: the CREDENTIAL
+// is team-wide (bucket A, in the team vault), the TOOL is per agent
+// (`agent_profile.tools`). mailbox-tool.tsx says so on the card.
 //
 // TWO DIRECTIONS ON ONE PAGE, and the copy keeps them apart. The card below
 // is OUTBOUND - what this agent reaches. The card above it is INBOUND - the
@@ -74,6 +91,10 @@ export default function AgentConnectionsPage() {
               onSaved={ctx.invalidate}
             />
           )}
+          <Card className="p-6">
+            <SectionHeader label="Mailbox" icon={Inbox} />
+            <MailboxTool agentName={ctx.name} canManage={ctx.canManage} />
+          </Card>
           <Card className="p-6">
             {/* The explainers sit here rather than only on the org page
                 because this is where connecting actually happens - a guide on

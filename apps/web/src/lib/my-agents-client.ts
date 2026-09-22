@@ -57,6 +57,15 @@ export type MyAgent = {
    *  the composer draws a paperclip; `beforeTurn` re-reads the real grant and
    *  strips anything that arrives without it. */
   uploadsEnabled: boolean;
+  /** May this person install this agent into their own Slack workspace
+   *  (22 Sep 2026)? Two facts in one flag - the operator registered a Slack
+   *  app AND switched on the customer install - because the question a
+   *  customer is asking only has a yes when both hold.
+   *
+   *  A HINT, NEVER A PERMISSION, like its three siblings above. It decides
+   *  whether the Triggers tab is drawn; the install callback re-reads the
+   *  real grant, because a consent screen can be open while it is withdrawn. */
+  installEnabled: boolean;
   /** All-time, for this person only. */
   runCount: number;
   errorCount: number;

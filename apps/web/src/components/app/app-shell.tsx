@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users } from "lucide-react";
+import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { UsernameGate } from "@/components/app/username-gate";
@@ -597,14 +597,29 @@ export function SectionHeader({
   label,
   action,
   count,
+  icon: Icon,
 }: {
   label: ReactNode;
   action?: ReactNode;
   count?: number;
+  /** A mark for the thing this section is about - a Slack card wearing
+   *  Slack's glyph, a webhook card wearing a webhook's (22 Sep 2026). A
+   *  page that stacks five cards of prose is one a builder has to READ to
+   *  navigate; an icon is the only thing on it scannable at a glance.
+   *
+   *  `label` has always been a ReactNode and three callers already put a
+   *  blobatar in it. This is a prop rather than a fourth hand-rolled
+   *  fragment because the size, stroke and colour of a section's mark should
+   *  not be decided ten times. Optional, and most sections still take none -
+   *  an icon beside every heading is furniture, not signal. */
+  icon?: LucideIcon;
 }) {
   return (
     <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
       <h2 className="flex items-center gap-2 text-[14px] font-semibold tracking-tight text-foreground">
+        {Icon && (
+          <Icon className="h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+        )}
         {label}
         {count !== undefined && (
           <span className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-muted px-1.5 text-[12px] font-semibold tabular-nums text-muted-foreground">

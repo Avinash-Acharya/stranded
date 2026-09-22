@@ -298,6 +298,7 @@ export function CustomerShell({
             current={currentTab}
             grants={{
               schedules: agentRow?.schedulesEnabled === true,
+              install: agentRow?.installEnabled === true,
               metered: agentRow?.metered === true,
               editor: agentRow?.mcpEnabled === true,
             }}
@@ -535,7 +536,7 @@ function CustomerAgentTabStrip({
   team: string;
   agent: string;
   current: string;
-  grants: { schedules: boolean; metered: boolean; editor: boolean };
+  grants: { schedules: boolean; install: boolean; metered: boolean; editor: boolean };
   pendingConnections: number;
 }) {
   const tabs = customerAgentTabs(grants);

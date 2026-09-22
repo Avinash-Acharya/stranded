@@ -44,6 +44,11 @@ type AgentRow = {
    *  Same posture as the two above: a display hint, re-checked agent-side on
    *  every turn (`stripEndUserMedia`), never a permission. */
   uploadsEnabled: boolean;
+  /** Whether this operator offers a Slack install to their customers on this
+   *  agent. Optional because an agent Worker deployed before 22 Sep 2026
+   *  answers without the field at all, and an absent grant must read as "not
+   *  offered" rather than as `undefined` reaching a `?` check somewhere. */
+  installEnabled?: boolean;
   runCount: number;
   errorCount: number;
   lastRunAt: string | null;
@@ -88,6 +93,10 @@ export async function GET(request: Request) {
             const entitlement = entitlements.get(`${team.endUserId}/${agent.name}`);
             return {
               ...agent,
+              // Normalised here rather than at four call sites: an older
+              // agent Worker answers without the field, and "not offered" is
+              // the only safe reading of its absence.
+              installEnabled: agent.installEnabled === true,
               // Reported, and nothing is enforced on it anywhere yet - see
               // listEntitlements. The dashboard says so in those words rather
               // than drawing a badge that implies a subscription exists.

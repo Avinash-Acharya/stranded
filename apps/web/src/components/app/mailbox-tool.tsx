@@ -5,7 +5,17 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 
-// The IMAP mailbox reader, sitting under the email trigger it belongs with.
+// The IMAP mailbox reader: an account this agent signs into, on the
+// Connections tab with every other one.
+//
+// **It moved off Triggers on 22 Sep 2026.** It had been filed under the
+// inbound email trigger since 9 Sep on the argument below - the two halves of
+// email, one arriving and one polled, both read-only, and only sensible
+// together. That pairing is real and it was still the wrong tab: a trigger is
+// something that STARTS a run, and a mailbox the agent reads DURING one
+// starts nothing. What a builder loses is an adjacency; what they gain is
+// that "everything this agent can reach" is finally one page with no
+// exceptions filed under how it wakes up.
 //
 // **Why it moved here (9 Sep 2026).** It used to be the entire contents of
 // /connections' "Available tools" section *and* the only entry in the agent
@@ -172,16 +182,13 @@ export function MailboxTool({
   }
 
   return (
-    <div className="mt-6 border-t border-border pt-6">
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-        Read an existing mailbox
-      </p>
+    <div>
       <p className="mb-4 text-[13px] leading-relaxed text-muted-foreground">
-        The other half of email, and the mirror of the trigger above: rather than mail arriving
-        at an address of its own, the agent signs in to a mailbox you already have and reads
-        the most recent unread messages during a run.{" "}
-        <span className="text-foreground">Read-only, like the trigger</span> — it cannot send,
-        reply, delete or move anything.
+        The agent signs in to a mailbox you already have and reads the most recent unread
+        messages during a run — the other half of email from the trigger on the Triggers tab,
+        which is mail arriving at an address of its own.{" "}
+        <span className="text-foreground">Read-only</span>: it cannot send, reply, delete or
+        move anything.
       </p>
 
       {error && (

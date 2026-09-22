@@ -3,10 +3,11 @@
 import { AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { EmailTrigger } from "@/components/app/email-trigger";
-import { MailboxTool } from "@/components/app/mailbox-tool";
 import { SlackTrigger } from "@/components/app/slack-trigger";
 import { WebhookTrigger } from "@/components/app/webhook-trigger";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { Card } from "@/components/ui/card";
+import { Mail, Webhook } from "lucide-react";
 
 // Every way something OUTSIDE Stranded can start a run on this agent.
 //
@@ -28,7 +29,7 @@ export default function AgentTriggersPage() {
       {(ctx) => (
         <div className="space-y-6">
           <Card className="p-6">
-            <SectionHeader label="Webhook" />
+            <SectionHeader label="Webhook" icon={Webhook} />
             <WebhookTrigger agentName={ctx.name} canManage={ctx.canManage} />
           </Card>
 
@@ -36,17 +37,23 @@ export default function AgentTriggersPage() {
               the other two are a URL we mint, this one needs an app the
               builder registers at api.slack.com first. */}
           <Card className="p-6">
-            <SectionHeader label="Slack" />
+            {/* Slack's own mark rather than a lucide glyph - we serve it
+                ourselves (brand-mark.tsx), so it costs no third-party request
+                and is the artwork a builder is actually looking for. */}
+            <SectionHeader
+              label={
+                <>
+                  <BrandMark brand="slack" className="h-4 w-4" />
+                  Slack
+                </>
+              }
+            />
             <SlackTrigger agentName={ctx.name} canManage={ctx.canManage} />
           </Card>
 
           <Card className="p-6">
-            <SectionHeader label="Email" />
+            <SectionHeader label="Email" icon={Mail} />
             <EmailTrigger agentName={ctx.name} canManage={ctx.canManage} />
-            {/* The other half of email, in the same card on purpose - both are
-                read-only, one arrives and one is polled. See mailbox-tool.tsx
-                for why it stopped being a "tool" on two other screens. */}
-            <MailboxTool agentName={ctx.name} canManage={ctx.canManage} />
           </Card>
         </div>
       )}

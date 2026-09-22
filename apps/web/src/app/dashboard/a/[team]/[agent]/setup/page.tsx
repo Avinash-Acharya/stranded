@@ -6,7 +6,6 @@ import { Plug } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { ConnectionRows } from "@/components/app/end-user-connections";
-import { EndUserSlack } from "@/components/app/end-user-slack";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchMyConnections, myConnectionsKey } from "@/lib/my-agents-client";
@@ -30,6 +29,15 @@ import { fetchMyConnections, myConnectionsKey } from "@/lib/my-agents-client";
 // The tab it moved to is drawn only when the grant exists, which keeps the
 // original rule intact: never a control that leads to "your operator does
 // not offer this".
+//
+// SLACK LEFT ON 22 SEP 2026, to the tab schedules went to - which is now
+// called Triggers and holds both. It had been sitting at the foot of this
+// page, under a connections list of unbounded length, which is the exact
+// placement the paragraph above says was wrong for schedules. It was put
+// here on a real argument - a workspace you connect does look like an
+// account you connect - but the two are opposite directions: every row above
+// is somewhere this agent signs in AS YOU, and Slack is somewhere it can be
+// reached FROM. This page is now one thing only.
 
 export default function CustomerAgentSetupPage() {
   const params = useParams<{ team: string; agent: string }>();
@@ -127,12 +135,6 @@ export default function CustomerAgentSetupPage() {
             />
           )}
         </section>
-
-        {/* Slack, when the operator offers it - a place the agent can be
-            reached FROM rather than an account it signs into, which is why it
-            is its own section rather than another connection row. Renders
-            nothing at all when they do not. */}
-        <EndUserSlack team={team} agent={agentName} />
       </PageBody>
     </CustomerAgentShell>
   );

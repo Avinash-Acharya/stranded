@@ -1967,6 +1967,17 @@ async function handleEndUserApiRequest(
             // wrong value here can do is draw or hide a tab.
             schedulesEnabled: row.end_user_schedules === 1,
             uploadsEnabled: row.end_user_uploads === 1,
+            // MAY THIS CUSTOMER PUT THIS AGENT IN THEIR OWN SLACK (22 Sep
+            // 2026)? Both halves of that answer - an app is registered and
+            // the operator granted the customer install - collapsed into one
+            // mirror, for the same reason as its siblings: their dashboard
+            // decides whether to draw a Triggers row for every agent of an
+            // operator at once.
+            //
+            // A HINT, NOT A PERMISSION. The install callback re-reads the
+            // real grant, because a consent screen can be open while it is
+            // withdrawn.
+            installEnabled: row.end_user_install === 1,
             runCount: brief?.runCount ?? 0,
             errorCount: brief?.errorCount ?? 0,
             lastRunAt: brief?.lastRunAt ?? null,
@@ -9934,7 +9945,8 @@ export default {
         return Response.json({ error: "Not found" }, { status: 404 });
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const validNames = agentNamesForFanout(await team.listAgents());
+      const registryRows = await team.listAgents();
+      const validNames = agentNamesForFanout(registryRows);
       if (!validNames.includes(name)) {
         return Response.json({ error: `unknown or unavailable agent '${name}'` }, { status: 404 });
       }
@@ -9953,6 +9965,24 @@ export default {
       // end user, and the callback trusts it.
       const settings = async () => {
         const app = await agent.getSlackAppSettings(env.AGENT_PUBLIC_URL);
+        // RECONCILE THE REGISTRY MIRROR ON EVERY READ (22 Sep 2026), which is
+        // also what makes every write above land on it: `settings()` is the
+        // response to all six actions as well as to the GET.
+        //
+        // The mirror answers ONE customer-facing question - may I put this
+        // agent in my own Slack - so it is both halves ANDed: an app with the
+        // grant off is the builder's own workspace, and a grant with no app
+        // behind it is a button that cannot work. `registryRows` was read
+        // before the action, which is exactly right: a value that changed is
+        // a value that now differs from what we just read off the agent.
+        //
+        // Best-effort. A mirror that fails to move draws or hides a nav row
+        // and permits nothing either way - see `TeamAgentRow.end_user_install`.
+        const offersInstall = app.configured && app.endUserInstall === true;
+        const mirror = registryRows.find((row) => row.name === name);
+        if (mirror && (mirror.end_user_install === 1) !== offersInstall) {
+          await team.setAgentEndUserInstall(name, offersInstall).catch(() => {});
+        }
         const installUrl = app.configured
           ? await agent.slackInstallUrlFor({
               endUserId: null,

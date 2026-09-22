@@ -6,6 +6,7 @@ import { Bot, CalendarClock, Receipt, Store, Terminal, Users } from "lucide-reac
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
+import { BrandMark } from "@/components/ui/brand-mark";
 import { agentSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
@@ -265,9 +266,18 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
           somebody else's product decisions. The About tab inside an agent is
           where both halves get said, because that is a page explaining a
           relationship rather than a row in a list. */}
-      {(agent.schedulesEnabled || agent.mcpEnabled || agent.metered) && (
+      {(agent.schedulesEnabled ||
+        agent.installEnabled ||
+        agent.mcpEnabled ||
+        agent.metered) && (
         <div className="mb-4 flex flex-wrap gap-1.5">
           {agent.schedulesEnabled && <Offer icon={CalendarClock}>Schedules</Offer>}
+          {/* Slack's own mark, not a lucide glyph - the one offer on this row
+              that names a product rather than a capability, and we already
+              serve the artwork (brand-mark.tsx). */}
+          {agent.installEnabled && (
+            <Offer mark={<BrandMark brand="slack" className="h-3 w-3 shrink-0" />}>Slack</Offer>
+          )}
           {agent.mcpEnabled && <Offer icon={Terminal}>Editor access</Offer>}
           {agent.metered && <Offer icon={Receipt}>Paid plan</Offer>}
         </div>
@@ -314,10 +324,21 @@ function AgentCard({ team, agent }: { team: MyTeam; agent: MyAgent }) {
  *  `Badge`: these are facts about what is available, not states needing
  *  attention, and a row of coloured badges on every card would compete with
  *  the one badge that does mean something - "Unavailable". */
-function Offer({ icon: Icon, children }: { icon: typeof Bot; children: React.ReactNode }) {
+function Offer({
+  icon: Icon,
+  mark,
+  children,
+}: {
+  icon?: typeof Bot;
+  /** A brand's own artwork instead of a drawn glyph, for the offers that name
+   *  a product rather than a capability. */
+  mark?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-sunken px-2 py-0.5 text-[12px] text-muted-foreground">
-      <Icon className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden />
+      {mark}
+      {Icon && <Icon className="h-3 w-3 shrink-0" strokeWidth={1.5} aria-hidden />}
       {children}
     </span>
   );

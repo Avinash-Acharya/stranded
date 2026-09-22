@@ -6,6 +6,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { Plug } from "lucide-react";
 import { EndUserShell } from "@/components/app/end-user-shell";
 import { EmptyState, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
+import { Blobatar, agentSeed } from "@/components/ui/blobatar";
 import { ConnectionRows } from "@/components/app/end-user-connections";
 import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -165,6 +166,11 @@ export default function ConnectionsClient() {
                 <SectionHeader
                   label={
                     <>
+                      {/* The same face this agent wears on the roster and in
+                          the sidebar. On a page that stacks one section per
+                          agent, the heading is the only thing telling them
+                          apart, and a name is slower to scan than a face. */}
+                      <Blobatar seed={agentSeed(team.slug, agent.name)} size={24} />
                       {agent.displayName}
                       <span className="font-sans text-[11px] font-normal normal-case tracking-normal text-muted-foreground">
                         run by {team.name}

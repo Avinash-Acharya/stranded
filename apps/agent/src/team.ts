@@ -805,6 +805,21 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists - expected on every call after the first.
     }
+    // Does this agent offer its CUSTOMERS a Slack install (22 Sep 2026)? Not
+    // a mirror of one profile flag but of two facts at once - an app is
+    // registered and `end_user_install` is on - because the customer-visible
+    // question only has a yes when both hold. See
+    // `TeamAgentRow.end_user_install`.
+    //
+    // Defaults to 0 and self-heals the same way its siblings do: the
+    // builder's own Triggers tab reconciles it whenever they save their Slack
+    // settings, rather than a migration that would have to wake every agent
+    // Durable Object in the product.
+    try {
+      this.sql`ALTER TABLE team_agents ADD COLUMN end_user_install INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists - expected on every call after the first.
+    }
     // Build order item 4's other half: agent metadata (category,
     // description, pricing note) for the eventual listing page (stage 2).
     // Same idempotent-ALTER idiom as current_stage/purpose above, for a DO
@@ -2469,6 +2484,18 @@ export class TeamDO extends Agent<Env> {
   async setAgentEndUserSchedules(name: string, enabled: boolean): Promise<void> {
     this.ensureReady();
     teamAgents.setAgentEndUserSchedules(this.sql.bind(this), name, enabled);
+  }
+
+  /**
+   * Mirror "this agent offers its customers a Slack install" onto the
+   * registry. Written when the builder saves their Slack app settings, which
+   * is the one place both halves of the answer are known at once.
+   *
+   * Never read as a permission - see `TeamAgentRow.end_user_install`.
+   */
+  async setAgentEndUserInstall(name: string, enabled: boolean): Promise<void> {
+    this.ensureReady();
+    teamAgents.setAgentEndUserInstall(this.sql.bind(this), name, enabled);
   }
 
   /**

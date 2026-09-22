@@ -1,6 +1,5 @@
 import {
   Activity,
-  CalendarClock,
   LayoutGrid,
   MessageSquare,
   Plug,
@@ -8,6 +7,7 @@ import {
   Store,
   Terminal,
   UserCircle,
+  Zap,
   type LucideIcon,
 } from "lucide-react";
 
@@ -49,6 +49,10 @@ export type CustomerAgentTab = {
 export type CustomerAgentGrants = {
   /** The operator lets customers arm their own schedules (`end_user_schedules`). */
   schedules: boolean;
+  /** The operator registered a Slack app for this agent AND switched on the
+   *  customer install (`end_user_install` - both halves, see
+   *  `TeamAgentRow.end_user_install`). */
+  install: boolean;
   /** The operator has declared at least one price tier (`metered`). */
   metered: boolean;
   /** The operator offers THIS agent over MCP (`end_user_mcp`), so there is a
@@ -107,8 +111,24 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
     // stays: it is in every link already handed out, and a URL is a promise
     // in a way a label is not.
     { segment: "setup", label: "Connections", icon: Plug },
-    ...(grants.schedules
-      ? [{ segment: "schedule", label: "Schedule", icon: CalendarClock }]
+    // LABELLED "TRIGGERS", ROUTED AT `schedule` (22 Sep 2026), and the split
+    // between the two is the same one `setup`/"Connections" already makes -
+    // a URL is a promise in a way a label is not.
+    //
+    // WHY IT STOPPED BEING "SCHEDULE". A customer has two ways to make this
+    // agent work without opening the chat window - a schedule they arm, and
+    // their own Slack workspace - and each operator may offer either, both or
+    // neither. They were in two unrelated places: schedules on a tab of their
+    // own, the Slack install at the foot of Connections, where it sat
+    // underneath an unbounded list of accounts with nothing naming what it
+    // was. One is a page about time and the other about a workspace, but the
+    // QUESTION is one question, which is what a tab is for.
+    //
+    // Drawn when the operator offers EITHER, and the page renders only the
+    // halves they granted - so the rule is unchanged: never a row leading to
+    // "your operator does not offer this".
+    ...(grants.schedules || grants.install
+      ? [{ segment: "schedule", label: "Triggers", icon: Zap }]
       : []),
     { segment: "activity", label: "Activity", icon: Activity },
     ...(grants.metered ? [{ segment: "billing", label: "Billing", icon: Receipt }] : []),
@@ -128,6 +148,7 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
  *  never appears and then re-orders itself. */
 export const CUSTOMER_AGENT_TABS: CustomerAgentTab[] = customerAgentTabs({
   schedules: false,
+  install: false,
   metered: false,
   editor: false,
 });
@@ -277,6 +298,19 @@ export const CUSTOMER_EVERYTHING_LINKS: Array<CustomerAccountItem & { blurb: str
     label: "Editor access",
     icon: Terminal,
     blurb: "Every operator you can reach from Claude Code, Cursor or anything else that speaks MCP.",
+  },
+  // THE ONE CROSS-AGENT PAGE THAT IS NOT A WIDER `WHERE` CLAUSE (22 Sep
+  // 2026). The other three are a per-agent tab with the scope opened up; this
+  // asks a question no per-agent tab can, because the whole point of it is
+  // the comparison - which of my operators charges what, and which date falls
+  // due next. A customer of four builders has four processors, four receipts
+  // and four cancel buttons, and the one thing Stranded can honestly offer
+  // them is the calendar.
+  {
+    href: "/dashboard/subscriptions",
+    label: "Your plans",
+    icon: Receipt,
+    blurb: "Every agent you pay for, what it costs, and when the period you paid for runs out.",
   },
 ];
 

@@ -207,6 +207,7 @@ export default function CustomerAgentChatPage() {
             // those pages can never disagree about which exist.
             grants={{
               schedules: agent?.schedulesEnabled === true,
+              install: agent?.installEnabled === true,
               metered: agent?.metered === true,
               editor: agent?.mcpEnabled === true,
             }}
