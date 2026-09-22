@@ -99,6 +99,7 @@ import {
   MAX_END_USER_TASKS,
 } from "./end-user-schedules";
 import { isLowBalance, runWasBillable } from "./allowance";
+import { loopPolicyStopWhen } from "./loop-policy";
 import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
   MAX_TRANSCRIPT_TURNS,
@@ -1576,13 +1577,6 @@ async function validateLlmCredential(
   };
 }
 
-// KB §12 ("ship with billing, not after") / open decision #5: the two
-// halt-based caps that must exist before real subscription billing, not
-// billing itself (Dodo Payments integration is separate, later work that
-// needs the user's own account/keys). Numbers are the KB-decided ones.
-const TOKEN_CEILING = 100_000;
-const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
-
 // Row 15 of the memory build-out, gotcha 1: compactAfter's threshold must
 // sit well below TOKEN_CEILING (loopPolicyStopWhen's hard stop), or a long
 // turn hits the 100K-token ceiling and ends before compaction ever gets a
@@ -1592,42 +1586,6 @@ const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
 // place). 60% of the ceiling, not a number derived from anything more
 // precise than "clearly well below."
 const COMPACTION_TOKEN_THRESHOLD = 60_000;
-
-// Confirmed against the `ai` package's types: TurnConfig.stopWhen is layered
-// *on top of* Think's own maxSteps safety bound, not a replacement for it -
-// each predicate gets every completed step's full StepResult (including
-// usage.totalTokens) and can end the turn early by returning true.
-//
-// Deliberately a closure, not an instance field, for `startedAt`: this
-// codebase has been bitten once by trusting a plain field across a
-// hibernation gap (currentUserId, KB Block 10) and flagged a second time on
-// currentTaskId during the approval-path review - a value captured in a
-// closure and used only by the predicates returned for *this* turn has no
-// "does this survive a DO wake" question to answer, because nothing is ever
-// stored on `this`.
-//
-// Known limitation, partially addressed: stopWhen is only evaluated
-// *between* AI SDK steps, so a single tool call that hangs sails straight
-// past the wall-clock cap here (wrangler.jsonc's limits.cpu_ms doesn't catch
-// it either, since network wait isn't CPU time) - the step containing it
-// never completes, so these predicates never get a chance to run. Fixed at
-// the harness level for the "step never completes" half of the problem:
-// tools/registry.ts's `buildToolSet` now wraps every tool call in its own
-// hard timeout (TOOL_CALL_TIMEOUT_MS), so a hang throws a recoverable
-// tool-result error instead of blocking the step forever, letting the
-// wall-clock check below actually run on the next step. Still not full
-// cancellation of the underlying operation (e.g. a leaked socket) - see that
-// file's comment for why that's not yet justified (KB §12/open decision #5).
-function loopPolicyStopWhen(): Array<
-  (options: { steps: Array<{ usage?: { totalTokens?: number } }> }) => boolean
-> {
-  const startedAt = Date.now();
-  return [
-    ({ steps }) =>
-      steps.reduce((sum, s) => sum + (s.usage?.totalTokens ?? 0), 0) >= TOKEN_CEILING,
-    () => Date.now() - startedAt >= DO_WALLCLOCK_CEILING_MS,
-  ];
-}
 
 // Task 4 of the onboarding redesign: this is where
 // `TEAM_AGENT_NAMES = ["agent_default"]` used to be - the hardcoded list both
