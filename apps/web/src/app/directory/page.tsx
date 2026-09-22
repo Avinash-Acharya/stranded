@@ -19,6 +19,7 @@ import {
 } from "@/components/directory/directory-browser";
 import { listPublishedListings, type PublicListing } from "@/lib/listings";
 import { listPlansForListings, planFromLabel, planListingKey } from "@/lib/plans";
+import { readReviewSummaries } from "@/lib/reviews";
 
 // The listing page (pivot doc §11, stage 1: *"Listing page live showing
 // 'coming soon' — honest copy, no implied date"*).
@@ -144,6 +145,14 @@ export default async function DirectoryPage() {
     () => new Map<string, never[]>(),
   );
 
+  // One query for the whole grid, keyed by the `<team>/<agent>` pair already
+  // in each listing's URL. Degrades to no ratings rather than to a 500, the
+  // same as the reads above it - a directory missing its stars is still a
+  // directory.
+  const ratings = await readReviewSummaries(env.DB).catch(
+    () => new Map<string, { average: number | null; count: number }>(),
+  );
+
   const entries: DirectoryEntry[] = listings.map((listing) => ({
     teamSlug: listing.teamSlug,
     agentName: listing.agentName,
@@ -154,6 +163,7 @@ export default async function DirectoryPage() {
     category: listing.category,
     pricingNote: listing.pricingNote,
     priceLabel: planFromLabel(plans.get(planListingKey(listing.teamSlug, listing.agentName)) ?? []),
+    rating: ratings.get(`${listing.teamSlug}/${listing.agentName}`) ?? null,
   }));
 
   const open = entries.length > 0;

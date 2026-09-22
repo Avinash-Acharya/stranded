@@ -2,6 +2,7 @@ import { cache } from "react";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getPublishedListing, type PublicListing } from "@/lib/listings";
 import { listPlansBySlug, type AgentPlan } from "@/lib/plans";
+import { listReviewsBySlug, summariseReviews, type ReviewRow } from "@/lib/reviews";
 
 // ONE READ PER REQUEST, NOT THREE.
 //
@@ -30,3 +31,17 @@ export const loadPlans = cache(async (team: string, agent: string): Promise<Agen
   const { env } = await getCloudflareContext({ async: true });
   return listPlansBySlug(env.DB, { teamSlug: team, agentName: agent }).catch(() => []);
 });
+
+/** What this agent's own customers said. Cached with the rest so the page
+ *  body and anything else in the same request share one query; a failure
+ *  degrades to "no reviews" rather than taking the listing down with it -
+ *  the agent is still the thing somebody came to read about. */
+export const loadReviews = cache(
+  async (team: string, agent: string): Promise<{ reviews: ReviewRow[]; average: number | null; count: number }> => {
+    const { env } = await getCloudflareContext({ async: true });
+    const reviews = await listReviewsBySlug(env.DB, { teamSlug: team, agentName: agent }).catch(
+      () => [] as ReviewRow[],
+    );
+    return { reviews, ...summariseReviews(reviews.map((review) => review.rating)) };
+  },
+);

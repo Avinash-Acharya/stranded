@@ -23,8 +23,10 @@ import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
-import { loadListing, loadPlans } from "./load-listing";
-import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
+import { loadListing, loadPlans, loadReviews } from "./load-listing";
+import { readReviewSummaries } from "@/lib/reviews";
+import { AgentReviewForm } from "@/components/app/agent-review-form";
+import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
@@ -105,6 +107,9 @@ const loadRelated = cache(
     const plans = await listPlansForListings(env.DB, others).catch(
       () => new Map<string, never[]>(),
     );
+    const ratings = await readReviewSummaries(env.DB).catch(
+      () => new Map<string, { average: number | null; count: number }>(),
+    );
     return others.map((row) => ({
       teamSlug: row.teamSlug,
       agentName: row.agentName,
@@ -112,6 +117,7 @@ const loadRelated = cache(
       operatorName: row.operatorName,
       summary: row.summary,
       purpose: row.purpose,
+      rating: ratings.get(`${row.teamSlug}/${row.agentName}`) ?? null,
       pricingNote: row.pricingNote,
       priceLabel: planFromLabel(plans.get(planListingKey(row.teamSlug, row.agentName)) ?? []),
     }));
@@ -446,6 +452,14 @@ function Listing({
           <Pricing listing={listing} plans={plans} chatHref={chatHref} />
         </Band>
       )}
+
+      {/* WHAT ITS OWN CUSTOMERS SAY. Always drawn, even at zero - "nobody has
+          reviewed this yet" is an honest answer a stranger can weigh, and a
+          section that appears only once an agent is popular is one that tells
+          you least exactly when you need it most. */}
+      <Band>
+        <Reviews team={listing.teamSlug} agent={listing.agentName} />
+      </Band>
 
       <Band>
         <BandTitle>What you should know</BandTitle>
@@ -906,5 +920,79 @@ function PreviewBanner() {
         this page until you publish it from the Listing tab.
       </span>
     </p>
+  );
+}
+
+/**
+ * THE REVIEWS BAND (22 Sep 2026).
+ *
+ * SERVER-RENDERED, and that is the point: most people reading a listing are
+ * not signed in, and the opinions of an agent's own customers are the part of
+ * this page a stranger came for. They arrive in the HTML. Only the write half
+ * - `AgentReviewForm` - is a client island, and it draws nothing at all for
+ * anybody who has not used the agent.
+ *
+ * A FACE PER REVIEWER, from `personSeed` on the published author name. Not
+ * `agentSeed`'s rule, deliberately: a blobatar is normally seeded off an
+ * ADDRESS rather than a display name, because a name is edited and a face
+ * that changes on a rename is decoration that lies. Here the published name
+ * IS the identity - it is what the author chose to be known as on this page,
+ * there is no stable address to use instead (the end-user id is the opaque
+ * value /privacy exists to keep off surfaces like this one), and a reviewer
+ * who reworded their name choosing a new face is the correct behaviour rather
+ * than a bug.
+ *
+ * NO STAR ROW PER REVIEW BEYOND THE NUMBER. Five glyphs repeated down a
+ * column is a lot of ink for one integer, and the header already carries the
+ * average.
+ */
+async function Reviews({ team, agent }: { team: string; agent: string }) {
+  const { reviews, average, count } = await loadReviews(team, agent);
+  return (
+    <>
+      <BandTitle>What its customers say</BandTitle>
+      {average === null ? (
+        <p className="max-w-2xl text-[15px] leading-relaxed text-foreground/80">
+          Nobody has reviewed this agent yet. Only people who have actually run it can, so this
+          stays empty until it has been used.
+        </p>
+      ) : (
+        <p className="flex items-baseline gap-3 text-[15px] text-foreground/80">
+          <span className="font-mono text-[28px] font-bold tracking-tight text-foreground">
+            {average.toFixed(1)}
+          </span>
+          <span>
+            out of 5, from {count} {count === 1 ? "customer" : "customers"}
+          </span>
+        </p>
+      )}
+
+      {reviews.length > 0 && (
+        <ul className="mt-6 space-y-5">
+          {reviews.map((review) => (
+            <li key={review.id} className="flex gap-3">
+              <Blobatar seed={personSeed(review.authorName)} size={32} className="mt-0.5" />
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="text-[14px] font-medium text-foreground">
+                    {review.authorName}
+                  </span>
+                  <span className="font-mono text-[12px] text-muted-foreground">
+                    {review.rating}/5
+                  </span>
+                </p>
+                {review.body && (
+                  <p className="mt-1 max-w-2xl whitespace-pre-line text-[14px] leading-relaxed text-foreground/80">
+                    {review.body}
+                  </p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <AgentReviewForm team={team} agent={agent} />
+    </>
   );
 }

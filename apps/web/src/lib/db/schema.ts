@@ -721,6 +721,71 @@ export const agentListing = sqliteTable(
   ],
 );
 
+// WHAT THE PEOPLE WHO USE IT SAY (22 Sep 2026).
+//
+// THE SECOND TABLE READ ACROSS TEAMS, and it is the same exception
+// `agent_listing` is rather than a new one: "what do this agent's customers
+// think of it" is a question asked from the public directory, by a stranger,
+// about a team they have no relationship with - which a Durable Object cannot
+// answer without being woken by every passer-by, and which has to aggregate
+// over rows belonging to many different end users at once.
+//
+// ONE REVIEW PER CUSTOMER PER AGENT, enforced by the unique index rather than
+// by a read-then-write, because two tabs both read "none yet". Editing is an
+// upsert onto the same row, so a changed mind replaces an opinion instead of
+// stacking a second one.
+//
+// WHO MAY WRITE ONE IS NOT DECIDED HERE. `endUserId` alone would let anybody
+// who ever loaded the page leave a rating; the route checks that this person
+// has actually RUN the agent, against the run count on the operator's own
+// TeamDO, before it ever reaches this table. See `lib/reviews.ts`.
+//
+// `authorName` IS A COPY, ON PURPOSE, and it is the whole consent story. It is
+// NOT joined from `user.name` at read time: /privacy promises a builder never
+// learns which person did what, and a live join would quietly turn every
+// review into a name lookup against the account table. What is published is a
+// string this customer typed (prefilled with their own given name) at the
+// moment they chose to say something in public - so the name on a review is
+// there because its author put it there, not because we had it.
+export const agentReview = sqliteTable(
+  "agent_review",
+  {
+    id: text("id").primaryKey(),
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+    /** The agent's DO name - the one thing about an agent that never changes,
+     *  so a rename cannot orphan its reviews. */
+    agentName: text("agent_name").notNull(),
+    /** The opaque per-organization id, never `user.id` - the same value the
+     *  builder's customer list shows, and for the same reason. */
+    endUserId: text("end_user_id")
+      .notNull()
+      .references(() => endUser.id, { onDelete: "cascade" }),
+    /** 1-5. Range enforced at the route, which is the only writer. */
+    rating: integer("rating").notNull(),
+    /** Optional. A rating with no words is still a rating, and demanding a
+     *  paragraph is how a review form collects nothing. */
+    body: text("body"),
+    /** See the header: a copy the author typed, never a join. */
+    authorName: text("author_name").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("agent_review_org_agent_user_uidx").on(
+      table.organizationId,
+      table.agentName,
+      table.endUserId,
+    ),
+    index("agent_review_org_agent_idx").on(table.organizationId, table.agentName),
+  ],
+);
+
 export const agentListingRelations = relations(agentListing, ({ one }) => ({
   organization: one(organization, {
     fields: [agentListing.organizationId],

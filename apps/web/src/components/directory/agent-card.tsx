@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Receipt } from "lucide-react";
+import { Receipt, Star } from "lucide-react";
 import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import type { PublicListing } from "@/lib/listings";
@@ -28,6 +28,10 @@ export type AgentCardData = Pick<
   /** The builder's own sentence about price. A fallback only: shown when
    *  there are no tiers to quote, never alongside a real number. */
   pricingNote: string | null;
+  /** What this agent's own customers rated it, and how many said so. Null
+   *  average means nobody has - drawn as nothing rather than as zero stars,
+   *  because a new listing is not a bad one (`summariseReviews`). */
+  rating: { average: number | null; count: number } | null;
 };
 
 export function AgentCard({ listing }: { listing: AgentCardData }) {
@@ -61,6 +65,15 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
         <Fact icon={<Receipt className="h-3.5 w-3.5" strokeWidth={1.5} />}>
           {listing.priceLabel ?? listing.pricingNote ?? "Pricing not stated"}
         </Fact>
+        {/* Only once somebody has rated it. A row reading "no reviews yet" on
+            every tile of a young directory is a grid that says the same
+            nothing twenty times. */}
+        {listing.rating?.average !== null && listing.rating !== null && (
+          <Fact icon={<Star className="h-3.5 w-3.5" strokeWidth={1.5} />}>
+            {listing.rating.average.toFixed(1)} from {listing.rating.count}{" "}
+            {listing.rating.count === 1 ? "customer" : "customers"}
+          </Fact>
+        )}
       </div>
     </Link>
   );
