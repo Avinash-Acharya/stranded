@@ -1776,6 +1776,36 @@ async function handleEndUserApiRequest(
   const validNames = agentNamesForFanout(agentRows);
   const route = url.pathname.slice(END_USER_API_PREFIX.length);
 
+  // DELETE MY ACCOUNT, THIS TEAM'S HALF (23 Sep 2026). Called by `web` once
+  // per team the person is a customer of, before it deletes their D1 rows.
+  // Destroys every instance Durable Object they have here - transcript,
+  // schedules, webhook, Slack bot token - then purges what the team's own
+  // store holds about them. Scoped by the token's end-user id, never a
+  // parameter, so nobody can delete anybody else.
+  if (route === "account/delete" && request.method === "POST") {
+    const instances = await team.listInstancesForEndUser(identity.endUserId);
+    const failures: string[] = [];
+    for (const row of instances) {
+      try {
+        const stub = await getAgentByName(env.StrandedAgent, row.instance_key);
+        await stub.destroy();
+      } catch (error) {
+        // "destroyed" is the SDK aborting the call it has just completed -
+        // the same false failure agent-destroy.ts documents.
+        const message = error instanceof Error ? error.message : String(error);
+        if (message !== "destroyed") failures.push(row.instance_key);
+      }
+    }
+    if (failures.length > 0) {
+      return Response.json(
+        { error: `${failures.length} conversation(s) could not be deleted. Try again.` },
+        { status: 500 },
+      );
+    }
+    const purged = await team.purgeEndUser(identity.endUserId);
+    return Response.json({ ok: true, instances: instances.length, grants: purged.grants });
+  }
+
   // The dashboard's home read: every agent in this team, plus what THIS
   // person has run on each. One call per team rather than one per agent -
   // both halves come from the registry rows already read above plus a single

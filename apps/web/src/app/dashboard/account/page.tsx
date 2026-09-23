@@ -11,6 +11,7 @@ import { LinkButton } from "@/components/ui/button";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
 import { LocalTime } from "@/components/app/local-time";
+import { DeleteAccount } from "@/components/app/delete-account";
 
 // THE CUSTOMER'S ACCOUNT PAGE (15 Sep 2026) - who they are on Stranded, who
 // they have relationships with, and what each side actually holds.
@@ -164,6 +165,10 @@ export default function DashboardAccountPage() {
               </LinkButton>
             </div>
           </Card>
+        </section>
+        <section className="mt-10">
+          <SectionHeader label="Delete" />
+          <DeleteAccount />
         </section>
       </PageBody>
     </EndUserShell>

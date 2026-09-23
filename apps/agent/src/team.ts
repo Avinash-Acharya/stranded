@@ -101,6 +101,7 @@ import { getPlatformSecret } from "./platform";
 import * as agentInstances from "./agent-instances";
 import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
+import { instanceScopeName } from "./agent-instance";
 import { DAY_MS, KNOWLEDGE_BYTES_PER_DAY } from "./document-budget";
 import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers, dynamicVendors, findVendorMcpServer, ensureDynamicVendorsLoaded } from "./tools/mcp-servers";
@@ -1732,6 +1733,48 @@ export class TeamDO extends Agent<Env> {
   // agent_instances was built to answer (see agent-instances.ts's own header
   // - "stage 2/3 ... have real data to read instead of nothing"), so this is
   // that read, not a new index.
+  /** Every instance one customer has on this team, across all agents - the
+   *  list account deletion walks. */
+  async listInstancesForEndUser(endUserId: string): Promise<agentInstances.AgentInstanceRow[]> {
+    this.ensureReady();
+    return this.sql<agentInstances.AgentInstanceRow>`
+      SELECT instance_key, definition_name, end_user_id, created_at
+      FROM agent_instances WHERE end_user_id = ${endUserId}
+    `;
+  }
+
+  /**
+   * FORGET ONE CUSTOMER (23 Sep 2026), after their instance Durable Objects
+   * have been destroyed. Removes what this team's store holds about them: the
+   * OAuth grants shelved under their scope on every agent, their remaining
+   * runs, the tool-call log they could read, their run outcomes and their
+   * instance rows.
+   *
+   * KEPT: `billable_run`, which counts them under an opaque id as one active
+   * user in a month. It is the evidence behind the builder's invoice, it holds
+   * nothing about the person, and the id means nothing once the D1 row that
+   * joined it to an account is gone.
+   */
+  async purgeEndUser(endUserId: string): Promise<{ grants: number }> {
+    this.ensureReady();
+    let grants = 0;
+    for (const agent of teamAgents.listAgents(this.sql.bind(this))) {
+      const scope = instanceScopeName({ teamId: this.name, definitionName: agent.name, endUserId });
+      const prefix = `${agentOAuthScope(scope)}/`;
+      const keys = [...(await this.ctx.storage.list({ prefix })).keys()];
+      for (let i = 0; i < keys.length; i += 128) await this.ctx.storage.delete(keys.slice(i, i + 128));
+      grants += keys.length;
+    }
+    for (const table of ["end_user_allowance", "end_user_tool_call", "run_outcomes", "agent_instances"]) {
+      try {
+        this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE end_user_id = ?`, endUserId);
+      } catch {
+        // A team that never created this table has nothing in it to delete.
+      }
+    }
+    return { grants };
+  }
+
   async listInstancesForDefinition(definitionName: string): Promise<agentInstances.AgentInstanceRow[]> {
     this.ensureReady();
     return agentInstances.listInstances(this.sql.bind(this), definitionName);

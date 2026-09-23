@@ -144,10 +144,16 @@ export default function PrivacyPolicyPage() {
 
       <h2>2. How We Use Information</h2>
       <ul>
-        <li>To operate, maintain, and secure the Service, including your team&rsquo;s shared
-          memory and background agent execution.</li>
-        <li>To send transactional email (e.g. team invitations) through Cloudflare&rsquo;s
-          email infrastructure.</li>
+        <li>To operate, maintain, and secure the Service, including background agent
+          execution.</li>
+        <li>To send a small number of critical emails through Cloudflare&rsquo;s email
+          infrastructure - for example, that a team&rsquo;s agents have stopped because it ran
+          out of credit. Everything else is shown only inside the Service. Renewals and receipts
+          for an agent you pay for come from its operator&rsquo;s own payment processor, not
+          from us.</li>
+        <li>To measure model calls. Calls made on an operator&rsquo;s own model key pass through
+          Cloudflare AI Gateway, which records their timing, token counts and cost against the
+          team and agent - never the content of the conversation and never who you are.</li>
         <li>To understand product usage and improve the Service, via analytics.</li>
         <li>To communicate with you about your account or respond to support requests.</li>
         <li>To process payments, if and when you subscribe to a paid plan. No account is
@@ -177,8 +183,8 @@ export default function PrivacyPolicyPage() {
             <tr>
               <td>Cloudflare</td>
               <td>
-                Hosting, and all storage — your team&rsquo;s chat history, memory, agent state
-                and archives. Also inbound and outbound email routing.
+                Hosting, and all storage — chat history, agent state and archives. Also inbound
+                and outbound email, and AI Gateway metrics for model calls (no message content).
               </td>
               <td>
                 <Link
