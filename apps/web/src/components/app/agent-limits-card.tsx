@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { SectionHeader } from "@/components/app/app-shell";
 import { Card } from "@/components/ui/card";
+import { Select } from "@/components/ui/input";
 import { patchAgentConfig } from "@/lib/agent-config";
 
 // THE BUILDER'S LIMITS (23 Sep 2026). Both spend the builder's own model key,
@@ -52,9 +53,6 @@ export function AgentLimitsCard({
     onSaved();
   }
 
-  const select =
-    "h-9 rounded-md bg-card px-2 text-[13px] text-foreground shadow-raise outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60";
-
   return (
     <Card className="p-6">
       <SectionHeader label="Limits" />
@@ -67,9 +65,9 @@ export function AgentLimitsCard({
               makes. When it runs out the agent stops using tools and answers with what it has.
             </span>
           </label>
-          <select
+          <Select
             id="limit-turn-budget"
-            className={select}
+            className="w-auto"
             value={budget}
             disabled={!canManage || saving}
             onChange={(e) => save({ turnTokenBudget: Number(e.target.value) })}
@@ -79,7 +77,7 @@ export function AgentLimitsCard({
                 {tokens(n)}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <label htmlFor="limit-customer-runs" className="max-w-md">
@@ -89,9 +87,9 @@ export function AgentLimitsCard({
               are refused until the hour rolls over. Below 120, a busy Slack channel can hit it.
             </span>
           </label>
-          <select
+          <Select
             id="limit-customer-runs"
-            className={select}
+            className="w-auto"
             value={runs}
             disabled={!canManage || saving}
             onChange={(e) => save({ customerRunsPerHour: Number(e.target.value) })}
@@ -101,7 +99,7 @@ export function AgentLimitsCard({
                 {n} runs
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       </div>
       {error && (

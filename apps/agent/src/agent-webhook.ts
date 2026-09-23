@@ -56,6 +56,12 @@ export const HOOK_FIRES_PER_HOUR = 60;
 // single busy customer, or a few dozen Slack workspaces, silenced every other
 // trigger on the team for the rest of the hour.
 export const TEAM_WEBHOOK_FIRES_PER_HOUR = 2000;
+/** The builder picks the team's hourly trigger budget (owner, 23 Sep 2026):
+ *  what it protects is their model key. 2,000 stays the default. */
+export const TEAM_TRIGGER_FIRES_CHOICES = [500, 2000, 5000, 10000, 20000] as const;
+export function isTeamTriggerFiresChoice(n: unknown): n is number {
+  return (TEAM_TRIGGER_FIRES_CHOICES as readonly unknown[]).includes(n);
+}
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 
 /**

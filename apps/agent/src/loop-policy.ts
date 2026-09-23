@@ -23,7 +23,9 @@
 // above the budget so that closing step has room to happen.
 
 export const TOKEN_CEILING = 100_000;
-export const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
+// 15 minutes (owner, 23 Sep 2026; was 5). An awake Durable Object costs
+// about $0.0001 a minute, so the ceiling is about runaway, not money.
+export const DO_WALLCLOCK_CEILING_MS = 15 * 60 * 1000;
 
 /** What a builder may choose for the per-message token budget. The lowest
  *  still fits a real tool-using turn; the highest is a deliberate choice to
@@ -32,8 +34,10 @@ export const TURN_TOKEN_BUDGETS = [50_000, 100_000, 250_000, 500_000, 1_000_000,
 
 /** Headroom above the budget for the closing, tool-free answer. */
 const HARD_STOP_FACTOR = 1.25;
-/** Wrap up this long before the wall-clock ceiling, for the same reason. */
-const WALLCLOCK_WRAP_UP_MS = 45_000;
+/** Wrap up this long before the wall-clock ceiling: longer than one tool
+ *  call may take (TOOL_CALL_TIMEOUT_MS, 3 min), so a call already in flight
+ *  finishes and there is still time left for the answer. */
+const WALLCLOCK_WRAP_UP_MS = 4 * 60 * 1000;
 
 /**
  * Think's own step bound (its default is 10, which was a second, hidden

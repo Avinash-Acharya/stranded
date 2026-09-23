@@ -128,7 +128,7 @@ import {
   EXPORTS_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
   readPresentedSecret,
-  TEAM_WEBHOOK_FIRES_PER_HOUR,
+  isTeamTriggerFiresChoice,
   timingSafeEqual,
   WEBHOOK_DELIVERY_LOG_SIZE,
   WEBHOOK_EVENT_RETENTION,
@@ -277,7 +277,7 @@ import {
 } from "./tools/mcp-servers";
 import { withTaskManagementIfRunningATask } from "./tools/manage-tasks";
 import { withProposeConfigIfLive } from "./tools/propose-config";
-import { buildToolSet } from "./tools/registry";
+import { buildToolSet, TOOL_CALL_TIMEOUT_MS } from "./tools/registry";
 import {
   BROWSER_ACCESS_LEVELS,
   browserAccessFromRow,
@@ -4643,7 +4643,7 @@ export class StrandedAgent extends Think<Env> {
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     const teamAllowed = await teamDo.recordWebhookFire();
     if (!teamAllowed) {
-      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} webhook deliveries in an hour`;
+      const reason = "team exceeded its hourly trigger limit (set it under Organization)";
       this.logDelivery(delivery, 429, `rate limited — ${reason}`);
       return { ok: false, status: 429, error: reason };
     }
@@ -5130,7 +5130,7 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.instanceRef.teamId;
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     if (!(await teamDo.recordTriggerFire("email"))) {
-      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
+      const reason = "team exceeded its hourly trigger limit (set it under Organization)";
       this.logEmailDelivery(eventId, source, 429, `rate limited - ${reason}`);
       email.setReject("This address is temporarily not accepting mail.");
       return;
@@ -5727,7 +5727,7 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.instanceRef.teamId;
     const teamDo = await getAgentByName(this.env.TeamDO, teamId);
     if (!(await teamDo.recordTriggerFire("slack"))) {
-      const reason = `team exceeded ${TEAM_WEBHOOK_FIRES_PER_HOUR} trigger fires in an hour`;
+      const reason = "team exceeded its hourly trigger limit (set it under Organization)";
       this.logSlackDelivery(eventId, decision.channel, 429, `rate limited - ${reason}`);
       await this.postToSlack(row.bot_token, decision.channel, decision.threadTs,
         "This team has hit its hourly limit for automated runs. Try again shortly.");
@@ -6133,6 +6133,8 @@ export class StrandedAgent extends Think<Env> {
   // therefore no hibernation-lifetime question to reason about here at all.
   /** This turn's wrap-up test, set where the turn's config is built. Read
    *  only by beforeStep within the same turn, so no hibernation gap to span. */
+  private mcpTimeoutSet = false;
+
   private turnWrapUp: ((steps: PrepareStepContext["steps"]) => boolean) | null = null;
 
   /**
@@ -6477,6 +6479,18 @@ export class StrandedAgent extends Think<Env> {
   }
 
   async configureSession(session: Session) {
+    // MCP TOOL CALLS GET THE SAME 3 MINUTES AS OUR OWN (23 Sep 2026). The
+    // SDK's getAITools() calls this.mcp.callTool with no options, which means
+    // the MCP SDK's 60s default. Wrapped once per object, on every wake,
+    // because `this.mcp` is rebuilt in memory after eviction.
+    if (!this.mcpTimeoutSet) {
+      this.mcpTimeoutSet = true;
+      const callTool = this.mcp.callTool.bind(this.mcp);
+      this.mcp.callTool = ((params: Parameters<typeof callTool>[0], schemaOrOptions?: unknown, options?: unknown) =>
+        schemaOrOptions === undefined && options === undefined
+          ? callTool(params, { timeout: TOOL_CALL_TIMEOUT_MS } as never)
+          : callTool(params, schemaOrOptions as never, options as never)) as typeof callTool;
+    }
     // Live-caught 2026-08-28 (see WEB_PUBLIC_URL's own comment above): must
     // run on every DO wake, same as this whole method - `this.mcp`'s config
     // is an in-memory field, lost on eviction like everything else here, and
@@ -10035,6 +10049,25 @@ export default {
     // k2.6"` string regardless of what the team had actually configured
     // (or overridden per-agent) - the registry has no such field to echo,
     // so that stale claim isn't carried forward here.
+    // THE TEAM'S HOURLY TRIGGER BUDGET (23 Sep 2026): webhooks, email, Slack,
+    // MCP and schedules share it. The builder's choice, owner/admin to change.
+    if (url.pathname === "/api/team/limits") {
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      if (request.method === "PATCH") {
+        if (identity.role === "member") {
+          return Response.json({ error: "owner or admin required" }, { status: 403 });
+        }
+        const body = await request.json<{ triggerFiresPerHour?: unknown }>().catch(() => ({}) as { triggerFiresPerHour?: unknown });
+        if (!isTeamTriggerFiresChoice(body.triggerFiresPerHour)) {
+          return Response.json({ error: "Unknown limit value." }, { status: 400 });
+        }
+        await team.setTriggerFiresPerHour(body.triggerFiresPerHour);
+      } else if (request.method !== "GET") {
+        return new Response("Method not allowed", { status: 405 });
+      }
+      return Response.json({ triggerFiresPerHour: await team.triggerFiresPerHour() });
+    }
+
     if (url.pathname === "/api/team/agents" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       // No synthesized primary here (or anywhere else - see agent-fanout.ts's

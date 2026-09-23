@@ -37,7 +37,10 @@ export interface BucketATool<TInput> {
 // cancellation would need an AbortSignal threaded into every `run()`, not
 // justified while the DO wall-clock cost of a leaked call is still a
 // rounding error (KB §12/open decision #5).
-const TOOL_CALL_TIMEOUT_MS = 60_000;
+// 3 minutes (owner, 23 Sep 2026; was 60s): vendor reports and exports
+// routinely take one to three. server.ts applies the same number to MCP
+// tool calls, whose SDK default is also 60s.
+export const TOOL_CALL_TIMEOUT_MS = 180_000;
 
 function withCallTimeout<T>(promise: Promise<T>, toolName: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {

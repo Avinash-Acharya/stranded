@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { CodingAgentSetup } from "@/components/app/coding-agents";
+import { TeamTriggerLimit } from "@/components/app/team-trigger-limit";
 import { AuthShell } from "@/components/app/auth-shell";
 import { PageToc } from "@/components/app/page-toc";
 import { Button, LinkButton } from "@/components/ui/button";
@@ -411,6 +412,7 @@ export default function OrgPage() {
           ...(pendingInvitations.length > 0 ? [{ id: "pending-invitations", label: "Invitations" }] : []),
           { id: "invite", label: "Invite" },
           { id: "connect", label: "Connect" },
+          { id: "limits", label: "Limits" },
           ...(canManageMembers ? [{ id: "export", label: "Export" }] : []),
           ...(isOwner ? [{ id: "danger-zone", label: "Danger" }] : []),
         ]}
@@ -690,6 +692,7 @@ export default function OrgPage() {
         </Card>
       </section>
 
+      <TeamTriggerLimit canManage={canManageMembers} />
       {/* Pivot doc §10: "Agent definitions and knowledge bases are exportable.
           User data is not. State both plainly." The Danger zone below has been
           telling people to "export anything you need first" since it shipped,

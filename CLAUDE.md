@@ -165,7 +165,7 @@ rules below — both closed, not up for reinterpretation.
   unknown provenance means rebuild (`session-instructions.ts`).
 - **A turn is bounded by tokens and wall clock, never by a tool-call count** (23 Sep 2026,
   `loop-policy.ts`). The token budget is the builder's (`turn_token_budget`, their key); the
-  5-minute wall clock is ours. At either limit `beforeStep` removes the tools so the turn ends
+  15-minute wall clock is ours (tool calls, ours and MCP's, time out at 3 minutes). At either limit `beforeStep` removes the tools so the turn ends
   on an answer rather than a tool step. Think's own `maxSteps` defaults to 10 - a hidden second
   ceiling - so the turn config sets `MAX_STEPS`.
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
@@ -478,7 +478,7 @@ rules below — both closed, not up for reinterpretation.
 - Rate limiting has three layers; only the DO SQLite counters are real ceilings — edge
   `ratelimits` bindings are best-effort (measured: 80 simultaneous requests all passed) and
   must never be what protects spend. A new UNATTENDED trigger's cap ships in the same commit,
-  added to `TeamDO.recordTriggerFire`'s shared per-team counter (2,000/h). Customer chat is
+  added to `TeamDO.recordTriggerFire`'s shared per-team counter (builder-set on /org, 2,000/h default, `TEAM_TRIGGER_FIRES_CHOICES`). Customer chat is
   NOT on it (one customer used to be able to spend the team's hour): it is bounded by the
   per-instance breaker (the builder sets it per agent, `customer_runs_per_hour`, default `END_USER_INSTANCE_RUNS_PER_HOUR`) and, if metered, runs. Every turn
   passes `TeamDO.admitTurn` - one RPC for suspension, spend gate and meter - and only an

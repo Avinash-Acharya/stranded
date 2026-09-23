@@ -4,6 +4,7 @@ import {
   EXPORTS_PER_HOUR,
   KNOWLEDGE_INGESTS_PER_HOUR,
   TEAM_WEBHOOK_FIRES_PER_HOUR,
+  isTeamTriggerFiresChoice,
 } from "./agent-webhook";
 import { browserDailyCeiling } from "./browser-access";
 import { SANDBOX_RUNS_PER_DAY } from "./sandbox-access";
@@ -987,7 +988,7 @@ export class TeamDO extends Agent<Env> {
     const { next, allowed } = evaluateRateWindow(
       row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
       Date.now(),
-      TEAM_WEBHOOK_FIRES_PER_HOUR,
+      this.triggerFiresPerHour(),
     );
     this.sql`
       INSERT INTO team_webhook_rate (id, window_started_at, count, last_kind)
@@ -1001,6 +1002,24 @@ export class TeamDO extends Agent<Env> {
   // Once per object lifetime rather than on every fire: the ALTER threw on
   // every call after the first, on the hot path of every trigger.
   private triggerRateReady = false;
+  /** The team's hourly trigger budget: the builder's choice, or the default. */
+  triggerFiresPerHour(): number {
+    this.ensureTriggerRateTable();
+    const v = this.sql<{ fires_per_hour: number }>`
+      SELECT fires_per_hour FROM team_trigger_limit WHERE id = 1
+    `[0]?.fires_per_hour;
+    return isTeamTriggerFiresChoice(v) ? v : TEAM_WEBHOOK_FIRES_PER_HOUR;
+  }
+
+  /** Owner/admin only - the route checks the role and the value. */
+  setTriggerFiresPerHour(n: number): void {
+    this.ensureTriggerRateTable();
+    this.sql`
+      INSERT INTO team_trigger_limit (id, fires_per_hour) VALUES (1, ${n})
+      ON CONFLICT(id) DO UPDATE SET fires_per_hour = ${n}
+    `;
+  }
+
   private ensureTriggerRateTable(): void {
     if (this.triggerRateReady) return;
     this.sql`
@@ -1017,6 +1036,12 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists.
     }
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_trigger_limit (
+        id             INTEGER PRIMARY KEY CHECK (id = 1),
+        fires_per_hour INTEGER NOT NULL
+      )
+    `;
     this.triggerRateReady = true;
   }
 

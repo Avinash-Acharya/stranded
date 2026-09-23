@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { buildToolSet, type BucketATool } from "./registry";
+import { buildToolSet, TOOL_CALL_TIMEOUT_MS, type BucketATool } from "./registry";
 import type { TeamDO } from "../team";
 
 // KB §14c item 11: server.ts's stopWhen predicates can only run between AI
@@ -58,7 +58,7 @@ describe("buildToolSet", () => {
       const toolSet = buildToolSet(fakeTeam("cred"), [tool]);
       const promise = toolSet.hanging_tool.execute!({}, fakeOptions);
       const assertion = expect(promise).rejects.toThrow(/hanging_tool.*timed out/);
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(TOOL_CALL_TIMEOUT_MS);
       await assertion;
     } finally {
       vi.useRealTimers();
