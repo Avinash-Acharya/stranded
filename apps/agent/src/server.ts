@@ -260,6 +260,7 @@ import {
   findVendorMcpServer,
   vendorMcpServers,
   dynamicVendors,
+  offeredVendors,
   ensureDynamicVendorsLoaded,
   forceRefreshDynamicVendors,
   type VendorAuth,
@@ -701,7 +702,7 @@ function mcpToolKey(serverId: string, toolName: string): string {
 // (it is called ahead of every catalog consumer), so this is a plain
 // synchronous read of what is loaded, not a fetch.
 function oneClickVendorSummary(): { id: string; label: string }[] {
-  return [...vendorMcpServers, ...dynamicVendors].map((v) => ({ id: v.id, label: v.label }));
+  return offeredVendors().map((v) => ({ id: v.id, label: v.label }));
 }
 
 const NO_LLM_KEY_MESSAGE =
@@ -2617,7 +2618,7 @@ async function endUserConnectionInputs(
     team.listBrokenVendorConnections(instanceScopeName(instance)),
   ]);
   const vendors: VendorFacts[] = [
-    ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
+    ...offeredVendors(mcpState.servers).map((v) => ({
       id: v.id,
       label: v.label,
       logoUrlDark: v.logoUrlDark ?? null,
@@ -12502,7 +12503,7 @@ export default {
       const brokenVendors = new Set(await team.listBrokenVendorConnections(target.agentName));
       const bucketB = await Promise.all(
         [
-          ...[...vendorMcpServers, ...dynamicVendors].map((v) => ({
+          ...offeredVendors(mcpState.servers).map((v) => ({
             id: v.id,
             label: v.label,
             isCustom: false,
