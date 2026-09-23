@@ -1,4 +1,4 @@
-import { SignJWT } from "jose";
+import { jwtVerify, SignJWT } from "jose";
 import { createAuth } from "@/lib/auth";
 import { limitsForPlan, teamPlan } from "@/lib/plan";
 
@@ -129,4 +129,29 @@ export async function signAgentToken(
     .setIssuedAt()
     .setExpirationTime(`${AGENT_TOKEN_TTL_SECONDS}s`)
     .sign(secret);
+}
+
+/**
+ * The team named by a call FROM the agent Worker to one of `web`'s internal
+ * routes, or null. The token is the other direction's (iss stranded-agent,
+ * aud stranded-web) and typed per route, so neither a chat token nor a token
+ * minted for another internal route is accepted.
+ */
+export async function verifyAgentCall(
+  request: Request,
+  env: { AGENT_TOKEN_SECRET: string },
+  typ: string,
+): Promise<string | null> {
+  const header = request.headers.get("Authorization") ?? "";
+  if (!header.startsWith("Bearer ")) return null;
+  try {
+    const { payload } = await jwtVerify(
+      header.slice(7),
+      new TextEncoder().encode(env.AGENT_TOKEN_SECRET),
+      { algorithms: ["HS256"], issuer: "stranded-agent", audience: "stranded-web" },
+    );
+    return payload.typ === typ && typeof payload.teamId === "string" ? payload.teamId : null;
+  } catch {
+    return null;
+  }
 }

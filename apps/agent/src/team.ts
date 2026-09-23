@@ -99,6 +99,7 @@ import {
   createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
 import { getPlatformSecret } from "./platform";
+import { fetchWebCredit } from "./notify-web";
 import * as agentInstances from "./agent-instances";
 import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
@@ -1054,7 +1055,7 @@ export class TeamDO extends Agent<Env> {
       return { ok: false, reason: "suspended" };
     }
     const usage = getBillableUsage(sql, billingMonth(Date.now()));
-    if (!withinCredit(usage, this.readBillingCredit())) {
+    if (!withinCredit(usage, this.readBillingCredit()) && !(await this.refreshedCreditCovers(usage))) {
       return { ok: false, reason: "out_of_credit" };
     }
     let consumed: ConsumeResult | null = null;
@@ -1102,6 +1103,28 @@ export class TeamDO extends Agent<Env> {
   }): Promise<ToolCallEntry[]> {
     this.ensureReady();
     return listEndUserToolCalls(this.sql.bind(this), params);
+  }
+
+  private lastCreditRefresh = 0;
+
+  /**
+   * Before refusing a turn for credit, read the real balance from D1 through
+   * `web` and store it. The mirror is only pushed on a billing page view or a
+   * top-up, so on its own it refused teams that had money (23 Sep 2026: a
+   * team with $45 was told it was out of credit until its builder happened to
+   * open the billing page).
+   *
+   * ponytail: at most one read a minute per awake DO; a team that really is
+   * out of credit costs one internal request a minute, not one per turn.
+   */
+  private async refreshedCreditCovers(usage: BillableUsage): Promise<boolean> {
+    const now = Date.now();
+    if (now - this.lastCreditRefresh < 60_000) return false;
+    this.lastCreditRefresh = now;
+    const live = await fetchWebCredit(this.env, this.name);
+    if (live === null) return false;
+    await this.setBillingCredit(live);
+    return withinCredit(usage, this.readBillingCredit());
   }
 
   /** The mirrored balance, or the column's default for a team `web` has never
@@ -2042,8 +2065,8 @@ export class TeamDO extends Agent<Env> {
   }
 
    /**
-   * Put a run back after a turn that was not billable - it errored, or the
-   * agent only talked (`runWasBillable`). Scoped to the grant it came from,
+   * Put a run back after a turn that was not billable - it errored
+   * (`runWasBillable`). Scoped to the grant it came from,
    * so this can never invent runs against a grant that was not spent.
    *
    * RETURNS WHAT IS LEFT AFTERWARDS when told who to read it for, because the

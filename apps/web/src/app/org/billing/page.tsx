@@ -9,6 +9,7 @@ import { LocalTime } from "@/components/app/local-time";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { SkeletonRows } from "@/components/ui/skeleton";
 
 // THE BUILDER'S OWN BILL (21 Sep 2026) - Layer 1.
@@ -58,6 +59,9 @@ function money(cents: number): string {
 }
 
 const TOPUP_CHOICES = [1000, 2500, 5000];
+/** The band `/api/team/billing/topup` enforces. */
+const TOPUP_MIN_DOLLARS = 5;
+const TOPUP_MAX_DOLLARS = 500;
 
 /** What "recharge me" means unless the builder says otherwise: keep $10 of
  *  headroom, add $25 when it runs out. Both inside the band the route
@@ -80,8 +84,9 @@ function BillingInner() {
   const [starting, setStarting] = useState<number | null>(null);
   const [arming, setArming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [custom, setCustom] = useState("");
 
-  const { data, isPending, refetch } = useQuery<BillingResponse>({
+  const { data, isPending, isError, error: loadError, refetch } = useQuery<BillingResponse>({
     queryKey: ["team-billing"],
     queryFn: async () => {
       const res = await fetch("/api/team/billing");
@@ -197,6 +202,17 @@ function BillingInner() {
 
       {isPending ? (
         <SkeletonRows />
+      ) : isError ? (
+        // Never a $0.00 on a failed read: a builder told "$0" by a page that
+        // simply could not load reads it as their money being gone.
+        <Card className="mb-5 p-4">
+          <p className="text-[13px] text-err">
+            Couldn&apos;t load this team&apos;s billing ({loadError.message}).{" "}
+            <button type="button" className="underline" onClick={() => refetch()}>
+              Try again
+            </button>
+          </p>
+        </Card>
       ) : (
         <>
           <Card className="mb-5 p-5">
@@ -228,6 +244,37 @@ function BillingInner() {
                     {starting === amount ? "Starting…" : `Add ${money(amount)}`}
                   </Button>
                 ))}
+                <form
+                  className="flex items-center gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const dollars = Number(custom);
+                    if (!(dollars >= TOPUP_MIN_DOLLARS && dollars <= TOPUP_MAX_DOLLARS)) {
+                      setError(`Enter an amount from $${TOPUP_MIN_DOLLARS} to $${TOPUP_MAX_DOLLARS}.`);
+                      return;
+                    }
+                    void topUp(Math.round(dollars * 100));
+                  }}
+                >
+                  <label className="sr-only" htmlFor="topup-custom">
+                    Other amount in dollars
+                  </label>
+                  <Input
+                    id="topup-custom"
+                    type="number"
+                    inputMode="decimal"
+                    min={TOPUP_MIN_DOLLARS}
+                    max={TOPUP_MAX_DOLLARS}
+                    step="0.01"
+                    placeholder="Other amount"
+                    value={custom}
+                    onChange={(event) => setCustom(event.target.value)}
+                    className="w-36"
+                  />
+                  <Button type="submit" variant="outline" disabled={starting !== null || custom === ""}>
+                    Add
+                  </Button>
+                </form>
               </div>
             ) : (
               <p className="mt-4 text-[13px] text-muted-foreground">

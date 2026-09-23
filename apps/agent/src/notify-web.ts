@@ -32,13 +32,7 @@ export async function notifyWeb(
 ): Promise<void> {
   if (!env.WEB) return;
   try {
-    const token = await new SignJWT({ typ: "agent_notify", teamId })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer("stranded-agent")
-      .setAudience("stranded-web")
-      .setIssuedAt()
-      .setExpirationTime("60s")
-      .sign(new TextEncoder().encode(env.AGENT_TOKEN_SECRET));
+    const token = await webToken(env, teamId, "agent_notify");
     await env.WEB.fetch("https://web/api/internal/notify", {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
@@ -47,6 +41,47 @@ export async function notifyWeb(
     });
   } catch (error) {
     console.warn("[notify] could not reach web", { kind: notification.kind, error: String(error) });
+  }
+}
+
+/** A one-minute token for one internal `web` route, typed so a token minted
+ *  for one route is refused by every other. */
+function webToken(env: { AGENT_TOKEN_SECRET: string }, teamId: string, typ: string): Promise<string> {
+  return new SignJWT({ typ, teamId })
+    .setProtectedHeader({ alg: "HS256" })
+    .setIssuer("stranded-agent")
+    .setAudience("stranded-web")
+    .setIssuedAt()
+    .setExpirationTime("60s")
+    .sign(new TextEncoder().encode(env.AGENT_TOKEN_SECRET));
+}
+
+/**
+ * Read the team's wallet balance from D1, through `web` (23 Sep 2026).
+ *
+ * The spend gate works off a balance `web` pushes, and a push only happens on
+ * a billing page view or a top-up. A team that had money but no recent push
+ * was refused as "out of credit" while its billing page showed $45. So a
+ * refusal is never made on the mirror alone: TeamDO asks here first. Null
+ * when `web` cannot be reached - the caller keeps its mirror.
+ */
+export async function fetchWebCredit(
+  env: { WEB?: Fetcher; AGENT_TOKEN_SECRET: string },
+  teamId: string,
+): Promise<number | null> {
+  if (!env.WEB) return null;
+  try {
+    const token = await webToken(env, teamId, "agent_credit");
+    const res = await env.WEB.fetch("https://web/api/internal/credit", {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { balanceCents?: unknown };
+    return typeof body.balanceCents === "number" ? body.balanceCents : null;
+  } catch (error) {
+    console.warn("[credit] could not reach web", { error: String(error) });
+    return null;
   }
 }
 

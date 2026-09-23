@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { jwtVerify } from "jose";
+import { verifyAgentCall } from "@/lib/agent-token";
 import {
   builderRecipients,
   endUserRecipient,
@@ -26,20 +26,8 @@ const AGENT_KINDS: ReadonlySet<NotificationKind> = new Set([
 
 export async function POST(request: Request) {
   const { env } = await getCloudflareContext({ async: true });
-  const header = request.headers.get("Authorization") ?? "";
-  if (!header.startsWith("Bearer ")) return Response.json({ error: "unauthorized" }, { status: 401 });
-  let teamId: string;
-  try {
-    const { payload } = await jwtVerify(
-      header.slice(7),
-      new TextEncoder().encode(env.AGENT_TOKEN_SECRET),
-      { algorithms: ["HS256"], issuer: "stranded-agent", audience: "stranded-web" },
-    );
-    if (payload.typ !== "agent_notify" || typeof payload.teamId !== "string") throw new Error();
-    teamId = payload.teamId;
-  } catch {
-    return Response.json({ error: "unauthorized" }, { status: 401 });
-  }
+  const teamId = await verifyAgentCall(request, env, "agent_notify");
+  if (!teamId) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   const body = (await request.json().catch(() => null)) as {
     audience?: "builder" | "end_user";
