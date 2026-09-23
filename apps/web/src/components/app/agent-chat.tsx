@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Paperclip, Settings, X } from "lucide-react";
+import { ArrowUp, Check, Copy, FileText, Paperclip, Settings, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
@@ -29,6 +29,7 @@ import {
   type PreparedUpload,
 } from "@/lib/uploads";
 import { cn } from "@/lib/utils";
+import { dayLabel, formatClock, isSameDay } from "@/lib/chat-time";
 
 // A CUSTOMER TALKING TO AN AGENT (17 Sep 2026, rebuilt 18 Sep 2026).
 //
@@ -85,6 +86,11 @@ type ChatMessagePart = {
   mediaType?: string;
   url?: string;
   filename?: string;
+  /** Tool parts: `tool-<name>` or `dynamic-tool`. */
+  toolCallId?: string;
+  toolName?: string;
+  state?: string;
+  input?: unknown;
 };
 type ChatMessage = {
   id: string;
@@ -222,6 +228,13 @@ export function AgentChat({
   const [documents, setDocuments] = useState<PreparedDocument[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [preparing, setPreparing] = useState(false);
+  // WHEN EACH MESSAGE WAS WRITTEN, by id (23 Sep 2026). Filled from the
+  // agent's `stranded_message_times` frame, which reads its own storage; a
+  // message this tab just sent gets the local clock until that frame lands.
+  const [times, setTimes] = useState<Record<string, number>>({});
+  // Tool calls this tab has already answered, so the buttons do not flash
+  // back while the agent picks the answer up.
+  const [answered, setAnswered] = useState<Record<string, boolean>>({});
 
   // WHAT THE AGENT IS DOING RIGHT NOW. `stage` is the agent's own label for
   // the tool it is inside (`stageLabelForTool`, agent-side, so the wording is
@@ -318,7 +331,14 @@ export function AgentChat({
       // status when queried" complaint was about: it has been on the wire
       // the entire time and this client threw it away.
       if (msg.type === "stranded_agent_stage") {
-        setStage(typeof msg.stage === "string" ? msg.stage : null);
+        const next = typeof msg.stage === "string" ? msg.stage : null;
+        setStage(next);
+        // A turn this tab did not start by sending - the continuation after an
+        // approval - announces itself only through its stages.
+        if (next) {
+          setAwaitingReply(true);
+          setTurnStartedAt((t) => t ?? Date.now());
+        }
         return;
       }
 
@@ -368,6 +388,11 @@ export function AgentChat({
       // up - see definition-changes.ts. Nothing from the frame is rendered:
       // it is a prod to refetch, so the words a customer reads always come
       // from the stored notice rather than from a socket message.
+      if (msg.type === "stranded_message_times") {
+        const incoming = (msg as { times?: Record<string, number> }).times;
+        if (incoming && typeof incoming === "object") setTimes((t) => ({ ...t, ...incoming }));
+        return;
+      }
       if (msg.type === "stranded_agent_changed") {
         onAgentChangedRef.current?.();
         return;
@@ -639,11 +664,43 @@ export function AgentChat({
       }),
     );
     setPending({ id: messageId, role: "user", parts });
+    setTimes((t) => ({ ...t, [messageId]: Date.now() }));
     setAwaitingReply(true);
     setTurnStartedAt(Date.now());
     setStage(null);
     // A send is always an intent to watch the answer, whatever the person was
     // reading a moment ago.
+    stickToBottomRef.current = true;
+  }
+
+  /**
+   * THE CUSTOMER'S ANSWER TO "MAY I?" (23 Sep 2026). Think parked the tool
+   * call with `approval-requested`; this frame releases or refuses it, and
+   * `autoContinue` lets the turn carry on without another message. "Always"
+   * first saves the per-agent preference on the customer's own instance, so
+   * the next turn does not ask.
+   */
+  async function answerApproval(toolCallId: string, approved: boolean, always = false) {
+    if (always) {
+      await fetch("/api/me/approval", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ team: teamSlug, agent: agentName, autoApprove: true }),
+      }).catch(() => {});
+    }
+    let ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      try {
+        ws = await connect();
+      } catch {
+        setTurnError("Could not reach this agent. Check your connection and try again.");
+        return;
+      }
+    }
+    setAnswered((a) => ({ ...a, [toolCallId]: approved }));
+    ws.send(JSON.stringify({ type: "cf_agent_tool_approval", toolCallId, approved, autoContinue: true }));
+    setAwaitingReply(true);
+    setTurnStartedAt(Date.now());
     stickToBottomRef.current = true;
   }
 
@@ -944,51 +1001,68 @@ export function AgentChat({
             </div>
           )}
 
-          <div className="flex flex-col gap-5 px-4 py-5 md:px-5">
-            {windowedMessages.map((m) =>
-              m.role === "user" ? (
-                /* THE CUSTOMER'S OWN WORDS, RIGHT AND IN A BUBBLE. Their half
-                   of a conversation is short, and a full-width row with a
-                   label over it spends four lines of screen on six words. The
-                   side and the fill are the whole distinction, so there is no
-                   "You" label and no face on this side - a person knows which
-                   messages are theirs. */
-                <div key={m.id} className="flex flex-col items-end gap-1.5">
-                  <MessageFiles message={m} align="end" />
-                  <div className="max-w-[85%] rounded-lg rounded-br-xs bg-accent px-3.5 py-2.5 text-sm leading-relaxed text-white">
-                    <ChatMarkdown
-                      text={m.parts
-                        .filter((p) => p.type === "text")
-                        .map((p) => p.text ?? "")
-                        .join("")}
-                    />
-                  </div>
-                </div>
-              ) : (
-                /* THE AGENT'S ANSWER runs full width with its face beside it
-                   and no bubble: an answer carries code fences, tables and
-                   lists, and a tinted box with a 15rem measure is where all
-                   three break. The face is what marks the side. */
-                <div key={m.id} className="flex items-start gap-3">
-                  <LiveBlobatar
-                    seed={agentSeed(teamSlug, agentName)}
-                    size={34}
-                    pinned={m === streamingMessage && working ? thinking : undefined}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <MessageFiles message={m} align="start" />
-                    <div className="max-w-[80ch] text-sm leading-relaxed">
-                      <ChatMarkdown
-                        text={m.parts
-                          .filter((p) => p.type === "text")
-                          .map((p) => p.text ?? "")
-                          .join("")}
-                      />
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-6 md:px-6">
+            {windowedMessages.map((m, i) => {
+              const at = times[m.id] ?? (m === streamingMessage ? nowTick : undefined);
+              const prev = windowedMessages[i - 1];
+              const prevAt = prev ? times[prev.id] : undefined;
+              const newDay = at !== undefined && (prevAt === undefined ? i === 0 : !isSameDay(prevAt, at));
+              const text = m.parts
+                .filter((p) => p.type === "text")
+                .map((p) => p.text ?? "")
+                .join("");
+              return (
+                <div key={m.id} className="flex flex-col gap-2">
+                  {newDay && at !== undefined && <DayChip label={dayLabel(at, nowTick)} />}
+                  {m.role === "user" ? (
+                    /* THE CUSTOMER'S OWN WORDS: a neutral bubble on the right,
+                       the time tucked into its corner the way every messenger
+                       draws it. Neutral rather than the accent - the accent is
+                       spent on the one thing that needs attention, an
+                       approval waiting on them. */
+                    <div className="flex flex-col items-end gap-1.5">
+                      <MessageFiles message={m} align="end" />
+                      {text && (
+                        <div className="max-w-[85%] rounded-lg rounded-br-xs bg-muted px-3.5 pb-1.5 pt-2.5 text-sm leading-relaxed text-foreground">
+                          <ChatMarkdown text={text} />
+                          <p className="mt-0.5 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
+                            {at !== undefined ? formatClock(at) : ""}
+                          </p>
+                        </div>
+                      )}
                     </div>
-                  </div>
+                  ) : (
+                    /* THE AGENT'S ANSWER runs full width with its face beside
+                       it and no bubble - answers carry code, tables and lists,
+                       and a tinted box is where all three break. Under it: the
+                       time and a copy button, quiet until hovered. */
+                    <div className="group flex items-start gap-3">
+                      <LiveBlobatar
+                        seed={agentSeed(teamSlug, agentName)}
+                        size={30}
+                        pinned={m === streamingMessage && working ? thinking : undefined}
+                      />
+                      <div className="min-w-0 flex-1 pt-0.5">
+                        <MessageFiles message={m} align="start" />
+                        {text && (
+                          <div className="max-w-[72ch] text-[15px] leading-relaxed">
+                            <ChatMarkdown text={text} />
+                          </div>
+                        )}
+                        <ApprovalRequests
+                          message={m}
+                          answered={answered}
+                          onAnswer={answerApproval}
+                        />
+                        {m !== streamingMessage && (
+                          <MessageFooter at={at} text={text} />
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ),
-            )}
+              );
+            })}
 
             {(working || (steps.length > 0 && displayMessages.length > 0)) && (
               /* WHAT IT IS DOING, IN SEQUENCE. This row IS the answer until
@@ -1046,7 +1120,7 @@ export function AgentChat({
           phone; this sits on its own line and disappears the moment the
           message goes. */}
       {attachments.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
+        <div className="mx-auto mb-2 flex w-full max-w-3xl flex-wrap gap-2">
           {attachments.map((a, i) => (
             <div
               key={`${a.filename}-${i}`}
@@ -1080,7 +1154,7 @@ export function AgentChat({
       )}
 
       {documents.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2">
+        <div className="mx-auto mb-2 flex w-full max-w-3xl flex-wrap gap-2">
           {documents.map((d, i) => (
             <div
               key={`${d.filename}-${i}`}
@@ -1133,7 +1207,7 @@ export function AgentChat({
           void send();
         }}
         className={cn(
-          "flex items-end gap-1.5 rounded-lg border border-border-strong bg-card p-1.5",
+          "mx-auto flex w-full max-w-3xl items-end gap-1.5 rounded-lg border border-border-strong bg-card p-2 shadow-raise",
           "transition-colors focus-within:border-foreground",
         )}
       >
@@ -1184,11 +1258,11 @@ export function AgentChat({
           onKeyDown={onComposerKeyDown}
           onPaste={onComposerPaste}
           rows={1}
-          placeholder={`Message ${title}...`}
+          placeholder={`Ask ${title} anything`}
           aria-label={`Message ${title}`}
           className={cn(
-            "min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2",
-            "font-sans text-sm leading-relaxed text-foreground placeholder:text-muted-foreground",
+            "min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2.5",
+            "font-sans text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground",
             "outline-none",
           )}
         />
@@ -1343,5 +1417,119 @@ function AgentSettingsMenu({
         })}
       </div>
     </details>
+  );
+}
+
+/** Where the day changes: a small centred chip, the way a messenger marks it. */
+function DayChip({ label }: { label: string }) {
+  return (
+    <div className="my-1 flex justify-center">
+      <span className="rounded-md border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground">
+        {label}
+      </span>
+    </div>
+  );
+}
+
+/** Time and a copy button under an answer, quiet until the row is hovered
+ *  (always visible on touch, where there is no hover). */
+function MessageFooter({ at, text }: { at: number | undefined; text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mt-1.5 flex items-center gap-2 text-muted-foreground">
+      {at !== undefined && (
+        <span className="font-mono text-[10px] tabular-nums">{formatClock(at)}</span>
+      )}
+      {text && (
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard?.writeText(text).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+          aria-label={copied ? "Copied" : "Copy answer"}
+          title={copied ? "Copied" : "Copy"}
+          className="flex h-6 w-6 items-center justify-center rounded-md opacity-100 transition-opacity hover:bg-muted hover:text-foreground md:opacity-0 md:group-hover:opacity-100"
+        >
+          {copied ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A tool call's name, as a person would say it: `tool_gmail_send_email` or
+ *  `tool-send_email` becomes "gmail send email". */
+function toolLabel(part: ChatMessagePart): string {
+  const raw = part.type === "dynamic-tool" ? (part.toolName ?? "") : part.type.replace(/^tool-/, "");
+  return raw.replace(/^tool_/, "").replace(/[_-]+/g, " ").trim() || "an action";
+}
+
+/**
+ * WHAT THE AGENT WANTS TO DO, WAITING ON THE CUSTOMER (23 Sep 2026). One card
+ * per tool call Think parked with `approval-requested`, showing the action and
+ * exactly what it would send, with Allow, Deny and "Always allow for this
+ * agent". A call already answered shows the answer instead of the buttons.
+ */
+function ApprovalRequests({
+  message,
+  answered,
+  onAnswer,
+}: {
+  message: ChatMessage;
+  answered: Record<string, boolean>;
+  onAnswer: (toolCallId: string, approved: boolean, always?: boolean) => void;
+}) {
+  const parts = message.parts.filter(
+    (p) =>
+      (p.type.startsWith("tool-") || p.type === "dynamic-tool") &&
+      typeof p.toolCallId === "string" &&
+      (p.state === "approval-requested" || p.state === "output-denied" || p.toolCallId in answered),
+  );
+  if (parts.length === 0) return null;
+  return (
+    <div className="mt-2 flex flex-col gap-2">
+      {parts.map((p) => {
+        const id = p.toolCallId as string;
+        const decided = id in answered ? answered[id] : p.state === "output-denied" ? false : undefined;
+        const input = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
+        return (
+          <div key={id} className="rounded-lg border border-accent/40 bg-card p-3">
+            <p className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+              Wants to {toolLabel(p)}
+            </p>
+            {input && input !== "{}" && (
+              <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground">
+                {input}
+              </pre>
+            )}
+            {decided === undefined ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => onAnswer(id, true)}>
+                  Allow
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => onAnswer(id, false)}>
+                  Deny
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => onAnswer(id, true, true)}
+                  className="px-1 text-[12px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  Always allow for this agent
+                </button>
+              </div>
+            ) : (
+              <p className="mt-2 text-[12px] text-muted-foreground">
+                {decided ? "You allowed this." : "You denied this."}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }

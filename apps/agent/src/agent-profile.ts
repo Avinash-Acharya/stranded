@@ -167,6 +167,14 @@ export interface AgentProfileRow {
   // a human's toggle calls.
   end_user_uploads: number;
   /**
+   * Must a customer approve each action this agent takes with their accounts
+   * (23 Sep 2026)? ON by default - see end-user-approval.ts. A builder may
+   * turn it off for an agent whose actions are harmless, and each customer
+   * may choose "always allow" for themselves. Same posture as the other
+   * grants: absent from `AgentProfileWrite`, written only by a human's toggle.
+   */
+  end_user_approval: number;
+  /**
    * May this agent look at the web, and how hard (18 Sep 2026)?
    * `"off" | "read" | "drive"` - see browser-access.ts for why it is one
    * ladder rather than two switches, and for what each rung costs US rather
@@ -243,6 +251,7 @@ export type AgentProfileWrite = Omit<
   | "end_user_schedules"
   | "end_user_webhooks"
   | "end_user_uploads"
+  | "end_user_approval"
   | "browser_access"
   | "sandbox_access"
   | "egress_hosts"
@@ -268,6 +277,12 @@ export function endUserWebhooksFromRow(row: Pick<AgentProfileRow, "end_user_webh
  *  builder on a text-only model has not said their agent can see. */
 export function endUserUploadsFromRow(row: Pick<AgentProfileRow, "end_user_uploads"> | null) {
   return row?.end_user_uploads === 1;
+}
+
+/** Whether customers must approve this agent's actions. Defaults ON for a
+ *  row that predates the column, the same as the column's own DEFAULT. */
+export function endUserApprovalFromRow(row: Pick<AgentProfileRow, "end_user_approval"> | null) {
+  return row?.end_user_approval !== 0;
 }
 
 /** One connection the onboarding chat decided the agent needs. Advisory

@@ -67,6 +67,7 @@ import {
   endUserSchedulesFromRow,
   endUserWebhooksFromRow,
   endUserUploadsFromRow,
+  endUserApprovalFromRow,
   estimateTokens,
   llmCredentialIdFromRow,
   parseRecommendedConnections,
@@ -207,6 +208,8 @@ import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-
 import { claimEndUserInstance } from "./end-user-instance";
 import { readOnlySkills } from "./read-only-skills";
 import { sanitizeChatFrame } from "./chat-intake";
+import { approvalGatedTools } from "./end-user-approval";
+import type { ToolSet } from "ai";
 import { createRouteCache } from "./route-cache";
 
 // See route-cache.ts: keeps the one global PlatformDO off the hot path of
@@ -2067,6 +2070,31 @@ async function handleEndUserApiRequest(
     return Response.json({ ok: true });
   }
 
+  // THIS CUSTOMER'S "ALWAYS ALLOW" FOR ONE AGENT (23 Sep 2026). Their own
+  // instance, their own choice - see end-user-approval.ts. `required` says
+  // whether the operator asks for approvals at all, so the setting is only
+  // drawn where it means something.
+  if (route === "approval" && (request.method === "GET" || request.method === "POST")) {
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    if (request.method === "POST") {
+      const { autoApprove } = await request.json<{ autoApprove?: unknown }>();
+      if (typeof autoApprove !== "boolean") {
+        return Response.json({ error: "autoApprove must be true or false" }, { status: 400 });
+      }
+      await agent.setEndUserAutoApprove(autoApprove);
+    }
+    const definition = await getAgentByName(
+      env.StrandedAgent,
+      instanceKeyFor(ownerInstance(identity.teamId, agentName)),
+    );
+    const profile = await definition.getDefinitionProfile();
+    return Response.json({
+      agentName,
+      required: endUserApprovalFromRow(profile),
+      autoApprove: await agent.getEndUserAutoApprove(),
+    });
+  }
+
   if (route === "connections" && request.method === "GET") {
     const inputs = await endUserConnectionInputs(env, team, instance);
     const connections = endUserConnections(inputs);
@@ -3499,6 +3527,8 @@ export class StrandedAgent extends Think<Env> {
         -- handed an image answers with a provider error. Same posture as
         -- end_user_schedules above: human-written, never patchable.
         end_user_uploads INTEGER NOT NULL DEFAULT 0,
+        -- Must a customer approve each action (23 Sep 2026)? On by default.
+        end_user_approval INTEGER NOT NULL DEFAULT 1,
         -- May this agent look at the web, and how hard (18 Sep 2026)?
         -- 'off' | 'read' | 'drive'. Off by default, and unlike the two
         -- grants above the default is not only about spend: 'read' and
@@ -3564,6 +3594,11 @@ export class StrandedAgent extends Think<Env> {
       this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_uploads INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN end_user_approval INTEGER NOT NULL DEFAULT 1`;
+    } catch {
+      // Column already exists.
     }
     try {
       this.sql`ALTER TABLE agent_profile ADD COLUMN browser_access TEXT NOT NULL DEFAULT 'off'`;
@@ -5877,6 +5912,32 @@ export class StrandedAgent extends Think<Env> {
         stage: live?.stage ?? null,
       }),
     );
+    connection.send(this.messageTimesFrame());
+  }
+
+  /**
+   * WHEN EACH MESSAGE WAS WRITTEN, for the timestamps under each bubble
+   * (23 Sep 2026). Think's messages carry no time of their own, but the
+   * session table it stores them in stamps `created_at` on insert. So the
+   * times travel as their own frame, keyed by message id: once on connect and
+   * again as each turn ends. They are the server's clock, never the browser's,
+   * so a reload shows the same time the conversation did.
+   */
+  private messageTimesFrame(): string {
+    let times: Record<string, number> = {};
+    try {
+      const rows = this.ctx.storage.sql
+        .exec<{ id: string; created_at: string }>(
+          "SELECT id, created_at FROM assistant_messages ORDER BY created_at DESC LIMIT 500",
+        )
+        .toArray();
+      times = Object.fromEntries(
+        rows.map((r) => [r.id, Date.parse(`${r.created_at.replace(" ", "T")}Z`)]),
+      );
+    } catch {
+      // No transcript yet - the table is created with the first message.
+    }
+    return JSON.stringify({ type: "stranded_message_times", times });
   }
 
   // How long a `liveTurn` row is believed before it is treated as debris.
@@ -6103,11 +6164,13 @@ export class StrandedAgent extends Think<Env> {
     // level, and an undefined key is the same as an absent one to Think -
     // so a team that never touched the setting sends byte-for-byte the same
     // request it did before this shipped.
+    const gatedTools = await this.approvalOverrides(ctx.tools);
     return {
       model: resolvedLlm.model,
       providerOptions: resolvedLlm.providerOptions,
       stopWhen: loopPolicyStopWhen(),
       activeTools,
+      ...(gatedTools ? { tools: gatedTools } : {}),
       // Present only when the upload grant actually removed something.
       ...(strippedMessages ? { messages: strippedMessages } : {}),
       // Only present on the turn an instructions edit is first noticed -
@@ -6844,6 +6907,67 @@ export class StrandedAgent extends Think<Env> {
    * transcript stops being sent to the model on the next message rather than
    * only stopping new uploads.
    */
+  /**
+   * The builder's switch for customer approvals (23 Sep 2026). A narrow
+   * UPDATE for the same reason as `setEndUserUploads` below: the column is
+   * absent from `AgentProfileWrite`, so no config save can flip it.
+   */
+  async setEndUserApproval(enabled: boolean): Promise<void> {
+    this.ensureAgentProfileReady();
+    if (!this.getAgentProfileRow()) await this.setEndUserUploads(false);
+    this.sql`
+      UPDATE agent_profile SET end_user_approval = ${enabled ? 1 : 0} WHERE id = 1
+    `;
+  }
+
+  /**
+   * One customer's "always allow" for this agent, on their own instance.
+   * Their choice about their own accounts, so it lives on their Durable
+   * Object and nowhere the builder can reach.
+   */
+  private endUserPrefsReady = false;
+  private ensureEndUserPrefs(): void {
+    if (this.endUserPrefsReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS end_user_prefs (
+        id           INTEGER PRIMARY KEY CHECK (id = 1),
+        auto_approve INTEGER NOT NULL DEFAULT 0
+      )
+    `;
+    this.endUserPrefsReady = true;
+  }
+
+  async getEndUserAutoApprove(): Promise<boolean> {
+    this.assertEndUserInstance("getEndUserAutoApprove");
+    this.ensureEndUserPrefs();
+    return this.sql<{ auto_approve: number }>`SELECT auto_approve FROM end_user_prefs WHERE id = 1`[0]
+      ?.auto_approve === 1;
+  }
+
+  async setEndUserAutoApprove(on: boolean): Promise<void> {
+    this.assertEndUserInstance("setEndUserAutoApprove");
+    this.ensureEndUserPrefs();
+    this.sql`
+      INSERT INTO end_user_prefs (id, auto_approve) VALUES (1, ${on ? 1 : 0})
+      ON CONFLICT(id) DO UPDATE SET auto_approve = ${on ? 1 : 0}
+    `;
+  }
+
+  /**
+   * Tool overrides that make this turn ask the customer before it acts, or
+   * undefined when it should not ask. Only a turn a customer is watching can
+   * be approved: a schedule, a webhook or an MCP call has nobody to press the
+   * button, and those are all triggers the customer armed themselves.
+   */
+  private async approvalOverrides(tools: ToolSet): Promise<ToolSet | undefined> {
+    if (this.instanceRef.endUserId === null) return undefined;
+    if (this.currentRunKind !== undefined || this.hasApprovedRunKind()) return undefined;
+    if (!endUserApprovalFromRow(this.getAgentProfileRow())) return undefined;
+    if (await this.getEndUserAutoApprove()) return undefined;
+    const gated = approvalGatedTools(tools);
+    return Object.keys(gated).length > 0 ? gated : undefined;
+  }
+
   async setEndUserUploads(enabled: boolean): Promise<void> {
     this.ensureAgentProfileReady();
     // The row may not exist yet on an agent nobody has configured. INSERT the
@@ -7754,6 +7878,8 @@ export class StrandedAgent extends Think<Env> {
      *  capability the builder grants, off by default - see
      *  `end_user_uploads` on AgentProfileRow. */
     endUserUploads: boolean;
+    /** Must customers approve each action? On by default. */
+    endUserApproval: boolean;
     /** How far into the open web this agent may reach: "off" | "read" |
      *  "drive". A capability the builder grants, off by default - see
      *  browser-access.ts for what each rung costs, and whose bill it
@@ -7770,6 +7896,7 @@ export class StrandedAgent extends Think<Env> {
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       endUserWebhooks: endUserWebhooksFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
+      endUserApproval: endUserApprovalFromRow(this.getAgentProfileRow()),
       browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
       egressHosts: parseEgressHosts(this.getAgentProfileRow()?.egress_hosts),
       sandboxAccess: sandboxAccessFromRow(this.getAgentProfileRow()),
@@ -8053,6 +8180,7 @@ export class StrandedAgent extends Think<Env> {
     // left behind by whichever tool call happened to run last would be worse
     // than no label at all on the next idle moment.
     await this.pushStage(null);
+    this.broadcast(this.messageTimesFrame());
 
     // The other half of the blank-chat report. A turn that *fails* used to
     // end in silence on screen: the waiting indicator vanished when the
@@ -10103,6 +10231,7 @@ export default {
           // can ask for, and an agent talking its builder's key into a
           // modality it may not support is exactly the KB §16 line.
           endUserUploads?: boolean;
+          endUserApproval?: boolean;
           // The fourth (18 Sep 2026), and the only one that widens what the
           // AGENT may reach rather than what its customers may do: "off" |
           // "read" | "drive". Its own field for the reason the three above
@@ -10223,6 +10352,12 @@ export default {
         await team.setAgentEndUserUploads(name, body.endUserUploads);
         changeParts.push(
           body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
+        );
+      }
+      if (typeof body.endUserApproval === "boolean") {
+        await agent.setEndUserApproval(body.endUserApproval);
+        changeParts.push(
+          body.endUserApproval ? "customer approvals turned on" : "customer approvals turned off",
         );
       }
       if (typeof body.browserAccess === "string") {

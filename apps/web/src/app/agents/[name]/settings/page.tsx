@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { EndUserUploadsToggle } from "@/components/app/end-user-uploads-toggle";
+import { EndUserApprovalToggle } from "@/components/app/end-user-approval-toggle";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -204,6 +205,13 @@ function SettingsForm({
       <EndUserUploadsToggle
         agentName={name}
         enabled={config.endUserUploads}
+        canManage={canManage}
+        onSaved={invalidate}
+      />
+
+      <EndUserApprovalToggle
+        agentName={name}
+        enabled={config.endUserApproval}
         canManage={canManage}
         onSaved={invalidate}
       />

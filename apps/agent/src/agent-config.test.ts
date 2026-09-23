@@ -117,6 +117,7 @@ function profileRow(overrides: Partial<AgentProfileRow> = {}): AgentProfileRow {
     id: 1,
     name: "agent_default",
     end_user_uploads: 0,
+    end_user_approval: 1,
     browser_access: "off",
     sandbox_access: 0,
     egress_hosts: null,

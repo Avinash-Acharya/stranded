@@ -59,6 +59,9 @@ export type AgentConfigResponse = {
    *  it is a grant is not only spend: only the builder knows whether the
    *  model their key points at can see an image at all. */
   endUserUploads: boolean;
+  /** Must customers approve each action this agent takes with their
+   *  accounts (23 Sep 2026)? On by default. */
+  endUserApproval: boolean;
   /** How far into the open web this agent may reach: "off" | "read" |
    *  "drive" (18 Sep 2026). The builder's fourth capability grant, and the
    *  first that widens what the AGENT may do rather than what its customers
