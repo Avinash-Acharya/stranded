@@ -166,6 +166,11 @@
     }
   ],
   "vars": {
+    // AI Gateway (ai-gateway.ts): one gateway per environment, authentication
+    // OFF, created in the dashboard 23 Sep 2026. The builder's key still rides
+    // in the provider header; the gateway only observes.
+    "AI_GATEWAY_ACCOUNT_ID": "2ddeab3dd5f3f328ab42d11a08480c13",
+    "AI_GATEWAY_ID": "stranded-prod",
     // Master switch for every /debug/* route (server.ts's choke point, just
     // after resolveIdentity). Those are dev aids with no role gate of their
     // own, on a Worker the browser reaches directly - left on, they let any
@@ -420,6 +425,8 @@
       ],
       "vars": {
         "ENVIRONMENT": "preview",
+        "AI_GATEWAY_ACCOUNT_ID": "2ddeab3dd5f3f328ab42d11a08480c13",
+        "AI_GATEWAY_ID": "stranded-preview",
         "ENABLE_DEBUG_ROUTES": "false",
         // EMAIL_DOMAIN is deliberately absent here. It lived in this block
         // until 6 Sep 2026 and now sits at the top level, with the zone's
