@@ -23,7 +23,7 @@ vertical AI agents** with a marketplace endgame ("OpenRouter for AI agents"). Ag
 id and can never change), and their **customers** live at `stranded.page/dashboard`
 (the per-customer dashboard, §3's lead commercial rail — shipped 15 Sep 2026: their agents,
 their own connected accounts, their run history, and an MCP endpoint per operator so they can
-use an agent from their editor). Of the four differentiators, **three are built** —
+use an agent from their editor). All four differentiators are built —
 scheduled runs, multi-day work, BYOK. **"Mid-run human approval" shipped 23 Sep 2026** as
 *customer* approval (`end-user-approval.ts`): on a customer's instance every tool that can act
 carries the SDK's `needsApproval`, deny-by-default, and the customer answers Allow / Deny /
