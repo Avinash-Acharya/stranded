@@ -1317,7 +1317,7 @@ function resolveBYOK(
   const gatewayProvider =
     provider === "custom" ? knownProviderForBaseUrl(baseURL) : provider;
   const viaGateway = gatewayProvider && route?.gateway ? route.gateway : null;
-  const headers = viaGateway && route ? gatewayHeaders(route.tags) : undefined;
+  const headers = viaGateway && route ? gatewayHeaders(route.tags, viaGateway.token) : undefined;
   const resolvedBaseURL =
     viaGateway && gatewayProvider
       ? gatewayBaseUrl(gatewayProvider, viaGateway)
@@ -8817,6 +8817,7 @@ declare global {
     // unset means calls go straight to the provider, as before.
     AI_GATEWAY_ACCOUNT_ID?: string;
     AI_GATEWAY_ID?: string;
+    AI_GATEWAY_TOKEN?: string;
     // Service binding back to `web`, for notifications (notify-web.ts).
     WEB?: Fetcher;
     // Per-IP bound on the unauthenticated /hook/ route. Separate from

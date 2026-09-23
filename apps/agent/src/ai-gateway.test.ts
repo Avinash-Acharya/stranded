@@ -13,5 +13,10 @@ describe("ai gateway", () => {
     const h = gatewayHeaders({ teamId: "t1", agentName: "triage", customer: true });
     expect(h["cf-aig-collect-log-payload"]).toBe("false");
     expect(JSON.parse(h["cf-aig-metadata"])).toEqual({ team: "t1", agent: "triage", customer: "1" });
+    expect(h["cf-aig-authorization"]).toBeUndefined();
+  });
+  it("authenticates to the gateway only when a token is configured", () => {
+    const h = gatewayHeaders({ teamId: "t1", agentName: "triage", customer: false }, "tok");
+    expect(h["cf-aig-authorization"]).toBe("Bearer tok");
   });
 });

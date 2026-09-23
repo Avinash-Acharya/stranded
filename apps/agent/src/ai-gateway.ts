@@ -18,11 +18,18 @@
  * without ever holding an end-user id.
  *
  * A "custom" base URL is never routed: the gateway only proxies providers it
- * knows, and a builder's own endpoint is not one of them.
+ * knows, and a builder's own endpoint is not one of them. It still works - it
+ * is called directly, it just has no gateway log.
+ *
+ * AUTHENTICATED GATEWAY. With `AI_GATEWAY_TOKEN` set (a Cloudflare API token
+ * with AI Gateway Run, stored as a Worker secret) every call carries
+ * `cf-aig-authorization`, so the gateway can have authentication ON and a
+ * stranger who learns its URL cannot fill our logs with their traffic.
  */
 export interface GatewayConfig {
   accountId: string;
   gatewayId: string;
+  token?: string;
 }
 
 export type GatewayProvider = "anthropic" | "openai" | "openrouter" | "groq";
@@ -34,12 +41,16 @@ export function gatewayBaseUrl(provider: GatewayProvider, gateway: GatewayConfig
   return provider === "anthropic" ? `${root}/anthropic/v1` : `${root}/${provider}`;
 }
 
-export function gatewayHeaders(tags: {
-  teamId: string;
-  agentName: string;
-  customer: boolean;
-}): Record<string, string> {
+export function gatewayHeaders(
+  tags: {
+    teamId: string;
+    agentName: string;
+    customer: boolean;
+  },
+  token?: string,
+): Record<string, string> {
   return {
+    ...(token ? { "cf-aig-authorization": `Bearer ${token}` } : {}),
     "cf-aig-collect-log-payload": "false",
     "cf-aig-metadata": JSON.stringify({
       team: tags.teamId,
@@ -52,8 +63,13 @@ export function gatewayHeaders(tags: {
 export function gatewayFromEnv(env: {
   AI_GATEWAY_ACCOUNT_ID?: string;
   AI_GATEWAY_ID?: string;
+  AI_GATEWAY_TOKEN?: string;
 }): GatewayConfig | null {
   return env.AI_GATEWAY_ACCOUNT_ID && env.AI_GATEWAY_ID
-    ? { accountId: env.AI_GATEWAY_ACCOUNT_ID, gatewayId: env.AI_GATEWAY_ID }
+    ? {
+        accountId: env.AI_GATEWAY_ACCOUNT_ID,
+        gatewayId: env.AI_GATEWAY_ID,
+        ...(env.AI_GATEWAY_TOKEN ? { token: env.AI_GATEWAY_TOKEN } : {}),
+      }
     : null;
 }
