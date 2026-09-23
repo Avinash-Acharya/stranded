@@ -208,6 +208,7 @@ import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-
 import { claimEndUserInstance } from "./end-user-instance";
 import { readOnlySkills } from "./read-only-skills";
 import { sanitizeChatFrame } from "./chat-intake";
+import { gatewayBaseUrl, gatewayFromEnv, gatewayHeaders, type GatewayConfig } from "./ai-gateway";
 import { approvalGatedTools } from "./end-user-approval";
 import {
   DAY_MS,
@@ -1263,7 +1264,10 @@ function withProviderErrorDetail(
   });
 }
 
-function resolveBYOK(credential: string | null): {
+function resolveBYOK(
+  credential: string | null,
+  route?: { gateway: GatewayConfig | null; tags: Parameters<typeof gatewayHeaders>[0] },
+): {
   model: LanguageModel;
   providerOptions: EffortProviderOptions | undefined;
 } | null {
@@ -1286,7 +1290,15 @@ function resolveBYOK(credential: string | null): {
   // a normal path.
   const resolvedModel = model ?? (provider === "custom" ? null : LLM_PROVIDERS[provider].defaultModel);
   if (!resolvedModel) return null;
-  const resolvedBaseURL = provider === "custom" ? baseURL : LLM_PROVIDERS[provider].baseURL;
+  // Through AI Gateway when this deployment has one - see ai-gateway.ts.
+  const viaGateway = provider !== "custom" && route?.gateway ? route.gateway : null;
+  const headers = viaGateway && route ? gatewayHeaders(route.tags) : undefined;
+  const resolvedBaseURL =
+    provider === "custom"
+      ? baseURL
+      : viaGateway
+        ? gatewayBaseUrl(provider, viaGateway)
+        : LLM_PROVIDERS[provider].baseURL;
   // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
   // Responses API (@ai-sdk/openai's own dist/index.js literally throws
   // createOpenAIResponsesChatCompletionsMismatchError with "use
@@ -1304,10 +1316,10 @@ function resolveBYOK(credential: string | null): {
   // shim, not a real free-tier-model problem.
   const resolved =
     provider === "anthropic"
-      ? createAnthropic({ apiKey })(resolvedModel)
+      ? createAnthropic({ apiKey, ...(viaGateway ? { baseURL: resolvedBaseURL, headers } : {}) })(resolvedModel)
       : provider === "openai"
-        ? createOpenAI({ apiKey, baseURL: resolvedBaseURL })(resolvedModel)
-        : createOpenAI({ apiKey, baseURL: resolvedBaseURL }).chat(resolvedModel);
+        ? createOpenAI({ apiKey, baseURL: resolvedBaseURL, headers })(resolvedModel)
+        : createOpenAI({ apiKey, baseURL: resolvedBaseURL, headers }).chat(resolvedModel);
   // Returned alongside the model rather than baked into it because the AI
   // SDK has no way to bind providerOptions to a model instance - they are a
   // per-call argument. Both call sites (beforeTurn, and configureSession's
@@ -6127,7 +6139,7 @@ export class StrandedAgent extends Think<Env> {
     const refreshedSystem = await this.syncSessionInstructions(ctx.system);
 
     const credential = await this.resolveLlmCredential(team);
-    const resolvedLlm = resolveBYOK(credential);
+    const resolvedLlm = resolveBYOK(credential, this.gatewayRoute());
     // Live-caught bloat investigation (Aug 2026): activeTools is the AI
     // SDK's own mechanism for shrinking what's actually sent to the model
     // (filterActiveTools, node_modules/ai) - it drops entries from `tools`
@@ -6483,7 +6495,7 @@ export class StrandedAgent extends Think<Env> {
       // permanent overlay.
       .onCompaction(async (messages, context) => {
         const credential = await this.resolveLlmCredential(team);
-        const resolved = resolveBYOK(credential);
+        const resolved = resolveBYOK(credential, this.gatewayRoute());
         if (!resolved) return null;
         // Compaction runs at the team's chosen effort too, deliberately.
         // Summarizing a message range at "max" is arguably wasteful - but
@@ -6914,6 +6926,18 @@ export class StrandedAgent extends Think<Env> {
    * transcript stops being sent to the model on the next message rather than
    * only stopping new uploads.
    */
+  /** Where this instance's model calls go, and how they are tagged. */
+  private gatewayRoute() {
+    return {
+      gateway: gatewayFromEnv(this.env),
+      tags: {
+        teamId: this.instanceRef.teamId,
+        agentName: this.instanceRef.definitionName,
+        customer: this.instanceRef.endUserId !== null,
+      },
+    };
+  }
+
   /**
    * The builder's switch for customer approvals (23 Sep 2026). A narrow
    * UPDATE for the same reason as `setEndUserUploads` below: the column is
@@ -7891,7 +7915,7 @@ export class StrandedAgent extends Think<Env> {
     const purpose = agentPurpose(config.instructions);
     const fallback = fallbackDraft({ purpose });
     try {
-      const resolved = resolveBYOK(await this.resolveLlmCredential(team));
+      const resolved = resolveBYOK(await this.resolveLlmCredential(team), this.gatewayRoute());
       if (!resolved) return fallback;
       const { object } = await generateObject({
         model: resolved.model,
@@ -8687,6 +8711,10 @@ declare global {
     // Best-effort exactly like WEBHOOK_LIMITER - see the comment at the
     // /hook/ route for what that does and does not buy.
     SLACK_LIMITER?: RateLimit;
+    // Cloudflare AI Gateway for every BYOK model call (ai-gateway.ts). Both
+    // unset means calls go straight to the provider, as before.
+    AI_GATEWAY_ACCOUNT_ID?: string;
+    AI_GATEWAY_ID?: string;
     // Per-IP bound on the unauthenticated /hook/ route. Separate from
     // WEBHOOK_LIMITER because that one's key is built from the URL, which the
     // caller writes - see the binding's own comment in wrangler.jsonc.
