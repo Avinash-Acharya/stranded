@@ -25,7 +25,7 @@ export default function SignupClient() {
       // (accept-invite-client.tsx's ?next=/accept-invite?id=...) means
       // *either* kind of account is joining an existing team, not creating
       // one, so next overrides both destinations when present.
-      newUserCallbackURL: next ?? "/org/new",
+      newUserCallbackURL: next ?? "/onboarding",
       callbackURL: next ?? "/overview",
     });
     if (error) {

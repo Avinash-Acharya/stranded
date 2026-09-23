@@ -81,6 +81,10 @@ export type AgentConfigResponse = {
    *  Optional because an older agent Worker answers without them. */
   turnTokenBudget?: number;
   customerRunsPerHour?: number;
+  /** The in-chat setup (23 Sep 2026): which steps the builder finished or
+   *  skipped, and whether setup is still going. Null on an agent that never
+   *  had one; absent from an older agent Worker. */
+  setupJourney?: SetupJourney | null;
   /** Does this agent's TEAM hold the sandbox add-on? An operator switch,
    *  not a plan tier and not anything a builder can set.
    *
@@ -95,6 +99,23 @@ export type AgentConfigResponse = {
   description: string | null;
   pricingNote: string | null;
   error?: string;
+};
+
+export const SETUP_STEPS = [
+  "name",
+  "brain",
+  "job",
+  "tools",
+  "customers",
+  "listing",
+  "test",
+  "pricing",
+  "live",
+] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+export type SetupJourney = {
+  active: boolean;
+  progress: Partial<Record<SetupStep, "done" | "skipped">>;
 };
 
 export function agentConfigQueryKey(name: string) {

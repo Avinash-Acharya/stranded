@@ -20,9 +20,12 @@ export async function POST(request: Request) {
     return Response.json({ error: "owner or admin required" }, { status: 403 });
   }
 
+  // The body carries the name the builder typed. It was dropped here until
+  // 23 Sep 2026, so every team's first agent was called "agent".
   const res = await env.AGENT.fetch("https://agent/api/team/agent/primary", {
     method: "POST",
-    headers: { Authorization: `Bearer ${minted.token}` },
+    headers: { Authorization: `Bearer ${minted.token}`, "content-type": "application/json" },
+    body: await request.text(),
   });
   const data = await res.json();
   return Response.json(data, { status: res.status });

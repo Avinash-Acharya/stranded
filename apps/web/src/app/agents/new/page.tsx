@@ -6,18 +6,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AppShell, PageBody, PageHeader } from "@/components/app/app-shell";
-import { AgentConnectStep } from "@/components/app/agent-connect-step";
-import { AgentListingStep } from "@/components/app/agent-listing-step";
-import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
-import { type ProposedTask } from "@/components/app/propose-config-card";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/input";
 import { InfoHint } from "@/components/ui/info-hint";
-import { StepProgress, type Step } from "@/components/ui/step-progress";
 import { SuccessNote } from "@/components/ui/success-tick";
-import { agentTabHref } from "@/lib/agent-nav";
+import { Field, Input, Select } from "@/components/ui/input";
+import { StepProgress, type Step } from "@/components/ui/step-progress";
 import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
@@ -47,9 +42,7 @@ import { cn } from "@/lib/utils";
 const STEPS: Step[] = [
   { id: "model", label: "Model" },
   { id: "name", label: "Name" },
-  { id: "brief", label: "Brief" },
-  { id: "tools", label: "Tools" },
-  { id: "listing", label: "Listing" },
+  { id: "setup", label: "Set up in chat" },
 ];
 
 export default function NewAgentPage() {
@@ -82,12 +75,11 @@ export default function NewAgentPage() {
   const [selectedConfigId, setSelectedConfigId] = useState("");
   const [justSavedKey, setJustSavedKey] = useState(false);
 
-  const [step, setStep] = useState<"model" | "name" | "brief" | "tools" | "listing">("model");
+  const [step, setStep] = useState<"model" | "name">("model");
   const [newAgentName, setNewAgentName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createdAgentName, setCreatedAgentName] = useState<string | null>(null);
-  const [savedTaskCount, setSavedTaskCount] = useState<number | null>(null);
 
   // Lands on the team's default key the first time a real list arrives, so the
   // select never opens on a blank option.
@@ -145,17 +137,10 @@ export default function NewAgentPage() {
     void queryClient.invalidateQueries({ queryKey: TEAM_AGENTS_QUERY_KEY });
     setCreating(false);
     setCreatedAgentName(data.name);
-    setStep("brief");
-  }
-
-  function onConfigSaved(_agentName: string, tasks: ProposedTask[]) {
-    setSavedTaskCount(tasks.length);
-    setStep("tools");
-  }
-
-  function finish() {
-    if (!createdAgentName) return;
-    router.push(agentTabHref(createdAgentName));
+    // The rest - job, tools, customer features, listing, test, pricing,
+    // publish - happens in the agent's own setup chat (23 Sep 2026), the
+    // same one a team's first agent gets.
+    router.push(`/onboarding?agent=${encodeURIComponent(data.name)}`);
   }
 
   if (sessionPending || orgPending) return null;
@@ -178,13 +163,9 @@ export default function NewAgentPage() {
       <PageHeader
         eyebrow="Agent"
         title="New agent"
-        description="Four steps. You can change every one of them afterwards."
+        description="Pick its brain and its name, then it walks you through the rest in chat."
         action={
-          created ? (
-            <Button size="sm" onClick={finish}>
-              Finish
-            </Button>
-          ) : (
+          created ? null : (
             <Button variant="outline" size="sm" onClick={() => router.push("/overview")}>
               <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
               Back
@@ -373,73 +354,6 @@ export default function NewAgentPage() {
           </Card>
         )}
 
-        {/* ------------------------------------------------------ 3. brief */}
-        {step === "brief" && createdAgentName && (
-          <div>
-            <SuccessNote
-              className="mb-6"
-              title={`${newAgentName || createdAgentName} exists`}
-              unlocked={
-                <>
-                  It has its own memory and shares your team&rsquo;s. Next: tell it what job it
-                  has.
-                </>
-              }
-            />
-
-            <Card className="p-6">
-              <h2 className="mb-1 text-lg font-semibold">What should it do?</h2>
-              <p className="mb-5 flex items-center gap-1.5 text-[13px] leading-relaxed text-muted-foreground">
-                Describe the job in your own words. Nothing is saved until you confirm.
-                <InfoHint label="More about the brief">
-                  This is a real conversation with the agent, not a form. Talk until you agree
-                  on the job, and it will hand you a proposed configuration — instructions,
-                  tools and a schedule — as a card you confirm or reject. It cannot write its
-                  own config without that confirmation.
-                </InfoHint>
-              </p>
-
-              <AgentSetupChat agentName={createdAgentName} onConfigSaved={onConfigSaved} />
-            </Card>
-
-            <div className="mt-4 text-center">
-              <button
-                onClick={() => setStep("tools")}
-                className="text-[13px] text-muted-foreground underline-offset-4 hover:underline"
-              >
-                Skip — I&rsquo;ll write its instructions myself
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ------------------------------------------------------ 4. tools */}
-        {step === "tools" && createdAgentName && (
-          <div>
-            {savedTaskCount !== null && (
-              <SuccessNote
-                className="mb-6"
-                title="Configured"
-                unlocked={
-                  savedTaskCount > 0 ? (
-                    <>
-                      {savedTaskCount} {savedTaskCount === 1 ? "task is" : "tasks are"} on its
-                      schedule. It will run without you from here.
-                    </>
-                  ) : (
-                    <>Its instructions are saved. Give it a trigger and it runs without you.</>
-                  )
-                }
-              />
-            )}
-
-            <AgentConnectStep agentName={createdAgentName} onDone={() => setStep("listing")} />
-          </div>
-        )}
-
-        {step === "listing" && createdAgentName && (
-          <AgentListingStep agentName={createdAgentName} onDone={finish} />
-        )}
       </PageBody>
     </AppShell>
   );

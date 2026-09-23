@@ -1,0 +1,184 @@
+// SETUP IS ONE CONVERSATION (23 Sep 2026, owner's spec).
+//
+// A builder names the team and the agent, gives it a model key, and from then
+// on everything - the job, connections, which features customers get, the
+// listing, a test, pricing and publishing - happens in the agent's own chat.
+// The dashboard stays for editing by hand afterwards.
+//
+// The agent never touches a secret or a grant. Every step that writes
+// something is a CARD the browser draws from one of the tools below; the
+// tools themselves only return their input. What the human does on the card
+// goes to the same human-only routes the dashboard uses, and the card then
+// posts a short receipt into the chat so the model knows what happened. So
+// the capability-grant rule is unchanged: a model can put a question on the
+// screen, never the answer into storage.
+//
+// The journey lives in agent_meta (`setupJourney`), is started when an agent
+// is created, and ends when the builder publishes or says they are done.
+// Agents created before this never start one and see no change.
+
+import { tool, type ToolSet } from "ai";
+import { z } from "zod";
+
+export const SETUP_STEPS = [
+  "name",
+  "brain",
+  "job",
+  "tools",
+  "customers",
+  "listing",
+  "test",
+  "pricing",
+  "live",
+] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+export type SetupStepStatus = "done" | "skipped";
+
+export interface SetupJourney {
+  active: boolean;
+  progress: Partial<Record<SetupStep, SetupStepStatus>>;
+}
+
+export function isSetupStep(v: unknown): v is SetupStep {
+  return typeof v === "string" && (SETUP_STEPS as readonly string[]).includes(v);
+}
+
+/** The stored value, or null when this agent never had a journey. Anything
+ *  unreadable is treated as no journey rather than as an active one: a
+ *  corrupt row must not put a live agent back into setup mode. */
+export function parseSetupJourney(raw: string | undefined | null): SetupJourney | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as { active?: unknown; progress?: unknown };
+    const progress: SetupJourney["progress"] = {};
+    if (parsed.progress && typeof parsed.progress === "object") {
+      for (const [k, v] of Object.entries(parsed.progress as Record<string, unknown>)) {
+        if (isSetupStep(k) && (v === "done" || v === "skipped")) progress[k] = v;
+      }
+    }
+    return { active: parsed.active === true, progress };
+  } catch {
+    return null;
+  }
+}
+
+/** A step's status only moves forward: done is never downgraded to skipped. */
+export function withStep(j: SetupJourney, step: SetupStep, status: SetupStepStatus): SetupJourney {
+  if (j.progress[step] === "done") return j;
+  return { ...j, progress: { ...j.progress, [step]: status } };
+}
+
+export const CUSTOMER_FEATURES = ["schedules", "webhooks", "editor", "uploads", "approval"] as const;
+
+export const setupJourneyTools: ToolSet = {
+  request_connection: tool({
+    description:
+      "Show the builder a card, right here in the chat, that connects one tool this agent " +
+      "needs: a vendor's MCP server or the built-in IMAP inbox. The card walks them through " +
+      "getting any token or OAuth app and takes the secret itself - you never see it and must " +
+      "never ask for it in the chat. One card per call, one vendor at a time; wait for the " +
+      "receipt message before asking for the next.",
+    inputSchema: z.object({
+      vendorId: z
+        .string()
+        .nullable()
+        .describe(
+          "A one-click vendor id from the catalog, \"imap\" for the inbox tool, or null for a " +
+            "vendor that is not in the catalog (the builder pastes its MCP server URL).",
+        ),
+      label: z.string().describe("The vendor's name, e.g. \"Linear\""),
+      reason: z.string().describe("One short sentence: what this agent will use it for"),
+    }),
+    execute: async (input) => ({ shown: true, ...input }),
+  }),
+  offer_to_customers: tool({
+    description:
+      "Ask the builder whether this agent's CUSTOMERS should get one feature, as a yes/no " +
+      "card. Only offer what fits the job. schedules: customers set their own recurring runs. " +
+      "webhooks: customers get their own inbound webhook URL. editor: customers can use the " +
+      "agent from their coding editor over MCP (spends the builder's model key unattended). " +
+      "uploads: customers can attach images and documents. approval: customers must approve " +
+      "each action the agent takes for them (on by default, recommended).",
+    inputSchema: z.object({
+      feature: z.enum(CUSTOMER_FEATURES),
+      reason: z.string().describe("One short sentence on why it fits or not for this job"),
+    }),
+    execute: async (input) => ({ shown: true, ...input }),
+  }),
+  show_setup_step: tool({
+    description:
+      "Put the card for one later setup step in the chat. listing: a draft of the public " +
+      "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
+      "customer would. pricing: the pricing editor (free is a fine answer). publish: the final " +
+      "check and the Publish button - only after the other steps are done or skipped.",
+    inputSchema: z.object({
+      step: z.enum(["listing", "test", "pricing", "publish"]),
+    }),
+    execute: async (input) => ({ shown: true, ...input }),
+  }),
+};
+
+/** Built by the caller with the DO's own writer, so this file needs no SQL. */
+export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatus) => void): ToolSet {
+  return {
+    mark_setup_step: tool({
+      description:
+        "Record that the builder finished or skipped a setup step, so the progress rail at " +
+        "the top of their screen moves. Call it with \"skipped\" whenever they tell you to " +
+        "skip one. Cards record \"done\" themselves, so you rarely need that.",
+      inputSchema: z.object({
+        step: z.enum(["job", "tools", "customers", "listing", "test", "pricing"]),
+        status: z.enum(["done", "skipped"]),
+      }),
+      execute: async ({ step, status }) => {
+        mark(step, status);
+        return { recorded: true, step, status };
+      },
+    }),
+  };
+}
+
+/** The customer-side card: their own accounts, never the builder's key. */
+export const customerConnectTool: ToolSet = {
+  request_connection: tool({
+    description:
+      "Show the customer a card, right here in the chat, with a Connect button for each of " +
+      "their own accounts this agent still needs. Call it when a job needs an account of " +
+      "theirs that is not connected - the vendor's tools are missing or a call failed for " +
+      "lack of access. Never ask them for a password, token or key.",
+    inputSchema: z.object({
+      reason: z.string().describe("One short sentence: what you need the account for"),
+    }),
+    execute: async (input) => ({ shown: true, ...input }),
+  }),
+};
+
+/**
+ * What the model is told while a journey is active, on top of either the
+ * builder-mode framing (no job yet) or the agent's own instructions.
+ */
+// Progress is deliberately NOT in the prompt: every step would rebuild the
+// system prompt and cost the builder a cache miss. The receipts in the
+// transcript already say where things stand.
+export function setupGuideInstructions(configured: boolean): string {
+  return (
+    "YOU ARE WALKING YOUR BUILDER THROUGH SETTING YOU UP, in this chat, one step at a time. " +
+    "Be warm, brief and encouraging - celebrate each finished step in a few words. Ask one " +
+    "thing at a time. The builder can skip any step just by saying so: then call " +
+    "mark_setup_step with \"skipped\" and move to the next. The steps, in order:\n" +
+    "1. job - agree what you do, then propose_config (the builder confirms it on a card).\n" +
+    "2. tools - for each vendor the job needs, call request_connection, one at a time. In " +
+    "this chat connections happen on those cards, never on another screen. Never ask for a " +
+    "URL, token, client id or secret in the chat - the card collects it and you never see it.\n" +
+    "3. customers - for each feature that fits the job, call offer_to_customers.\n" +
+    "4. listing - show_setup_step listing.\n" +
+    "5. test - show_setup_step test, and suggest one realistic thing to try.\n" +
+    "6. pricing - show_setup_step pricing. Free is a fine answer.\n" +
+    "7. publish - show_setup_step publish, last of all. Nothing is public before this.\n" +
+    "When a card finishes, the builder's side of the chat gets a short receipt (starting " +
+    "with ✓ or \"Skipped\"); treat it as the answer and go on to the next step.\n" +
+    (configured
+      ? "Your job is already confirmed - continue from the first step that is not done."
+      : "Start with the job.")
+  );
+}

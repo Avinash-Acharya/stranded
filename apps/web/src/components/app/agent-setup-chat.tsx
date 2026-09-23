@@ -1,38 +1,49 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
+import { ArrowUp, Lock } from "lucide-react";
+import { happy, love, sad, thinking, type Expression } from "blobatar/expression";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import {
   ProposeConfigCard,
   type ProposedConfig,
   type ProposedTask,
 } from "@/components/app/propose-config-card";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { agentSeed, personSeed } from "@/components/ui/blobatar";
+import {
+  BrainCard,
+  ConnectionCard,
+  CustomerFeatureCard,
+  ListingCard,
+  PricingCard,
+  PublishCard,
+  SetupContext,
+  TestCard,
+  type SecureRequest,
+  type SetupCtx,
+} from "@/components/app/setup-cards";
+import { Ripple, SetupRail } from "@/components/app/setup-rail";
+import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { thinking } from "blobatar/expression";
 import { authClient } from "@/lib/auth-client";
+import type { SetupJourney, SetupStep } from "@/lib/agent-config";
 import { cn } from "@/lib/utils";
 
-// Extracted from onboarding/page.tsx (was `OnboardingChat`, hardcoded to
-// PRIMARY_AGENT_NAME): the "say what you want, get a propose_config
-// confirm-card" conversation, now parameterized by which agent it's
-// talking to - so the exact same builder-mode chat onboarding gives the
-// team's first agent also drives creating every agent after it (Agents'
-// own "+ New agent" wizard), instead of that flow being a bare form with no
-// LLM involved at all. `agentName` must already be a registered agent with
-// no profile yet (builder mode, server.ts's BUILDER_MODE_INSTRUCTIONS) -
-// callers create the (empty) agent first, same as onboarding does via
-// POST /api/team/agent/primary before ever mounting this.
+// THE WHOLE SETUP, IN ONE CHAT (23 Sep 2026, owner's spec).
 //
-// Deliberately a smaller, purpose-built pane rather than a reuse of /chat's
-// ChatClient: this is always a short, fresh, single-agent conversation (no
-// picker, no switch-agent, no clear-chat, no message windowing). Shares the
-// WS wire protocol and streaming reducer with chat-client.tsx by necessity
-// (both talk to the same Think-harness endpoint), not by copy-paste
-// convenience.
+// The builder names the team and the agent on the page before this; from
+// here on the agent's face does the talking. First it asks for a brain (the
+// one scripted step - it cannot think without a key), then the real model
+// walks them through the job, connections, customer features, the listing,
+// a test, pricing and publishing, drawing a card for each
+// (setup-cards.tsx). Any step can be skipped by saying so.
+//
+// SECRETS NEVER BECOME MESSAGES. A card that needs a token turns the input
+// box into a locked field (`requestSecure`); what is typed there goes to our
+// API from this component and the chat only ever gets a receipt.
+//
+// Shares the WS wire protocol and stream reducer with chat-client.tsx by
+// necessity (both talk to the same Think endpoint).
 
 type ChatMessagePart =
   | { type: "text"; text?: string }
@@ -41,29 +52,20 @@ type ChatMessage = {
   id: string;
   role: string;
   parts: ChatMessagePart[];
-  /** Stamped server-side (Think's own reserved `channel` metadata key - a
-   *  client can never forge it) on every submitMessages() call that isn't a
-   *  person typing in this chat: "webhook" | "email" | "slack" | "schedule"
-   *  | "mcp". Absent on a real chat message. */
   metadata?: { channel?: string };
 };
 
 export function AgentSetupChat({
   agentName,
-  onConfigSaved,
+  title,
+  needsBrain,
 }: {
   agentName: string;
-  // Second argument is the proposal's own task list, carried through so a
-  // caller with a "meet"-style final step (onboarding) can arm those
-  // schedules once its own remaining steps are done - see onboarding's
-  // armDeferredTasks.
-  onConfigSaved: (agentName: string, tasks: ProposedTask[]) => void;
+  title: string;
+  /** The team has no model key yet: open on the scripted brain step. */
+  needsBrain: boolean;
 }) {
-  // Only ever blobatar seeds. The agent being configured is addressed the
-  // same way it is everywhere else - by team and name - so the face a builder
-  // sets up here is the one their customers meet.
   const orgSlug = authClient.useActiveOrganization().data?.slug ?? "";
-  const viewerEmail = authClient.useSession().data?.user?.email;
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -71,44 +73,55 @@ export function AgentSetupChat({
   const [pending, setPending] = useState<ChatMessage | null>(null);
   const [awaitingReply, setAwaitingReply] = useState(false);
   const [stage, setStage] = useState<string | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
+  const [brainDone, setBrainDone] = useState(!needsBrain);
+  const [journey, setJourney] = useState<SetupJourney | null>(null);
+  const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
+  const [mood, setMood] = useState<Expression | null>(null);
+  const [burst, setBurst] = useState(0);
+  const proposedTasksRef = useRef<ProposedTask[] | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const connectingRef = useRef<Promise<WebSocket> | null>(null);
   const activeStreamRef = useRef<{
     requestId: string;
     controller: ReadableStreamDefaultController<UIMessageChunk>;
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // Same reload-safety as /chat's own copy of this: a proposal already
-  // applied must not re-offer Confirm after a refresh. Best-effort and
-  // tolerant of a 404: right after creation this agent may not be in the
-  // team registry's fanout yet, which just yields an empty map and the old
-  // behaviour.
-  const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
+  const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // --------------------------------------------------------- the secure box
+  const [secure, setSecure] = useState<SecureRequest | null>(null);
+  const [secureIdx, setSecureIdx] = useState(0);
+  const [secureVals, setSecureVals] = useState<Record<string, string>>({});
+  const [secureValue, setSecureValue] = useState("");
+  const [secureErr, setSecureErr] = useState<string | null>(null);
+  const [secureBusy, setSecureBusy] = useState(false);
+  const secureInputRef = useRef<HTMLInputElement | null>(null);
+
+  const flash = useCallback((e: Expression, ms = 2600) => {
+    if (moodTimer.current) clearTimeout(moodTimer.current);
+    setMood(e);
+    moodTimer.current = setTimeout(() => setMood(null), ms);
+  }, []);
+
+  const refreshJourney = useCallback(async () => {
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`).catch(() => null);
+    if (!res?.ok) return;
+    const cfg = (await res.json().catch(() => ({}))) as { setupJourney?: SetupJourney | null };
+    setJourney(cfg.setupJourney ?? null);
+  }, [agentName]);
+
   useEffect(() => {
-    let cancelled = false;
+    void refreshJourney();
     fetch(`/api/team/agent/${encodeURIComponent(agentName)}/applied-proposals`)
       .then((res) => res.json() as Promise<{ applied?: { toolCallId: string; targetAgent: string }[] }>)
-      .then((data) => {
-        if (cancelled) return;
-        setAppliedProposals(
-          Object.fromEntries((data.applied ?? []).map((a) => [a.toolCallId, a.targetAgent])),
-        );
-      })
-      .catch(() => {
-        /* best-effort - see above */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [agentName]);
-  // Dedupes concurrent connect() callers (the mount effect and a fast Send
-  // click racing each other) onto one in-flight attempt instead of opening
-  // two sockets.
-  const connectingRef = useRef<Promise<WebSocket> | null>(null);
+      .then((data) =>
+        setAppliedProposals(Object.fromEntries((data.applied ?? []).map((a) => [a.toolCallId, a.targetAgent]))),
+      )
+      .catch(() => {});
+  }, [agentName, refreshJourney]);
 
-  // Shared by the mount effect below and by connect() (also used from
-  // send()'s idle-reconnect path) - one listener wiring for every socket
-  // this pane ever opens.
+  // ------------------------------------------------------------ the socket
   function wireSocket(ws: WebSocket) {
     ws.addEventListener("open", () => setStatus("open"));
     ws.addEventListener("close", () => setStatus("closed"));
@@ -122,6 +135,8 @@ export function AgentSetupChat({
         setStreamingMessage(null);
         setStage(null);
         activeStreamRef.current = null;
+        // The model may have moved the rail itself (mark_setup_step).
+        void refreshJourney();
         return;
       }
       if (msg.type === "stranded_agent_stage") {
@@ -136,6 +151,7 @@ export function AgentSetupChat({
             active.controller.error(new Error(msg.body || "Stream error"));
           } catch {}
           activeStreamRef.current = null;
+          setAwaitingReply(false);
           return;
         }
         if (typeof msg.body === "string" && msg.body.trim()) {
@@ -153,11 +169,6 @@ export function AgentSetupChat({
     });
   }
 
-  // Idle-reconnect fix: the DO's WebSocket can drop after the pane sits idle
-  // - previously the only way back was a full page reload, since send()
-  // just silently refused once `status` left "open". Reuses an already-open
-  // socket, piggybacks onto an in-flight attempt (connectingRef), or opens a
-  // fresh one and resolves only once it's actually open.
   function connect(): Promise<WebSocket> {
     if (wsRef.current?.readyState === WebSocket.OPEN) return Promise.resolve(wsRef.current);
     if (connectingRef.current) return connectingRef.current;
@@ -174,78 +185,43 @@ export function AgentSetupChat({
       wireSocket(ws);
       await new Promise<void>((resolve, reject) => {
         ws.addEventListener("open", () => resolve(), { once: true });
-        ws.addEventListener("error", () => reject(new Error("WebSocket failed to connect")), {
-          once: true,
-        });
+        ws.addEventListener("error", () => reject(new Error("WebSocket failed to connect")), { once: true });
       });
       return ws;
     })();
     connectingRef.current = attempt;
-    attempt.catch(() => {}).finally(() => {
-      if (connectingRef.current === attempt) connectingRef.current = null;
-    });
+    attempt
+      .catch(() => {})
+      .finally(() => {
+        if (connectingRef.current === attempt) connectingRef.current = null;
+      });
     return attempt;
   }
 
+  // Only once there is a brain: a socket to a keyless agent answers every
+  // message with the "add a key" canned reply.
   useEffect(() => {
+    if (!brainDone) return;
     connect().catch(() => {});
     return () => {
       wsRef.current?.close();
       wsRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentName]);
+  }, [agentName, brainDone]);
 
-  // Two-assistant-bubble bug fix: `readUIMessageStream` sets `streamingMessage`
-  // the instant any chunk arrives, including a bare tool-call-start with no
-  // text yet - unconditionally including it below rendered a second, empty
-  // "assistant" bubble stacked right on top of the "Thinking…" indicator
-  // further down, both visible until real text (or a finished tool call)
-  // showed up. Only counts once there's actually something to show.
-  function hasVisibleContent(m: ChatMessage | null): boolean {
-    if (!m) return false;
-    return m.parts.some((raw) => {
-      const p = raw as { type: string; text?: string; state?: string };
-      if (p.type === "text") return (p.text ?? "").trim().length > 0;
-      return p.type.startsWith("tool-") && p.state === "output-available";
-    });
-  }
-  const streamingVisible = hasVisibleContent(streamingMessage);
-
-  // A user message stamped with a `channel` never came from this box - it's
-  // the synthetic prompt a webhook/email/Slack/schedule/MCP trigger built.
-  // Only that trigger's real output belongs in the transcript, so the input
-  // row is dropped entirely rather than shown as if someone had typed it.
-  const displayMessages = [
-    ...messages,
-    ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
-    ...(streamingMessage && streamingVisible ? [streamingMessage] : []),
-  ].filter((m) => !(m.role === "user" && m.metadata?.channel));
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [displayMessages.length, streamingMessage]);
-
-  // Self-fix loop: pulled out of send() so ProposeConfigCard can also push a
-  // message onto the wire (the PATCH failure text) without duplicating the
-  // socket send/stream-reader wiring below - see chat-client.tsx's own
-  // sendText for the identical reasoning.
   async function sendText(text: string) {
     if (!text) return;
-    // Idle-reconnect fix: an idle-closed or never-yet-opened socket
-    // reconnects first instead of Send silently doing nothing.
     let ws = wsRef.current;
     if (ws?.readyState !== WebSocket.OPEN) {
       try {
         ws = await connect();
       } catch {
-        return; // connect() already moved `status` to "error" - the typed text stays put to retry
+        return;
       }
     }
     const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
-
     let controller: ReadableStreamDefaultController<UIMessageChunk>;
     const chunkStream = new ReadableStream<UIMessageChunk>({
       start(c) {
@@ -253,7 +229,6 @@ export function AgentSetupChat({
       },
     });
     activeStreamRef.current = { requestId, controller: controller! };
-
     (async () => {
       try {
         for await (const message of readUIMessageStream({
@@ -263,11 +238,9 @@ export function AgentSetupChat({
           setStreamingMessage(message as unknown as ChatMessage);
         }
       } catch {
-        // The end-of-turn cf_agent_chat_messages broadcast (handled above) is
-        // the source of truth for the final transcript either way.
+        // The end-of-turn broadcast is the source of truth either way.
       }
     })();
-
     ws.send(
       JSON.stringify({
         type: "cf_agent_use_chat_request",
@@ -285,120 +258,361 @@ export function AgentSetupChat({
     setStage(null);
   }
 
-  async function send(e: React.FormEvent) {
-    e.preventDefault();
-    const text = input.trim();
-    if (!text) return;
-    setInput("");
-    await sendText(text);
+  // ------------------------------------------------------- card callbacks
+  const markStep = useCallback(
+    async (step: SetupStep, s: "done" | "skipped") => {
+      setJourney((j) =>
+        j ? { ...j, progress: { ...j.progress, [step]: j.progress[step] === "done" ? "done" : s } } : j,
+      );
+      await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ setupStep: { step, status: s } }),
+      }).catch(() => {});
+    },
+    [agentName],
+  );
+
+  /** Arm the schedules the job proposed. They were written disabled so none
+   *  could fire mid-setup, into this very conversation. Without the proposal
+   *  in memory (a reload), every task is armed - the only tasks this agent
+   *  has are the ones setup created. */
+  async function armTasks() {
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`);
+    if (!res.ok) return;
+    const cfg = (await res.json().catch(() => ({}))) as {
+      tasks?: { id: string; name: string; schedule: string; timezone: string; prompt?: string }[];
+    };
+    const rows = cfg.tasks ?? [];
+    if (rows.length === 0) return;
+    const wanted = new Map((proposedTasksRef.current ?? []).map((t) => [t.name, t.enabled]));
+    const tasks = rows.map((r) => ({ ...r, prompt: r.prompt ?? "", enabled: wanted.get(r.name) ?? true }));
+    if (!tasks.some((t) => t.enabled)) return;
+    await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tasks }),
+    });
   }
 
-  // A turn whose only content so far is a tool call must still show the
-  // waiting indicator, not hide it the instant that first chunk arrives with
-  // no text in it yet - and once `streamingMessage` itself has visible
-  // content, its own bubble (above) has taken over, so the indicator has to
-  // stop rendering a second one.
-  const showWaitingIndicator = awaitingReply && !streamingVisible;
+  const ctx: SetupCtx = useMemo(
+    () => ({
+      agentName,
+      orgSlug,
+      journey,
+      requestSecure: (r) => {
+        setSecure(r);
+        setSecureIdx(0);
+        setSecureVals({});
+        setSecureValue("");
+        setSecureErr(null);
+        setTimeout(() => secureInputRef.current?.focus(), 50);
+      },
+      receipt: (text) => void sendText(text),
+      markStep,
+      celebrate: (big) => {
+        // Every finished step gets the ring; only the big ones get love.
+        flash(big ? love : happy);
+        setBurst((b) => b + 1);
+      },
+      onPublished: async () => {
+        await armTasks();
+        await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ setupJourneyEnd: true }),
+        }).catch(() => {});
+        void fetch("/api/team/funnel", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "agent_listed" }),
+        });
+        flash(love, 5000);
+        setBurst((b) => b + 1);
+        await refreshJourney();
+      },
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [agentName, orgSlug, journey, markStep, flash, refreshJourney],
+  );
+
+  async function secureNext(e: React.FormEvent) {
+    e.preventDefault();
+    if (!secure || secureBusy) return;
+    const field = secure.fields[secureIdx];
+    const value = secureValue.trim();
+    if (!value && !field.optional) return;
+    const vals = { ...secureVals, [field.key]: value };
+    setSecureValue("");
+    if (secureIdx < secure.fields.length - 1) {
+      setSecureVals(vals);
+      setSecureIdx(secureIdx + 1);
+      return;
+    }
+    setSecureBusy(true);
+    setSecureErr(null);
+    const err = await secure.submit(vals).catch(() => "Something went wrong - try again.");
+    setSecureBusy(false);
+    if (err) {
+      flash(sad, 1800);
+      setSecureErr(err);
+      setSecureVals({});
+      setSecureIdx(0);
+      return;
+    }
+    setSecure(null);
+  }
+
+  // -------------------------------------------------------------- the view
+  function hasVisibleContent(m: ChatMessage | null): boolean {
+    if (!m) return false;
+    return m.parts.some((raw) => {
+      const p = raw as { type: string; text?: string; state?: string };
+      if (p.type === "text") return (p.text ?? "").trim().length > 0;
+      return p.type.startsWith("tool-") && p.state === "output-available";
+    });
+  }
+  const streamingVisible = hasVisibleContent(streamingMessage);
+  const displayMessages = [
+    ...messages,
+    ...(pending && !messages.some((m) => m.id === pending.id) ? [pending] : []),
+    ...(streamingMessage && streamingVisible ? [streamingMessage] : []),
+  ].filter((m) => !(m.role === "user" && m.metadata?.channel));
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [displayMessages.length, streamingMessage, secure]);
+
+  function renderPart(part: ChatMessagePart, i: number) {
+    if (part.type === "text") return null;
+    const p = part as { type: string; toolCallId?: string; state?: string; input?: unknown; output?: unknown };
+    if (p.state !== "output-available") return null;
+    const key = p.toolCallId ?? i;
+    const inp = (p.input ?? {}) as Record<string, unknown>;
+    switch (p.type) {
+      case "tool-propose_config":
+        if ((p.output as { incomplete?: boolean } | undefined)?.incomplete) return null;
+        return (
+          <ProposeConfigCard
+            key={key}
+            input={(p.output ?? p.input) as ProposedConfig}
+            currentAgentName={agentName}
+            toolCallId={p.toolCallId}
+            appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
+            onSaved={(_name, tasks) => {
+              proposedTasksRef.current = tasks;
+              flash(happy);
+              void markStep("job", "done").then(() => sendText("✓ Job confirmed."));
+            }}
+            onError={sendText}
+            deferTaskStart
+          />
+        );
+      case "tool-request_connection":
+        return (
+          <ConnectionCard
+            key={key}
+            vendorId={typeof inp.vendorId === "string" ? inp.vendorId : null}
+            label={String(inp.label ?? "that tool")}
+            reason={String(inp.reason ?? "")}
+          />
+        );
+      case "tool-offer_to_customers":
+        return <CustomerFeatureCard key={key} feature={String(inp.feature)} reason={String(inp.reason ?? "")} />;
+      case "tool-show_setup_step":
+        switch (inp.step) {
+          case "listing":
+            return <ListingCard key={key} />;
+          case "test":
+            return <TestCard key={key} />;
+          case "pricing":
+            return <PricingCard key={key} />;
+          case "publish":
+            return <PublishCard key={key} />;
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  const face = agentSeed(orgSlug, agentName);
+  const pinned = awaitingReply ? thinking : (mood ?? undefined);
+  const secureField = secure?.fields[secureIdx];
 
   return (
-    <>
-      <Card className="mb-4 flex h-[55vh] flex-col overflow-hidden">
+    <SetupContext.Provider value={ctx}>
+      <div className="relative flex h-[calc(100dvh-49px)] min-h-[30rem] w-full flex-col md:h-[calc(100dvh-52px)]">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
-          {status === "open" && displayMessages.length === 0 && (
-            <p className="p-6 text-sm text-muted-foreground">
-              Say what you want this agent to do — how often, what to watch or check. It'll ask
-              follow-ups if it needs them.
+          {/* THE STAGE: the face, pinned and big enough to read, and the
+              rail under it. */}
+          <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-80% to-transparent px-4 pb-5 pt-4">
+            <div className="relative motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
+              <Ripple burst={burst} />
+              <LiveBlobatar seed={face} size={displayMessages.length === 0 && brainDone ? 132 : 96} pinned={pinned} />
+            </div>
+            <h1 className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">{title}</h1>
+            <p className="mb-3 h-[18px] text-[13px] text-muted-foreground">
+              {awaitingReply ? (stage ?? "Thinking…") : status === "error" || status === "closed" ? "Reconnecting…" : ""}
             </p>
-          )}
-          {status === "error" && displayMessages.length === 0 && (
-            <p className="p-6 text-[13px] leading-relaxed text-err">
-              Couldn't connect — sending a message will retry.
-            </p>
-          )}
-          <div className="divide-y divide-border">
-            {displayMessages.map((m) => (
-              <div
-                key={m.id}
-                className={cn("px-5 py-4", m.role === "assistant" && "bg-sunken")}
-              >
-                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  <LiveBlobatar
-                    seed={
-                      m.role === "user"
-                        ? personSeed(viewerEmail ?? "you")
-                        : agentSeed(orgSlug, agentName)
-                    }
-                    size={34}
-                  />
-                  {m.role}
-                </p>
-                <div className="text-sm leading-relaxed">
-                  <ChatMarkdown
-                    text={m.parts
-                      .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                      .map((p) => p.text)
-                      .join("")}
-                  />
+            <SetupRail journey={journey} brainDone={brainDone} />
+          </div>
+
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
+            {/* The scripted opening. No model yet, so these words are ours. */}
+            {needsBrain && (
+              <div className="min-w-0">
+                <div className="max-w-[72ch] text-[15px] leading-relaxed">
+                  <p>
+                    Hi, I&apos;m <b>{title}</b>! I just came into existence, and I&apos;m going to help you set
+                    me up - one step at a time, right here.
+                  </p>
+                  <p className="mt-2">First, I need a brain: a model key from an AI provider.</p>
                 </div>
-                {m.parts.map((p, i) => {
-                  if (
-                    p.type === "tool-propose_config" &&
-                    p.state === "output-available" &&
-                    !(p.output as { incomplete?: boolean } | undefined)?.incomplete
-                  ) {
-                    return (
-                      <ProposeConfigCard
-                        key={p.toolCallId ?? i}
-                        input={(p.output ?? p.input) as ProposedConfig}
-                        currentAgentName={agentName}
-                        toolCallId={p.toolCallId}
-                        appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
-                        onSaved={onConfigSaved}
-                        onError={sendText}
-                        deferTaskStart
-                      />
-                    );
-                  }
-                  return null;
-                })}
-              </div>
-            ))}
-            {showWaitingIndicator && (
-              <div className="px-5 py-4">
-                <p className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-                  <LiveBlobatar seed={agentSeed(orgSlug, agentName)} size={34} pinned={thinking} />
-                  assistant
-                </p>
-                <p className="font-mono text-sm text-muted-foreground/70">{stage ?? "Thinking…"}</p>
+                <BrainCard
+                  onSaved={() => {
+                    setBrainDone(true);
+                    flash(happy, 3000);
+                    setBurst((b) => b + 1);
+                    setTimeout(() => void sendText("✓ Brain connected. Let's set you up!"), 400);
+                  }}
+                />
               </div>
             )}
+            {!needsBrain && displayMessages.length === 0 && (
+              <p className="text-center text-[15px] leading-relaxed text-muted-foreground">
+                Tell {title} what job it should do, in your own words. You can skip any step by saying so.
+              </p>
+            )}
+
+            {displayMessages.map((m) => {
+              const text = m.parts
+                .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                .map((p) => p.text)
+                .join("");
+              if (m.role === "user") {
+                const isReceipt = /^(✓|Skipped)/.test(text);
+                return (
+                  <div key={m.id} className="flex justify-end">
+                    <div
+                      className={cn(
+                        "max-w-[85%] rounded-lg rounded-br-xs px-3.5 py-2.5 text-[15px] leading-relaxed",
+                        isReceipt ? "bg-ok-soft text-ok" : "bg-foreground text-background",
+                      )}
+                    >
+                      <ChatMarkdown text={text} />
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={m.id} className="min-w-0">
+                  {text.trim() && (
+                    <div className="max-w-[72ch] text-[15px] leading-relaxed">
+                      <ChatMarkdown text={text} />
+                    </div>
+                  )}
+                  {m.parts.map(renderPart)}
+                </div>
+              );
+            })}
           </div>
         </div>
-      </Card>
 
-      <form onSubmit={send} className="flex gap-3">
-        <Input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          autoComplete="off"
-          placeholder={
-            displayMessages.length === 0
-              ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
-              : "Send a message…"
-          }
-          className="flex-1"
-        />
-        {/* Idle-reconnect fix: no longer gated on `status === "open"` -
-            send() now reconnects an idle-closed socket itself before
-            sending, so disabling here would just be a dead end requiring a
-            page reload. */}
-        <button
-          type="submit"
-          className="rounded-lg border border-foreground bg-foreground px-5 text-[13px] font-medium text-background shadow-raise transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Send
-        </button>
-      </form>
-    </>
+        <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-1 md:px-6">
+          {secure && secureField ? (
+            <form onSubmit={secureNext} className="rounded-lg bg-card p-2 shadow-raise ring-2 ring-accent/50">
+              <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-1">
+                <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span className="truncate">
+                    {secure.title}
+                    {secure.fields.length > 1 && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · {secureIdx + 1} of {secure.fields.length}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSecure(null)}
+                  className="shrink-0 text-[12px] text-muted-foreground hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="flex items-end gap-1.5">
+                <input
+                  ref={secureInputRef}
+                  type={secureField.secret ? "password" : "text"}
+                  value={secureValue}
+                  onChange={(e) => setSecureValue(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={secureField.placeholder ?? secureField.label}
+                  aria-label={secureField.label}
+                  className="min-h-[40px] flex-1 bg-transparent px-2 font-mono text-[14px] text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground"
+                />
+                <button
+                  type="submit"
+                  disabled={secureBusy || (!secureValue.trim() && !secureField.optional)}
+                  className="flex h-9 shrink-0 items-center justify-center rounded-md bg-foreground px-3 text-[13px] text-background hover:opacity-90 disabled:bg-muted disabled:text-muted-foreground"
+                >
+                  {secureBusy ? "Checking…" : secureIdx < secure.fields.length - 1 ? "Next" : "Save"}
+                </button>
+              </div>
+              <p className="px-2 pt-1.5 text-[12px] leading-relaxed text-muted-foreground">
+                {secureField.label}. Goes straight to your encrypted vault - {title} never sees it.
+              </p>
+              {secureErr && (
+                <p role="alert" className="mx-2 mt-2 rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+                  {secureErr}
+                </p>
+              )}
+            </form>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = input.trim();
+                if (!text || !brainDone) return;
+                setInput("");
+                void sendText(text);
+              }}
+              className="flex items-end gap-1.5 rounded-lg bg-card p-2 shadow-raise ring-accent/40 transition-shadow focus-within:ring-2"
+            >
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                rows={1}
+                disabled={!brainDone}
+                autoComplete="off"
+                placeholder={brainDone ? `Message ${title}` : "Pick a provider above first"}
+                aria-label={`Message ${title}`}
+                className="min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || !brainDone}
+                aria-label="Send"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-foreground text-background hover:opacity-90 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+              >
+                <ArrowUp className="h-4 w-4" aria-hidden />
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+      <style>{`@keyframes blob-in{0%{transform:scale(.2);opacity:0}100%{transform:scale(1);opacity:1}}`}</style>
+    </SetupContext.Provider>
   );
 }

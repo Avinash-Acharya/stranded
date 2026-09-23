@@ -28,6 +28,8 @@ import type { ToolSet } from "ai";
  */
 export const APPROVAL_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
   "search_knowledge",
+  // Draws a Connect card and nothing else - the customer does the connecting.
+  "request_connection",
   "search_history",
   "load_context",
   "unload_context",

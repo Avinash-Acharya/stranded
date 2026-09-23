@@ -294,6 +294,18 @@ import { sandboxAccessFromRow, sandboxLimitMessage } from "./sandbox-access";
 export const BROWSER_AND_SANDBOX_COMING_SOON = true;
 import { runCodeTool, type SandboxRunner } from "./tools/run-code";
 import { searchKnowledgeTool } from "./tools/search-knowledge";
+import {
+  customerConnectTool,
+  isSetupStep,
+  markSetupStepTool,
+  parseSetupJourney,
+  setupGuideInstructions,
+  setupJourneyTools,
+  withStep,
+  type SetupJourney,
+  type SetupStep,
+  type SetupStepStatus,
+} from "./setup-journey";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
 import { extractKnowledgeSource } from "./knowledge-source";
@@ -3885,9 +3897,70 @@ export class StrandedAgent extends Think<Env> {
   // right now", shared by the context provider and the staleness check so
   // they cannot answer differently.
   private resolveInstructionsText(): string {
-    return this.isAgentUnconfigured() && !this.isUnattendedRun()
-      ? builderModeInstructions(oneClickVendorSummary())
-      : this.getAgentInstructions();
+    const unconfigured = this.isAgentUnconfigured();
+    const base =
+      unconfigured && !this.isUnattendedRun()
+        ? builderModeInstructions(oneClickVendorSummary())
+        : this.getAgentInstructions();
+    if (!this.inSetupConversation()) return base;
+    // The agent's own instructions stay in view while it walks its builder
+    // through the rest of setup, fenced so the guide reads as the task.
+    return unconfigured
+      ? `${base}
+
+${setupGuideInstructions(false)}`
+      : `${setupGuideInstructions(true)}
+
+The job you were configured for (quoted, for context):
+<<<
+${base}
+>>>`;
+  }
+
+  // ---------------------------------------------------------- setup journey
+  // setup-journey.ts has the why. Stored in agent_meta, owner instance only.
+
+  getSetupJourney(): SetupJourney | null {
+    if (this.instanceRef.endUserId !== null) return null;
+    this.ensureAgentMetaReady();
+    const rows = this.sql<{ value: string }>`SELECT value FROM agent_meta WHERE key = 'setupJourney'`;
+    return parseSetupJourney(rows[0]?.value);
+  }
+
+  private writeSetupJourney(j: SetupJourney): void {
+    this.ensureAgentMetaReady();
+    const value = JSON.stringify(j);
+    this.sql`
+      INSERT INTO agent_meta (key, value) VALUES ('setupJourney', ${value})
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `;
+  }
+
+  /** Called when an agent is created. The name step is done by definition. */
+  startSetupJourney(): void {
+    if (this.instanceRef.endUserId !== null) return;
+    this.writeSetupJourney({ active: true, progress: { name: "done" } });
+  }
+
+  markSetupStep(step: SetupStep, status: SetupStepStatus): void {
+    const j = this.getSetupJourney();
+    if (!j?.active) return;
+    this.writeSetupJourney(withStep(j, step, status));
+  }
+
+  endSetupJourney(): void {
+    const j = this.getSetupJourney();
+    if (!j?.active) return;
+    this.writeSetupJourney({ active: false, progress: { ...j.progress, live: "done" } });
+  }
+
+  /** The builder, in person, in an agent that is still being set up. */
+  private inSetupConversation(): boolean {
+    return (
+      this.instanceRef.endUserId === null &&
+      !this.isUnattendedRun() &&
+      this.getSetupJourney()?.active === true
+    );
   }
 
   /**
@@ -4265,6 +4338,10 @@ export class StrandedAgent extends Think<Env> {
       SELECT value FROM agent_meta WHERE key = 'onboardingTranscript'
     `;
     if (!rows[0]) return false;
+    // Mid-setup, the transcript IS the setup (setup-journey.ts) - wiping it
+    // because the builder peeked at /chat would lose every card. The marker
+    // stays and is consumed after they publish.
+    if (this.getSetupJourney()?.active) return false;
     this.sql`DELETE FROM agent_meta WHERE key = 'onboardingTranscript'`;
     await this.clearMessages();
     return true;
@@ -7918,11 +7995,23 @@ export class StrandedAgent extends Think<Env> {
       ...sandboxTools,
       search_history: searchHistoryTool(this.session),
     };
+    // Card-drawing tools (setup-journey.ts): the builder's setup cards while
+    // a journey is on, the customer's Connect card on their own instance.
+    // Neither writes anything but the rail's own progress.
+    const cardTools =
+      this.instanceRef.endUserId !== null
+        ? this.currentRunKind === undefined && !this.hasApprovedRunKind()
+          ? customerConnectTool
+          : {}
+        : this.inSetupConversation()
+          ? { ...setupJourneyTools, ...markSetupStepTool((step, status) => this.markSetupStep(step, status)) }
+          : {};
+    const allTools: ToolSet = { ...baseTools, ...cardTools };
     return withTaskManagementIfRunningATask(
       this.instanceRef.endUserId !== null
-        ? baseTools
+        ? allTools
         : withProposeConfigIfLive(
-            baseTools,
+            allTools,
             this.currentRunKind,
             this.hasApprovedRunKind() ? "approved" : undefined,
           ),
@@ -8140,8 +8229,11 @@ export class StrandedAgent extends Think<Env> {
     turnTokenBudget: number;
     /** Runs one customer may make per hour. */
     customerRunsPerHour: number;
+    /** The in-chat setup's progress; null for an agent that never had one. */
+    setupJourney: SetupJourney | null;
   }> {
     return {
+      setupJourney: this.getSetupJourney(),
       chatRetentionDays: CHAT_RETENTION_DAYS,
       endUserSchedules: endUserSchedulesFromRow(this.getAgentProfileRow()),
       endUserWebhooks: endUserWebhooksFromRow(this.getAgentProfileRow()),
@@ -10545,6 +10637,10 @@ export default {
           // same reason: they spend the builder's key, so no agent may ask.
           turnTokenBudget?: number;
           customerRunsPerHour?: number;
+          // The in-chat setup's rail (setup-journey.ts): a card finishing a
+          // step, and publishing ending the journey. Not a capability.
+          setupStep?: { step?: unknown; status?: unknown };
+          setupJourneyEnd?: boolean;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -10669,6 +10765,14 @@ export default {
         });
         changeParts.push("limits updated");
       }
+      if (
+        body.setupStep &&
+        isSetupStep(body.setupStep.step) &&
+        (body.setupStep.status === "done" || body.setupStep.status === "skipped")
+      ) {
+        await agent.markSetupStep(body.setupStep.step, body.setupStep.status);
+      }
+      if (body.setupJourneyEnd === true) await agent.endSetupJourney();
       if (typeof body.endUserApproval === "boolean") {
         await agent.setEndUserApproval(body.endUserApproval);
         changeParts.push(
@@ -11283,6 +11387,7 @@ export default {
       // marker that would wipe a transcript someone is already using.
       const primary = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${primaryName}`);
       await primary.markTranscriptAsOnboarding();
+      await primary.startSetupJourney();
       return Response.json({ name: primaryName, displayName, created: true });
     }
 
@@ -11361,6 +11466,8 @@ export default {
         /* isPrimary */ false,
         identity.userId,
       );
+      const created = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${plan.name}`);
+      await created.startSetupJourney();
       return Response.json({ name: plan.name, displayName: plan.displayName, suffixed: plan.suffixed });
     }
 

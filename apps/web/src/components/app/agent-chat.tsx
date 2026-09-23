@@ -8,7 +8,8 @@ import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { formatElapsed, TurnSteps, useTurnSteps } from "@/components/app/turn-steps";
 import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { thinking } from "blobatar/expression";
+import { happy, thinking, type Expression } from "blobatar/expression";
+import { CustomerConnectCard } from "@/components/app/customer-connect-card";
 import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import {
@@ -213,6 +214,8 @@ export function AgentChat({
   const [mintError, setMintError] = useState<string | null>(null);
   // The one line under the big face on an empty chat: what this agent is for.
   const [purpose, setPurpose] = useState<string | null>(null);
+  // The face cheers for a moment when an account connects.
+  const [mood, setMood] = useState<Expression | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [pending, setPending] = useState<ChatMessage | null>(null);
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
@@ -857,6 +860,28 @@ export function AgentChat({
 
   const hasMessages = displayMessages.length > 0;
   const face = agentSeed(teamSlug, agentName);
+  const pinned = working ? thinking : (mood ?? undefined);
+  const cheer = () => {
+    setMood(happy);
+    setTimeout(() => setMood(null), 2600);
+  };
+  // THE CONNECT CARD (23 Sep 2026): while this customer still owes the agent
+  // an account, the conversation carries one card for it - under the face on
+  // an empty chat, at the end of the transcript otherwise. When the agent
+  // asks (its `request_connection` tool), its reason goes on the card.
+  const askedReason = (() => {
+    for (let i = displayMessages.length - 1; i >= 0; i--) {
+      const part = displayMessages[i].parts.find(
+        (p) => p.type === "tool-request_connection" && p.state === "output-available",
+      );
+      if (part) return String((part.input as { reason?: unknown } | undefined)?.reason ?? "") || null;
+    }
+    return null;
+  })();
+  const connectCard =
+    pendingConnections > 0 ? (
+      <CustomerConnectCard team={teamSlug} agent={agentName} agentTitle={title} reason={askedReason} onConnected={cheer} />
+    ) : null;
 
   // THE INPUT, drawn in one of two places (23 Sep 2026): under the big face on
   // an empty chat, docked at the bottom once there is a conversation. What is
@@ -1096,7 +1121,7 @@ export function AgentChat({
            it - the first thing a customer does here is talk to it, so that is
            the only thing on the screen. */
         <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-10 pt-12 text-center">
-          <LiveBlobatar seed={face} size={168} pinned={working ? thinking : undefined} />
+          <LiveBlobatar seed={face} size={168} pinned={pinned} />
           <p className="mt-5 text-balance text-2xl font-light tracking-tight text-foreground">
             Hi, I&apos;m {title}.
           </p>
@@ -1104,6 +1129,7 @@ export function AgentChat({
             {purpose ??
               "Ask me something in your own words. This conversation is yours alone, kept apart from every other customer."}
           </p>
+          {connectCard && <div className="mt-6 flex w-full justify-center">{connectCard}</div>}
           <div className="mt-8 w-full max-w-2xl text-left">{composer}</div>
         </div>
       ) : (
@@ -1114,7 +1140,7 @@ export function AgentChat({
                 rather than sitting on a bar, so the conversation scrolls up
                 under it instead of stopping at a rule. */}
             <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-75% to-transparent px-4 pb-6 pt-4">
-              <LiveBlobatar seed={face} size={92} pinned={working ? thinking : undefined} />
+              <LiveBlobatar seed={face} size={92} pinned={pinned} />
               <p className="mt-2 text-[15px] font-semibold leading-tight text-foreground">{title}</p>
               <p className="mt-1 flex h-[18px] items-center gap-1.5 text-[13px] leading-tight text-muted-foreground">
                 {working ? (
@@ -1193,6 +1219,8 @@ export function AgentChat({
                   </div>
                 );
               })}
+
+              {!working && connectCard}
 
               {(working || steps.length > 0) && (
                 /* WHAT IT IS DOING, IN SEQUENCE. Accumulates rather than

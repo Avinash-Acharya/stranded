@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Plug } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { AgentChat, type BalanceFrame } from "@/components/app/agent-chat";
 import { LowBalanceStrip, useTopUp } from "@/components/app/top-up";
@@ -11,14 +11,12 @@ import {
   AgentChangeStrip,
   agentChangesKey,
 } from "@/components/app/agent-change-notice";
-import { LinkButton } from "@/components/ui/button";
 import {
   MY_AGENTS_QUERY_KEY,
   fetchMyAgents,
   fetchMyConnections,
   myConnectionsKey,
 } from "@/lib/my-agents-client";
-import { customerAgentHref } from "@/lib/customer-nav";
 import { isLowBalance } from "@/lib/plans";
 
 // THE CONVERSATION, WHICH IS THE PRODUCT (17 Sep 2026).
@@ -146,29 +144,9 @@ export default function CustomerAgentChatPage() {
           </p>
         )}
 
-        {/* Said here, once, and only while it is true. An agent missing the
-            accounts it was built around does not fail loudly - it answers
-            politely and does half the job, which is the hardest kind of broken
-            to diagnose from the outside. */}
-        {pending > 0 && !agent?.suspended && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warn-line bg-warn-soft px-4 py-3">
-            <p className="flex items-start gap-2 text-[13px] leading-relaxed text-warn">
-              <Plug className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              <span>
-                {pending === 1
-                  ? "There is one account this agent still needs from you."
-                  : `There are ${pending} accounts this agent still needs from you.`}{" "}
-                It will work without them, but not on your own data.
-              </span>
-            </p>
-            {/* Named after the tab it opens - which is "Connections" since
-                18 Sep 2026 - so the button and the row a customer lands on
-                agree with each other. */}
-            <LinkButton href={customerAgentHref(team, agentName, "setup")} size="sm">
-              Connect accounts
-            </LinkButton>
-          </div>
-        )}
+        {/* Accounts still owed are asked for INSIDE the conversation now
+            (customer-connect-card.tsx, 23 Sep 2026), so there is no strip
+            for them up here. */}
 
         {/* ABOVE THE BALANCE WARNING, AND THAT ORDER IS DELIBERATE. "The
             operator changed what this agent may do with your accounts" is a

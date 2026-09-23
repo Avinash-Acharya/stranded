@@ -5,6 +5,7 @@ import { ArrowUp } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { agentConfigQueryKey, fetchAgentConfig } from "@/lib/agent-config";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { authClient } from "@/lib/auth-client";
 import { useTeamMembers } from "@/components/app/actor-label";
@@ -246,6 +247,14 @@ export default function ChatClient() {
     explicitAgentParam ??
     (!agentsLoaded ? null : selectableAgents.length === 1 ? selectableAgents[0].name : null);
   agentNameRef.current = agentName;
+  // Setup is a conversation with its own cards (agent-setup-chat.tsx), and
+  // this page draws none of them - so while it is unfinished, point there.
+  const { data: agentConfig } = useQuery({
+    queryKey: agentConfigQueryKey(agentName ?? ""),
+    queryFn: () => fetchAgentConfig(agentName ?? ""),
+    enabled: agentName !== null,
+  });
+  const setupUnfinished = agentConfig?.setupJourney?.active === true;
 
   // Every stage this turn has been through, rather than only the current one
   // - see turn-steps.tsx. Cleared by the next turn starting, so the account
@@ -960,6 +969,22 @@ export default function ChatClient() {
             </Button>
           )}
         </div>
+
+        {setupUnfinished && agentName && (
+          <div className="mx-auto w-full max-w-3xl px-4 pt-14">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-accent/10 px-4 py-2.5">
+              <p className="text-[13px] leading-relaxed text-foreground">
+                {title} is not set up yet - its setup cards live in the setup chat.
+              </p>
+              <Link
+                href={`/onboarding?agent=${encodeURIComponent(agentName)}`}
+                className="text-[13px] font-medium underline-offset-4 hover:underline"
+              >
+                Continue setup
+              </Link>
+            </div>
+          </div>
+        )}
 
         {/* Every not-open state, which one it is, and the one thing that
             helps. */}

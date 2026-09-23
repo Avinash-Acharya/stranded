@@ -463,6 +463,16 @@ rules below — both closed, not up for reinterpretation.
   `claimEndUserInstance()` first — the daily creation cap *and* the `agent_instances` row, which
   is what `agent-destroy.ts` enumerates. An unregistered instance survives its own agent's
   deletion with nobody able to reach it.
+- **Setup is one chat, and the model only ever draws cards** (23 Sep 2026, `setup-journey.ts`,
+  `agent-setup-chat.tsx`). `/onboarding` asks for two names, then the agent walks its builder
+  through brain, job, tools, customer features, listing, test, pricing and publish. Its setup
+  tools (`request_connection`, `offer_to_customers`, `show_setup_step`) return their input and
+  write nothing; the CARD writes through the same human-only route the dashboard uses and then
+  posts a receipt into the chat. A secret is typed into the locked composer and goes straight
+  to our API - it must never become a chat message. The journey lives in `agent_meta`
+  (`setupJourney`), is started at creation and ended by publishing; agents older than it never
+  have one. Customers get `request_connection` too, drawing their own Connect card (their
+  accounts only), exempt from approval because it acts on nothing.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)
