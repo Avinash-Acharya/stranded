@@ -129,7 +129,10 @@
       "binding": "SANDBOX",
       "service": "stranded-sandbox",
       "entrypoint": "SandboxRunner"
-    }
+    },
+    // Back to `web`, for notifications only (notify-web.ts). `agent` cannot
+    // read D1, so it says what happened and `web` works out who to tell.
+    { "binding": "WEB", "service": "stranded-web" }
   ],
   "browser": {
     "binding": "BROWSER"
@@ -362,7 +365,8 @@
           "binding": "SANDBOX",
           "service": "stranded-sandbox-preview",
           "entrypoint": "SandboxRunner"
-        }
+        },
+        { "binding": "WEB", "service": "stranded-web-preview" }
       ],
       "browser": {
         "binding": "BROWSER"

@@ -2,6 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createAuth } from "@/lib/auth";
 import { findEndUserTeamBySlug } from "@/lib/my-agents";
 import { proxyToEndUserApi } from "@/lib/end-user-proxy";
+import { builderRecipients, notify } from "@/lib/notifications";
 import {
   deleteOwnReview,
   isValidRating,
@@ -137,6 +138,17 @@ export async function POST(request: Request) {
     body: normaliseBody(body.body),
     authorName: normaliseAuthorName(body.authorName, resolved.accountName),
   });
+  // The builder hears about a NEW review, not every edit of one - and only
+  // once per review, whatever the customer does afterwards.
+  if (!existing) {
+    await notify(env, await builderRecipients(env.DB, team.organizationId), {
+      kind: "new_review",
+      title: `New ${body.rating}-star review on ${body.agent}`,
+      body: normaliseBody(body.body),
+      href: `/${team.slug}/${encodeURIComponent(body.agent)}#reviews`,
+      dedupeKey: `review:${body.agent}:${team.endUserId}`,
+    }).catch(() => {});
+  }
   return Response.json({ ok: true });
 }
 

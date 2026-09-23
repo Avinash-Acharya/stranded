@@ -46,6 +46,11 @@ declare global {
     /** "test_mode" or absent. Absent means live, so a missing variable fails
      *  towards real money rather than silently taking test payments. */
     DODO_ENVIRONMENT?: string;
+    /** Cloudflare Email Sending, for critical notifications only
+     *  (notifications.ts). Optional: a deployment without it still records
+     *  every notification in-app. */
+    EMAIL?: SendEmail;
+    NOTIFY_FROM?: string;
   }
 }
 

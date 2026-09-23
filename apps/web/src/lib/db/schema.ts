@@ -769,6 +769,11 @@ export const agentReview = sqliteTable(
     body: text("body"),
     /** See the header: a copy the author typed, never a join. */
     authorName: text("author_name").notNull(),
+    /** The builder's one public reply (23 Sep 2026) - reviews double as the
+     *  support channel for now, so a customer's comment can be answered where
+     *  they wrote it. Null until the builder answers. */
+    replyBody: text("reply_body"),
+    replyAt: integer("reply_at", { mode: "timestamp_ms" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
       .notNull(),
@@ -1200,4 +1205,40 @@ export const blogPost = sqliteTable(
       .notNull(),
   },
   (table) => [index("blog_post_published_idx").on(table.publishedAt)],
+);
+
+// IN-APP NOTIFICATIONS (23 Sep 2026), for builders and customers alike: a new
+// review, a reply, a payment we could not match, an agent that stopped
+// because its team ran out of credit. One row per RECIPIENT, so "read" is
+// per person and a team of three each clears their own.
+//
+// `critical` rows are also emailed, once, through Cloudflare Email Sending -
+// and only the few kinds that stop work or park money (notifications.ts has
+// the list). Renewal and receipt mail is the processor's job, not ours.
+//
+// `dedupeKey` makes a repeated event one notification: the agent reports
+// "out of credit" on every refused turn, and the key carries the day, so the
+// builder hears it once a day rather than once a message.
+export const notification = sqliteTable(
+  "notification",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    href: text("href"),
+    critical: integer("critical", { mode: "boolean" }).notNull().default(false),
+    dedupeKey: text("dedupe_key"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+      .notNull(),
+    readAt: integer("read_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("notification_user_created_idx").on(table.userId, table.createdAt),
+    uniqueIndex("notification_user_dedupe_uidx").on(table.userId, table.dedupeKey),
+  ],
 );

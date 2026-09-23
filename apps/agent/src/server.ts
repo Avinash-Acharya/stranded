@@ -208,6 +208,7 @@ import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-
 import { claimEndUserInstance } from "./end-user-instance";
 import { readOnlySkills } from "./read-only-skills";
 import { sanitizeChatFrame } from "./chat-intake";
+import { notifyWeb, utcDay } from "./notify-web";
 import { gatewayBaseUrl, gatewayFromEnv, gatewayHeaders, type GatewayConfig } from "./ai-gateway";
 import { approvalGatedTools } from "./end-user-approval";
 import {
@@ -6082,6 +6083,20 @@ export class StrandedAgent extends Think<Env> {
         }),
       );
     }
+    if (!admission.ok && admission.reason === "out_of_credit") {
+      // CRITICAL: every customer of every agent on this team is being refused.
+      // Emailed as well as shown (notifications.ts), once a day.
+      this.ctx.waitUntil(
+        notifyWeb(this.env, teamId, {
+          audience: "builder",
+          kind: "out_of_credit",
+          title: "Your agents have stopped: this team is out of credit",
+          body: "Customers are being turned away until you top up. Your balance is used for active customers and runs past the included allowance.",
+          href: "/org/billing",
+          dedupeKey: `out_of_credit:${utcDay()}`,
+        }),
+      );
+    }
     if (!admission.ok) {
       const model =
         admission.reason === "suspended"
@@ -8375,6 +8390,26 @@ export class StrandedAgent extends Think<Env> {
     this.currentTaskId = undefined;
     const approvedRunKind = this.getAndClearCurrentRunKind();
     const kind = scheduledKind ?? "chat";
+    // A RUN NOBODY WAS WATCHING FAILED (23 Sep 2026). A chat error is already
+    // on the screen of the person who caused it; a schedule, webhook, email or
+    // Slack run that errors is otherwise found out about days later, if ever.
+    // Told to whoever owns the instance - the builder for their own agent, the
+    // customer for theirs - once per agent per day.
+    if (result.status === "error" && scheduledKind !== undefined) {
+      const endUserId = this.instanceRef.endUserId;
+      const agentName = this.instanceRef.definitionName;
+      this.ctx.waitUntil(
+        notifyWeb(this.env, teamId, {
+          audience: endUserId === null ? "builder" : "end_user",
+          ...(endUserId !== null ? { endUserId } : {}),
+          kind: "run_failed",
+          title: `A ${scheduledKind} run of ${agentName} failed`,
+          body: scheduledTaskName ? `Task: ${scheduledTaskName}` : undefined,
+          href: endUserId === null ? "/activity" : "/dashboard/activity",
+          dedupeKey: `run_failed:${agentName}:${endUserId ?? "owner"}:${utcDay()}`,
+        }),
+      );
+    }
     const currentUserId = this.getCurrentUserId();
     const turnUsage = this._turnUsage;
     this._turnUsage = undefined;
@@ -8715,6 +8750,8 @@ declare global {
     // unset means calls go straight to the provider, as before.
     AI_GATEWAY_ACCOUNT_ID?: string;
     AI_GATEWAY_ID?: string;
+    // Service binding back to `web`, for notifications (notify-web.ts).
+    WEB?: Fetcher;
     // Per-IP bound on the unauthenticated /hook/ route. Separate from
     // WEBHOOK_LIMITER because that one's key is built from the URL, which the
     // caller writes - see the binding's own comment in wrangler.jsonc.

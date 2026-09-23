@@ -26,6 +26,7 @@ import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans, loadReviews, requestOrigin } from "./load-listing";
 import { readReviewSummaries } from "@/lib/reviews";
 import { AgentReviewForm } from "@/components/app/agent-review-form";
+import { ReviewReply } from "@/components/app/review-reply";
 import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
@@ -988,6 +989,7 @@ async function Reviews({ team, agent }: { team: string; agent: string }) {
   const { reviews, average, count } = await loadReviews(team, agent);
   return (
     <>
+      <span id="reviews" aria-hidden />
       <BandTitle>What its customers say</BandTitle>
       {average === null ? (
         <p className="max-w-2xl text-[15px] leading-relaxed text-foreground/80">
@@ -1024,6 +1026,15 @@ async function Reviews({ team, agent }: { team: string; agent: string }) {
                     {review.body}
                   </p>
                 )}
+                {review.replyBody && (
+                  <div className="mt-2 max-w-2xl border-l-2 border-ink/15 pl-3">
+                    <p className="text-[12px] font-medium text-muted-foreground">Reply from the operator</p>
+                    <p className="mt-0.5 whitespace-pre-line text-[14px] leading-relaxed text-foreground/80">
+                      {review.replyBody}
+                    </p>
+                  </div>
+                )}
+                <ReviewReply team={team} agent={agent} reviewId={review.id} existing={review.replyBody} />
               </div>
             </li>
           ))}

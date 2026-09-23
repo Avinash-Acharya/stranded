@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Menu, X, type LucideIcon } from "lucide-react";
 import { ThemeToggle } from "@/components/app/theme-toggle";
+import { NotificationBell } from "@/components/app/notification-bell";
 import { personSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { cn } from "@/lib/utils";
@@ -289,6 +290,7 @@ export function NavShell({
           {mark}
         </Link>
         <div className="flex items-center gap-2">
+          <NotificationBell />
           {topRight}
           <button
           onClick={() => setMobileOpen((v) => !v)}
@@ -384,6 +386,7 @@ export function NavShell({
             )}
           </nav>
           <span className="flex-1" />
+          <NotificationBell />
           {topRight}
           {email && (
             /* Decorative: the address itself is in the sidebar foot, two

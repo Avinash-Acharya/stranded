@@ -4,6 +4,7 @@ import { pushGrant } from "@/lib/meter-push";
 import { recordDelivery, resolveEndpoint } from "@/lib/processor";
 import { openSecret } from "@/lib/secret-box";
 import { PROVIDERS } from "@/lib/webhooks/stripe";
+import { builderRecipients, notify } from "@/lib/notifications";
 
 // THE ONE DOOR A PAYMENT PROCESSOR KNOCKS ON.
 //
@@ -127,9 +128,28 @@ export async function POST(
   // The error is written onto the endpoint row rather than only logged,
   // because the builder's Billing page is where somebody would go looking
   // when a customer says they paid and cannot run anything.
+  // Money we could not attribute is parked for a human, and that human has to
+  // be told: nothing else ever surfaces it.
+  if (result.outcome === "unmatched") {
+    await notify(env, await builderRecipients(env.DB, endpoint.organizationId), {
+      kind: "unmatched_payment",
+      title: "A payment could not be matched to a customer",
+      body: `Stripe event ${verified.event.id} (${result.reason}). The customer paid, but no runs were granted.`,
+      href: "/org/billing",
+      dedupeKey: `unmatched:${verified.event.id}`,
+    }).catch(() => {});
+  }
+
   if (result.outcome === "applied" && result.grant) {
     const pushed = await pushGrant(env, endpoint.organizationId, result.grant);
     if (!pushed.ok) {
+      await notify(env, await builderRecipients(env.DB, endpoint.organizationId), {
+        kind: "meter_push_failed",
+        title: "A customer's payment was recorded but their runs are not live yet",
+        body: pushed.error,
+        href: "/org/billing",
+        dedupeKey: `push:${verified.event.id}`,
+      }).catch(() => {});
       await recordDelivery(env.DB, {
         id: endpoint.id,
         error: `Recorded the payment but could not reach the agent: ${pushed.error}`,

@@ -88,8 +88,13 @@
     "AGENT_PUBLIC_URL": "https://stranded-agent.stranded.workers.dev",
     // See apps/agent/wrangler.jsonc for why this is a var and not a secret,
     // and why both environments report into the same PostHog project.
-    "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
+    "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu",
+    // Sender for the few critical notification emails (notifications.ts).
+    // Must be on a domain onboarded to Email Sending.
+    "NOTIFY_FROM": "notifications@stranded.page"
   },
+  // Critical notifications only - see notifications.ts for the short list.
+  "send_email": [{ "name": "EMAIL" }],
   "observability": {
     "enabled": true,
     "traces": {
@@ -147,8 +152,10 @@
         "BETTER_AUTH_URL": "https://preview.stranded.page",
         "DODO_ENVIRONMENT": "test_mode",
         "AGENT_PUBLIC_URL": "https://stranded-agent-preview.stranded.workers.dev",
-        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu"
+        "POSTHOG_API_KEY": "phc_zwfthHYDibruSYFQcigaLDMc2HhMhCK6NDhaP7ERswCu",
+        "NOTIFY_FROM": "notifications@preview.stranded.page"
       },
+      "send_email": [{ "name": "EMAIL" }],
       "observability": {
         "enabled": true,
         "traces": {

@@ -29,6 +29,9 @@ export type ReviewRow = {
   rating: number;
   body: string | null;
   authorName: string;
+  /** The builder's public reply, if they have written one. */
+  replyBody: string | null;
+  replyAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -87,6 +90,8 @@ export async function listReviews(
       rating: schema.agentReview.rating,
       body: schema.agentReview.body,
       authorName: schema.agentReview.authorName,
+      replyBody: schema.agentReview.replyBody,
+      replyAt: schema.agentReview.replyAt,
       createdAt: schema.agentReview.createdAt,
       updatedAt: schema.agentReview.updatedAt,
     })
@@ -176,6 +181,8 @@ export async function readOwnReview(
       rating: schema.agentReview.rating,
       body: schema.agentReview.body,
       authorName: schema.agentReview.authorName,
+      replyBody: schema.agentReview.replyBody,
+      replyAt: schema.agentReview.replyAt,
       createdAt: schema.agentReview.createdAt,
       updatedAt: schema.agentReview.updatedAt,
     })
@@ -280,6 +287,8 @@ export async function listReviewsBySlug(
       rating: schema.agentReview.rating,
       body: schema.agentReview.body,
       authorName: schema.agentReview.authorName,
+      replyBody: schema.agentReview.replyBody,
+      replyAt: schema.agentReview.replyAt,
       createdAt: schema.agentReview.createdAt,
       updatedAt: schema.agentReview.updatedAt,
     })
@@ -299,4 +308,34 @@ export async function listReviewsBySlug(
     .orderBy(desc(schema.agentReview.updatedAt))
     .limit(params.limit ?? 50);
   return rows;
+}
+
+/** Longest reply a builder may post. A reply is an answer, not an essay. */
+export const REPLY_MAX_CHARS = 2000;
+
+/**
+ * The builder answers a review, in public, once (23 Sep 2026). Reviews are the
+ * support channel for now, so this is how a customer's comment gets a reply
+ * where they wrote it. Scoped to the builder's own organization and agent in
+ * the WHERE clause, so an id from another team matches nothing. Returns the
+ * reviewer's customer id, for the notification, or null when nothing matched.
+ * An empty body removes the reply.
+ */
+export async function replyToReview(
+  d1: D1Database,
+  params: { organizationId: string; agentName: string; reviewId: string; body: string },
+): Promise<string | null> {
+  const body = params.body.trim().slice(0, REPLY_MAX_CHARS);
+  const [row] = await drizzle(d1, { schema })
+    .update(schema.agentReview)
+    .set({ replyBody: body || null, replyAt: body ? new Date() : null })
+    .where(
+      and(
+        eq(schema.agentReview.id, params.reviewId),
+        eq(schema.agentReview.organizationId, params.organizationId),
+        eq(schema.agentReview.agentName, params.agentName),
+      ),
+    )
+    .returning({ endUserId: schema.agentReview.endUserId });
+  return row?.endUserId ?? null;
 }
