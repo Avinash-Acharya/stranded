@@ -127,7 +127,7 @@ export function PricingSection() {
                 the price: it is the second number on this page a builder has
                 to be able to hold. It counts RUNS because that is what the
                 meter counts - `consumeRun` in the agent Worker decrements
-                once per turn that used a tool, and nothing anywhere measures
+                once per answered turn, and nothing anywhere measures
                 a customer's hours. If that unit ever changes it changes in
                 `lib/pricing.ts` and `billable-runs.ts` first, and this
                 sentence follows it. */}
@@ -145,8 +145,7 @@ export function PricingSection() {
               </p>
 
               <p className="text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                A run is one turn in which your agent actually used a tool - a question
-                answered in words alone is free. Two agents on a ten-minute schedule, running
+                A run is one message your agent answers. Two agents on a ten-minute schedule, running
                 all month, still sit inside this. Past it, ${perRun} a run.
               </p>
             </div>

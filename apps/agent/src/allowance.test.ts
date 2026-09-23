@@ -453,24 +453,19 @@ describe("listing who holds runs", () => {
   });
 });
 
-// WHAT COUNTS AS A RUN (21 Sep 2026). The rule a customer is charged under,
-// kept honest here because the turn lifecycle it runs inside has no test.
+// WHAT COUNTS AS A RUN (23 Sep 2026: every answered turn). The rule a
+// customer is charged under, kept honest here because the turn lifecycle it
+// runs inside has no test.
 describe("runWasBillable", () => {
-  it("does not charge for a turn that only talked", () => {
-    expect(runWasBillable("completed", false)).toBe(false);
+  it("charges every completed turn, words or tools", () => {
+    expect(runWasBillable("completed")).toBe(true);
   });
 
-  it("charges a turn that reached for a tool", () => {
-    expect(runWasBillable("completed", true)).toBe(true);
-  });
-
-  it("never charges for our own failure, tool or no tool", () => {
-    expect(runWasBillable("error", true)).toBe(false);
-    expect(runWasBillable("error", false)).toBe(false);
+  it("never charges for our own failure", () => {
+    expect(runWasBillable("error")).toBe(false);
   });
 
   it("charges an abort, because the model call was already paid for", () => {
-    expect(runWasBillable("aborted", false)).toBe(true);
-    expect(runWasBillable("aborted", true)).toBe(true);
+    expect(runWasBillable("aborted")).toBe(true);
   });
 });

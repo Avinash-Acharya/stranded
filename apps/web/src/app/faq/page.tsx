@@ -81,8 +81,8 @@ const BUILDER: Entry[] = [
     q: "What counts as a run?",
     a: (
       <>
-        A turn in which your agent actually used a tool. A turn it answers in words alone is
-        not billed, and a turn that errors is refunded. A turn somebody aborts is not
+        One message your agent answers, whether it replied in words or used tools. A turn that
+        errors is refunded. A turn somebody aborts is not
         refunded, because the model call was already made and already paid for. Per-tool-call
         billing was considered and rejected: one sentence can fan out into fifteen steps, and
         a unit nobody can count before spending it is not one anybody can choose between.

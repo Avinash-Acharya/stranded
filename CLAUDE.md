@@ -240,10 +240,10 @@ rules below — both closed, not up for reinterpretation.
   keeps the two halves agreeing on "remaining". **Check and decrement in ONE
   call** (`consumeRun`): asking "may I?" then acting on the answer is one free
   run per browser tab, against the builder's own model key. Taken up front in
-  `beforeTurn` and settled in `onChatResponse` by `runWasBillable`: **a run is a
-  turn in which the agent used a TOOL**. A turn answered in words alone is
-  refunded (21 Sep 2026 - billing a greeting bills the conversation about the
-  work rather than the work), an error is refunded, and an **abort is not** -
+  `beforeTurn` and settled in `onChatResponse` by `runWasBillable`: **a run is one
+  answered turn**, words or tools (owner, 23 Sep 2026 - the old words-only refund
+  made a one-run pack unlimited chat on the builder's key). An error is refunded,
+  and an **abort is not** -
   the model call was already made and paid for. Per-tool-call billing ("agent
   steps") was rejected: one sentence can fan out into fifteen steps, and a unit
   the buyer cannot count before spending it is not one they can choose between.

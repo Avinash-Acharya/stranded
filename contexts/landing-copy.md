@@ -228,7 +228,7 @@ unit tiny beside it:
 `02` is the allowance, set as a claim rather than a footnote, glyph `Boxes`:
 
 > **10,000 runs a month**, included on every team.
-> A run is one turn in which your agent actually used a tool - a question answered in words alone is free. Two agents on a ten-minute schedule, running all month, still sit inside this. Past it, $0.01 a run.
+> A run is one message your agent answers. Two agents on a ten-minute schedule, running all month, still sit inside this. Past it, $0.01 a run.
 
 **Two cells came out on 22 Sep 2026**, neither for space:
 
@@ -239,7 +239,7 @@ unit tiny beside it:
   fact. The hero says it, the captions say it, the number strip says it twice.
 
 **The unit is RUNS and may not be written as hours.** `consumeRun` in the agent
-Worker decrements once per turn that used a tool; nothing anywhere measures a
+Worker decrements once per answered turn; nothing anywhere measures a
 customer's hours. Changing the unit is a change to `lib/pricing.ts` and
 `billable-runs.ts` first, and this sentence follows it.
 

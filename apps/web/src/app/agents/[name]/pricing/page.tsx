@@ -257,13 +257,9 @@ function HowThisWorks() {
           your model key unpaid.
         </li>
         <li>
-          {/* 21 Sep 2026. Price a tier knowing what the unit is: a builder
-              pricing 100 "runs" as 100 messages is pricing the wrong thing,
-              and their customers were the ones paying for the difference. */}
-          <strong className="text-foreground">A run is work, not a message.</strong> One is
-          counted when the agent actually uses a tool on a customer&rsquo;s turn. A turn it
-          answers in words alone — a greeting, a question back, &ldquo;what can you
-          do?&rdquo; — costs them nothing, and neither does a turn that errors.
+          <strong className="text-foreground">A run is one answered message.</strong> Every
+          customer message the agent answers uses one, whether it replied in words or used
+          tools. A turn that errors is refunded.
         </li>
         <li>
           <strong className="text-foreground">A tier that costs nothing is your free plan.</strong>{" "}

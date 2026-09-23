@@ -271,8 +271,7 @@ export default function DocsPage() {
         A tier grants a number of <strong>runs</strong> and optionally expires. That single
         fact is the whole difference between a subscription, a prepaid pack and a free tier —
         a monthly price that expires monthly, a one-off price that never expires, and a price
-        of zero. A run is a turn in which your agent actually used a tool; a turn answered in
-        words alone is not billed, and an error is refunded.
+        of zero. A run is one message your agent answers; a turn that errors is refunded.
       </p>
       <p>
         To connect your processor you paste a webhook signing secret and point your processor

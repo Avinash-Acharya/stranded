@@ -54,7 +54,7 @@ describe("the landing page after the pivot", () => {
   });
 
   it("prices runs, because runs are what the meter counts", () => {
-    // `consumeRun` decrements once per turn that used a tool. Nothing in the
+    // `consumeRun` decrements once per answered turn. Nothing in the
     // product measures a customer's hours, so an hours-shaped promise here
     // would be a number no invoice could produce.
     const pricing = RENDERED.find(([f]) => f === "PricingSection.tsx");
