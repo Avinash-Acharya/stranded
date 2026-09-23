@@ -3407,15 +3407,6 @@ export class StrandedAgent extends Think<Env> {
   // one that can fail.
   private _consumedGrantKey: string | undefined;
 
-  // Did this turn actually DO anything? Set by `beforeToolCall` - so it
-  // counts every tool the model reached for, including the dynamic ones an
-  // MCP server contributes - and read-and-cleared by onChatResponse, which
-  // settles the meter. Same single-execution argument as the two fields
-  // above; and if it were ever lost the failure is a customer NOT being
-  // charged, which is the right way round.
-  //
-  // See `runWasBillable` for why a turn of pure conversation is free.
-  private _turnUsedTool = false;
 
 
   private agentMetaReady = false;
@@ -3798,14 +3789,16 @@ export class StrandedAgent extends Think<Env> {
   private _sessionInstructions: string | undefined;
 
   /** Records what the prompt currently in the cache was built from. Written
-   *  at the one moment the content is frozen into the block - inside the
-   *  provider's `get()` - so the row cannot drift from the cached prompt. */
+   *  only right after `refreshSystemPrompt()` stores a new prompt - never from
+   *  the provider's `get()`, which also runs when nothing is re-rendered (see
+   *  the `instructions` block). Keyed `promptBuiltFrom` since 23 Sep 2026 so
+   *  every prompt frozen under the old, wrong fingerprint rebuilds once. */
   private writeSessionInstructions(text: string): void {
     this._sessionInstructions = text;
     try {
       this.ensureAgentMetaReady();
       this.sql`
-        INSERT INTO agent_meta (key, value) VALUES ('sessionInstructions', ${text})
+        INSERT INTO agent_meta (key, value) VALUES ('promptBuiltFrom', ${text})
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
       `;
     } catch (error) {
@@ -3824,7 +3817,7 @@ export class StrandedAgent extends Think<Env> {
     if (this._sessionInstructions !== undefined) return this._sessionInstructions;
     this.ensureAgentMetaReady();
     const rows = this.sql<{ value: string }>`
-      SELECT value FROM agent_meta WHERE key = 'sessionInstructions'
+      SELECT value FROM agent_meta WHERE key = 'promptBuiltFrom'
     `;
     if (!rows[0]) return null;
     this._sessionInstructions = rows[0].value;
@@ -3876,7 +3869,9 @@ export class StrandedAgent extends Think<Env> {
     });
     if (!rebuild) return undefined;
     try {
+      const current = this.resolveInstructionsText();
       const refreshed = await this.session.refreshSystemPrompt();
+      this.writeSessionInstructions(current);
       if (currentSystem === undefined) return undefined;
       // refreshSystemPrompt() updates the stored prompt, but THIS turn's
       // system string was already assembled from the old one before
@@ -6285,11 +6280,6 @@ export class StrandedAgent extends Think<Env> {
   }
 
   async beforeToolCall(ctx: ToolCallContext): Promise<void> {
-    // The meter's definition of work, recorded before the tool can fail: a
-    // customer whose mailbox read came back empty still had their mailbox
-    // read, and a tool that throws has already cost the provider call that
-    // decided to call it.
-    this._turnUsedTool = true;
     await this.pushStage(stageLabelForTool(ctx.toolName));
   }
 
@@ -6489,16 +6479,16 @@ export class StrandedAgent extends Think<Env> {
         // Task 7: builder-mode framing takes over in place of (nonexistent)
         // real instructions until this agent has an agent_profile row.
         provider: {
-          get: async () => {
-            const text = this.resolveInstructionsText();
-            // What this session's prompt is actually built from - the one
-            // value syncSessionInstructions() compares against. Recorded
-            // here rather than guessed at the call site because this is the
-            // exact moment the content is frozen into the block, and written
-            // durably because the prompt it describes is cached durably.
-            this.writeSessionInstructions(text);
-            return text;
-          },
+          // NOT the place to record what the prompt was built from, though
+          // it was until 23 Sep 2026. Think calls `session.tools()` before
+          // `freezeSystemPrompt()` on every turn, and `tools()` runs every
+          // provider's get() on a fresh wake - so the fingerprint was set to
+          // the NEW text while the stored prompt still said the OLD one, the
+          // staleness check saw them match, and a customer's chat kept the
+          // old instructions forever while About showed the new ones.
+          // syncSessionInstructions() records it, after it has actually
+          // rebuilt the prompt.
+          get: async () => this.resolveInstructionsText(),
         },
       })
       .withContext("guardrails", {
@@ -8353,10 +8343,8 @@ export class StrandedAgent extends Think<Env> {
     // already paid the provider for - refunding there would hand free
     // inference to anyone willing to press it.
     const consumedGrantKey = this._consumedGrantKey;
-    const usedTool = this._turnUsedTool;
     this._consumedGrantKey = undefined;
-    this._turnUsedTool = false;
-    if (consumedGrantKey && !runWasBillable(result.status, usedTool)) {
+    if (consumedGrantKey && !runWasBillable(result.status)) {
       const refundTeam = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
       const left = await refundTeam.refundRun(consumedGrantKey, {
         endUserId: this.instanceRef.endUserId!,
