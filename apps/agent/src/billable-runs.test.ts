@@ -10,7 +10,6 @@ import {
   PRICE_PER_RUN_CENTS,
   recordBillableRun,
   summariseBillableRuns,
-  WELCOME_CREDIT_CENTS,
   withinCredit,
 } from "./billable-runs";
 import type { SqlTaggedTemplate } from "./team-agents";
@@ -164,11 +163,12 @@ describe("the spend gate", () => {
     );
   });
 
-  it("lets the welcome credit cover a team's first couple of customers", () => {
-    // What a team born today gets from the column's DEFAULT, before anybody
-    // has opened the billing page. Enough to onboard, not enough to matter.
-    expect(withinCredit(usage(0, 2), WELCOME_CREDIT_CENTS)).toBe(true);
-    expect(withinCredit(usage(0, 3), WELCOME_CREDIT_CENTS)).toBe(false);
+  it("gives a team with no balance nothing beyond the free runs", () => {
+    // No free credit (23 Sep 2026): with nothing topped up, the included runs
+    // are free and the first customer needs a balance.
+    expect(withinCredit(usage(INCLUDED_RUNS_PER_MONTH, 0), 0)).toBe(true);
+    expect(withinCredit(usage(0, 1), 0)).toBe(false);
+    expect(withinCredit(usage(0, 2), 500)).toBe(true);
   });
 
   it("refuses once the month has cost more than the credit", () => {

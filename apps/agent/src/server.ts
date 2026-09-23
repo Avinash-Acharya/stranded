@@ -115,6 +115,7 @@ import {
   forwardableHeaders,
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
+  END_USER_INSTANCE_RUNS_PER_HOUR,
   INSTANCE_RUNS_PER_HOUR,
   EXPORTS_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
@@ -207,6 +208,14 @@ import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-end-user";
 import { claimEndUserInstance } from "./end-user-instance";
+import { readOnlySkills } from "./read-only-skills";
+import { sanitizeChatFrame } from "./chat-intake";
+import { createRouteCache } from "./route-cache";
+
+// See route-cache.ts: keeps the one global PlatformDO off the hot path of
+// every Slack event and every inbound email.
+const SLACK_ROUTES = createRouteCache<{ teamId: string; agentName: string }>(60_000);
+const INBOX_ROUTES = createRouteCache<{ teamId: string; agentName: string }>(60_000);
 import { shouldRebuildPrompt } from "./session-instructions";
 import {
   changedFields,
@@ -253,6 +262,8 @@ import { buildToolSet } from "./tools/registry";
 import {
   BROWSER_ACCESS_LEVELS,
   browserAccessFromRow,
+  browserDailyCeiling,
+  END_USER_BROWSER_SHARE_DIVISOR,
   type BrowserAccess,
 } from "./browser-access";
 import { browserToolsFor } from "./browser-tools";
@@ -3303,6 +3314,20 @@ function estimateRealToolTokens(key: string, t: { description?: string; inputSch
 }
 
 export class StrandedAgent extends Think<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Think installs its own onMessage wrapper in ITS constructor; wrapping it
+    // here makes this the outermost layer, so every chat frame passes through
+    // chat-intake.ts before Think persists anything from it.
+    const thinkOnMessage = this.onMessage.bind(this);
+    this.onMessage = async (connection, message) => {
+      if (typeof message !== "string") return thinkOnMessage(connection, message);
+      const safe = sanitizeChatFrame(message, this.messages);
+      if (safe === null) return;
+      return thinkOnMessage(connection, safe);
+    };
+  }
+
   // Definition/instance split (pivot doc §8, 14 Sep 2026 - see
   // agent-instance.ts). Parsed once and cached, not re-split on every call:
   // this.name never changes for a live DO, so a lazily-computed field is
@@ -3498,12 +3523,47 @@ export class StrandedAgent extends Think<Env> {
     const { next, allowed } = evaluateRateWindow(
       row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
       Date.now(),
-      INSTANCE_RUNS_PER_HOUR,
+      this.instanceRef.endUserId === null ? INSTANCE_RUNS_PER_HOUR : END_USER_INSTANCE_RUNS_PER_HOUR,
     );
     this.sql`
       INSERT INTO agent_run_rate (id, window_started_at, count)
       VALUES (1, ${next.windowStartedAt}, ${next.count})
       ON CONFLICT(id) DO UPDATE SET
+        window_started_at = ${next.windowStartedAt}, count = ${next.count}
+    `;
+    return allowed;
+  }
+
+  /**
+   * One customer's daily share of the team's browser budget - see
+   * `END_USER_BROWSER_SHARE_DIVISOR`. Local SQLite on this instance, so it
+   * costs no RPC and one customer's count can never touch another's.
+   */
+  private instanceBrowserRateReady = false;
+  private recordInstanceBrowserUse(kind: "read" | "drive"): boolean {
+    if (!this.instanceBrowserRateReady) {
+      this.sql`
+        CREATE TABLE IF NOT EXISTS agent_browser_rate (
+          kind              TEXT PRIMARY KEY,
+          window_started_at INTEGER NOT NULL,
+          count             INTEGER NOT NULL
+        )
+      `;
+      this.instanceBrowserRateReady = true;
+    }
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM agent_browser_rate WHERE kind = ${kind}
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      Math.floor(browserDailyCeiling(kind) / END_USER_BROWSER_SHARE_DIVISOR),
+      24 * 60 * 60 * 1000,
+    );
+    this.sql`
+      INSERT INTO agent_browser_rate (kind, window_started_at, count)
+      VALUES (${kind}, ${next.windowStartedAt}, ${next.count})
+      ON CONFLICT(kind) DO UPDATE SET
         window_started_at = ${next.windowStartedAt}, count = ${next.count}
     `;
     return allowed;
@@ -6161,133 +6221,51 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
 
-    // The platform kill switch (pivot doc §10). Checked here because
-    // beforeTurn is the only chokepoint all seven triggers pass through -
-    // suspending at each trigger instead would be seven checks that a new
-    // eighth trigger could silently skip. Keyed on the DEFINITION, so one
-    // operator action stops the owner's instance and every end user's at
-    // once.
-    //
-    // This stops the agent SPENDING and SPEAKING, which is what the switch is
-    // for; the public page is refused earlier and more visibly, at the
-    // availability probe (handleEndUserChatRequest), so a visitor gets a
-    // reason rather than a chat box that answers with this.
-    const suspension = await team.getAgentSuspension(this.instanceRef.definitionName);
-    if (suspension) {
-      return { model: suspendedModel(), stopWhen: loopPolicyStopWhen() };
+    // EVERY TEAM-LEVEL GATE IN ONE RPC (23 Sep 2026): the platform kill
+    // switch, the spend gate, and - on a metered agent's customer instance -
+    // taking one run. `TeamDO.admitTurn` has the reasoning, including why a
+    // refused turn is no longer billed and why customer chat no longer draws
+    // on the team's trigger budget. It is here because `beforeTurn` is the one
+    // chokepoint every trigger passes through, so an eighth trigger is gated
+    // and billed without anybody remembering to add it.
+    const admission = await team.admitTurn({
+      definitionName: this.instanceRef.definitionName,
+      endUserId: this.instanceRef.endUserId,
+    });
+    const consumed = "consumed" in admission ? admission.consumed : null;
+    if (consumed) {
+      // A FRAME, NOT A MESSAGE: a billing notice is about this moment, and
+      // persisting it would feed the model its own dunning text next turn.
+      // Sent BEFORE the reply so "9 runs left" is read while waiting. No
+      // price travels here - the client reads it live from `web`.
+      this.broadcast(
+        JSON.stringify({
+          type: "stranded_balance",
+          remaining: consumed.remaining,
+          granted: consumed.granted,
+          low: isLowBalance(consumed.remaining, consumed.granted),
+          out: !consumed.allowed,
+          everGranted: consumed.everGranted,
+          resetsAt: consumed.resetsAt,
+        }),
+      );
     }
-
-    // LAYER 1's METER (21 Sep 2026). What Stranded bills this builder for,
-    // counted here because `beforeTurn` is the one chokepoint every trigger
-    // passes through - the same argument the suspension check directly above
-    // makes, and the reason an eighth trigger gets billed without anybody
-    // remembering to add it.
-    //
-    // AFTER the suspension check and BEFORE the end-user branch, which is the
-    // only ordering that gets both halves right: a suspended agent is one we
-    // have switched off and must not invoice for, while a builder's own turn
-    // is absolutely billable and would be missed entirely by anything living
-    // inside the `endUserId !== null` branch below.
-    //
-    // COUNTED ALWAYS, AND GATED IN THE SAME CALL (the gate, 21 Sep 2026).
-    // The row is written whether or not the answer is yes, because a turn we
-    // refused still woke this Durable Object; what the answer decides is
-    // whether the model gets called at all.
-    //
-    // THE BALANCE IS MIRRORED, NOT READ. This Worker does not read D1
-    // (CLAUDE.md), so `web` pushes what the wallet says and TeamDO recomputes
-    // the month's accrual from `billable_run`, which it already holds. One
-    // RPC on a stub two lines of code have already woken - see
-    // `recordBillableRun` on TeamDO for why the read is folded into the
-    // write.
-    if (!(await team.recordBillableRun(this.instanceRef.endUserId))) {
-      return { model: outOfCreditModel(), stopWhen: loopPolicyStopWhen() };
+    if (!admission.ok) {
+      const model =
+        admission.reason === "suspended"
+          ? suspendedModel()
+          : admission.reason === "out_of_credit"
+            ? outOfCreditModel()
+            : outOfRunsModel(consumed?.everGranted ?? false);
+      return { model, stopWhen: loopPolicyStopWhen() };
     }
-
-    // End-user auth (14 Sep 2026), owner-instance turns unaffected: an
-    // end-user turn is metered against the team's shared trigger budget
-    // (recordTriggerFire's own comment has the full reasoning for why
-    // "chat" shares this counter rather than getting its own), and pulls the
-    // definition's current config before the turn reads any of it. Both are
-    // skipped entirely for an owner instance - unmetered, and reading its
-    // own row directly, unchanged from before any of this shipped.
+    // Held for onChatResponse, the only place that learns whether this turn
+    // worked, so a failed or words-only turn can put the run back.
+    this._consumedGrantKey = consumed?.grantKey ?? undefined;
     if (this.instanceRef.endUserId !== null) {
-      const allowed = await team.recordTriggerFire("chat");
-      if (!allowed) {
-        return { model: chatRateLimitedModel(), stopWhen: loopPolicyStopWhen() };
-      }
       // Every profile read for the rest of this turn - instructions, model,
-      // tools, vendor denylist - resolves against what this fetches. It
-      // costs exactly one RPC, which is what the version check it replaced
-      // already spent every turn, so sharing the config is not slower than
-      // checking whether a copy of it had gone stale.
+      // tools - resolves against the definition's current config.
       await this.refreshDefinitionProfile();
-
-      // THE METER (17 Sep 2026). Last of the four gates, and deliberately
-      // last: the three above are safety limits that apply whether or not
-      // anybody is paying, and spending a customer's paid run on a turn that
-      // a rate limit was about to refuse anyway would be charging them for
-      // our own ceiling.
-      //
-      // END-USER INSTANCES ONLY, which is what this whole branch already
-      // scopes. The builder talking to their own agent is not a sale, and
-      // metering it would mean a builder buying runs from themselves to test
-      // the thing they are selling.
-      //
-      // ONE EXTRA RPC, ONLY ON A METERED AGENT. `isAgentMetered` is a single
-      // indexed column read on a Durable Object this turn has already woken
-      // twice; for the overwhelming majority of agents - every one whose
-      // builder has declared no price - it answers false and nothing else
-      // runs. That is the shape to keep: the cost of the meter falls on the
-      // agents that charge.
-      if (await team.isAgentMetered(this.instanceRef.definitionName)) {
-        // Check and decrement in ONE call. Asking "may I?" and then acting on
-        // the answer is a race worth one free run per browser tab, and the
-        // thing on the other side of it is the builder's own model key. See
-        // allowance.ts's consumeRun.
-        const taken = await team.consumeRun({
-          endUserId: this.instanceRef.endUserId,
-          agentName: this.instanceRef.definitionName,
-        });
-        // SLICE 4: say so on the way past, over the same socket the chat is
-        // already holding open.
-        //
-        // A FRAME, NOT A MESSAGE. It is deliberately not appended to the
-        // transcript: a billing notice is about this moment rather than a
-        // durable part of the conversation, persisting it would feed the
-        // model its own dunning text as context on the next turn, and the
-        // number in it goes stale the instant the next run is taken. Exactly
-        // the reasoning `stranded_turn_error` already uses.
-        //
-        // Broadcast BEFORE the reply rather than after it, so somebody reads
-        // "9 runs left" while they wait rather than after they have already
-        // sent the next message.
-        //
-        // No price and no link travels in this frame. The client fetches the
-        // tier and its checkout URL from `web`, which reads the price live -
-        // putting a number in here would bake a figure into a Durable Object
-        // that no pricing edit could ever reach.
-        this.broadcast(
-          JSON.stringify({
-            type: "stranded_balance",
-            remaining: taken.remaining,
-            granted: taken.granted,
-            low: isLowBalance(taken.remaining, taken.granted),
-            out: !taken.allowed,
-            everGranted: taken.everGranted,
-            resetsAt: taken.resetsAt,
-          }),
-        );
-        if (!taken.allowed) {
-          return { model: outOfRunsModel(taken.everGranted), stopWhen: loopPolicyStopWhen() };
-        }
-        // Held for onChatResponse, which is the only place that learns
-        // whether this turn actually worked. Read-and-cleared there, exactly
-        // like `_turnUsage` and `currentRunKind` - the two halves are one
-        // continuous execution, so a field is the right carrier and a stale
-        // one cannot outlive the turn that set it.
-        this._consumedGrantKey = taken.grantKey ?? undefined;
-      }
     }
 
     // THE UPLOAD GRANT, ENFORCED (18 Sep 2026). See end-user-uploads.ts for
@@ -6666,7 +6644,7 @@ export class StrandedAgent extends Think<Env> {
       // merges `await this.session.tools()` into the turn's tool set - no
       // extra wiring needed here beyond registering the block).
       .withContext("skills", {
-        provider: new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` }),
+        provider: readOnlySkills(new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` })),
       })
       .withCachedPrompt()
       // Row 15 of the memory build-out: macro-compaction. Re-resolves the
@@ -7777,7 +7755,10 @@ export class StrandedAgent extends Think<Env> {
       // Per TEAM, not per agent and not per instance: the concurrency this
       // protects is an account-wide pool, so an operator with forty agents
       // must not get forty times the budget.
-      take: (kind) => team.recordBrowserUse(kind),
+      take: async (kind) => {
+        if (this.instanceRef.endUserId !== null && !this.recordInstanceBrowserUse(kind)) return false;
+        return team.recordBrowserUse(kind);
+      },
     });
     // CODE EXECUTION (18 Sep 2026), when the builder granted it for this
     // agent AND the team holds the add-on.
@@ -9534,8 +9515,10 @@ export default {
         return new Response("", { status: 200, headers: { "x-slack-no-retry": "1" } });
       }
 
-      const platform = await getAgentByName(env.PlatformDO, "platform");
-      const route = await platform.resolveSlackAppRoute(slackRouteToken);
+      const route = await SLACK_ROUTES.get(slackRouteToken, async () => {
+        const platform = await getAgentByName(env.PlatformDO, "platform");
+        return platform.resolveSlackAppRoute(slackRouteToken);
+      });
       if (!route) return new Response("Not found", { status: 404 });
 
       const rawBody = await request.text();
@@ -12851,8 +12834,10 @@ export default {
       resolver: async (email) => {
         const token = parseInboxToken(email.to, env.EMAIL_DOMAIN!);
         if (!token) return null;
-        const platform = await getAgentByName(env.PlatformDO, "platform");
-        const route = await platform.resolveInboxRoute(token);
+        const route = await INBOX_ROUTES.get(token, async () => {
+          const platform = await getAgentByName(env.PlatformDO, "platform");
+          return platform.resolveInboxRoute(token);
+        });
         if (!route) return null;
         // `agentName` here is the SDK's word for the BINDING, not our agent's
         // registry name - which is the instance id underneath it.

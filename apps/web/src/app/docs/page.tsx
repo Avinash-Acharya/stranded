@@ -5,7 +5,6 @@ import {
   INCLUDED_RUNS_PER_MONTH,
   PRICE_PER_ACTIVE_END_USER_CENTS,
   PRICE_PER_RUN_CENTS,
-  WELCOME_CREDIT_CENTS,
 } from "@/lib/pricing";
 
 export const metadata: Metadata = {
@@ -41,7 +40,6 @@ export const metadata: Metadata = {
 export default function DocsPage() {
   const perUser = (PRICE_PER_ACTIVE_END_USER_CENTS / 100).toFixed(0);
   const perRun = (PRICE_PER_RUN_CENTS / 100).toFixed(2);
-  const welcome = (WELCOME_CREDIT_CENTS / 100).toFixed(0);
   const includedRuns = INCLUDED_RUNS_PER_MONTH.toLocaleString("en-US");
 
   return (
@@ -302,7 +300,7 @@ export default function DocsPage() {
         we cannot see whether you got paid, so we do not price against it.
       </p>
       <p>
-        New teams start with ${welcome} of credit in the wallet. A month with no customers has
+        There is no free credit. A month with no customers has
         no per-user line at all, and {includedRuns} runs covers ordinary building and testing
         — so the months you spend building cost nothing. Top up by hand, or set an automatic
         recharge with a threshold and an amount you choose, approved once on your

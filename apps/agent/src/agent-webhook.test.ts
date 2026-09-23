@@ -6,6 +6,7 @@ import {
   forwardableHeaders,
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
+  END_USER_INSTANCE_RUNS_PER_HOUR,
   INSTANCE_RUNS_PER_HOUR,
   KNOWLEDGE_INGESTS_PER_HOUR,
   RATE_WINDOW_MS,
@@ -300,6 +301,8 @@ describe("evaluateRateWindow (the fire cap)", () => {
     expect(INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(HOOK_FIRES_PER_HOUR);
     // One instance must never out-run what the whole team is allowed.
     expect(INSTANCE_RUNS_PER_HOUR).toBeLessThanOrEqual(TEAM_WEBHOOK_FIRES_PER_HOUR);
+    expect(END_USER_INSTANCE_RUNS_PER_HOUR).toBeGreaterThanOrEqual(SLACK_FIRES_PER_HOUR);
+    expect(END_USER_INSTANCE_RUNS_PER_HOUR).toBeLessThanOrEqual(INSTANCE_RUNS_PER_HOUR);
   });
 
   it("lets a team load a full document set for one agent within the hour", () => {

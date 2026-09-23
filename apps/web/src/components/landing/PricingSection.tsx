@@ -18,10 +18,8 @@ const ACCENT = "var(--accent)";
 // and one included allowance.
 //
 // TWO CELLS CAME OUT ON 22 SEP 2026, and neither for space. The welcome
-// credit is not something this page offers any more, at the owner's call -
-// `WELCOME_CREDIT_CENTS` still exists and new teams still get it, so while
-// that stays true the offer belongs somewhere a signed-up builder reads
-// rather than in the pitch. And "0% of what your customers pay you" was the
+// credit is gone entirely (23 Sep 2026: Stranded gives no free credit). And
+// "0% of what your customers pay you" was the
 // page's fourth telling of one fact: the hero says it, the demo captions say
 // it, and the number strip says it twice over. A fact repeated four times
 // reads as the only fact there is.

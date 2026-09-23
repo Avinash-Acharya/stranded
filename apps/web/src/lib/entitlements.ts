@@ -90,6 +90,17 @@ export function parseClientReference(
   return { endUserId, planId };
 }
 
+/** True when a checkout paid at least the tier's price, in the tier's
+ *  currency. An event with no amount cannot prove it, so it does not pass. */
+export function paymentCoversPlan(
+  event: { amount: number | null; currency: string | null },
+  plan: { priceAmount: number; currency: string },
+): boolean {
+  if (event.amount === null || !event.currency) return false;
+  if (event.currency.toLowerCase() !== plan.currency.toLowerCase()) return false;
+  return event.amount >= plan.priceAmount;
+}
+
 export function buildClientReference(endUserId: string, planId: string): string {
   return `${endUserId}__${planId}`;
 }
@@ -250,6 +261,8 @@ export async function applyEvent(
         agentName: schema.agentPlan.agentName,
         grantRuns: schema.agentPlan.grantRuns,
         period: schema.agentPlan.period,
+        priceAmount: schema.agentPlan.priceAmount,
+        currency: schema.agentPlan.currency,
       })
       .from(schema.agentPlan)
       .where(
@@ -262,6 +275,17 @@ export async function applyEvent(
     if (!customer || !plan) {
       await park(d1, params);
       return settle({ outcome: "unmatched", reason: "reference did not resolve" });
+    }
+    // THE MONEY HAS TO MATCH THE TIER IT CLAIMS (23 Sep 2026). The planId
+    // in the reference is a string the buyer can edit: append
+    // `client_reference_id=<me>__<the $99 tier>` to the $5 payment link and,
+    // until this check, the webhook granted the $99 tier's runs - and every
+    // renewal of the $5 subscription granted them again. Paying less than the
+    // tier costs (a discount code, or that edit) parks the payment for a human
+    // rather than guessing which of the two was meant.
+    if (!paymentCoversPlan(event, plan)) {
+      await park(d1, params);
+      return settle({ outcome: "unmatched", reason: "paid less than the tier it names" });
     }
 
     binding = { endUserId: customer.id, agentName: plan.agentName, planId: plan.id };

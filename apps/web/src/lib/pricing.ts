@@ -52,20 +52,9 @@ export const PRICE_PER_RUN_CENTS = 1;
  *  so this is roughly "two agents on a tight schedule, free". */
 export const INCLUDED_RUNS_PER_MONTH = 10_000;
 
-/**
- * WHAT A NEW TEAM STARTS WITH (21 Sep 2026), written into the wallet once and
- * then behaving like any other movement.
- *
- * A REAL LEDGER ROW, not a number added to the balance at read time. A
- * balance that is a sum plus a constant is one that disagrees with its own
- * history, and the first support conversation about it is unanswerable. As a
- * row it shows up as "Welcome credit" and the arithmetic stays one SUM.
- *
- * Matched by the `credit_cents` DEFAULT in apps/agent's TeamDO, which is what
- * covers a team nobody has pushed to yet. `pricing-parity.test.ts` fails if
- * the two drift.
- */
-export const WELCOME_CREDIT_CENTS = 500;
+// NO WELCOME CREDIT. There was a $5 one from 21 to 23 Sep 2026; the owner
+// never decided on it and Stranded gives no free credit. What is free is the
+// included runs above: a builder with no customers pays nothing.
 
 export interface MonthUsage {
   runs: number;

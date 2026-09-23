@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  paymentCoversPlan,
   buildClientReference,
   parseClientReference,
   summariseLedger,
@@ -107,5 +108,20 @@ describe("summarising the ledger", () => {
   // must not crash the sum, and must not silently grant anything either.
   it("treats a grant with no run count as zero", () => {
     expect(summariseLedger([grant({ grantRuns: null })], NOW).granted).toBe(0);
+  });
+});
+
+describe("paymentCoversPlan", () => {
+  const plan = { priceAmount: 9900, currency: "usd" };
+  it("refuses the cheap link carrying the expensive tier's id", () => {
+    expect(paymentCoversPlan({ amount: 500, currency: "usd" }, plan)).toBe(false);
+  });
+  it("accepts the full price, tax on top included", () => {
+    expect(paymentCoversPlan({ amount: 9900, currency: "USD" }, plan)).toBe(true);
+    expect(paymentCoversPlan({ amount: 10890, currency: "usd" }, plan)).toBe(true);
+  });
+  it("refuses another currency or an unknown amount", () => {
+    expect(paymentCoversPlan({ amount: 99000, currency: "inr" }, plan)).toBe(false);
+    expect(paymentCoversPlan({ amount: null, currency: "usd" }, plan)).toBe(false);
   });
 });

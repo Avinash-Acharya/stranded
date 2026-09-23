@@ -1,4 +1,5 @@
 import { betterAuth, APIError } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { mcp, organization } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { eq } from "drizzle-orm";
@@ -143,6 +144,19 @@ export function createAuth(env: CloudflareEnv) {
     // there's exactly one membership - zero means nothing to restore, two+
     // means the user has to choose (handled client-side in org/page.tsx),
     // silently picking one would land them in the wrong team unannounced.
+    // ALWAYS ASK (23 Sep 2026). The MCP plugin only shows a consent screen
+    // when the authorize request carries `prompt=consent`, and that request is
+    // written by whoever built the link - so a registered client could omit it
+    // and have a signed-in user's browser hand it a code silently. Forcing the
+    // flag here, before the endpoint runs, is what makes /oauth/consent
+    // unskippable; see that page for the attack it closes.
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/mcp/authorize") {
+          return { context: { query: { ...ctx.query, prompt: "consent" } } };
+        }
+      }),
+    },
     databaseHooks: {
       // The top of the funnel. Every later question - activation rate, how
       // long from sign-up to first agent turn, which cohort retains - is
@@ -342,7 +356,11 @@ export function createAuth(env: CloudflareEnv) {
       // session login screen for the OAuth consent flow. `resource` is the
       // actual MCP protocol endpoint (api/mcp/route.ts), proxied through to
       // `agent` the same way every other api/team/* route is.
-      mcp({ loginPage: "/login", resource: `${env.BETTER_AUTH_URL}/api/mcp` }),
+      mcp({
+        loginPage: "/login",
+        resource: `${env.BETTER_AUTH_URL}/api/mcp`,
+        oidcConfig: { loginPage: "/login", consentPage: "/oauth/consent" },
+      }),
     ],
   });
 }

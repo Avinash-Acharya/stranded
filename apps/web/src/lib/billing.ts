@@ -1,5 +1,5 @@
 import { signAgentToken } from "@/lib/agent-token";
-import { type MonthCharge, priceMonth, WELCOME_CREDIT_CENTS } from "@/lib/pricing";
+import { type MonthCharge, priceMonth } from "@/lib/pricing";
 import { readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
 
 /**
@@ -152,28 +152,6 @@ export function monthlyChargeKeyFor(organizationId: string, month: string): stri
 }
 
 /**
- * Give a team its opening balance, at most once, ever.
- *
- * IDEMPOTENT ON THE TEAM rather than on a period - unlike a monthly charge,
- * this is not something that recurs, so the key names the organization and
- * the unique index does the rest. Safe to call on every billing read, which
- * is exactly how it is called: there is no signup hook to hang it off, and a
- * team created before this shipped would never get one.
- */
-export async function ensureWelcomeCredit(
-  env: CloudflareEnv,
-  organizationId: string,
-): Promise<void> {
-  await recordWalletEntry(env.DB, {
-    organizationId,
-    amountCents: WELCOME_CREDIT_CENTS,
-    kind: "adjustment",
-    note: "Welcome credit",
-    entryKey: `welcome:${organizationId}`,
-  });
-}
-
-/**
  * Tell the agent Worker what this builder has left (the spend gate's one
  * input, 21 Sep 2026).
  *
@@ -219,7 +197,6 @@ export async function syncBillingCredit(
   env: CloudflareEnv,
   organizationId: string,
 ): Promise<number> {
-  await ensureWelcomeCredit(env, organizationId);
   const wallet = await readWallet(env.DB, organizationId);
   await pushBillingCredit(env, organizationId, wallet.balanceCents);
   return wallet.balanceCents;
@@ -261,8 +238,7 @@ export async function getBillingOverview(
   await settleMonth(env, organizationId, previousMonth(now), now).catch(() => null);
 
   // AFTER settling, so the number pushed to the gate is the one the charge
-  // left behind rather than the one it replaced. Also the only place a team
-  // that predates the welcome credit gets one - see `ensureWelcomeCredit`.
+  // left behind rather than the one it replaced.
   await syncBillingCredit(env, organizationId).catch(() => null);
 
   // AND RECHARGE IF THEY ASKED US TO. Import inside the call rather than at

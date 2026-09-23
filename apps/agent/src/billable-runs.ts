@@ -155,12 +155,6 @@ export const PRICE_PER_ACTIVE_END_USER_CENTS = 200;
 export const PRICE_PER_RUN_CENTS = 1;
 export const INCLUDED_RUNS_PER_MONTH = 10_000;
 
-/** What a team is born with, as the `credit_cents` column's DEFAULT. Enough
- *  rope to onboard a couple of customers before anybody has topped up, and
- *  small enough that a team who never opens their billing page is stopped
- *  long before the bill matters. `web` writes the matching wallet entry so
- *  the two stores agree the moment the first push lands. */
-export const WELCOME_CREDIT_CENTS = 500;
 
 /** What this month has cost the builder so far, in cents. */
 export function accruedCents(usage: BillableUsage): number {

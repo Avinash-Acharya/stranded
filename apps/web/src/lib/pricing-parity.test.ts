@@ -4,7 +4,6 @@ import {
   INCLUDED_RUNS_PER_MONTH,
   PRICE_PER_ACTIVE_END_USER_CENTS,
   PRICE_PER_RUN_CENTS,
-  WELCOME_CREDIT_CENTS,
 } from "./pricing";
 
 // THE ONE CHECK THAT STOPS TWO WORKERS DISAGREEING ABOUT MONEY.
@@ -51,19 +50,9 @@ describe("the agent Worker's copy of the price", () => {
     expect(constantIn(AGENT_PRICING, "INCLUDED_RUNS_PER_MONTH")).toBe(INCLUDED_RUNS_PER_MONTH);
   });
 
-  it("starts a team with the same welcome credit", () => {
-    expect(constantIn(AGENT_PRICING, "WELCOME_CREDIT_CENTS")).toBe(WELCOME_CREDIT_CENTS);
-  });
-
-  it("defaults the mirrored column to that same welcome credit", () => {
-    // The column's DEFAULT is what covers a team `web` has never pushed to -
-    // every team that existed before the gate shipped. A DEFAULT that drifts
-    // from the constant would hand those teams a different opening balance
-    // from the one their wallet says they have.
-    const match = AGENT_TEAM.match(
-      /ADD COLUMN credit_cents INTEGER NOT NULL DEFAULT ([0-9]+)/,
-    );
-    expect(match).not.toBeNull();
-    expect(Number(match?.[1])).toBe(WELCOME_CREDIT_CENTS);
+  it("gives a team no balance until one is pushed", () => {
+    // No free credit (23 Sep 2026). The column's DEFAULT is not read at all
+    // until `web` has pushed a real balance - see `credit_known`.
+    expect(AGENT_TEAM).toMatch(/if \(!row\?\.credit_known\) return 0;/);
   });
 });

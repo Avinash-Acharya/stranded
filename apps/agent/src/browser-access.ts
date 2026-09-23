@@ -109,8 +109,16 @@ export const QUICK_ACTION_TOOLS = ["markdown", "extract", "links", "scrape"] as 
  * the ten concurrent browsers the whole account gets, and ten teams driving
  * at once is the ceiling for the entire platform, not for any of them.
  */
-export const BROWSER_READS_PER_DAY = 500;
-export const BROWSER_DRIVES_PER_DAY = 50;
+export const BROWSER_READS_PER_DAY = 2000;
+export const BROWSER_DRIVES_PER_DAY = 100;
+
+/**
+ * ONE CUSTOMER'S SHARE of the team's day (23 Sep 2026): a tenth of each.
+ * Raised with the team ceilings above, which at 500/50 let one customer spend
+ * the whole team's browsing for the day and leave every other customer with
+ * none. Counted on the customer's own instance, before the team counter.
+ */
+export const END_USER_BROWSER_SHARE_DIVISOR = 10;
 
 export function browserDailyCeiling(kind: "read" | "drive"): number {
   return kind === "read" ? BROWSER_READS_PER_DAY : BROWSER_DRIVES_PER_DAY;

@@ -96,16 +96,24 @@ export function ListingJsonLd({
   return (
     <script
       type="application/ld+json"
-      // The payload is `JSON.stringify` of an object this file built, so the
-      // only untrusted characters in it are inside JSON string literals,
-      // already escaped. `</script>` inside one would still close the tag, so
-      // the `<` is escaped too - the standard guard, and cheap.
       dangerouslySetInnerHTML={{
-        __html: JSON.stringify({ "@context": "https://schema.org", "@graph": graph }).replace(
-          /</g,
-          "\u003c",
-        ),
+        __html: serializeJsonLd({ "@context": "https://schema.org", "@graph": graph }),
       }}
     />
   );
+}
+
+/**
+ * JSON for a `<script>` body. Every string in it comes from a builder (name,
+ * description, plan names), and `</script>` inside a JSON string literal
+ * still closes the tag - so `<` is written as the six characters `\u003c`.
+ *
+ * The replacement MUST be the escaped backslash form. Until 23 Sep 2026 it
+ * was the one-backslash form, which JavaScript reads as `<` itself: the
+ * replace swapped `<` for `<`, and every public listing page was a
+ * stored-XSS sink for whoever wrote its description. Pinned by
+ * `listing-jsonld.test.ts`.
+ */
+export function serializeJsonLd(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, "\\u003c");
 }

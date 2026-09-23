@@ -50,7 +50,12 @@ export const WEBHOOK_EVENT_RETENTION = 500;
  * more than one a minute sustained is a loop or a stampede, not a workflow.
  */
 export const HOOK_FIRES_PER_HOUR = 60;
-export const TEAM_WEBHOOK_FIRES_PER_HOUR = 200;
+// 2,000 since 23 Sep 2026 (was 200). Customer chat no longer draws on this
+// budget at all - see `TeamDO.admitTurn` - so what it bounds now is the
+// unattended triggers: webhooks, email, Slack, MCP and schedules. At 200 a
+// single busy customer, or a few dozen Slack workspaces, silenced every other
+// trigger on the team for the rest of the hour.
+export const TEAM_WEBHOOK_FIRES_PER_HOUR = 2000;
 export const RATE_WINDOW_MS = 60 * 60 * 1000;
 
 /**
@@ -85,6 +90,16 @@ export const RATE_WINDOW_MS = 60 * 60 * 1000;
  * there is no production traffic to size it against yet.
  */
 export const INSTANCE_RUNS_PER_HOUR = 200;
+
+/**
+ * The same breaker on ONE CUSTOMER'S instance (23 Sep 2026). Lower than the
+ * builder's, because customer chat stopped counting against the team budget,
+ * so this is now the only thing bounding what one customer can spend of the
+ * builder's model key in an hour. It cannot go below `SLACK_FIRES_PER_HOUR`
+ * (120), for the reason given above: a customer's own Slack workspace drives
+ * their instance, and a breaker that bites mid-conversation is a bug.
+ */
+export const END_USER_INSTANCE_RUNS_PER_HOUR = 120;
 
 /**
  * The per-team cap on knowledge ingestion (Tier 1, pivot doc §9).

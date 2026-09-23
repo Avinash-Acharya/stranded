@@ -91,6 +91,7 @@ export const RESERVED_TEAM_SLUGS: ReadonlySet<string> = new Set([
   "faq",
   "feedback",
   "login",
+  "oauth",
   "memory",
   "onboarding",
   "org",

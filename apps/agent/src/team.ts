@@ -68,7 +68,6 @@ import {
   type BillableUsage,
   getBillableUsage,
   recordBillableRun,
-  WELCOME_CREDIT_CENTS,
   withinCredit,
 } from "./billable-runs";
 import {
@@ -232,6 +231,13 @@ const MAX_KNOWLEDGE_ENTRIES = 200;
 // more expensive per row than a slug, so it gets its own, much smaller cap
 // instead of continuing to share MAX_KNOWLEDGE_ENTRIES.
 const MAX_PREWRITE_SUBJECTS = 15;
+
+/** What `admitTurn` decided. `consumed` is present whenever a metered run was
+ *  looked at, so the caller can show the customer their balance either way. */
+export type TurnAdmission =
+  | { ok: true; consumed: ConsumeResult | null }
+  | { ok: false; reason: "suspended" | "out_of_credit" }
+  | { ok: false; reason: "out_of_runs"; consumed: ConsumeResult };
 
 export type SetKnowledgeOutcome =
   // `evicted`, when present, is the key knowledge-decay.ts deleted to make
@@ -558,17 +564,20 @@ export class TeamDO extends Agent<Env> {
     // accrual is recomputed here from `billable_run`, which this DO already
     // holds, so the two halves agree without a round trip per turn.
     //
-    // THE DEFAULT IS THE WELCOME CREDIT rather than zero, and that is what
-    // makes this safe to ship onto teams that exist already. A team nobody
-    // has ever pushed to still gets $5 of accrual before the gate bites,
-    // which is enough to notice and not enough to matter; the moment anyone
-    // opens the billing page, settlement runs and the real number lands.
-    // Keep it equal to `WELCOME_CREDIT_CENTS` - pricing-parity.test.ts fails
-    // if it drifts from web's copy.
+    // The column was added with DEFAULT 500 for a welcome credit the owner
+    // never agreed to (removed 23 Sep 2026: Stranded gives no free credit).
+    // SQLite cannot change a column default, so `credit_known` says whether
+    // `web` has ever actually pushed a balance; until it has, the balance is
+    // zero whatever the column says.
     try {
-      this.sql`ALTER TABLE team_settings ADD COLUMN credit_cents INTEGER NOT NULL DEFAULT 500`;
+      this.sql`ALTER TABLE team_settings ADD COLUMN credit_cents INTEGER NOT NULL DEFAULT 0`;
     } catch {
-      // Column already exists - expected on every call after the first.
+      // Column already exists.
+    }
+    try {
+      this.sql`ALTER TABLE team_settings ADD COLUMN credit_known INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists.
     }
     // Task 2 of the onboarding redesign: the registry of which agents exist
     // for this team - a pointer/index only (name, display name, status, two
@@ -1451,24 +1460,10 @@ export class TeamDO extends Agent<Env> {
    * the other.
    */
   async recordTriggerFire(
-    kind: "webhook" | "email" | "slack" | "mcp" | "chat" | "schedule",
+    kind: "webhook" | "email" | "slack" | "mcp" | "schedule",
   ): Promise<boolean> {
     this.ensureReady();
-    this.sql`
-      CREATE TABLE IF NOT EXISTS team_webhook_rate (
-        id                INTEGER PRIMARY KEY CHECK (id = 1),
-        window_started_at INTEGER NOT NULL,
-        count             INTEGER NOT NULL
-      )
-    `;
-    // Added after the table shipped (preview already had rows), same
-    // ALTER-and-swallow idiom as everywhere else here. The column is only for
-    // reading back what last consumed the budget; the ceiling is the row.
-    try {
-      this.sql`ALTER TABLE team_webhook_rate ADD COLUMN last_kind TEXT`;
-    } catch {
-      // Column already exists - expected on every call after the first.
-    }
+    this.ensureTriggerRateTable();
     const row = this.sql<{ window_started_at: number; count: number }>`
       SELECT window_started_at, count FROM team_webhook_rate WHERE id = 1
     `[0];
@@ -1486,40 +1481,80 @@ export class TeamDO extends Agent<Env> {
     return allowed;
   }
 
+  // Once per object lifetime rather than on every fire: the ALTER threw on
+  // every call after the first, on the hot path of every trigger.
+  private triggerRateReady = false;
+  private ensureTriggerRateTable(): void {
+    if (this.triggerRateReady) return;
+    this.sql`
+      CREATE TABLE IF NOT EXISTS team_webhook_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    // Added after the table shipped (preview already had rows). The column is
+    // only for reading back what last consumed the budget.
+    try {
+      this.sql`ALTER TABLE team_webhook_rate ADD COLUMN last_kind TEXT`;
+    } catch {
+      // Column already exists.
+    }
+    this.triggerRateReady = true;
+  }
+
+  /**
+   * EVERY GATE A TURN PASSES, IN ONE RPC (23 Sep 2026).
+   *
+   * `beforeTurn` used to make four or five separate calls into this object on
+   * every customer message - suspension, spend gate, team trigger budget,
+   * metered?, consumeRun. Every customer of every agent on a team funnels
+   * through this one Durable Object, so that was the team's ceiling. Now it is
+   * one call, all local SQLite.
+   *
+   * WHAT CHANGED IN THE BILLING, and why:
+   *
+   *   - A refused turn is no longer billed. It used to be recorded first and
+   *     gated second, so every new Google account that sent one message was a
+   *     $2 active end user even when it was refused - three throwaway accounts
+   *     were enough to use up a builder's balance and switch their agent off
+   *     for every real customer. A run is recorded only once it is admitted.
+   *   - Customer chat no longer draws on `recordTriggerFire`'s team budget.
+   *     One customer could otherwise use the whole team's hour. What bounds a
+   *     customer now is their own instance breaker
+   *     (`END_USER_INSTANCE_RUNS_PER_HOUR`) and, on a metered agent, their runs.
+   *
+   * The spend gate is read-only here and checks the month SO FAR, so the turn
+   * that takes a team over its balance is admitted and the next one is not -
+   * stale in the builder's favour, the same stance the mirrored credit takes.
+   */
+  async admitTurn(input: {
+    definitionName: string;
+    endUserId: string | null;
+  }): Promise<TurnAdmission> {
+    this.ensureReady();
+    const sql = this.sql.bind(this);
+    if (teamAgents.getAgentSuspension(sql, input.definitionName)) {
+      return { ok: false, reason: "suspended" };
+    }
+    const usage = getBillableUsage(sql, billingMonth(Date.now()));
+    if (!withinCredit(usage, this.readBillingCredit())) {
+      return { ok: false, reason: "out_of_credit" };
+    }
+    let consumed: ConsumeResult | null = null;
+    if (input.endUserId !== null && teamAgents.isAgentMetered(sql, input.definitionName)) {
+      consumed = consumeRunRow(sql, { endUserId: input.endUserId, agentName: input.definitionName });
+      if (!consumed.allowed) return { ok: false, reason: "out_of_runs", consumed };
+    }
+    recordBillableRun(sql, input.endUserId);
+    return { ok: true, consumed };
+  }
+
   /** The original name, kept so the webhook path reads the way it always did. */
   async recordWebhookFire(): Promise<boolean> {
     return this.recordTriggerFire("webhook");
   }
 
-  /**
-   * Count one run against what Stranded bills this builder for.
-   *
-   * SEPARATE FROM `recordTriggerFire` ABOVE, and the distinction is the one
-   * `recordKnowledgeIngest` already draws: that counter is a CEILING and this
-   * one is a METER. A ceiling refuses; a meter never does. Folding the two
-   * together would mean either a bill that stops counting at 200 an hour or a
-   * ceiling that cannot be raised without changing the price.
-   *
-   * RETURNS THE SPEND GATE'S ANSWER (21 Sep 2026), which is the one thing a
-   * meter is allowed to decide: not "have you used 200 this hour" but "has
-   * this month already cost more than you have". The counting still never
-   * refuses - the row is written either way, because a turn we declined still
-   * woke this Durable Object, and a bill that omits the refusals would be us
-   * paying for our own gate.
-   *
-   * ONE RPC, NOT TWO. The caller is `beforeTurn` on the hot path of every
-   * message, and folding the read into the write costs nothing: both are
-   * local SQLite on a stub the turn has already woken. Asking separately
-   * would be a second round trip for an answer that cannot change in between.
-   *
-   * `endUserId` is null for the builder's own instances.
-   */
-  async recordBillableRun(endUserId: string | null): Promise<boolean> {
-    this.ensureReady();
-    recordBillableRun(this.sql.bind(this), endUserId);
-    const usage = getBillableUsage(this.sql.bind(this), billingMonth(Date.now()));
-    return withinCredit(usage, this.readBillingCredit());
-  }
 
   /**
    * Write one tool call against the customer it ran for.
@@ -1556,10 +1591,13 @@ export class TeamDO extends Agent<Env> {
   /** The mirrored balance, or the column's default for a team `web` has never
    *  pushed to. See the column's comment. */
   private readBillingCredit(): number {
-    const row = this.sql<{ credit_cents: number }>`
-      SELECT credit_cents FROM team_settings WHERE id = 1
+    const row = this.sql<{ credit_cents: number; credit_known: number }>`
+      SELECT credit_cents, credit_known FROM team_settings WHERE id = 1
     `[0];
-    return row?.credit_cents ?? WELCOME_CREDIT_CENTS;
+    if (!row?.credit_known) return 0;
+    // No balance pushed yet means no balance. Stranded gives no free credit
+    // (owner, 23 Sep 2026).
+    return row.credit_cents;
   }
 
   /**
@@ -1576,8 +1614,8 @@ export class TeamDO extends Agent<Env> {
     this.ensureReady();
     const value = Number.isFinite(cents) ? Math.max(0, Math.floor(cents)) : 0;
     this.sql`
-      INSERT INTO team_settings (id, credit_cents) VALUES (1, ${value})
-      ON CONFLICT(id) DO UPDATE SET credit_cents = ${value}
+      INSERT INTO team_settings (id, credit_cents, credit_known) VALUES (1, ${value}, 1)
+      ON CONFLICT(id) DO UPDATE SET credit_cents = ${value}, credit_known = 1
     `;
   }
 
@@ -1612,7 +1650,11 @@ export class TeamDO extends Agent<Env> {
    */
   async recordInstanceCreation(): Promise<boolean> {
     this.ensureReady();
-    const INSTANCE_CREATIONS_PER_DAY = 100;
+    // 5,000 since 23 Sep 2026 (was a placeholder 100, which would have turned
+    // away the 101st new customer on a good launch day). Every new customer
+    // now costs the builder money and is stopped by the spend gate, so this is
+    // only an abuse ceiling on Durable Object creation.
+    const INSTANCE_CREATIONS_PER_DAY = 5000;
     const DAY_MS = 24 * 60 * 60 * 1000;
     this.sql`
       CREATE TABLE IF NOT EXISTS instance_creation_rate (
