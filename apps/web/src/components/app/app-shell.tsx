@@ -178,6 +178,7 @@ export function AppShell({
   children,
   hideNav = false,
   agent,
+  bleed = false,
 }: {
   children: ReactNode;
   // Onboarding renders inside AppShell but must not offer a way to wander
@@ -192,6 +193,8 @@ export function AppShell({
    *  would force a Suspense boundary on every page in the app, since every page
    *  is inside this shell. The page already knows the answer, so it passes it. */
   agent?: string | null;
+  /** Edge to edge, no page padding - the chat (23 Sep 2026). */
+  bleed?: boolean;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -401,6 +404,7 @@ export function AppShell({
     <>
       {identity}
       <NavShell
+        bleed={bleed}
         groups={builderNavGroups(activeAgent)}
         pathname={pathname}
         homeHref="/overview"

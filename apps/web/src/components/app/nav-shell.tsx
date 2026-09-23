@@ -201,6 +201,7 @@ export function NavShell({
   /** Drives the dot on the closed mobile menu button, so a badge inside the
    *  sheet is not invisible until it is opened. */
   hasAlert = false,
+  bleed = false,
 }: {
   groups: NavGroup[];
   pathname: string;
@@ -215,6 +216,9 @@ export function NavShell({
   navFooter?: ReactNode;
   contextLabel?: ReactNode;
   hasAlert?: boolean;
+  /** Edge to edge, no page padding: the chat covers the screen (23 Sep 2026).
+   *  Only the fixed phone bar (49px) is cleared. */
+  bleed?: boolean;
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -397,7 +401,7 @@ export function NavShell({
           )}
         </header>
 
-        <main className="px-5 pb-16 pt-20 md:px-8 md:pb-16 md:pt-7">{children}</main>
+        <main className={bleed ? "pt-[49px] md:pt-0" : "px-5 pb-16 pt-20 md:px-8 md:pb-16 md:pt-7"}>{children}</main>
       </div>
     </div>
   );

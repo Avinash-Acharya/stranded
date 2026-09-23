@@ -127,7 +127,12 @@ export default function CustomerAgentChatPage() {
           the difference between the Send button being on screen and under
           Safari's toolbar. The subtraction is `main`'s own padding:
           pt-20/pb-16 on a phone, pt-10/pb-16 from md up. */}
-      <div className="mx-auto flex h-[calc(100dvh-9rem)] min-h-[30rem] w-full max-w-4xl flex-col md:h-[calc(100dvh-6.5rem)]">
+      {/* EDGE TO EDGE since 23 Sep 2026: the shell drops its padding on this
+          page (`bleed`), so the height is the viewport minus the phone bar
+          (49px) or the desktop top bar (52px). The notices keep a padded,
+          centred column of their own. */}
+      <div className="flex h-[calc(100dvh-49px)] min-h-[30rem] w-full flex-col md:h-[calc(100dvh-52px)]">
+        <div className="mx-auto w-full max-w-3xl px-4 empty:hidden [&>*]:mb-0 [&>*]:mt-3">
         {agent?.suspended && (
           <p
             role="alert"
@@ -178,6 +183,8 @@ export default function CustomerAgentChatPage() {
         {low && typeof remaining === "number" && !agent?.suspended && (
           <LowBalanceStrip remaining={remaining} team={team} agent={agentName} topUp={topUp} />
         )}
+
+        </div>
 
         {/* `min-h-0` is what lets this shrink below its content and hand the
             overflow to the transcript's own scroll pane, instead of growing

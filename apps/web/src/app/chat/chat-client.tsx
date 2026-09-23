@@ -878,284 +878,21 @@ export default function ChatClient() {
     );
   }
 
-  return (
-    // `agent` because this page is about one agent without saying so in its
-    // path - the shell keeps the sidebar on it rather than emptying the picker
-    // the moment somebody opens a chat.
-    <AppShell agent={agentName}>
-      {/* NO PageHeader (23 Sep 2026). The page's title WAS the agent, drawn
-          as a 20px line of text with a "Live" eyebrow over it and the
-          connection state as a lowercase badge beside it - a settings-page
-          header on the one screen that is a conversation. The header is the
-          agent itself now: its face at a size somebody can actually read, its
-          name, and the team it belongs to. */}
-      <div className="mx-auto flex h-[calc(100vh-9rem)] w-full max-w-5xl flex-col xl:max-w-6xl 2xl:max-w-7xl">
-      <Card className="mb-3 flex flex-1 flex-col overflow-hidden">
-        <div className="flex items-center gap-4 border-b border-border px-5 py-4">
-          <LiveBlobatar
-            seed={agentSeed(org.slug, agentName)}
-            size={64}
-            pinned={awaitingReply ? thinking : undefined}
-          />
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate font-sans text-lg font-semibold leading-tight tracking-tight">
-              {agentDisplayName ?? agentName}
-            </h1>
-            {awaitingReply ? (
-              <p className="mt-1 flex items-center gap-1.5 truncate text-[12px] leading-tight text-muted-foreground">
-                <span
-                  aria-hidden
-                  className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
-                />
-                <span className="truncate">{stage ?? "Thinking…"}</span>
-                {turnStartedAt !== null && (
-                  <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
-                    {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
-                  </span>
-                )}
-              </p>
-            ) : (
-              /* WHOSE AGENT THIS IS. The team name is prose and the agent's
-                 registry name is an id, so only the second is mono. */
-              <p className="mt-1 truncate text-[12px] leading-tight text-muted-foreground">
-                {org.name || org.slug} · <span className="font-mono">{agentName}</span>
-              </p>
-            )}
-          </div>
-          {/* The socket matters exactly when it is broken: a badge reading
-              "open" 99% of the time spends the best row on the page saying
-              nothing. The strip below still appears in full when there is
-              something to say. */}
-          {status !== "open" && <Badge tone={STATUS_TONE[status]}>{status}</Badge>}
-          {selectableAgents.length > 1 && (
-            <Button variant="outline" size="sm" onClick={() => router.push("/chat")}>
-              Switch agent
-            </Button>
-          )}
-          {canClearChat && displayMessages.length > 0 && (
-            <Button variant="outline" size="sm" disabled={clearing} onClick={clearChat}>
-              {clearing ? "Clearing…" : "Clear chat"}
-            </Button>
-          )}
-        </div>
+  const title = agentDisplayName ?? agentName;
+  const face = agentSeed(org.slug, agentName);
+  const hasMessages = displayMessages.length > 0;
 
-        {/* Was a bare "couldn't connect" paragraph shown only for `error`,
-            with no way to act on it but a page reload - and nothing at all
-            for a plain `closed`, which is what an idle-dropped socket
-            actually produces. This covers every not-open state, says which
-            one it is, and always offers the one thing that helps. */}
-        {status !== "open" && status !== "connecting" && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-line bg-warn-soft px-5 py-2.5">
-            <p className="text-[13px] leading-relaxed text-warn">
-              {status === "reconnecting"
-                ? "Connection dropped — reconnecting…"
-                : gaveUpReconnecting
-                  ? "Still cannot reach this agent. It may have been deleted."
-                  : "Not connected."}
-            </p>
-            <div className="flex items-center gap-3">
-              <Button size="sm" variant="outline" onClick={reconnectNow}>
-                Retry now
-              </Button>
-              {gaveUpReconnecting && (
-                <Link href="/overview" className="text-[13px] underline-offset-4 hover:underline">
-                  Overview
-                </Link>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Chat load/scroll UX: this inner pane, not the page, scrolls - a
-            fixed-height viewport is what makes both loadEarlier's scroll-
-            preservation math and the stick-to-bottom auto-follow above
-            well-defined (the same contained-scroll-pane shape every chat
-            client uses, rather than the whole page growing forever). */}
-        <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
-          {hasEarlierMessages && (
-            <div className="border-b border-border p-3 text-center">
-              <button
-                type="button"
-                onClick={loadEarlier}
-                className="text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-              >
-                Load earlier messages
-              </button>
-            </div>
-          )}
-
-          {status === "open" && displayMessages.length === 0 && (
-            <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
-              <LiveBlobatar
-                seed={agentSeed(org.slug, agentName)}
-                size={128}
-                pinned={awaitingReply ? thinking : undefined}
-                className="mb-4"
-              />
-              <p className="mb-1 font-sans text-lg font-semibold">
-                {agentDisplayName ?? agentName}
-              </p>
-              <p className="max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                Tell it what the job is, in your own words. If you have not connected an LLM key,{" "}
-                <a href="/onboarding" className="underline underline-offset-2">
-                  add one
-                </a>{" "}
-                first.
-              </p>
-            </div>
-          )}
-
-          {/* BUBBLES, AND A SIDE EACH (23 Sep 2026). What was here was a stack
-              of full-width rows separated by hairlines, each labelled in 11px
-              uppercase mono with the literal role string - "assistant" - and
-              the assistant's rows tinted. Nothing about it said
-              "conversation", and the label said the model's word for itself
-              rather than the agent's name.
-
-              The agent's answer keeps a bubble but not a narrow one: an answer
-              carries code fences and tables, so it is `w-fit` up to 80ch and
-              its own <pre> scrolls inside it. */}
-          <div className="flex flex-col gap-5 px-4 py-5 md:px-5">
-            {windowedMessages.map((m) => {
-              const text = m.parts
-                .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                .map((p) => p.text)
-                .join("");
-              if (m.role === "user") {
-                // On a one-person team every message on this side is the
-                // reader's own and a name over it is noise. On a real team -
-                // or for the scheduler's synthetic prompt - it is the only
-                // thing that says who spoke.
-                const named =
-                  teamMembers.length > 1 || m.metadata?.senderId === SCHEDULER_SENDER_ID;
-                return (
-                  <div key={m.id} className="flex flex-col items-end gap-1">
-                    {named && (
-                      <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted-foreground">
-                        <LiveBlobatar seed={senderBlobSeed(m)} size={18} />
-                        <span className="truncate">{senderLabel(m)}</span>
-                      </div>
-                    )}
-                    <div className="max-w-[85%] rounded-lg rounded-br-xs bg-accent px-3.5 py-2.5 text-sm leading-relaxed text-white">
-                      <ChatMarkdown text={text} />
-                    </div>
-                  </div>
-                );
-              }
-              return (
-                <div key={m.id} className="flex items-start gap-3">
-                  {/* `thinking`, and the ambient idle with it, only on the
-                      message being streamed: a finished answer whose face is
-                      still pondering reads as an agent stuck on it. */}
-                  <LiveBlobatar
-                    seed={agentSeed(org.slug, agentName)}
-                    size={34}
-                    pinned={m === streamingMessage && awaitingReply ? thinking : undefined}
-                  />
-                  <div className="min-w-0 flex-1">
-                    {text.trim() && (
-                      <div className="w-fit max-w-full rounded-lg rounded-bl-xs border border-border bg-sunken px-3.5 py-2.5 text-sm leading-relaxed lg:max-w-[80ch]">
-                        <ChatMarkdown text={text} />
-                      </div>
-                    )}
-                    {m.parts.map((p, i) => {
-                      if (
-                        p.type === "tool-propose_config" &&
-                        p.state === "output-available" &&
-                        !(p.output as { incomplete?: boolean } | undefined)?.incomplete
-                      ) {
-                        return (
-                          <ProposeConfigCard
-                            key={p.toolCallId ?? i}
-                            input={(p.output ?? p.input) as ProposedConfig}
-                            currentAgentName={agentName}
-                            toolCallId={p.toolCallId}
-                            appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
-                            onError={sendText}
-                          />
-                        );
-                      }
-                      return null;
-                    })}
-                    {/* Makes a turn that included a memory write (the
-                        framework's own set_context tool) visible in the
-                        finished transcript. One indicator per message, not one
-                        per tool call: the model can call set_context more than
-                        once in a single turn. */}
-                    {m.parts.some(
-                      (p) => p.type === "tool-set_context" && p.state === "output-available",
-                    ) && (
-                      <p className="mt-2 block w-fit rounded-md border border-border bg-sunken px-2 py-1 text-[12px] text-muted-foreground">
-                        Updated memory
-                      </p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* THE WORK, IN SEQUENCE. One block for the whole turn rather than
-                a line inside each message: the steps belong to the turn, not
-                to whichever chunk happened to arrive first, and keeping them
-                in one place is what lets the trail stay on screen after the
-                answer lands instead of being wiped by it. */}
-            {(awaitingReply || (steps.length > 0 && displayMessages.length > 0)) && (
-              <div className="flex items-start gap-3">
-                <LiveBlobatar
-                  seed={agentSeed(org.slug, agentName)}
-                  size={34}
-                  pinned={awaitingReply ? thinking : undefined}
-                  className={awaitingReply ? undefined : "opacity-50"}
-                />
-                <div className="min-w-0 flex-1 pt-1.5">
-                  <TurnSteps
-                    steps={steps}
-                    working={awaitingReply}
-                    stage={stage}
-                    turnStartedAt={turnStartedAt}
-                    now={nowTick}
-                  />
-                  {/* Long turns are real (a cold DO, a slow provider, a tool
-                      round-trip), and the honest thing is to say so rather
-                      than let the person conclude it has hung. */}
-                  {awaitingReply && turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
-                      Still working — long tool calls and cold starts can take a minute.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* A failed turn used to leave the transcript looking untouched.
-                Rendered in the scroll flow, after the last message, so it
-                reads as the answer to what was just sent. */}
-            {turnError && (
-              <div className="rounded-lg border border-err-line bg-err-soft px-4 py-3">
-                <p className="text-sm leading-relaxed text-err">{turnError}</p>
-                <button
-                  type="button"
-                  onClick={() => setTurnError(null)}
-                  className="mt-2 text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
-
-      {/* ONE FIELD, NOT A ROW OF CONTROLS. The same composer the customer's
-          chat settled on: type in the middle, send as a round button on the
-          right that lights up when there is something to send. Enter sends,
-          Shift+Enter is a newline - this was a one-line <input> that could not
-          hold a second paragraph at all. */}
+  // THE INPUT, in one of two places (23 Sep 2026): under the big face on an
+  // empty chat, docked at the bottom once there is a conversation. One
+  // surface, no border - type in the middle, send on the right. Enter sends,
+  // Shift+Enter is a newline.
+  const composer = (
+    <div className="w-full">
       <form
         onSubmit={send}
         className={cn(
-          "flex items-end gap-1.5 rounded-lg border border-border-strong bg-card p-1.5",
-          "transition-colors focus-within:border-foreground",
+          "flex items-end gap-1.5 rounded-lg bg-card p-2 shadow-raise",
+          "ring-accent/40 transition-shadow focus-within:ring-2",
         )}
       >
         <textarea
@@ -1165,30 +902,28 @@ export default function ChatClient() {
           onKeyDown={onComposerKeyDown}
           rows={1}
           autoComplete="off"
-          // Empty-state chat copy offers a couple of example jobs as
-          // placeholder text only - never a second selectable canned template.
-          // Once a conversation exists the generic placeholder is enough.
+          // Example jobs as placeholder text only - never a second selectable
+          // canned template.
           placeholder={
-            displayMessages.length === 0
-              ? `e.g. "Watch our Sentry project and summarize new issues every morning"`
-              : `Message ${agentDisplayName ?? agentName}…`
+            hasMessages
+              ? `Message ${title}`
+              : `e.g. "Watch our Sentry project and summarize new issues every morning"`
           }
-          aria-label={`Message ${agentDisplayName ?? agentName}`}
+          aria-label={`Message ${title}`}
           className={cn(
-            "min-h-[36px] flex-1 resize-none bg-transparent px-2 py-2",
-            "font-sans text-sm leading-relaxed text-foreground placeholder:text-muted-foreground",
+            "min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2.5",
+            "font-sans text-[15px] leading-relaxed text-foreground placeholder:text-muted-foreground",
             "outline-none",
           )}
         />
-        {/* Never disabled on a closed socket: sendText() reconnects first, so
-            disabling here would be a dead end needing a page reload. */}
+        {/* Never disabled on a closed socket: sendText() reconnects first. */}
         <button
           type="submit"
           disabled={!input.trim()}
           aria-label="Send"
           title="Send"
           className={cn(
-            "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors",
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors",
             "bg-foreground text-background hover:opacity-90",
             "disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground",
           )}
@@ -1196,9 +931,232 @@ export default function ChatClient() {
           <ArrowUp className="h-4 w-4" aria-hidden />
         </button>
       </form>
-      <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted-foreground">
+      <p className="mt-2 hidden text-center text-[11px] leading-relaxed text-muted-foreground sm:block">
         Enter to send, Shift + Enter for a new line
       </p>
+    </div>
+  );
+
+  return (
+    // `agent` because this page is about one agent without saying so in its
+    // path. `bleed` because the chat covers the screen (23 Sep 2026, "Stage"):
+    // no card, no borders, the agent's face pinned at the top big enough to
+    // read its expression while it thinks. Height is the viewport minus the
+    // phone bar (49px) or the desktop top bar (52px).
+    <AppShell agent={agentName} bleed>
+      <div className="relative flex h-[calc(100dvh-49px)] min-h-[30rem] w-full flex-col md:h-[calc(100dvh-52px)]">
+        {/* The controls, top-right on both the empty chat and the
+            conversation. The status only shows while something is wrong. */}
+        <div className="absolute right-3 top-3 z-30 flex items-center gap-2">
+          {status !== "open" && <Badge tone={STATUS_TONE[status]}>{status}</Badge>}
+          {selectableAgents.length > 1 && (
+            <Button variant="ghost" size="sm" onClick={() => router.push("/chat")}>
+              Switch agent
+            </Button>
+          )}
+          {canClearChat && hasMessages && (
+            <Button variant="ghost" size="sm" disabled={clearing} onClick={clearChat}>
+              {clearing ? "Clearing…" : "Clear chat"}
+            </Button>
+          )}
+        </div>
+
+        {/* Every not-open state, which one it is, and the one thing that
+            helps. */}
+        {status !== "open" && status !== "connecting" && (
+          <div className="mx-auto w-full max-w-3xl px-4 pt-14">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-warn-soft px-4 py-2.5">
+              <p className="text-[13px] leading-relaxed text-warn">
+                {status === "reconnecting"
+                  ? "Connection dropped — reconnecting…"
+                  : gaveUpReconnecting
+                    ? "Still cannot reach this agent. It may have been deleted."
+                    : "Not connected."}
+              </p>
+              <div className="flex items-center gap-3">
+                <Button size="sm" variant="outline" onClick={reconnectNow}>
+                  Retry now
+                </Button>
+                {gaveUpReconnecting && (
+                  <Link href="/overview" className="text-[13px] underline-offset-4 hover:underline">
+                    Overview
+                  </Link>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!hasMessages ? (
+          /* THE EMPTY CHAT IS THE FACE, with the input right under it. */
+          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-10 pt-12 text-center">
+            <LiveBlobatar seed={face} size={168} pinned={awaitingReply ? thinking : undefined} />
+            <p className="mt-5 text-balance text-2xl font-light tracking-tight text-foreground">
+              {title}
+            </p>
+            <p className="mt-2 max-w-md text-balance text-[14px] leading-relaxed text-muted-foreground">
+              Tell it what the job is, in your own words. If you have not connected an LLM key,{" "}
+              <a href="/onboarding" className="underline underline-offset-2">
+                add one
+              </a>{" "}
+              first.
+            </p>
+            <div className="mt-8 w-full max-w-2xl text-left">{composer}</div>
+            {turnError && (
+              <p role="alert" className="mt-3 max-w-2xl rounded-md bg-err-soft px-4 py-2.5 text-[13px] leading-relaxed text-err">
+                {turnError}
+              </p>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* This pane scrolls, not the page - which is what makes
+                loadEarlier's scroll maths and stick-to-bottom well defined. */}
+            <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
+              {/* THE STAGE: the face, pinned, fading into the transcript
+                  rather than sitting on a bar. */}
+              <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-75% to-transparent px-4 pb-6 pt-4">
+                <LiveBlobatar seed={face} size={92} pinned={awaitingReply ? thinking : undefined} />
+                <h1 className="mt-2 text-[15px] font-semibold leading-tight tracking-tight text-foreground">
+                  {title}
+                </h1>
+                {awaitingReply ? (
+                  <p className="mt-1 flex h-[18px] items-center gap-1.5 text-[13px] leading-tight text-muted-foreground">
+                    <span aria-hidden className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
+                    <span className="truncate">{stage ?? "Thinking…"}</span>
+                    {turnStartedAt !== null && (
+                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
+                        {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
+                      </span>
+                    )}
+                  </p>
+                ) : (
+                  /* WHOSE AGENT THIS IS. The team name is prose and the
+                     registry name is an id, so only the second is mono. */
+                  <p className="mt-1 h-[18px] truncate text-[13px] leading-tight text-muted-foreground">
+                    {org.name || org.slug} · <span className="font-mono text-[12px]">{agentName}</span>
+                  </p>
+                )}
+              </div>
+
+              {hasEarlierMessages && (
+                <div className="pb-2 text-center">
+                  <button
+                    type="button"
+                    onClick={loadEarlier}
+                    className="text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    Load earlier messages
+                  </button>
+                </div>
+              )}
+
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
+                {windowedMessages.map((m) => {
+                  const text = m.parts
+                    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                    .map((p) => p.text)
+                    .join("");
+                  if (m.role === "user") {
+                    // On a one-person team every message on this side is the
+                    // reader's own and a name over it is noise. On a real team -
+                    // or for the scheduler's synthetic prompt - it is the only
+                    // thing that says who spoke.
+                    const named =
+                      teamMembers.length > 1 || m.metadata?.senderId === SCHEDULER_SENDER_ID;
+                    return (
+                      <div key={m.id} className="flex flex-col items-end gap-1">
+                        {named && (
+                          <div className="flex items-center gap-1.5 pr-1 text-[11px] text-muted-foreground">
+                            <LiveBlobatar seed={senderBlobSeed(m)} size={18} />
+                            <span className="truncate">{senderLabel(m)}</span>
+                          </div>
+                        )}
+                        <div className="max-w-[85%] rounded-lg rounded-br-xs bg-foreground px-3.5 py-2.5 text-[15px] leading-relaxed text-background">
+                          <ChatMarkdown text={text} />
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    /* THE AGENT'S ANSWER: full width, no bubble, no face beside
+                       it - the face is on the stage. Answers carry code fences
+                       and tables, and a tinted box is where both break. */
+                    <div key={m.id} className="min-w-0">
+                      {text.trim() && (
+                        <div className="max-w-[72ch] text-[15px] leading-relaxed">
+                          <ChatMarkdown text={text} />
+                        </div>
+                      )}
+                      {m.parts.map((p, i) => {
+                        if (
+                          p.type === "tool-propose_config" &&
+                          p.state === "output-available" &&
+                          !(p.output as { incomplete?: boolean } | undefined)?.incomplete
+                        ) {
+                          return (
+                            <ProposeConfigCard
+                              key={p.toolCallId ?? i}
+                              input={(p.output ?? p.input) as ProposedConfig}
+                              currentAgentName={agentName}
+                              toolCallId={p.toolCallId}
+                              appliedTo={p.toolCallId ? appliedProposals[p.toolCallId] : undefined}
+                              onError={sendText}
+                            />
+                          );
+                        }
+                        return null;
+                      })}
+                      {/* A turn that included a set_context write, once per
+                          message - the model can call it more than once. */}
+                      {m.parts.some(
+                        (p) => p.type === "tool-set_context" && p.state === "output-available",
+                      ) && (
+                        <p className="mt-2 block w-fit rounded-md bg-muted px-2 py-1 text-[12px] text-muted-foreground">
+                          Updated memory
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* THE WORK, IN SEQUENCE: one block for the whole turn, and it
+                    stays after the answer lands. */}
+                {(awaitingReply || steps.length > 0) && (
+                  <div className={cn("min-w-0", !awaitingReply && "opacity-60")}>
+                    <TurnSteps
+                      steps={steps}
+                      working={awaitingReply}
+                      stage={stage}
+                      turnStartedAt={turnStartedAt}
+                      now={nowTick}
+                    />
+                    {awaitingReply && turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
+                      <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                        Still working — long tool calls and cold starts can take a minute.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {turnError && (
+                  <div className="rounded-lg bg-err-soft px-4 py-3">
+                    <p className="text-sm leading-relaxed text-err">{turnError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setTurnError(null)}
+                      className="mt-2 text-[13px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-1 md:px-6">{composer}</div>
+          </>
+        )}
       </div>
     </AppShell>
   );

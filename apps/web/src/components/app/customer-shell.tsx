@@ -235,6 +235,7 @@ export function CustomerShell({
       />
       <NavShell
         groups={groups}
+        bleed={insideAgent && currentTab === DEFAULT_CUSTOMER_TAB}
         pathname={pathname}
         // Home is the account, always - the agent's own "home" is the Chat
         // row two lines below, and a logo that means different things on
