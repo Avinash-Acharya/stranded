@@ -59,7 +59,6 @@ import {
   type AgentTaskRow,
   agentPurpose,
   buildScheduledTasks,
-  buildTaskMessageWithKnowledge,
   DEFAULT_ENABLED_VENDOR_IDS,
   DEFAULT_LLM_CREDENTIAL_ID,
   DEFAULT_PROFILE_TOOL_IDS,
@@ -69,7 +68,6 @@ import {
   endUserWebhooksFromRow,
   endUserUploadsFromRow,
   estimateTokens,
-  extractSearchKeywords,
   llmCredentialIdFromRow,
   parseRecommendedConnections,
   type RecommendedConnection,
@@ -204,7 +202,6 @@ import {
   selectExpiredMessageIds,
   type RetentionMessageRow,
 } from "./chat-retention";
-import { extractAndWriteMemory } from "./memory";
 import { STRANDED_MCP_TOOL_NAMES, createStrandedMcpServer } from "./mcp-server";
 import { STRANDED_END_USER_MCP_TOOL_NAMES, createEndUserMcpServer } from "./mcp-end-user";
 import { claimEndUserInstance } from "./end-user-instance";
@@ -235,7 +232,6 @@ import { createTeamMcpOAuthStorage, isDeadGrantError, saveStaticOAuthClient, Ven
 import { getPlatformDO, getPlatformSecret, PlatformDO, type PlatformVendorRow } from "./platform";
 import {
   END_USER_ATTRIBUTION,
-  EXTRACTOR_ATTRIBUTION,
   SCHEDULER_ATTRIBUTION,
   TeamDO,
   type CustomMcpServerRow,
@@ -269,7 +265,7 @@ import {
 import { browserToolsFor } from "./browser-tools";
 import { sandboxAccessFromRow, sandboxLimitMessage } from "./sandbox-access";
 import { runCodeTool, type SandboxRunner } from "./tools/run-code";
-import { collectRetrievedText, searchKnowledgeTool } from "./tools/search-knowledge";
+import { searchKnowledgeTool } from "./tools/search-knowledge";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
 import { exportFileName, exportJsonChunks, type ExportSource } from "./agent-export";
 import { extractKnowledgeSource } from "./knowledge-source";
@@ -296,7 +292,6 @@ import { extractKnowledgeSource } from "./knowledge-source";
 export { CodemodeRuntime } from "@cloudflare/codemode";
 export { TeamDO } from "./team";
 export { PlatformDO } from "./platform";
-export { RunAgentApprovalWorkflow } from "./workflows/run-agent-approval";
 
 /** One row, id = 1 - this agent's own inbound webhook trigger. */
 interface WebhookRow {
@@ -577,46 +572,6 @@ export type SlackDeliveryDecision =
   | { ok: true; challenge: string }
   | { ok: true; instanceKey?: string };
 
-/**
- * The KB's "TeamSearchProvider" (§9a.4). Cloudflare's own `AgentSearchProvider`
- * needs a synchronous `.sql` over its own DO's storage, so it can't be pointed
- * at a different Durable Object directly — this is a thin `SearchProvider`
- * that RPCs into the Team DO, which holds the real provider instance.
- *
- * Deliberately **read/search only** — no `set()`. `SearchProvider.set` is
- * optional, but implementing it here would give the live model an ungated
- * `set_context`-equivalent tool for team knowledge. CLAUDE.md's closed
- * decisions are explicit: "Never let the model write freely into team
- * memory" — per §9a.6, team knowledge is written by "end-of-run extraction,
- * gated" (the four rules), not mid-turn by the model. That's Block 5's write
- * path, calling `TeamDO.setKnowledgeEntry` directly, server-side — not this
- * provider. (An earlier version of this file exposed `.set()` here; testing
- * it showed the model choosing it over the agent-scoped `memory` block for
- * a plain "remember this" request, silently doing exactly what the KB
- * forbids. Caught before it shipped, not after.)
- */
-class TeamSearchProvider implements SearchProvider {
-  constructor(
-    private team: DurableObjectStub<TeamDO>,
-    private teamId: string,
-  ) {}
-
-  get() {
-    return this.team.getKnowledgeSummary();
-  }
-
-  search(query: string) {
-    console.log("[TEAM_KNOWLEDGE] search fired", { teamId: this.teamId, query });
-    return this.team.searchKnowledge(query);
-  }
-}
-
-function teamSoul(team: DurableObjectStub<TeamDO>): ContextProvider {
-  return {
-    get: () => team.getSoul(),
-  };
-}
-
 // Live-caught (Aug 2026): a user connected a custom GitHub MCP server with
 // their own token, then asked "is this my account" - the model had no
 // authenticated-identity tool call it was steered toward, so it ran a plain
@@ -725,61 +680,6 @@ const AGENT_GUARDRAILS =
 // (node_modules/agents/dist/client-zqKcsyFa.js, getAITools).
 function mcpToolKey(serverId: string, toolName: string): string {
   return `tool_${serverId.replace(/-/g, "")}_${toolName}`;
-}
-
-// Row 13 of the memory build-out - the DO-dependent half of deterministic
-// pre-search; extractSearchKeywords/buildTaskMessageWithKnowledge
-// (agent-profile.ts) are the pure half, unit-tested there without a
-// Workers runtime. Runs one `searchKnowledgeSilently` call per extracted
-// keyword (bounded by extractSearchKeywords' own `max`) rather than one call
-// with the whole prompt, since AgentSearchProvider ANDs every word of a
-// single query together - merges hits across calls, deduped by their full
-// "[key]\ncontent" block (searchKnowledgeSilently's own return format),
-// capped at MAX_PRESEARCH_RESULTS so a task with many broadly-matching
-// keywords can't balloon the submitted message. This is a *merge* cap across
-// however many keyword calls ran, separate from knowledge-decay.ts's
-// SEARCH_RESULT_LIMIT, which bounds one call's own FTS query.
-const MAX_PRESEARCH_RESULTS = 10;
-
-// KB §13, re-verification 2026-08-25: this block's real token cost (not just
-// its result count) is what tripped a real BYOK provider's per-minute rate
-// limit mid-test (Groq, 8,000 TPM, at 124 real team-knowledge entries) - the
-// MAX_PRESEARCH_RESULTS cap above bounds how many blocks get merged in, but
-// says nothing about how large any one of them is, so a handful of long
-// entries can still blow the budget. This is the separate hard ceiling the
-// KB asked for: a token budget on top of the result-count cap, using the
-// same estimate the SDK's own maxTokens enforcement uses elsewhere
-// (estimateTokens, agent-profile.ts) so this cap agrees with the accounting
-// that actually measured the problem. Deliberately well below
-// COMPACTION_TOKEN_THRESHOLD/TOKEN_CEILING (below) - this is one input to a
-// turn's total token cost, not the whole budget.
-const MAX_PRESEARCH_TOKENS = 1500;
-
-async function fetchDeterministicKnowledgeContext(
-  team: DurableObjectStub<TeamDO>,
-  promptText: string,
-): Promise<string | null> {
-  const seen = new Map<string, string>();
-  for (const keyword of extractSearchKeywords(promptText)) {
-    // searchKnowledgeSilently, not searchKnowledge: this runs unattended, on
-    // every scheduled task, on keywords the model never chose - counting it
-    // as "use" for rule 4's decay would let the scheduler quietly keep
-    // facts alive that no human, and no model by its own choice, ever
-    // actually looked at (team.ts's own comment on the split).
-    const hit = await team.searchKnowledgeSilently(keyword);
-    if (!hit) continue;
-    for (const block of hit.split("\n\n")) seen.set(block, block);
-  }
-  if (seen.size === 0) return null;
-  const blocks: string[] = [];
-  let tokens = 0;
-  for (const block of Array.from(seen.values()).slice(0, MAX_PRESEARCH_RESULTS)) {
-    const blockTokens = estimateTokens(block);
-    if (blocks.length > 0 && tokens + blockTokens > MAX_PRESEARCH_TOKENS) break;
-    blocks.push(block);
-    tokens += blockTokens;
-  }
-  return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
 // The catalog as the prompt sees it: id + label only, never a URL and never
@@ -928,14 +828,8 @@ function builderModeInstructions(
   "either [] or [\"imap\"], nothing else - never \"chat_send\", \"memory_store\", \"sentry\", " +
   "or any other vendor/action name). Whatever a task's own reply says already IS the chat " +
   "log, automatically, the moment the run finishes - there is no separate step or tool for " +
-  "\"posting\" it. A short summary of durable, still-relevant facts is likewise written to " +
-  "team memory automatically after every run, also with no tool call - but it is a memory of " +
-  "standing facts/policies, not a per-incident audit trail, so a one-off report like \"found " +
-  "3 errors\" is filtered out on purpose and won't be retained there. If a task's job is to " +
-  "log something so it can be reviewed later, write the prompt to just state the finding " +
-  "clearly in its reply (that becomes the chat record) - don't tell it to \"save to memory\" " +
-  "expecting to look up individual past incidents later; point back at this task's own chat " +
-  "thread for that instead.\n\n" +
+  "\"posting\" it. If a task's job is to log something for later review, write the prompt " +
+  "to state the finding clearly in its reply - that reply is the record.\n\n" +
   "A running task can manage its own schedule directly, no human confirmation needed: " +
   "pause_task turns its own schedule off (\"alert once, then stop until asked again\"); " +
   "resume_task turns it back on (e.g. from a follow-up task created for that purpose); " +
@@ -3445,17 +3339,6 @@ export class StrandedAgent extends Think<Env> {
   // See `runWasBillable` for why a turn of pure conversation is free.
   private _turnUsedTool = false;
 
-  // Knowledge ingestion (Tier 1, pivot doc §9): the passages this turn's
-  // `search_knowledge` calls returned, accumulated by the tool's own execute
-  // and read-and-cleared by onChatResponse. Exactly the `_turnUsage` pattern
-  // directly above, with the same hibernation argument - a tool call and the
-  // onChatResponse closing that turn are one continuous execution.
-  //
-  // It exists for the memory gate, not for the model: see
-  // tools/search-knowledge.ts's `collectRetrievedText` for why a turn that
-  // read the builder's documents must not have them mined back into team
-  // memory.
-  private _turnRetrievedText: string[] = [];
 
   private agentMetaReady = false;
   // Block 10 bugfix: currentUserId was a plain field, set correctly in
@@ -4299,141 +4182,6 @@ export class StrandedAgent extends Think<Env> {
   // run would fail instead of just doing the work.
   private isUnattendedRun(): boolean {
     return this.currentRunKind !== undefined || this.hasApprovedRunKind();
-  }
-
-  // Block 12: one mutable row per run_agent approval request - doubles as
-  // the "pending approvals" list (no distinct "waiting" status exists on a
-  // parked Workflow; confirmed empirically via a throwaway spike, see KB
-  // §14 item 12's log) and the status `get_task` reports back. Separate from
-  // `approval_audit` below, which is the immutable decision record KB §11a.9
-  // asks for - this table is mutable and reflects only the latest state.
-  private approvalsReady = false;
-  private ensureApprovalsReady(): void {
-    if (this.approvalsReady) return;
-    this.sql`
-      CREATE TABLE IF NOT EXISTS run_agent_approvals (
-        workflow_id  TEXT PRIMARY KEY,
-        status       TEXT NOT NULL,
-        input_json   TEXT NOT NULL,
-        requested_by TEXT NOT NULL,
-        decided_by   TEXT,
-        reason       TEXT,
-        reply        TEXT,
-        created_at   TEXT NOT NULL DEFAULT (datetime('now')),
-        updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `;
-    this.sql`
-      CREATE TABLE IF NOT EXISTS approval_audit (
-        id           TEXT PRIMARY KEY,
-        workflow_id  TEXT NOT NULL,
-        action_name  TEXT NOT NULL,
-        decision     TEXT NOT NULL,
-        requested_by TEXT NOT NULL,
-        decided_by   TEXT,
-        reason       TEXT,
-        created_at   TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `;
-    this.approvalsReady = true;
-  }
-
-  // Called from mcp-server.ts's run_agent tool when the caller is a member.
-  // Returns immediately - never blocks on the approval itself (an MCP tool
-  // call blocking for up to 24h would make retries/timeouts unworkable on
-  // the client side; the caller polls via get_task/getRunAgentApproval).
-  async requestRunAgentApproval(text: string, requestedBy: string): Promise<string> {
-    this.ensureApprovalsReady();
-    const workflowId = await this.runWorkflow("RUN_AGENT_APPROVAL", { text, requestedBy });
-    this.sql`
-      INSERT INTO run_agent_approvals (workflow_id, status, input_json, requested_by)
-      VALUES (${workflowId}, 'pending', ${JSON.stringify({ text })}, ${requestedBy})
-    `;
-    return workflowId;
-  }
-
-  getRunAgentApproval(workflowId: string) {
-    this.ensureApprovalsReady();
-    return (
-      this.sql`SELECT * FROM run_agent_approvals WHERE workflow_id = ${workflowId}`[0] ?? null
-    );
-  }
-
-  listPendingRunAgentApprovals() {
-    this.ensureApprovalsReady();
-    return this.sql`
-      SELECT * FROM run_agent_approvals WHERE status = 'pending' ORDER BY created_at DESC
-    `;
-  }
-
-  // Called from the web Approvals UI's decision route. Idempotent against a
-  // double-click/race: a row that's no longer 'pending' is a no-op, not an
-  // error, mirroring Think's own approveExecution() contract. `decidedBy`
-  // must always be resolveIdentity()'s verified userId - never trust a
-  // client-supplied value here, the entire point of this table existing
-  // separately from Workflows' own caller-suppliable approve metadata.
-  async decideRunAgentApproval(
-    workflowId: string,
-    decision: "approved" | "rejected",
-    decidedBy: string,
-    reason?: string,
-  ): Promise<{ status: "ok" | "error" }> {
-    this.ensureApprovalsReady();
-    const row = this.getRunAgentApproval(workflowId) as { status: string; requested_by: string } | null;
-    if (!row || row.status !== "pending") return { status: "error" };
-
-    if (decision === "approved") {
-      await this.approveWorkflow(workflowId, { reason });
-    } else {
-      await this.rejectWorkflow(workflowId, { reason });
-    }
-    this.sql`
-      UPDATE run_agent_approvals
-      SET status = ${decision}, decided_by = ${decidedBy}, reason = ${reason ?? null},
-          updated_at = datetime('now')
-      WHERE workflow_id = ${workflowId}
-    `;
-    this.sql`
-      INSERT INTO approval_audit (id, workflow_id, action_name, decision, requested_by, decided_by, reason)
-      VALUES (${crypto.randomUUID()}, ${workflowId}, 'run_agent', ${decision}, ${row.requested_by}, ${decidedBy}, ${reason ?? null})
-    `;
-    return { status: "ok" };
-  }
-
-  // Fires automatically once RunAgentApprovalWorkflow's run() calls
-  // step.reportComplete() after a successful approval + turn (confirmed via
-  // spike: completion is NOT automatic, unlike error reporting below - the
-  // workflow must call it explicitly).
-  async onWorkflowComplete(workflowName: string, workflowId: string, result?: unknown) {
-    if (workflowName !== "RUN_AGENT_APPROVAL") return;
-    this.ensureApprovalsReady();
-    const reply = (result as { reply?: string } | undefined)?.reply ?? null;
-    this.sql`
-      UPDATE run_agent_approvals SET reply = ${reply}, updated_at = datetime('now')
-      WHERE workflow_id = ${workflowId}
-    `;
-  }
-
-  // Fires automatically on an unhandled throw inside run() - confirmed via
-  // spike to cover both rejectWorkflow() (WorkflowRejectedError) and a
-  // timeout (WorkflowTimeoutError), with no separate scheduled sweep needed.
-  // Only the timeout case needs handling here: a reject already gets its
-  // approval_audit row written synchronously by decideRunAgentApproval
-  // above, so this only acts when the row is still 'pending' - nobody ever
-  // decided.
-  async onWorkflowError(workflowName: string, workflowId: string, error: string) {
-    if (workflowName !== "RUN_AGENT_APPROVAL") return;
-    this.ensureApprovalsReady();
-    const row = this.getRunAgentApproval(workflowId) as { status: string; requested_by: string } | null;
-    if (!row || row.status !== "pending") return;
-    this.sql`
-      UPDATE run_agent_approvals SET status = 'expired', reason = ${error}, updated_at = datetime('now')
-      WHERE workflow_id = ${workflowId}
-    `;
-    this.sql`
-      INSERT INTO approval_audit (id, workflow_id, action_name, decision, requested_by, decided_by, reason)
-      VALUES (${crypto.randomUUID()}, ${workflowId}, 'run_agent', 'expired', ${row.requested_by}, NULL, ${error})
-    `;
   }
 
   // ---------------------------------------------------------------- webhook
@@ -6035,12 +5783,7 @@ export class StrandedAgent extends Think<Env> {
     this.currentRunKind = "scheduled";
     this.currentTaskName = row.name;
     this.currentTaskId = row.id;
-    // Row 13: same deterministic pre-search as getScheduledTasks()'s real
-    // `submit` handler - a manual "Run now" click runs the exact same
-    // prompt an unattended fire would, so it needs the same fix, not a
-    // second policy for what's otherwise identical.
-    const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
-    const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
+    const text = row.prompt;
     // channel: "schedule" - a manual "Run now" click runs the same task
     // prompt an unattended fire would (the comment above), so it gets the
     // same treatment in the chat UI: hidden input, visible reply only.
@@ -6075,7 +5818,6 @@ export class StrandedAgent extends Think<Env> {
   // definition it does not own.
   async archiveToR2(): Promise<string> {
     this.ensureAgentMetaReady();
-    this.ensureApprovalsReady();
     // Called here, unlike on the GET config route (whose comment explains why
     // it can rely on onStart having run): this is the last thing to touch an
     // agent before it is destroyed forever, and a missing table throwing here
@@ -6083,8 +5825,18 @@ export class StrandedAgent extends Think<Env> {
     // idempotent, so the cost of being sure is one no-op statement.
     this.ensureAgentProfileReady();
     const meta = this.sql`SELECT * FROM agent_meta`;
-    const approvals = this.sql`SELECT * FROM run_agent_approvals`;
-    const audit = this.sql`SELECT * FROM approval_audit`;
+    // The builder-side run_agent approval workflow was removed on 23 Sep 2026;
+    // agents older than that still hold its tables, so they are archived if
+    // present.
+    const legacy = (table: string) => {
+      try {
+        return this.ctx.storage.sql.exec(`SELECT * FROM ${table}`).toArray();
+      } catch {
+        return [];
+      }
+    };
+    const approvals = legacy("run_agent_approvals");
+    const audit = legacy("approval_audit");
     const definition = {
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
@@ -6588,7 +6340,6 @@ export class StrandedAgent extends Think<Env> {
     // of old age while refreshing a builder's token this DO cannot use.
     await team.refreshVendorOAuthConnections(instanceScopeName(this.instanceRef));
     return session
-      .withContext("soul", { provider: teamSoul(team) })
       // Task 1 of the onboarding redesign: this agent's own editable
       // instructions, alongside the team-wide `soul` block above.
       //
@@ -6631,7 +6382,6 @@ export class StrandedAgent extends Think<Env> {
         description: "Learned facts and short-term notes",
         maxTokens: 1100,
       })
-      .withContext("knowledge", { provider: new TeamSearchProvider(team, teamId) })
       // Row 20 of the memory build-out (KB §9a.4's "skills" block): runbooks
       // and playbooks in R2, one prefix per team so every team's skills live
       // in the same SKILLS bucket without colliding. Unlike `knowledge`
@@ -7721,12 +7471,9 @@ export class StrandedAgent extends Think<Env> {
     // an instance key, so an end user chatting with a public agent searches
     // the same documents the builder loaded. Same sharing decision as
     // agent_profile, for the same reason.
-    const knowledgeTools = searchKnowledgeTool(async (query) => {
-      const hits = await team.searchAgentKnowledge(this.instanceRef.definitionName, query);
-      const text = collectRetrievedText(hits);
-      if (text) this._turnRetrievedText.push(text);
-      return hits;
-    });
+    const knowledgeTools = searchKnowledgeTool((query) =>
+      team.searchAgentKnowledge(this.instanceRef.definitionName, query),
+    );
     // BROWSER (18 Sep 2026), on whichever rung the builder granted.
     //
     // Registered here rather than as a `BucketATool` in tools/registry.ts
@@ -7907,11 +7654,7 @@ export class StrandedAgent extends Think<Env> {
         this.currentRunKind = "scheduled";
         this.currentTaskName = row.name;
         this.currentTaskId = row.id;
-        // Row 13: deterministic pre-search - see fetchDeterministicKnowledgeContext's
-        // own comment for why this exists instead of trusting the model to
-        // call search_context (KB §13's verification run: it didn't).
-        const knowledge = await fetchDeterministicKnowledgeContext(team, row.prompt);
-        const text = buildTaskMessageWithKnowledge(row.prompt, knowledge);
+        const text = row.prompt;
         // channel: "schedule" hides this synthetic task prompt from the
         // chat UI - only the agent's reply shows for an unattended run.
         await this.submitMessages(
@@ -8073,18 +7816,14 @@ export class StrandedAgent extends Think<Env> {
     const teamId = this.instanceRef.teamId;
     const team = await getAgentByName(this.env.TeamDO, teamId);
 
-    const [soul, knowledge, skills] = await Promise.all([
-      team.getSoul(),
-      team.getKnowledgeSummary(),
-      new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` }).get(),
-    ]);
+    void team;
+    const skills = await new R2SkillProvider(this.env.SKILLS, { prefix: `teams/${teamId}/` }).get();
     const instructions =
       this.isAgentUnconfigured() && !this.isUnattendedRun()
         ? builderModeInstructions(oneClickVendorSummary())
         : this.getAgentInstructions();
 
     const contextBlocks = [
-      { label: "soul", tokens: estimateTokens(soul ?? "") },
       { label: "instructions", tokens: estimateTokens(instructions ?? "") },
       // Session-managed, self-updating block (no provider of our own) -
       // genuinely empty on a brand-new chat, since nothing has been written
@@ -8092,7 +7831,6 @@ export class StrandedAgent extends Think<Env> {
       // only exists inside an in-flight Session, which this standalone GET
       // deliberately doesn't spin up.
       { label: "memory", tokens: 0, note: "empty until the model writes a fact; capped at 1100 tokens" },
-      { label: "knowledge", tokens: estimateTokens(knowledge ?? "") },
       { label: "skills", tokens: estimateTokens(skills ?? "") },
     ];
 
@@ -8575,72 +8313,6 @@ export class StrandedAgent extends Think<Env> {
       totalTokens: turnUsage?.totalTokens ?? null,
     });
 
-    if (result.status !== "completed") return;
-
-    // Row 16 of the memory build-out - a real bug, not a hypothetical:
-    // `currentUserId` is `this.sql`-backed and outlives any one turn (Block
-    // 10's whole reason for existing), and getScheduledTasks()'s `submit`
-    // handler (above) never clears or reassigns it for a scheduled run - it
-    // only sets currentRunKind/currentTaskName. Before this fix, a scheduled
-    // digest that ran after a real human had ever chatted with this agent
-    // wrote every extracted fact under that human's userId, not the
-    // scheduler's - a false attribution with no way to backfill the correct
-    // one after the fact. `triggeredBy` two fields up already special-cases
-    // this correctly (`scheduledKind === "scheduled" ? "scheduler" : ...`);
-    // `writtenBy` here needs the identical branch, not a separate policy.
-    //
-    // 2026-09-09: that branch was still wrong on its other side. A chat turn
-    // wrote extracted facts under `currentUserId` - the person who happened
-    // to be typing - and six paraphrases of PLATFORM_CAPABILITIES turned up
-    // on /memory labelled "written by avinash", human-authored, and therefore
-    // exempt from both decay and supersede. Extraction is the small model
-    // either way, so it now says so: EXTRACTOR_ATTRIBUTION on both branches,
-    // and a real userId in written_by means a human actually decided the
-    // fact. `triggeredBy` above still keeps the scheduler/human distinction,
-    // which is the question that field is for.
-    // isScheduledRun: found via this same day's live verification of row 13
-    // - a scheduled task's userText is DEFAULT_TASK_PROMPT/agent_tasks.prompt
-    // (instructional text), not a human's statement, so memory.ts's gate
-    // needs to know to compare candidates against it for restatement rather
-    // than treating overlap as the expected, correct case chat turns are.
-    // End-user turns are NOT mined into team memory (14 Sep 2026,
-    // live-caught). Team memory is the *builder's* shared knowledge base -
-    // §9a.6's four rules exist to keep it small and curated - and an end
-    // user is not on that team. Extracting from their conversation is wrong
-    // twice over: it writes a stranger's words into a team's durable record
-    // (the same data-separation line the per-organization opaque end-user id
-    // exists to draw), and it points the product's least reliable model at
-    // its highest-volume, lowest-signal input, which is exactly how
-    // "The team deploys every Tuesday" - the extraction prompt's own example,
-    // echoed back verbatim off a transcript reading "rdgrg" -> "ight" -
-    // ended up on /memory as a team fact. memory.ts's example-echo gate now
-    // catches that specific sentence; this is the structural half.
-    //
-    // If per-end-user memory is ever wanted it belongs on the end-user
-    // instance's own DO, keyed to that instance - not in the team's.
-    // Read and cleared unconditionally, before the end-user branch below:
-    // an end-user turn never reaches the extractor at all, but it can still
-    // have called search_knowledge, and leaving that text on the field would
-    // hand it to whichever turn ran next on this instance.
-    const retrievedText = this._turnRetrievedText.join("\n");
-    this._turnRetrievedText = [];
-    if (this.instanceRef.endUserId === null) {
-      await extractAndWriteMemory(
-        this.env.AI,
-        team,
-        {
-          userText,
-          assistantText,
-          isScheduledRun: scheduledKind === "scheduled",
-          retrievedText: retrievedText || undefined,
-        },
-        {
-          writtenBy: EXTRACTOR_ATTRIBUTION,
-          agentName,
-          runId: result.requestId,
-        },
-      );
-    }
   }
 
   // TEMPORARY — Block 2 verification/demo only (KB §14b.2 block 5 is the real
@@ -9767,40 +9439,6 @@ export default {
     }
     if (debugRefusal === "forbidden") {
       return Response.json({ error: "owner or admin required" }, { status: 403 });
-    }
-
-    // TEMPORARY — debugging aid only. GET reads TeamDO directly (isolates it
-    // from model behavior). POST writes directly via setKnowledgeEntry,
-    // standing in for Block 5's not-yet-built gated extraction hook - the
-    // only thing that should ever call this write path once it exists.
-    // DELETE is row 14 of the memory build-out - a genuine purge, distinct
-    // from rule 3's supersede (see TeamDO.purgeKnowledgeEntry's own comment
-    // for why supersede can't clean up §13's "NODE-1 is noise" mess, which
-    // is 7 separate keys, not one fact with a stale prior value).
-    if (url.pathname === "/debug/team") {
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      if (request.method === "POST") {
-        const { key, content } = await request.json<{
-          key: string;
-          content: string;
-        }>();
-        const result = await team.setKnowledgeEntry(key, content, {
-          writtenBy: identity.userId,
-          agentName: "debug-seed",
-          runId: crypto.randomUUID(),
-        });
-        return Response.json({ ok: true, result });
-      }
-      if (request.method === "DELETE") {
-        const key = url.searchParams.get("key");
-        if (!key) return Response.json({ error: "?key= is required" }, { status: 400 });
-        return Response.json(await team.purgeKnowledgeEntry(key));
-      }
-      const summary = await team.getKnowledgeSummary();
-      const q = url.searchParams.get("q");
-      const results = q ? await team.searchKnowledge(q) : null;
-      const soul = await team.getSoul();
-      return Response.json({ summary, results, soul });
     }
 
     // TEMPORARY — debugging aid for row 20's `skills` block (R2SkillProvider,
@@ -11389,34 +11027,6 @@ export default {
       return Response.json({ destroyed: true, name, archiveKey: result.archiveKey });
     }
 
-    if (url.pathname === "/api/team/memory" && request.method === "GET") {
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      return Response.json({ entries: await team.listKnowledgeEntries() });
-    }
-
-    // Memory build-out, delete UI task: the real, role-gated deletes - same
-    // owner/admin gate as /api/team/memory-conflicts/:id below (a member can
-    // read team memory but not prune it, same as they can't resolve a
-    // conflict). Distinct from /debug/team's DELETE (still there, unchanged) -
-    // that one is a debugging aid with no role gate at all.
-    if (url.pathname === "/api/team/memory" && request.method === "DELETE") {
-      if (identity.role === "member") {
-        return Response.json({ error: "owner or admin required" }, { status: 403 });
-      }
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      return Response.json(await team.purgeAllKnowledgeEntries());
-    }
-
-    if (url.pathname.startsWith("/api/team/memory/") && request.method === "DELETE") {
-      if (identity.role === "member") {
-        return Response.json({ error: "owner or admin required" }, { status: 403 });
-      }
-      const key = decodeURIComponent(url.pathname.slice("/api/team/memory/".length));
-      if (!key) return Response.json({ error: "Not found" }, { status: 404 });
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      return Response.json(await team.purgeKnowledgeEntry(key));
-    }
-
     // Export (pivot doc §10, "Offboarding": agent definitions and knowledge
     // bases are exportable, user data is not). The non-destructive counterpart
     // to the offboarding archive - same material, but the builder gets the
@@ -11556,105 +11166,6 @@ export default {
     if (url.pathname === "/api/team/activity/facets" && request.method === "GET") {
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       return Response.json(await team.getActivityFacets());
-    }
-
-    // Block 12 (approval path, KB §14 item 12). Task 5 of the onboarding
-    // redesign: fan out across every agent DO the team actually has, not
-    // just agent_default - `agentNamesForFanout` (agent-fanout.ts) is what
-    // resolves that set, including the primary-registration gap and the
-    // "never RPC a destroying agent" rule documented there. Bounded by agent
-    // count and only called on page load, not per turn (KB §9b.4).
-    if (url.pathname === "/api/team/approvals" && request.method === "GET") {
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const names = agentNamesForFanout(await team.listAgents());
-      const approvals = (
-        await Promise.all(
-          names.map(async (name) => {
-            const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${name}`);
-            const pending = await agent.listPendingRunAgentApprovals();
-            return pending.map((row) => ({ ...row, agent_name: name }));
-          }),
-        )
-      ).flat();
-      // KB §13 task 4: "raise a conflict on the approvals surface" - a
-      // pending memory conflict is team-scoped (TeamDO), not per-agent like
-      // run_agent_approvals above, so no fan-out needed here.
-      const memoryConflicts = await team.listMemoryConflicts();
-      return Response.json({ approvals, memoryConflicts });
-    }
-
-    // Task 4's resolve side. Deliberately its own namespace, not folded into
-    // /api/team/approvals/:id above - a memory conflict has no `agentName`
-    // to route to (it lives on TeamDO, not a per-agent DO) and no
-    // 'approved'/'rejected' Workflow decision to make, just 'keep' the
-    // existing human-authored value or 'overwrite' with what the unattended
-    // run proposed. Same owner/admin gate as the run-approval decision route
-    // - a member shouldn't be able to override another human's fact any
-    // more than they can approve their own run_agent request.
-    if (url.pathname.startsWith("/api/team/memory-conflicts/") && request.method === "POST") {
-      if (identity.role === "member") {
-        return Response.json({ error: "owner or admin required" }, { status: 403 });
-      }
-      const conflictId = url.pathname.slice("/api/team/memory-conflicts/".length).split("/")[0];
-      const { decision } = await request.json<{ decision?: string }>();
-      if (decision !== "keep" && decision !== "overwrite") {
-        return Response.json({ error: "decision must be 'keep' or 'overwrite'" }, { status: 400 });
-      }
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const result = await team.resolveMemoryConflict(conflictId, decision, identity.userId);
-      return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
-    }
-
-    // This route has a dynamic segment (:workflowId) - every other route in
-    // this file matches an exact pathname, so this is handled with a prefix
-    // check + split rather than introducing a router for one route.
-    //
-    // Task 5: `workflowId` alone doesn't say which agent DO holds the row -
-    // each agent's `run_agent_approvals` table is on its own DO's SQLite, so
-    // now that more than one agent can exist, the caller has to say which
-    // one. The GET route above tags every row with `agent_name`, so the
-    // approvals UI already has it to send back. `agentName` is optional and
-    // defaults to the primary agent so this route still behaves exactly as
-    // before for any caller that doesn't send it.
-    if (url.pathname.startsWith("/api/team/approvals/") && request.method === "POST") {
-      if (identity.role === "member") {
-        return Response.json({ error: "owner or admin required" }, { status: 403 });
-      }
-      const workflowId = url.pathname.slice("/api/team/approvals/".length).split("/")[0];
-      const { decision, reason, agentName } = await request.json<{
-        decision?: string;
-        reason?: string;
-        agentName?: string;
-      }>();
-      if (decision !== "approved" && decision !== "rejected") {
-        return Response.json({ error: "decision must be 'approved' or 'rejected'" }, { status: 400 });
-      }
-      // Task 5 fix: validate targetAgentName against the same fan-out set the
-      // GET route above uses before ever addressing the DO. getAgentByName
-      // lazily creates the DO if it doesn't exist yet, and addressing a row
-      // that's mid-'destroying' resurrects it (see the offboard/archive
-      // comment above) - a stale client value or a bad `agentName` must not
-      // be able to spin up a live, scheduled, billing DO as a side effect of
-      // a decision call.
-      const team = await getAgentByName(env.TeamDO, identity.teamId);
-      const approvalAgents = await team.listAgents();
-      // Omitting the name means "this team's primary agent", which is a
-      // registry lookup now that a builder names their own - see
-      // primaryAgentName.
-      const targetAgentName =
-        typeof agentName === "string" && agentName.trim()
-          ? agentName
-          : (primaryAgentName(approvalAgents) ?? "");
-      const validNames = agentNamesForFanout(approvalAgents);
-      if (!validNames.includes(targetAgentName)) {
-        return Response.json(
-          { error: `unknown or unavailable agent '${targetAgentName}'` },
-          { status: 404 },
-        );
-      }
-      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetAgentName}`);
-      const result = await agent.decideRunAgentApproval(workflowId, decision, identity.userId, reason);
-      return Response.json(result, { status: result.status === "ok" ? 200 : 409 });
     }
 
     // KB §9c.5 / build-order item 14b. Both offboard routes are gated to

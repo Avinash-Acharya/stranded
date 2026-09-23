@@ -1,18 +1,11 @@
 // Tier 1 of the pivot doc's capability roadmap (§9): "retrieval over an
 // ingested knowledge base". The pure half - chunking, scoping, id shapes and
-// every cap - kept free of both bindings so it is directly unit-testable,
-// same reasoning as tools/propose-config.ts and memory.ts's gates.
+// every cap - kept free of both bindings so it is directly unit-testable.
 //
-// THIS IS NOT TEAM MEMORY, AND THE TWO MUST NOT MERGE. Team memory is the
-// four-rule curated write path (KB §9a.6) with a standing "no vector/semantic
-// memory" decision on it; this is a builder's own ingested reference
-// material for one agent. CLAUDE.md names them as separate stores in the same
-// breath as the ban, so the ban does not reach here - but the separation is
-// load-bearing and is enforced in three places: a different physical store
-// (Vectorize, not `team_knowledge`), a different retrieval tool
-// (`search_knowledge`, not `recall`), and a gate in memory.ts that stops
-// retrieved material being extracted back into team memory as if a human had
-// said it.
+// A builder's own ingested reference material for one agent, stored in
+// Vectorize and read through `search_knowledge`. (There used to be a separate
+// team-memory store it had to be kept apart from; that was removed on
+// 23 Sep 2026.)
 
 /**
  * Target size of one chunk, in characters.

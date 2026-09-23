@@ -20,37 +20,6 @@ export async function GET(request: Request) {
     return Response.json({ error: minted.error }, { status: minted.status });
   }
 
-  // ?verify=1 is a Block-7 verification convenience only (proves the
-  // service binding + token round-trip end to end), not a product feature.
-  // ?q= rides along so this can also settle the memory-attribution question
-  // (KB §17 item 8) straight from the browser: it forwards to /debug/team's
-  // own `q` param, which is the only thing that triggers a real
-  // searchKnowledge() call instead of the passive count-only summary.
-  if (url.searchParams.get("verify") === "1") {
-    const q = url.searchParams.get("q");
-    const debugUrl = q ? `https://agent/debug/team?q=${encodeURIComponent(q)}` : "https://agent/debug/team";
-    const agentResponse = await env.AGENT.fetch(debugUrl, {
-      headers: { Authorization: `Bearer ${minted.token}` },
-    });
-    // /debug/* is off in production and owner/admin-only anywhere it is on
-    // (apps/agent's choke point after resolveIdentity), and both refusals
-    // answer in plain text, not JSON - so parsing unconditionally turned a
-    // deliberate 404 into a 500 here. Text-first, then parse.
-    const raw = await agentResponse.text();
-    let agentResult: unknown;
-    try {
-      agentResult = JSON.parse(raw);
-    } catch {
-      agentResult = { error: raw || "(empty response)" };
-    }
-    return Response.json({
-      token: minted.token,
-      expiresIn: AGENT_TOKEN_TTL_SECONDS,
-      agentStatus: agentResponse.status,
-      agentResult,
-    });
-  }
-
   return Response.json({
     token: minted.token,
     expiresIn: AGENT_TOKEN_TTL_SECONDS,

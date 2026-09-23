@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { collectRetrievedText, searchKnowledgeTool } from "./search-knowledge";
+import { searchKnowledgeTool } from "./search-knowledge";
 import type { KnowledgeHit } from "../knowledge-index";
 
 const hit = (text: string, title = "Handbook"): KnowledgeHit => ({
@@ -58,12 +58,4 @@ describe("searchKnowledgeTool", () => {
   });
 });
 
-describe("collectRetrievedText", () => {
-  it("joins the passages the memory gate will measure overlap against", () => {
-    expect(collectRetrievedText([hit("one"), hit("two")])).toBe("one\ntwo");
-  });
 
-  it("is empty when nothing was retrieved, so the gate stays off", () => {
-    expect(collectRetrievedText([])).toBe("");
-  });
-});

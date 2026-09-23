@@ -5,11 +5,9 @@ import {
   AGENT_PURPOSE_MAX_LENGTH,
   agentPurpose,
   buildScheduledTasks,
-  buildTaskMessageWithKnowledge,
   disabledMcpToolsFromRow,
   enabledVendorIdsFromRow,
   estimateTokens,
-  extractSearchKeywords,
   llmCredentialIdFromRow,
   parseToolIds,
   profileToolIdsFromRow,
@@ -348,47 +346,7 @@ describe("requiredCredentialProviders", () => {
 });
 
 // Row 13 of the memory build-out: deterministic pre-search's pure half.
-describe("extractSearchKeywords", () => {
-  it("drops short words and stopwords, keeps significant content words", () => {
-    const keywords = extractSearchKeywords(SAMPLE_TASK_PROMPT);
-    expect(keywords).toContain("sentry");
-    expect(keywords).toContain("frequency");
-    expect(keywords).not.toContain("the");
-    expect(keywords).not.toContain("issues"); // stopword: too generic for this domain
-  });
 
-  it("dedupes and caps at `max`", () => {
-    const text = "alpha alpha bravo charlie delta echo foxtrot golf hotel india";
-    expect(extractSearchKeywords(text, 3)).toEqual(["alpha", "bravo", "charlie"]);
-  });
-
-  it("returns an empty array for text with nothing but short/stop words", () => {
-    expect(extractSearchKeywords("do it now")).toEqual([]);
-  });
-});
-
-describe("buildTaskMessageWithKnowledge", () => {
-  it("returns the prompt unchanged when nothing was found", () => {
-    expect(buildTaskMessageWithKnowledge("check sentry", null)).toBe("check sentry");
-  });
-
-  it("never fabricates an absence claim for a null result", () => {
-    // Row 13's specific safety requirement: no "nothing found" preamble,
-    // since that kind of absence statement can later be mistaken for a
-    // durable fact by extraction (memory.ts) if the model echoes it back.
-    const result = buildTaskMessageWithKnowledge(SAMPLE_TASK_PROMPT, null);
-    expect(result).toBe(SAMPLE_TASK_PROMPT);
-    expect(result.toLowerCase()).not.toContain("nothing found");
-    expect(result.toLowerCase()).not.toContain("no relevant");
-  });
-
-  it("prepends retrieved knowledge ahead of the original prompt when present", () => {
-    const result = buildTaskMessageWithKnowledge("check sentry", "[node_1]\nKnown noise.");
-    expect(result).toContain("[node_1]\nKnown noise.");
-    expect(result.indexOf("Known noise")).toBeLessThan(result.indexOf("check sentry"));
-    expect(result).toContain("do not restate it back as if it were new information");
-  });
-});
 
 describe("estimateTokens", () => {
   it("returns 0 for empty input", () => {

@@ -20,14 +20,13 @@ export const STRANDED_MCP_TOOL_NAMES = [
   "search_knowledge",
   "get_activity",
   "run_agent",
-  "get_task",
 ];
 
 // KB §14 item 6: inbound MCP's tool set. auth already happened before this
 // is called (server.ts's /mcp route runs resolveIdentity() first, same as
 // every other route) - identity is a closure, not read via
 // getMcpAuthContext(), since there's no separate MCP-level auth step here.
-// Ships 4 tools (search_knowledge, get_activity, run_agent, get_task) -
+// Ships 3 tools (search_knowledge, get_activity, run_agent) -
 // create_task stays unbuilt: run_agent is the only creation
 // path today, and runWorkflow()'s own (name, params) shape is already
 // generic enough that a second approval-gated action later is a small
@@ -234,11 +233,10 @@ export async function createStrandedMcpServer(
     }),
   );
 
-  // Block 12 (KB §14 item 12, open decision #14's first real answer, not
-  // just role-hiding): owner/admin still run immediately; a member's request
-  // is gated behind an owner/admin decision via RunAgentApprovalWorkflow
-  // instead of the tool not existing for them at all. Always registered now
-  // - the role check moved inside the handler, branching on which path runs.
+  // Owner/admin only (23 Sep 2026). A member's call used to park behind an
+  // owner/admin decision (RunAgentApprovalWorkflow), which was a teammate
+  // permission from the pre-pivot "agents for a team" product. That workflow
+  // is gone; approvals now belong to the CUSTOMER, mid-run, in their chat.
   //
   // Final whole-branch review finding 3: `agentName` is client-supplied and
   // was previously passed straight into getAgentByName with no validation
@@ -258,9 +256,7 @@ export async function createStrandedMcpServer(
     "run_agent",
     {
       description:
-        "Send a message to one of this team's agents. Owners/admins get an immediate reply; " +
-        "members get a pending approval - use get_task with the returned id (and this same " +
-        "agentName, if one was given) to check status." +
+        "Send a message to one of this team's agents and get its reply. Owners and admins only." +
         teamSuffix +
         rosterSuffix +
         (defaultAgentName ? ` Omitting agentName sends to '${defaultAgentName}'.` : ""),
@@ -302,48 +298,9 @@ export async function createStrandedMcpServer(
         const reply = await agent.runApprovedTurn(text, identity.userId);
         return { content: [{ type: "text", text: reply ?? "(no reply)" }] };
       }
-      // A member's call is not metered here: it writes an approval row and
-      // spends nothing. The turn it may later become is spent by the
-      // owner/admin who approves it, and that path is bounded on its own.
-      const workflowId = await agent.requestRunAgentApproval(text, identity.userId);
       return {
-        content: [
-          {
-            type: "text",
-            text:
-              `Approval required - an owner or admin must approve this before it runs. ` +
-              `Task id: ${workflowId}. Use get_task with this task id` +
-              (targetName !== defaultAgentName ? ` and agentName: '${targetName}'` : "") +
-              ` to check status.`,
-          },
-        ],
+        content: [{ type: "text", text: "Only a team owner or admin can run an agent from here." }],
       };
-    }),
-  );
-
-  // `agentName` mirrors run_agent's own optional param above: each agent's
-  // `run_agent_approvals` table lives on that agent's own DO SQLite (not a
-  // shared one), so a get_task call for a request that run_agent routed to a
-  // non-default agent has to be pointed at that same agent, or it queries
-  // the wrong DO and reports "(not found)" for a task that really exists.
-  // Same registry validation as run_agent above, for the same reason.
-  server.registerTool(
-    "get_task",
-    {
-      description:
-        "Check the status of a run_agent request that needed approval. Pass the same " +
-        "agentName run_agent was called with, if any." +
-        teamSuffix +
-        rosterSuffix,
-      inputSchema: { taskId: z.string(), agentName: z.string().optional() },
-    },
-    instrumented("get_task", async ({ taskId, agentName }) => {
-      const targetName = agentName ?? defaultAgentName;
-      const refusal = rejectUnknown(targetName);
-      if (refusal) return { content: [{ type: "text", text: refusal }] };
-      const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${targetName}`);
-      const row = await agent.getRunAgentApproval(taskId);
-      return { content: [{ type: "text", text: row ? JSON.stringify(row) : "(not found)" }] };
     }),
   );
 

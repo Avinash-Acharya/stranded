@@ -337,17 +337,6 @@
     "subrequests": 200,
     "cpu_ms": 30000
   },
-  "workflows": [
-    {
-      // Workflow names are account-scoped, so the two environments cannot
-      // share one. Preview keeps the original `run-agent-approval` (it is
-      // already deployed under that name with live approval state);
-      // production takes the suffixed one.
-      "name": "run-agent-approval-prod",
-      "binding": "RUN_AGENT_APPROVAL",
-      "class_name": "RunAgentApprovalWorkflow"
-    }
-  ],
   "dev": {
     "port": 8787
   },
@@ -455,13 +444,6 @@
           "binding": "CREDENTIAL_KEY",
           "store_id": "bcde5fdc673d4c4d971a01ee36630ab5",
           "secret_name": "credential-root-key"
-        }
-      ],
-      "workflows": [
-        {
-          "name": "run-agent-approval",
-          "binding": "RUN_AGENT_APPROVAL",
-          "class_name": "RunAgentApprovalWorkflow"
         }
       ],
       "observability": {

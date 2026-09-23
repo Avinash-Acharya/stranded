@@ -16,8 +16,7 @@ import { rejectUnsafeVendorUrl } from "./vendor-url";
  * codebase already treats as a live threat (KB §16). Nothing here sanitises
  * it - that is not possible on arbitrary prose - so the defence is downstream
  * and structural: it is framed as reference data at the one place a model
- * sees it (`renderKnowledgeHits`), and it is fenced out of team memory by
- * `isDurableFactCandidate`'s `retrievedText` gate.
+ * sees it (`renderKnowledgeHits`).
  */
 
 export type ExtractedSource = {

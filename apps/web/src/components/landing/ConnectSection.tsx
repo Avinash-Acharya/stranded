@@ -101,7 +101,7 @@ export function ConnectSection() {
                 <span className="text-band-foreground/50">✓ connected · 3 agents</span>
                 {"\n"}
                 <span className="text-band-foreground/50">
-                  ✓ search_knowledge · get_activity · run_agent · get_task
+                  ✓ search_knowledge · get_activity · run_agent
                 </span>
               </pre>
             </div>

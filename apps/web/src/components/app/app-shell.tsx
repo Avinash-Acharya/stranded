@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, KeyRound, LayoutDashboard, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import { Activity, KeyRound, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { UsernameGate } from "@/components/app/username-gate";
@@ -69,7 +69,6 @@ const ORG_NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/overview", label: "Overview", icon: LayoutDashboard },
       { href: "/activity", label: "Activity", icon: Activity },
-      { href: "/approvals", label: "Approvals", icon: ShieldCheck },
     ],
   },
   {
@@ -87,15 +86,6 @@ const ORG_NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-// KB §14c item 12: nothing previously signalled an owner/admin that a new
-// approval was waiting - they had to remember to open /approvals. This is
-// the smallest fix that closes the "nobody notices" gap: an unread count
-// next to the nav item, everywhere in the app shell, polled at a low
-// frequency (not on every render/navigation, and paused when the tab isn't
-// visible) rather than a push channel - a full notification system (email,
-// WebSocket push) is more than a still-early, single-approval-type product
-// needs today.
-const APPROVAL_POLL_MS = 60_000;
 
 // A team that has no agent, or no LLM key, cannot do anything the app offers
 // - every page is a variation on "nothing here yet". So it is sent back
@@ -127,26 +117,8 @@ async function fetchLlmConfigCount(): Promise<number> {
   return data.configs?.length ?? 0;
 }
 
-/**
- * The builder nav, with the two things that vary by team resolved: which
- * approvals badge to draw, and whether the Approvals row exists at all.
- *
- * APPROVALS IS HIDDEN FROM A SOLO BUILDER, and it is not a cosmetic choice.
- * Despite the name, this page is not the pivot's "an agent pauses mid-run and
- * asks a human" - that is not what is built. What is built gates a *team
- * member's* `run_agent` MCP call behind an owner/admin decision
- * (RunAgentApprovalWorkflow), which is a collaboration permission from the
- * product this used to be. An approval can therefore only ever exist on a team
- * with more than one person in it, so for the builder working alone - which
- * the pivot expects to be most of them - this tab was a permanent empty page
- * in the main navigation. It reappears the moment a second person is on the
- * team, and the route never went anywhere.
- */
-function builderNavGroups(
-  pendingApprovals: number,
-  hasCollaborators: boolean,
-  activeAgent: string | null,
-): NavGroup[] {
+/** The builder nav: the selected agent's own pages, then the org's. */
+function builderNavGroups(activeAgent: string | null): NavGroup[] {
   // The selected agent's own pages, first, because they are what a builder
   // came here to do. Present on org-wide pages too, because the selection
   // outlives them (see `resolveActiveAgent`) - what it cannot survive is
@@ -167,17 +139,7 @@ function builderNavGroups(
       ]
     : [];
 
-  return [...agentGroup, ...ORG_NAV_GROUPS]
-    .map((group) => ({
-      ...group,
-      items: group.items
-        .filter((item) => item.href !== "/approvals" || hasCollaborators || pendingApprovals > 0)
-        // The one place the accent appears in the shell. A count that means
-        // "someone is blocked on you" is exactly the thing worth spending the
-        // product's only colour on.
-        .map((item) => (item.href === "/approvals" ? { ...item, badge: pendingApprovals } : item)),
-    }))
-    .filter((group) => group.items.length > 0);
+  return [...agentGroup, ...ORG_NAV_GROUPS];
 }
 
 /**
@@ -236,11 +198,6 @@ export function AppShell({
   const { data: session } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [pendingApprovals, setPendingApprovals] = useState(0);
-  // More than one person on the team. Drives whether the collaboration
-  // surfaces are worth navigation space - see NavLinks. `org.members` is
-  // already loaded for the team switcher, so this costs nothing.
-  const hasCollaborators = (org?.members?.length ?? 1) > 1;
   // undefined = not checked yet (or nothing to check - no active org),
   // null = confirmed missing, string = set. Stays undefined on a fetch
   // failure - a network hiccup fails open rather than locking someone out
@@ -328,12 +285,8 @@ export function AppShell({
     if (needsTeam) router.replace("/org");
   }, [needsTeam, router]);
 
-  // Only owner/admin can ever decide an approval (server-gated too, this is
-  // just to skip the fetch for a role that would never see anything
-  // actionable) - same role check /org already uses for its Danger Zone.
   const role = org?.members?.find((m) => m.userId === session?.user?.id)?.role;
   const isAdmin = role === "owner" || role === "admin";
-  const canDecideApprovals = isAdmin;
 
   // Owner/admin only, and never on the flow itself. A member cannot finish
   // onboarding either way (POST /api/team/agent/primary is owner/admin gated
@@ -370,30 +323,6 @@ export function AppShell({
     if (needsSetup) router.replace("/onboarding");
   }, [needsSetup, router]);
 
-  useEffect(() => {
-    if (!org || !canDecideApprovals || hideNav) {
-      setPendingApprovals(0);
-      return;
-    }
-    let cancelled = false;
-    function poll() {
-      if (document.visibilityState !== "visible") return;
-      fetch("/api/team/approvals")
-        .then((res) => res.json() as Promise<{ approvals?: unknown[] }>)
-        .then((data) => {
-          if (!cancelled) setPendingApprovals(data.approvals?.length ?? 0);
-        })
-        .catch(() => {
-          // Best-effort - a failed poll just leaves the last known count.
-        });
-    }
-    poll();
-    const interval = setInterval(poll, APPROVAL_POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [org, canDecideApprovals, hideNav]);
 
   useEffect(() => {
     if (!org || !session) {
@@ -472,7 +401,7 @@ export function AppShell({
     <>
       {identity}
       <NavShell
-        groups={builderNavGroups(pendingApprovals, hasCollaborators, activeAgent)}
+        groups={builderNavGroups(activeAgent)}
         pathname={pathname}
         homeHref="/overview"
         email={session?.user?.email}
@@ -505,7 +434,6 @@ export function AppShell({
         // registry name, because the registry name is the URL segment and is
         // already on screen twice (the address line, the address bar).
         contextLabel={agents?.find((a) => a.name === activeAgent)?.displayName ?? activeAgent}
-        hasAlert={pendingApprovals > 0}
       >
         {children}
       </NavShell>

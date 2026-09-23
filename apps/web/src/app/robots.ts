@@ -36,7 +36,6 @@ export default function robots(): MetadataRoute.Robots {
           "/agents",
           "/overview",
           "/activity",
-          "/approvals",
           "/connections",
           "/memory",
           "/chat",

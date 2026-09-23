@@ -1,5 +1,4 @@
 import { Agent } from "agents";
-import { AgentSearchProvider } from "agents/experimental/memory/session";
 import {
   evaluateRateWindow,
   EXPORTS_PER_HOUR,
@@ -92,16 +91,6 @@ import {
   wrapDek,
 } from "./crypto";
 import {
-  classifyRestatement,
-  DECAY_GRACE_PERIOD_DAYS,
-  deleteKnowledgeEntry,
-  findColdestEligibleEntry,
-  sanitizeFtsQuery,
-  searchKnowledgeRows,
-  stampRetrieved,
-  STAMP_LIMIT,
-} from "./knowledge-decay";
-import {
   UNUSED_CALLBACK_URL,
   VendorMcpOAuthProvider,
   agentOAuthScope,
@@ -114,9 +103,6 @@ import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
 import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers, dynamicVendors, findVendorMcpServer, ensureDynamicVendorsLoaded } from "./tools/mcp-servers";
-
-const DEFAULT_SOUL =
-  "You are Stranded, this team's persistent operational agent. Be direct, remember durable facts about the team's work, and never claim to have done something you didn't actually do.";
 
 // Final verdict on tool connectivity (Aug 2026), Part 2: the row shape for
 // custom_mcp_servers (this file's ensureReady, below), and the public
@@ -159,28 +145,6 @@ interface KnowledgeMeta {
 // instead of two copies of the same magic string that could drift apart.
 export const SCHEDULER_ATTRIBUTION = "scheduler";
 
-// 2026-09-09, live-caught on /memory: six entries stamped `written by
-// avinash` that no human ever wrote. Row 16 above fixed half of an
-// attribution bug and left the other half standing - a *scheduled* run no
-// longer wrote facts under whichever human last chatted, but a **chat** turn
-// still wrote them under the person who was typing. Extraction is the small
-// model reading a transcript either way; the human said something, they did
-// not assert a team fact. Stamping their id on the model's paraphrase is
-// wrong on its own, and it is load-bearing wrong twice over:
-//
-//   - knowledge-decay.ts only ever evicts unattributed entries, so a
-//     model-written fact wearing a human's id is exempt from rule 4 forever
-//   - the precedence check below refuses to let a later run supersede a
-//     human-authored subject, so nothing could correct it either
-//
-// which is how six paraphrases of PLATFORM_CAPABILITIES became permanent.
-// One attribution for both channels rather than two: the distinction that
-// matters here is "a person decided this" vs "a model inferred it", and
-// which trigger the model happened to be inferring under is already on the
-// row (agent_name, run_id) and in activity_log. After this, a real userId in
-// written_by means a human genuinely chose the fact - today only via
-// resolveMemoryConflict's overwrite and the debug seed route.
-export const EXTRACTOR_ATTRIBUTION = "extractor";
 
 // End-user auth (14 Sep 2026), live-caught: every turn from the public
 // `/<team>/<agent>` chat landed on /activity as `triggered by u_dev` - the
@@ -199,14 +163,6 @@ export const EXTRACTOR_ATTRIBUTION = "extractor";
 // where a usage question belongs.
 export const END_USER_ATTRIBUTION = "end_user";
 
-// Both machine attributions above, as one predicate. A human-authored fact
-// outranks an unattended write and is never a decay candidate; everything
-// the model wrote itself is neither. `scheduler` is still matched because
-// every row written before 2026-09-09 carries it - this is the compatibility
-// seam, not a live second policy.
-export function isUnattributedWrite(writtenBy: string): boolean {
-  return writtenBy === SCHEDULER_ATTRIBUTION || writtenBy === EXTRACTOR_ATTRIBUTION;
-}
 
 // KB §13's memory-write-path directive, "plus a cap": a ceiling on entries
 // per team. Rule-2 dedupe is still key-slug-based (§9a.5), so every distinct
@@ -306,7 +262,6 @@ const MAX_ACTIVITY_TEXT_CHARS = 2000;
 export const ACTIVITY_RETENTION_DAYS = 30;
 
 export class TeamDO extends Agent<Env> {
-  private knowledge = new AgentSearchProvider(this);
   private ready = false;
   // KB §9 rule 2 ("one refresh at a time per connection - use a lock...
   // refreshes serialize for free"): moving the refresh call itself here
@@ -319,96 +274,8 @@ export class TeamDO extends Agent<Env> {
   // alone was enough.
   private inFlightOAuthRefresh = new Map<string, Promise<void>>();
 
-  // `AgentSearchProvider.init()` happens to be synchronous today, but the
-  // interface only promises `void`, not a timing guarantee - guard it rather
-  // than lean on that implementation detail.
   private ensureReady(): void {
     if (this.ready) return;
-    this.knowledge.init("knowledge");
-    this.sql`
-      CREATE TABLE IF NOT EXISTS team_soul (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        content TEXT NOT NULL
-      )
-    `;
-    // Cloudflare's AgentSearchProvider owns cf_agents_search_entries - we
-    // don't touch that schema. Attribution (KB SS9a.6: "free now and
-    // impossible to backfill") lives alongside it in our own table instead.
-    // `content` mirrors the current value (so an update has something to
-    // preserve) and `superseded_value` holds what it replaced (rule 3:
-    // supersede, don't delete) - see setKnowledgeEntry's upsert below.
-    this.sql`
-      CREATE TABLE IF NOT EXISTS knowledge_meta (
-        key TEXT PRIMARY KEY,
-        content TEXT NOT NULL,
-        superseded_value TEXT,
-        written_by TEXT NOT NULL,
-        agent_name TEXT NOT NULL,
-        run_id TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
-      )
-    `;
-    // Rule 4 (decay by use, §9a.6), added by idempotent ALTER rather than
-    // baked into the CREATE TABLE above - same migration idiom server.ts's
-    // ensureAgentProfileReady uses for agent_profile.enabled_vendors: an
-    // already-created DO's knowledge_meta from before this column existed
-    // needs it added, since CREATE TABLE IF NOT EXISTS is a no-op against an
-    // existing table. `last_retrieved` is stamped by knowledge-decay.ts's
-    // stampRetrieved, called from searchKnowledge (below) on a narrow top-N
-    // of what searchKnowledgeRows retrieves - not on every search hit, and
-    // never from searchKnowledgeSilently (the deterministic pre-search
-    // block): only a model or human deliberately looking something up
-    // counts as "use". The underlying prerequisite the decay directive
-    // named: AgentSearchProvider's own search() doesn't report which rows a
-    // query matched, so retrieval stopped going through it and runs the
-    // same query directly instead.
-    //
-    // No `archived_at` column - correction, same day, after review: the
-    // first pass soft-archived an evicted entry (kept the knowledge_meta row
-    // forever with a flag), reasoning it was "consistent with rule 3's
-    // supersede, not delete." That reasoning didn't survive contact with
-    // what actually reads the row: listRecentKnowledgeEntries/listKnowledgeEntries
-    // both exclude archived rows, nothing else queries them, and no UI
-    // surfaces them - so the "kept for attribution" benefit was never
-    // realized by anything, while the row stuck around forever regardless.
-    // That directly undercuts reason #1 MAX_KNOWLEDGE_ENTRIES exists for at
-    // all (§9b.5's 1 GB DO ceiling): the cap would bound the *active* count
-    // while the underlying table grew without bound anyway - worse than
-    // before decay existed, when hitting the cap just stopped growth outright.
-    // Eviction is a real delete now (knowledge-decay.ts's deleteKnowledgeEntry,
-    // shared with purgeKnowledgeEntry below) plus one activity_log row (see
-    // setKnowledgeEntry) - a bounded, already-pruned, already-visible-on-the-
-    // Activity-page record beats an unbounded, invisible one.
-    try {
-      this.sql`ALTER TABLE knowledge_meta ADD COLUMN last_retrieved TEXT`;
-    } catch {
-      // Column already exists - expected on every call after the first.
-    }
-    // Task 4 of KB §13's memory-write-path directive: "an unattended run may
-    // not silently overwrite a human-authored fact on the same subject -
-    // raise a conflict on the approvals surface instead." One row per
-    // blocked write. `existing_*`/`proposed_*` keep both sides of the
-    // disagreement (not just the winner) so a human reviewing it can see
-    // what the scheduler wanted to say, not just that it wanted to say
-    // something - the same "don't discard evidence" instinct as
-    // superseded_value on knowledge_meta below, applied one step earlier
-    // (before a write happens at all, not after).
-    this.sql`
-      CREATE TABLE IF NOT EXISTS memory_conflicts (
-        id                   TEXT PRIMARY KEY,
-        subject_key          TEXT NOT NULL,
-        existing_content     TEXT NOT NULL,
-        existing_written_by  TEXT NOT NULL,
-        proposed_content     TEXT NOT NULL,
-        proposed_written_by  TEXT NOT NULL,
-        proposed_agent_name  TEXT NOT NULL,
-        proposed_run_id      TEXT NOT NULL,
-        status               TEXT NOT NULL DEFAULT 'pending',
-        resolved_by          TEXT,
-        created_at           TEXT NOT NULL DEFAULT (datetime('now')),
-        resolved_at          TEXT
-      )
-    `;
     // KB §8.8 / §9b.3 rule 1: credentials are per-team, never per-agent.
     // Envelope-encrypted under this team's own DEK (see vault_key below and
     // getDek()) - not the root Worker secret directly.
@@ -1001,8 +868,18 @@ export class TeamDO extends Agent<Env> {
     this.ensureReady();
     const teamId = this.name;
     const takenAt = new Date().toISOString();
-    const soul = await this.getSoul();
-    const knowledge = this.sql`SELECT * FROM knowledge_meta`;
+    // Team memory and the team "soul" were removed on 23 Sep 2026. Teams
+    // older than that still hold the tables, and an offboarding archive is
+    // exactly where that data should end up, so they are read if present.
+    const legacy = (table: string) => {
+      try {
+        return this.ctx.storage.sql.exec(`SELECT * FROM ${table}`).toArray();
+      } catch {
+        return [];
+      }
+    };
+    const soul = legacy("team_soul");
+    const knowledge = legacy("knowledge_meta");
     const activity = this.sql`SELECT * FROM activity_log`;
     // The agent definitions: the registry row, plus the documents' metadata.
     // Instructions and tasks live on each agent's own DO and are archived by
@@ -1031,370 +908,6 @@ export class TeamDO extends Agent<Env> {
       JSON.stringify({ reason, teamId, takenAt, soul, knowledge, activity, agents, documents }),
     );
     return key;
-  }
-
-  async getSoul(): Promise<string> {
-    this.ensureReady();
-    const rows = this.sql<{ content: string }>`SELECT content FROM team_soul WHERE id = 1`;
-    return rows[0]?.content ?? DEFAULT_SOUL;
-  }
-
-  async setSoul(content: string): Promise<void> {
-    this.ensureReady();
-    this.sql`
-      INSERT INTO team_soul (id, content) VALUES (1, ${content})
-      ON CONFLICT(id) DO UPDATE SET content = excluded.content
-    `;
-  }
-
-  async getKnowledgeSummary(): Promise<string | null> {
-    this.ensureReady();
-    return this.knowledge.get();
-  }
-
-  // Rule 4's prerequisite (KB §9a.6): no longer a passthrough to
-  // AgentSearchProvider.search() - that method returns one formatted
-  // string, not per-row keys, so there's no hook to stamp last_retrieved on
-  // only the rows a query actually matched. knowledge-decay.ts's
-  // searchKnowledgeRows runs the identical MATCH/rank/LIMIT query directly
-  // against the same tables (confirmed against
-  // node_modules/agents/dist/experimental/memory/session/index.js) so it
-  // gets structured rows back, formatted into the exact same
-  // "[key]\ncontent" string the old passthrough returned. Shared by both
-  // searchKnowledge and searchKnowledgeSilently below - retrieval is
-  // identical either way, only whether it stamps differs.
-  private async runKnowledgeSearch(query: string): Promise<{ key: string; content: string }[]> {
-    this.ensureReady();
-    // this.knowledge.get() ensures cf_agents_search_entries/_fts exist (they're
-    // created lazily on first get/search/set) - same guard purgeKnowledgeEntry
-    // uses before querying those tables directly.
-    await this.knowledge.get();
-    const sanitized = sanitizeFtsQuery(query);
-    if (!sanitized) return [];
-    return searchKnowledgeRows(this.sql.bind(this), sanitized);
-  }
-
-  // Used by the search_context tool (TeamSearchProvider.search, server.ts)
-  // and /debug/team - a model or a human deliberately choosing to look
-  // something up is the actual "use" rule 4 cares about, so this stamps.
-  // Narrowly: only the top STAMP_LIMIT rows, not every row returned. Live
-  // finding (§9a.6): before this split, a fact duplicated across N keys got
-  // N timestamp refreshes from one real read, making the exact rows most in
-  // need of rule 2's dedupe fix the *most* immortal under decay - narrowing
-  // what counts as "used" fixes that without narrowing what gets retrieved
-  // (SEARCH_RESULT_LIMIT, knowledge-decay.ts, is unchanged).
-  async searchKnowledge(query: string): Promise<string | null> {
-    const rows = await this.runKnowledgeSearch(query);
-    if (rows.length === 0) return null;
-    stampRetrieved(this.sql.bind(this), rows.slice(0, STAMP_LIMIT).map((r) => r.key));
-    return rows.map((r) => `[${r.key}]\n${r.content}`).join("\n\n");
-  }
-
-  // Used by the deterministic pre-search block
-  // (fetchDeterministicKnowledgeContext, server.ts) - code-driven,
-  // keyword-extracted from the task's own prompt, and runs unattended on
-  // every scheduled run, on facts the model never chose to look up. Reads
-  // without stamping: if this counted as "use", the scheduler would quietly
-  // keep facts alive that no human, and no model by its own choice, ever
-  // actually looked at - defeating rule 4's whole point of evicting what
-  // nobody has needed.
-  async searchKnowledgeSilently(query: string): Promise<string | null> {
-    const rows = await this.runKnowledgeSearch(query);
-    if (rows.length === 0) return null;
-    return rows.map((r) => `[${r.key}]\n${r.content}`).join("\n\n");
-  }
-
-  // KB §13's memory-write-path directive, tasks 1/4 and the entry cap. Task
-  // 1 (UNIQUE(team_id, subject)) is already true structurally: `key` is this
-  // table's PRIMARY KEY, and one TeamDO instance is already scoped to
-  // exactly one team, so an upsert-by-key here already makes two writes to
-  // the same subject collapse to one row - it always has. What was actually
-  // missing (measured live, §13: 10 contradictory NODE-1/NODE-2 rows) was
-  // never a missing constraint, it was the caller choosing a different `key`
-  // string for the same real-world subject every time - that's tasks 2/3,
-  // upstream of this method, in memory.ts. This method adds the two checks
-  // that *do* belong here, at the single write chokepoint: task 4's
-  // human-beats-scheduler precedence, and the entry cap.
-  async setKnowledgeEntry(
-    key: string,
-    content: string,
-    meta: KnowledgeMeta,
-  ): Promise<SetKnowledgeOutcome> {
-    this.ensureReady();
-    const existing = this.sql<{ content: string; written_by: string }>`
-      SELECT content, written_by FROM knowledge_meta WHERE key = ${key}
-    `[0];
-
-    // Task 4: human-authored facts supersede anything. An unattended
-    // (scheduler) write may not silently overwrite a subject a human wrote -
-    // raise a conflict instead. A no-op restatement (identical content)
-    // isn't a real disagreement, so it's let through rather than raising
-    // noise on the approvals surface for nothing.
-    if (
-      isUnattributedWrite(meta.writtenBy) &&
-      existing &&
-      !isUnattributedWrite(existing.written_by) &&
-      existing.content !== content
-    ) {
-      const conflictId = crypto.randomUUID();
-      this.sql`
-        INSERT INTO memory_conflicts
-          (id, subject_key, existing_content, existing_written_by,
-           proposed_content, proposed_written_by, proposed_agent_name, proposed_run_id)
-        VALUES
-          (${conflictId}, ${key}, ${existing.content}, ${existing.written_by},
-           ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
-      `;
-      return { outcome: "conflict", conflictId };
-    }
-
-    // A restatement that changes nothing is not a write - see
-    // classifyRestatement's own comment for what the unconditional upsert
-    // below used to do to a re-extracted fact, and why resetting its decay
-    // clock was the damaging part rather than the doubled row on /memory.
-    const restatement = classifyRestatement(
-      existing && {
-        content: existing.content,
-        machineWritten: isUnattributedWrite(existing.written_by),
-      },
-      { content, machineWritten: isUnattributedWrite(meta.writtenBy) },
-    );
-    if (restatement === "skip") return { outcome: "written" };
-    if (restatement === "reattribute") {
-      // Authorship only. Not the upsert below, which would put an identical
-      // copy of the content into superseded_value - the same doubled row this
-      // whole branch exists to stop - and would restart a decay clock for a
-      // fact that did not change. The search index needs nothing either: the
-      // content it holds is already this content.
-      this.sql`
-        UPDATE knowledge_meta
-        SET written_by = ${meta.writtenBy}, agent_name = ${meta.agentName}, run_id = ${meta.runId}
-        WHERE key = ${key}
-      `;
-      await this.logActivity({
-        kind: "system",
-        taskName: `memory_write:${key}`,
-        agentName: meta.agentName,
-        runId: meta.runId,
-        triggeredBy: meta.writtenBy,
-        userText: "",
-        assistantText: `Confirmed "${key}" as team-authored: ${content}`,
-        status: "completed",
-      });
-      return { outcome: "written" };
-    }
-
-    // The cap only blocks a genuinely new subject - superseding an existing
-    // one never grows the table, so it's always allowed even at the cap.
-    let evicted: string | undefined;
-    if (!existing) {
-      const { count } = this.sql<{ count: number }>`
-        SELECT COUNT(*) as count FROM knowledge_meta
-      `[0];
-      if (count >= MAX_KNOWLEDGE_ENTRIES) {
-        // Rule 4: evict the coldest eligible entry to make room rather than
-        // rejecting the write outright - see knowledge-decay.ts's own
-        // comments for the eligibility rules (scheduler-authored, past its
-        // grace period) and ordering (coldest last_retrieved, falling back
-        // to created_at). Only "capped" when nothing qualifies. A real
-        // delete, not a soft archive (see ensureReady's ALTER comment) -
-        // read the content first so the activity_log record below still has
-        // something to show, since deleteKnowledgeEntry removes the row.
-        const coldestKey = findColdestEligibleEntry(this.sql.bind(this), [
-          SCHEDULER_ATTRIBUTION,
-          EXTRACTOR_ATTRIBUTION,
-        ]);
-        if (!coldestKey) return { outcome: "capped" };
-        const coldest = this.sql<{ content: string }>`
-          SELECT content FROM knowledge_meta WHERE key = ${coldestKey}
-        `[0];
-        deleteKnowledgeEntry(this.sql.bind(this), coldestKey);
-        await this.logActivity({
-          kind: "system",
-          taskName: `decay:${coldestKey}`,
-          agentName: "TeamDO",
-          runId: crypto.randomUUID(),
-          triggeredBy: SCHEDULER_ATTRIBUTION,
-          userText: "",
-          assistantText:
-            `Rule 4 decay: evicted "${coldestKey}" (unused past its ` +
-            `${DECAY_GRACE_PERIOD_DAYS}-day grace period) to make room for "${key}". ` +
-            `Last content: ${coldest?.content ?? "(unavailable)"}`,
-          status: "completed",
-        });
-        evicted = coldestKey;
-      }
-    }
-
-    await this.knowledge.set(key, content);
-    // Unqualified columns in the SET clause read the pre-update row;
-    // `excluded.*` reads the incoming row - so the old content moves to
-    // superseded_value in the same statement, no extra read needed.
-    // `last_retrieved` resets to NULL on every write (new or superseding): a
-    // superseded fact's decay clock starts fresh with its new content.
-    this.sql`
-      INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id)
-      VALUES (${key}, ${content}, ${meta.writtenBy}, ${meta.agentName}, ${meta.runId})
-      ON CONFLICT(key) DO UPDATE SET
-        superseded_value = knowledge_meta.content,
-        content = excluded.content,
-        written_by = excluded.written_by,
-        agent_name = excluded.agent_name,
-        run_id = excluded.run_id,
-        created_at = datetime('now'),
-        last_retrieved = NULL
-    `;
-    // Distinct from the eviction log above (that one only fires when this
-    // write forced a decay eviction to make room) - this fires on every
-    // successful write/supersede, the case that previously had no
-    // activity_log row of its own at all.
-    await this.logActivity({
-      kind: "system",
-      taskName: `memory_write:${key}`,
-      agentName: meta.agentName,
-      runId: meta.runId,
-      triggeredBy: meta.writtenBy,
-      userText: "",
-      assistantText: existing ? `Updated "${key}": ${content}` : `Wrote "${key}": ${content}`,
-      status: "completed",
-    });
-    return evicted ? { outcome: "written", evicted } : { outcome: "written" };
-  }
-
-  // Task 3 of KB §13's memory-write-path directive, upgraded 2026-08-26 (KB
-  // §9a.6, "pre-write contradiction context"): "show existing subjects at
-  // write time... the model wrote `ignore_node` because it never saw
-  // `ignored_node` existed" was fixed by a keys-only list, but that never let
-  // the model see whether a candidate fact actually contradicted what's
-  // already stored - it could only recognize a subject by guessing from the
-  // key name. Now returns content too. Ordered by created_at DESC - which
-  // setKnowledgeEntry resets on every write, insert or supersede, so this is
-  // effectively "most recently touched," not "first created." No relevance
-  // ranking against the new turn's text: there is no query available this
-  // early (extraction hasn't run yet), and ranking raw turn text against
-  // stored keys would be worse than not ranking at all. Bounded by
-  // MAX_PREWRITE_SUBJECTS, not MAX_KNOWLEDGE_ENTRIES - see that constant's
-  // own comment for why they're no longer the same number. Further
-  // token-budget shaping (per-entry truncation, the hard token ceiling,
-  // dropping from the tail if still over budget) lives in
-  // existingSubjectsPromptBlock (memory.ts), not here.
-  async listRecentKnowledgeEntries(): Promise<{ key: string; content: string }[]> {
-    this.ensureReady();
-    return this.sql<{ key: string; content: string }>`
-      SELECT key, content FROM knowledge_meta
-      ORDER BY created_at DESC
-      LIMIT ${MAX_PREWRITE_SUBJECTS}
-    `;
-  }
-
-  // "the approvals surface" (KB §13 task 4) - read side. Deliberately not
-  // the same table/mechanism as run_agent_approvals (server.ts): that one
-  // exists to park a Workflow mid-execution waiting on a human decision:
-  // a memory conflict has no execution to park - the scheduled run that
-  // produced it has already finished by the time this row exists, so there
-  // is nothing to block on, only a decision to make later, async, whenever
-  // a human next looks at the approvals page.
-  async listMemoryConflicts() {
-    this.ensureReady();
-    return this.sql`
-      SELECT * FROM memory_conflicts WHERE status = 'pending' ORDER BY created_at DESC
-    `;
-  }
-
-  // Idempotent against a double-click/race the same way
-  // decideRunAgentApproval (server.ts) is: a conflict no longer 'pending' is
-  // a no-op, not an error. 'overwrite' writes directly rather than
-  // re-entering setKnowledgeEntry's precedence check above - a human just
-  // made this decision on purpose, so re-running the same gate that
-  // produced the conflict in the first place would be nonsensical, not
-  // extra-safe.
-  async resolveMemoryConflict(
-    id: string,
-    decision: "keep" | "overwrite",
-    decidedBy: string,
-  ): Promise<{ status: "ok" | "error" }> {
-    this.ensureReady();
-    const row = this.sql<{
-      status: string;
-      subject_key: string;
-      proposed_content: string;
-      proposed_agent_name: string;
-      proposed_run_id: string;
-    }>`SELECT * FROM memory_conflicts WHERE id = ${id}`[0];
-    if (!row || row.status !== "pending") return { status: "error" };
-
-    if (decision === "overwrite") {
-      await this.knowledge.set(row.subject_key, row.proposed_content);
-      this.sql`
-        INSERT INTO knowledge_meta (key, content, written_by, agent_name, run_id)
-        VALUES (${row.subject_key}, ${row.proposed_content}, ${decidedBy}, ${row.proposed_agent_name}, ${row.proposed_run_id})
-        ON CONFLICT(key) DO UPDATE SET
-          superseded_value = knowledge_meta.content,
-          content = excluded.content,
-          written_by = excluded.written_by,
-          agent_name = excluded.agent_name,
-          run_id = excluded.run_id,
-          created_at = datetime('now'),
-          last_retrieved = NULL
-      `;
-    }
-    this.sql`
-      UPDATE memory_conflicts
-      SET status = ${decision === "overwrite" ? "resolved_overwrite" : "resolved_keep"},
-          resolved_by = ${decidedBy}, resolved_at = datetime('now')
-      WHERE id = ${id}
-    `;
-    return { status: "ok" };
-  }
-
-  // Row 14 of the memory build-out: a genuine delete, distinct from rule 3's
-  // supersede-not-delete (§9a.6) - supersede is for a fact that changed;
-  // this is for a fact that should never have been written at all. Needed
-  // to actually clean up cases like §13's "NODE-1 is noise" ending up
-  // stored under 7 different keys before row 12's write gate existed -
-  // superseding doesn't help there, since each duplicate has its own key
-  // and none of them "replace" another; they need to be individually
-  // removed.
-  //
-  // `this.knowledge` (AgentSearchProvider) has no public delete - only
-  // get/search/set (confirmed by reading node_modules/agents/dist/
-  // experimental/memory/session/index.js's AgentSearchProvider class).
-  // knowledge-decay.ts's deleteKnowledgeEntry goes straight at its own
-  // tables instead, since they live in this same DO's SQLite -
-  // cf_agents_search_entries and cf_agents_search_fts, both label-scoped to
-  // "knowledge" - the exact schema/scoping the provider's own
-  // set()/deleteFTS() already use, just without a public entry point for a
-  // caller-driven delete. Shared with rule 4's eviction (setKnowledgeEntry,
-  // above) rather than duplicated here - a purge and a decay eviction are
-  // different *reasons* to delete a row, not different deletes.
-  // `this.knowledge.get()` first guarantees those tables exist (they're
-  // created lazily on first get/search/set), so a purge attempted before any
-  // real knowledge write doesn't throw on a missing table.
-  async purgeKnowledgeEntry(key: string): Promise<{ purged: boolean }> {
-    this.ensureReady();
-    await this.knowledge.get();
-    const existing = this.sql`
-      SELECT 1 FROM cf_agents_search_entries WHERE label = 'knowledge' AND key = ${key}
-    `;
-    if (existing.length === 0) return { purged: false };
-    deleteKnowledgeEntry(this.sql.bind(this), key);
-    return { purged: true };
-  }
-
-  // The admin dashboard's "delete all" action (memory build-out, delete UI
-  // task) - same per-key delete as purgeKnowledgeEntry above, just looped
-  // over every current key, so it goes through the identical two-table
-  // search-index cleanup rather than a bulk DELETE that would leave
-  // cf_agents_search_fts/cf_agents_search_entries out of sync with
-  // knowledge_meta.
-  async purgeAllKnowledgeEntries(): Promise<{ purged: number }> {
-    this.ensureReady();
-    await this.knowledge.get();
-    const keys = this.sql<{ key: string }>`SELECT key FROM knowledge_meta`;
-    for (const { key } of keys) {
-      deleteKnowledgeEntry(this.sql.bind(this), key);
-    }
-    return { purged: keys.length };
   }
 
   /**
@@ -2126,21 +1639,6 @@ export class TeamDO extends Agent<Env> {
     const facets = getActivityFacetsRows(this.sql.bind(this));
     const retentionDays = await this.getRetentionDays();
     return { ...facets, retentionDays };
-  }
-
-  // No LIMIT here would mean this grows without bound (§9b.5) - 500 is a
-  // generous ceiling for what a single Memory page needs to show. Rule 4's
-  // evictions are real deletes (setKnowledgeEntry, above), not a soft
-  // archive, so there's no separate "excluded but present" state to filter
-  // here - an evicted row is simply gone, same as a purged one; its record
-  // lives in activity_log instead (bounded by the team's retention prune,
-  // visible on the Activity page), not as a permanent knowledge_meta row.
-  async listKnowledgeEntries() {
-    this.ensureReady();
-    return this.sql`
-      SELECT key, content, superseded_value, written_by, agent_name, run_id, created_at
-      FROM knowledge_meta ORDER BY created_at DESC LIMIT 500
-    `;
   }
 
   // Task 2 of the onboarding redesign: the team-wide agent registry. Task 3

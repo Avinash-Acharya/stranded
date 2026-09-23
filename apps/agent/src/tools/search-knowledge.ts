@@ -25,12 +25,6 @@ import { renderKnowledgeHits, type KnowledgeHit } from "../knowledge-index";
  * or the model picks wrong: `search_history` is this agent's own past
  * conversations, and this is reference material the builder loaded on purpose.
  *
- * It used to have to distinguish itself from `recall` (the team's curated
- * memory) as well. It does not any more - team memory reaches a turn as a
- * context block rather than a tool, and the one place it was still offered as
- * one, the builder's inbound MCP server, now offers THIS store under THIS name
- * (mcp-server.ts, 21 Sep 2026). Same tool name, same index, whether the caller
- * is the agent mid-turn or the builder's editor.
  */
 export function searchKnowledgeTool(
   search: (query: string) => Promise<KnowledgeHit[]>,
@@ -56,24 +50,3 @@ export function searchKnowledgeTool(
   };
 }
 
-/**
- * Which documents a turn actually retrieved, for the memory-extraction gate.
- *
- * WHY THIS EXISTS. CLAUDE.md's standing rule is that every new source of text
- * entering a turn is a new source of extractable junk for team memory, and
- * that the gate ships in the same commit. Retrieved passages do not reach
- * `extractAndWriteMemory` directly - it only ever sees `userText` and
- * `assistantText` - but the assistant's reply is frequently a paraphrase of
- * what came back here, and the extractor cannot tell a paraphrased manual from
- * a fact a teammate stated. Left alone it would quietly copy a builder's
- * ingested documents into team memory one sentence at a time, merging the two
- * stores CLAUDE.md requires to stay separate.
- *
- * So the agent DO records what a turn retrieved and hands it to
- * `isDurableFactCandidate` as `retrievedText`, where the existing overlap gate
- * (built for a scheduled task's own prompt) rejects a candidate that is mostly
- * a restatement of it. Same mechanism, same threshold, new input.
- */
-export function collectRetrievedText(hits: KnowledgeHit[]): string {
-  return hits.map((hit) => hit.text).join("\n");
-}

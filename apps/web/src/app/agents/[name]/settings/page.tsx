@@ -140,7 +140,7 @@ function SettingsForm({
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
               disabled={!canManage}
-              placeholder="This agent's own operating instructions, alongside the team-wide soul."
+              placeholder="This agent's own operating instructions."
             />
           </Field>
 
