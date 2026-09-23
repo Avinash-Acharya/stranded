@@ -209,6 +209,13 @@ import { claimEndUserInstance } from "./end-user-instance";
 import { readOnlySkills } from "./read-only-skills";
 import { sanitizeChatFrame } from "./chat-intake";
 import { approvalGatedTools } from "./end-user-approval";
+import {
+  DAY_MS,
+  END_USER_DOCUMENT_BYTES_PER_DAY,
+  END_USER_DOCUMENTS_PER_DAY,
+  KNOWLEDGE_BYTES_PER_DAY,
+  megabytes,
+} from "./document-budget";
 import type { ToolSet } from "ai";
 import { createRouteCache } from "./route-cache";
 
@@ -7170,6 +7177,9 @@ export class StrandedAgent extends Think<Env> {
       };
     }
 
+    const budget = this.chargeEndUserDocument(bytes.byteLength);
+    if (budget) return { ok: false, status: 429, error: budget };
+
     let raw: string;
     if (isPlainTextDocument(filename)) {
       raw = new TextDecoder().decode(bytes);
@@ -7210,6 +7220,56 @@ export class StrandedAgent extends Think<Env> {
       // marking it as quoted (KB 16).
       text: wrapDocument({ filename, text: capped.text, truncated: capped.truncated }),
     };
+  }
+
+  /**
+   * One customer's daily document allowance (document-budget.ts): a count and
+   * a byte total, on their own instance. Returns the refusal, or null. Only an
+   * allowed file is counted, so a refused one costs the customer nothing.
+   */
+  private chargeEndUserDocument(bytes: number): string | null {
+    this.sql`
+      CREATE TABLE IF NOT EXISTS end_user_document_rate (
+        kind              TEXT PRIMARY KEY,
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const read = (kind: string) =>
+      this.sql<{ window_started_at: number; count: number }>`
+        SELECT window_started_at, count FROM end_user_document_rate WHERE kind = ${kind}
+      `[0];
+    const now = Date.now();
+    const files = read("files");
+    const size = read("bytes");
+    const nextFiles = evaluateRateWindow(
+      files ? { windowStartedAt: files.window_started_at, count: files.count } : null,
+      now,
+      END_USER_DOCUMENTS_PER_DAY,
+      DAY_MS,
+    );
+    const nextBytes = evaluateRateWindow(
+      size ? { windowStartedAt: size.window_started_at, count: size.count } : null,
+      now,
+      END_USER_DOCUMENT_BYTES_PER_DAY,
+      DAY_MS,
+      bytes,
+    );
+    if (!nextFiles.allowed) {
+      return `You can send ${END_USER_DOCUMENTS_PER_DAY} documents a day to this agent. Try again tomorrow.`;
+    }
+    if (!nextBytes.allowed) {
+      return `You can send ${megabytes(END_USER_DOCUMENT_BYTES_PER_DAY)} of documents a day to this agent. Try a smaller file, or again tomorrow.`;
+    }
+    for (const [kind, next] of [["files", nextFiles.next], ["bytes", nextBytes.next]] as const) {
+      this.sql`
+        INSERT INTO end_user_document_rate (kind, window_started_at, count)
+        VALUES (${kind}, ${next.windowStartedAt}, ${next.count})
+        ON CONFLICT(kind) DO UPDATE SET
+          window_started_at = ${next.windowStartedAt}, count = ${next.count}
+      `;
+    }
+    return null;
   }
 
   /**
@@ -10543,10 +10603,22 @@ export default {
         });
       }
 
+      if (!(await team.chargeKnowledgeBytes(0))) {
+        return Response.json(
+          {
+            error: `This team has converted its ${megabytes(KNOWLEDGE_BYTES_PER_DAY)} of knowledge documents for today. It resets within a day.`,
+          },
+          { status: 429 },
+        );
+      }
+      const declaredBytes = Number(request.headers.get("content-length") ?? "0");
       const extracted = await extractKnowledgeSource(request, env);
       if (!extracted.ok) {
         return Response.json({ error: extracted.error }, { status: extracted.status });
       }
+      await team.chargeKnowledgeBytes(
+        Number.isFinite(declaredBytes) && declaredBytes > 0 ? declaredBytes : extracted.text.length,
+      );
       const result = await team.addKnowledgeDocument({
         agentName: name,
         title: extracted.title,

@@ -151,11 +151,14 @@ export function evaluateRateWindow(
   nowMs: number,
   limit: number,
   windowMs: number = RATE_WINDOW_MS,
+  /** What this event costs against `limit`: 1 for a count, the byte size for
+   *  a bandwidth budget (see document-budget.ts). */
+  cost = 1,
 ): { next: RateWindow; allowed: boolean } {
   if (!state || nowMs - state.windowStartedAt >= windowMs) {
-    return { next: { windowStartedAt: nowMs, count: 1 }, allowed: true };
+    return { next: { windowStartedAt: nowMs, count: cost }, allowed: cost <= limit };
   }
-  const count = state.count + 1;
+  const count = state.count + cost;
   return { next: { ...state, count }, allowed: count <= limit };
 }
 

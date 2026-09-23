@@ -101,6 +101,7 @@ import { getPlatformSecret } from "./platform";
 import * as agentInstances from "./agent-instances";
 import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
+import { DAY_MS, KNOWLEDGE_BYTES_PER_DAY } from "./document-budget";
 import type { TeamAgentRow } from "./team-agents";
 import { vendorMcpServers, dynamicVendors, findVendorMcpServer, ensureDynamicVendorsLoaded } from "./tools/mcp-servers";
 
@@ -1389,6 +1390,42 @@ export class TeamDO extends Agent<Env> {
       ON CONFLICT(id) DO UPDATE SET
         window_started_at = ${next.windowStartedAt}, count = ${next.count}
     `;
+    return allowed;
+  }
+
+  /**
+   * The team's daily knowledge-conversion budget in bytes (document-budget.ts).
+   * `cost` 0 only asks whether any budget is left, so the route can refuse
+   * before it spends a conversion; the real size is charged afterwards. A
+   * single upload can therefore overrun the day by at most one file.
+   */
+  async chargeKnowledgeBytes(cost: number): Promise<boolean> {
+    this.ensureReady();
+    this.sql`
+      CREATE TABLE IF NOT EXISTS knowledge_bytes_rate (
+        id                INTEGER PRIMARY KEY CHECK (id = 1),
+        window_started_at INTEGER NOT NULL,
+        count             INTEGER NOT NULL
+      )
+    `;
+    const row = this.sql<{ window_started_at: number; count: number }>`
+      SELECT window_started_at, count FROM knowledge_bytes_rate WHERE id = 1
+    `[0];
+    const { next, allowed } = evaluateRateWindow(
+      row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
+      Date.now(),
+      KNOWLEDGE_BYTES_PER_DAY,
+      DAY_MS,
+      Math.max(0, Math.floor(cost)),
+    );
+    if (cost > 0) {
+      this.sql`
+        INSERT INTO knowledge_bytes_rate (id, window_started_at, count)
+        VALUES (1, ${next.windowStartedAt}, ${next.count})
+        ON CONFLICT(id) DO UPDATE SET
+          window_started_at = ${next.windowStartedAt}, count = ${next.count}
+      `;
+    }
     return allowed;
   }
 

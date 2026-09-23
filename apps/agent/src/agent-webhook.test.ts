@@ -368,3 +368,13 @@ describe("endUserWebhookPath / endUserWebhookUrl", () => {
     expect(customer[2]).toBe(END_USER_HOOK_SEGMENT);
   });
 });
+
+describe("evaluateRateWindow with a cost", () => {
+  it("adds the cost, so a byte budget refuses the file that would overrun it", () => {
+    const first = evaluateRateWindow(null, 0, 100, 1000, 60);
+    expect(first).toEqual({ next: { windowStartedAt: 0, count: 60 }, allowed: true });
+    expect(evaluateRateWindow(first.next, 10, 100, 1000, 50).allowed).toBe(false);
+    expect(evaluateRateWindow(first.next, 1000, 100, 1000, 50).allowed).toBe(true);
+    expect(evaluateRateWindow(null, 0, 100, 1000, 200).allowed).toBe(false);
+  });
+});
