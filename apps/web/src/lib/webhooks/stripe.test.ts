@@ -254,3 +254,13 @@ describe("normalising events", () => {
     expect(result).toMatchObject({ ok: false });
   });
 });
+
+describe("refunds and chargebacks", () => {
+  it("turns a refund and a dispute into a revocation for that customer", async () => {
+    for (const type of ["charge.refunded", "charge.dispute.created"]) {
+      const result = await verify(event(type, { customer: "cus_9", amount_refunded: 500, currency: "usd" }));
+      expect(result.ok && result.event?.type).toBe("refunded");
+      expect(result.ok && result.event?.providerCustomerId).toBe("cus_9");
+    }
+  });
+});

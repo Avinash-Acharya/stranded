@@ -300,7 +300,7 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
 function Steps({ hasSecret, hasPortal }: { hasSecret: boolean; hasPortal: boolean }) {
   const steps = [
     "In Stripe, open Webhooks and add an endpoint with the URL above.",
-    "Choose these events: checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.deleted.",
+    "Choose these events: checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.deleted, charge.refunded, charge.dispute.created.",
     "Reveal the signing secret Stripe shows you, and paste it below.",
     "In Billing → Customer portal, turn on cancellation and copy the login link into the box below it.",
   ];

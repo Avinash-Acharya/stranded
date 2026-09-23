@@ -64,6 +64,8 @@ export type ApplyOutcome =
        *  cancellation or a failed payment, which change the record and grant
        *  nothing. */
       grant?: GrantPush;
+      /** A refund or chargeback: the remaining runs must be taken away. */
+      revoke?: boolean;
     }
   | { outcome: "duplicate" }
   | { outcome: "unmatched"; reason: string }
@@ -333,7 +335,7 @@ export async function applyEvent(
       // A cancellation or a failed payment for somebody we never saw pay is
       // not worth a builder's attention - there is nothing to take away and
       // nothing to resolve. Only money we cannot attribute gets parked.
-      if (event.type === "cancelled" || event.type === "payment_failed") {
+      if (event.type === "cancelled" || event.type === "payment_failed" || event.type === "refunded") {
         return settle({ outcome: "ignored", reason: "no binding for this payer" });
       }
       await park(d1, params);
@@ -356,12 +358,12 @@ export async function applyEvent(
         .limit(1)
     : [];
 
-  if (event.type === "cancelled" || event.type === "payment_failed") {
+  if (event.type === "cancelled" || event.type === "payment_failed" || event.type === "refunded") {
     await db.insert(schema.endUserEntitlementEvent).values({
       id: crypto.randomUUID(),
       endUserId: binding.endUserId,
       agentName: binding.agentName,
-      eventType: event.type === "cancelled" ? "revoked" : "payment_failed",
+      eventType: event.type === "payment_failed" ? "payment_failed" : "revoked",
       occurredAt: event.occurredAt,
       note: `${provider}:${event.rawType}`,
       planId: binding.planId,
@@ -371,6 +373,7 @@ export async function applyEvent(
       endUserId: binding.endUserId,
       agentName: binding.agentName,
       granted: null,
+      ...(event.type === "refunded" ? { revoke: true } : {}),
     });
   }
 

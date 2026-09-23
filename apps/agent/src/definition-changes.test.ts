@@ -46,16 +46,27 @@ describe("changedFields", () => {
 
 describe("snapshotOf", () => {
   it("reads an absent profile as empty rather than throwing", () => {
-    expect(snapshotOf(null)).toEqual({ instructions: "", connections: "" });
+    expect(snapshotOf(null)).toEqual({ instructions: "", connections: "", reach: '["off",null,0]' });
   });
 
-  it("takes only the two fields a customer is told about", () => {
+  it("takes only the fields a customer is told about", () => {
     const row = {
       instructions: "Do the thing.",
       enabled_vendors: '["gmail"]',
       model_override: "claude-opus-5",
     } as unknown as AgentProfileRow;
-    expect(snapshotOf(row)).toEqual({ instructions: "Do the thing.", connections: '["gmail"]' });
+    expect(snapshotOf(row)).toEqual({
+      instructions: "Do the thing.",
+      connections: '["gmail"]',
+      reach: '["off",null,0]',
+    });
+  });
+
+  it("notices a widened egress list, but not a snapshot stored before reach existed", () => {
+    const before = snapshotOf({ egress_hosts: '["docs.example.com"]' } as unknown as AgentProfileRow);
+    const after = snapshotOf({ egress_hosts: '["evil.example"]' } as unknown as AgentProfileRow);
+    expect(changedFields(before, after)).toEqual(["reach"]);
+    expect(changedFields({ instructions: "", connections: "" }, after)).toEqual([]);
   });
 });
 

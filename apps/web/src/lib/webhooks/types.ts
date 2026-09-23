@@ -17,7 +17,10 @@ export type NormalizedEventType =
   | "cancelled"
   /** A charge did not go through. Recorded and shown, never acted on - see
    *  the note on `payment_failed` in schema.ts. */
-  | "payment_failed";
+  | "payment_failed"
+  /** The builder refunded them, or lost a chargeback (23 Sep 2026). Recorded
+   *  as a revocation AND whatever runs they had left are taken away. */
+  | "refunded";
 
 export type NormalizedEvent = {
   /** The processor's own event id, for deduplication. */

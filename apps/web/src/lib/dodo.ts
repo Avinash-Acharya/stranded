@@ -266,6 +266,13 @@ const HANDLED_EVENTS = new Set([
   "subscription.cancelled",
   "subscription.expired",
   "subscription.on_hold",
+  // Money going back out (23 Sep 2026). Each one reverses the credit its
+  // payment bought - see the route. `dispute.opened` is not here: the
+  // outcome is not known yet, and most disputes are resolved one way or the
+  // other before a builder could spend the difference.
+  "refund.succeeded",
+  "dispute.lost",
+  "dispute.accepted",
 ]);
 
 export type DodoVerifyResult =
@@ -295,6 +302,11 @@ export interface DodoEvent {
    *  The handle `chargeOnDemand` needs, and the thing an arming has to store
    *  before any automatic charge is possible. */
   subscriptionId: string | null;
+  /** Refund or dispute events: their own id, the key their reversal is
+   *  recorded under so a redelivery reverses once. */
+  reversalId: string | null;
+  /** Refund or dispute events: the amount going back, in `currency`. */
+  reversalAmountCents: number | null;
 }
 
 /**
@@ -381,6 +393,13 @@ export async function verifyDodoWebhook(params: {
         typeof data.settlement_currency === "string" ? data.settlement_currency : null,
       paymentId: typeof data.payment_id === "string" ? data.payment_id : null,
       subscriptionId: typeof data.subscription_id === "string" ? data.subscription_id : null,
+      reversalId:
+        typeof data.refund_id === "string"
+          ? data.refund_id
+          : typeof data.dispute_id === "string"
+            ? data.dispute_id
+            : null,
+      reversalAmountCents: typeof data.amount === "number" ? data.amount : null,
     },
   };
 }
@@ -427,4 +446,21 @@ export function creditableCents(event: DodoEvent): number | null {
     return net > 0 ? net : null;
   }
   return null;
+}
+
+/**
+ * How much wallet credit a refund or lost dispute takes back (23 Sep 2026).
+ *
+ * The wallet holds what the ORIGINAL payment credited, in USD. A refund of a
+ * USD payment carries a USD amount, so a partial refund takes back that much,
+ * capped at what was credited. Any other currency cannot be priced against
+ * the credit from the event alone, so the whole credit is reversed - which
+ * errs towards the builder holding less than they paid for, never more; the
+ * builder can ask for the difference back by hand.
+ */
+export function reversalCents(event: DodoEvent, credited: number): number {
+  if (event.currency === "USD" && typeof event.reversalAmountCents === "number" && event.reversalAmountCents > 0) {
+    return Math.min(credited, event.reversalAmountCents);
+  }
+  return credited;
 }

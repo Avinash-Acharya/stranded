@@ -92,31 +92,16 @@ export async function resolveIdentity(
 
   try {
     const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
-    const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
+    const { payload } = await jwtVerify(token, secret, {
+      algorithms: ["HS256"],
+      issuer: EXPECTED_ISSUER,
+      audience: EXPECTED_AUDIENCE,
+    });
 
-    // Checked leniently on purpose, and this is a deliberate two-phase
-    // rollout rather than a weak check left half-done (9 Sep 2026).
-    //
-    // `deploy.mjs` ships agent before web, so for the length of one deploy
-    // this Worker is new while the tokens reaching it are still the old
-    // ones. Requiring these claims outright would 401 every request in that
-    // window - a self-inflicted outage to close a low-severity gap. So a
-    // token *without* them is accepted (old mint, mid-deploy) and a token
-    // with the *wrong* ones is refused (a token minted for something else,
-    // which is the case worth catching).
-    //
-    // Phase two, once no token predating 9 Sep 2026 can still be alive - the
-    // TTL is five minutes, so that is five minutes after web deploys, not a
-    // migration: pass `{ issuer: EXPECTED_ISSUER, audience: EXPECTED_AUDIENCE }`
-    // to jwtVerify above and delete this block.
-    if (payload.iss !== undefined && payload.iss !== EXPECTED_ISSUER) return null;
-    const aud = payload.aud;
-    if (aud !== undefined) {
-      const matches = Array.isArray(aud)
-        ? aud.includes(EXPECTED_AUDIENCE)
-        : aud === EXPECTED_AUDIENCE;
-      if (!matches) return null;
-    }
+    // Issuer and audience are REQUIRED (phase two, 23 Sep 2026). Every token
+    // web has minted since 9 Sep 2026 carries both, and a token lives five
+    // minutes, so the lenient window that covered the mid-deploy handover
+    // closed long ago.
 
     // "typ" (end-user auth, 14 Sep 2026): discriminates a builder token from
     // an end-user token (resolveEndUserIdentity below) - both are ever only
@@ -198,16 +183,11 @@ export async function resolveEndUserIdentity(
 
   try {
     const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
-    const { payload } = await jwtVerify(token, secret, { algorithms: ["HS256"] });
-
-    if (payload.iss !== undefined && payload.iss !== EXPECTED_ISSUER) return null;
-    const aud = payload.aud;
-    if (aud !== undefined) {
-      const matches = Array.isArray(aud)
-        ? aud.includes(EXPECTED_AUDIENCE)
-        : aud === EXPECTED_AUDIENCE;
-      if (!matches) return null;
-    }
+    const { payload } = await jwtVerify(token, secret, {
+      algorithms: ["HS256"],
+      issuer: EXPECTED_ISSUER,
+      audience: EXPECTED_AUDIENCE,
+    });
 
     if (payload.typ !== "end_user") return null;
     if (

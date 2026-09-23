@@ -36,6 +36,8 @@ const EVENT_MAP: Record<string, NormalizedEvent["type"]> = {
   "invoice.payment_succeeded": "renewed",
   "customer.subscription.deleted": "cancelled",
   "invoice.payment_failed": "payment_failed",
+  "charge.refunded": "refunded",
+  "charge.dispute.created": "refunded",
 };
 
 function hex(buffer: ArrayBuffer): string {
@@ -238,6 +240,29 @@ export const stripeAdapter: ProviderAdapter = {
           providerSubscriptionId: invoiceSubscription(data),
           payerEmail: asString(data.customer_email),
           amount: asNumber(data.amount_due),
+          currency: asString(data.currency),
+          periodStart: null,
+          periodEnd: null,
+          occurredAt,
+        },
+      };
+    }
+
+    if (rawType === "charge.refunded" || rawType === "charge.dispute.created") {
+      // A Charge for a refund, a Dispute for a chargeback - the dispute names
+      // its charge, but only the charge's customer is on the refund. Both
+      // resolve through the customer's binding, which the first checkout wrote.
+      return {
+        ok: true,
+        event: {
+          id,
+          type: "refunded",
+          rawType,
+          clientReferenceId: null,
+          providerCustomerId: asId(data.customer),
+          providerSubscriptionId: null,
+          payerEmail: null,
+          amount: asNumber(data.amount_refunded) ?? asNumber(data.amount),
           currency: asString(data.currency),
           periodStart: null,
           periodEnd: null,

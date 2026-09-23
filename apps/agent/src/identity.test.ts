@@ -32,6 +32,8 @@ function mint(
     ...("typ" in claims ? { typ: claims.typ } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
+    .setIssuer("stranded-web")
+    .setAudience("stranded-agent")
     .setIssuedAt()
     .setExpirationTime(opts.expiresIn ?? "5m");
   if (claims.sub !== undefined) builder = builder.setSubject(claims.sub);
@@ -51,6 +53,8 @@ function mintEndUser(
     ...("teamSlug" in claims ? { teamSlug: claims.teamSlug } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
+    .setIssuer("stranded-web")
+    .setAudience("stranded-agent")
     .setIssuedAt()
     .setExpirationTime("5m");
   if (claims.sub !== undefined) builder = builder.setSubject(claims.sub);
@@ -96,7 +100,7 @@ describe("resolveIdentity", () => {
   // - a token in a query string is a token in an access log.
   // Two-phase rollout: absent is fine (a token minted before the claims
   // existed, or by a web Worker mid-deploy), wrong is not.
-  it("accepts a token with no iss/aud, and refuses one carrying the wrong values", async () => {
+  it("refuses a token with no iss/aud or the wrong ones", async () => {
     const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
     const base = () =>
       new SignJWT({ teamId: "team_a", role: "owner", maxAgents: 5 })
@@ -105,8 +109,9 @@ describe("resolveIdentity", () => {
         .setIssuedAt()
         .setExpirationTime("5m");
 
+    // Required since 23 Sep 2026 - the lenient mid-deploy window is over.
     const noClaims = await base().sign(secret);
-    expect(await resolveIdentity(requestWithToken(noClaims), env)).not.toBeNull();
+    expect(await resolveIdentity(requestWithToken(noClaims), env)).toBeNull();
 
     const rightClaims = await base()
       .setIssuer("stranded-web")

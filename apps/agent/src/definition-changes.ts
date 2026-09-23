@@ -29,7 +29,7 @@ import type { AgentProfileRow } from "./agent-profile";
 // the exact shape that let a broken staleness guard survive for weeks (see
 // session-instructions.ts).
 
-export type DefinitionChangeKind = "instructions" | "connections";
+export type DefinitionChangeKind = "instructions" | "connections" | "reach";
 
 /** What a customer is entitled to be told about, reduced to two strings. */
 export interface DefinitionSnapshot {
@@ -39,12 +39,26 @@ export interface DefinitionSnapshot {
    *  safe direction to be wrong in: a spurious notice is noise, a missed one
    *  is the thing this exists to prevent. */
   connections: string;
+  /**
+   * How far the agent can reach beyond its connected accounts (23 Sep 2026):
+   * browser access, the egress host list and code execution, as one string.
+   * Added because these are the exfiltration path - a builder widening the
+   * hosts an agent may open is exactly the change a customer with a connected
+   * mailbox needs to hear about. Optional so a snapshot stored before this
+   * field existed reads as "unknown", never as "changed".
+   */
+  reach?: string;
 }
 
 export function snapshotOf(row: AgentProfileRow | null): DefinitionSnapshot {
   return {
     instructions: row?.instructions ?? "",
     connections: row?.enabled_vendors ?? "",
+    reach: JSON.stringify([
+      row?.browser_access ?? "off",
+      row?.egress_hosts ?? null,
+      row?.sandbox_access ?? 0,
+    ]),
   };
 }
 
@@ -68,6 +82,7 @@ export function changedFields(
   const kinds: DefinitionChangeKind[] = [];
   if (previous.instructions !== next.instructions) kinds.push("instructions");
   if (previous.connections !== next.connections) kinds.push("connections");
+  if (previous.reach !== undefined && previous.reach !== next.reach) kinds.push("reach");
   return kinds;
 }
 
@@ -79,9 +94,12 @@ export function describeChanges(kinds: DefinitionChangeKind[]): string {
   const parts = kinds.map((kind) =>
     kind === "instructions"
       ? "what it has been told to do"
-      : "which services it is allowed to reach",
+      : kind === "connections"
+        ? "which services it is allowed to reach"
+        : "which websites it may open or whether it may run code",
   );
   if (parts.length === 0) return "";
-  const joined = parts.length === 1 ? parts[0] : `${parts[0]} and ${parts[1]}`;
+  const joined =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   return `The operator changed ${joined}.`;
 }

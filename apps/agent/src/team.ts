@@ -46,6 +46,7 @@ import {
 } from "./activity-log";
 import {
   consumeRun as consumeRunRow,
+  revokeAllowances,
   dropAgentAllowances as dropAllowancesForAgent,
   listAllowanceHolders as listAllowanceHolderRows,
   pruneAllowances as pruneAllowanceRows,
@@ -2026,6 +2027,12 @@ export class TeamDO extends Agent<Env> {
    * read followed by a write, for the reason `consumeRun` itself documents:
    * the gap between them is worth one free run per browser tab.
    */
+  /** See `revokeAllowances`: a refund or a lost dispute on this customer. */
+  async revokeAllowance(endUserId: string, agentName: string): Promise<void> {
+    this.ensureReady();
+    revokeAllowances(this.sql.bind(this), endUserId, agentName);
+  }
+
   async consumeRun(input: {
     endUserId: string;
     agentName: string;

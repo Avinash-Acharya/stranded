@@ -44,7 +44,13 @@ export async function POST(request: Request) {
   //
   // Refuses with the same { ok: true } every other rejection path uses, so a
   // caller still cannot tell stored from dropped.
-  const { success } = await env.CAPTURE_EMAIL_LIMITER.limit({ key: normalised });
+  // Keyed on the caller, not the address (23 Sep 2026): the address is
+  // whatever the caller typed, so keying on it let a script submit a new one
+  // every time and fill the table to its cap, after which real sign-ups were
+  // silently dropped.
+  const { success } = await env.CAPTURE_EMAIL_LIMITER.limit({
+    key: request.headers.get("cf-connecting-ip") ?? "unknown",
+  });
   if (!success) return Response.json({ ok: true });
 
   const db = drizzle(env.DB, { schema });

@@ -1,6 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { applyEvent } from "@/lib/entitlements";
-import { pushGrant } from "@/lib/meter-push";
+import { pushGrant, pushRevoke } from "@/lib/meter-push";
 import { recordDelivery, resolveEndpoint } from "@/lib/processor";
 import { openSecret } from "@/lib/secret-box";
 import { PROVIDERS } from "@/lib/webhooks/stripe";
@@ -138,6 +138,17 @@ export async function POST(
       href: "/org/billing",
       dedupeKey: `unmatched:${verified.event.id}`,
     }).catch(() => {});
+  }
+
+  if (result.outcome === "applied" && result.revoke) {
+    const revoked = await pushRevoke(env, endpoint.organizationId, result.agentName, result.endUserId);
+    if (!revoked.ok) {
+      await recordDelivery(env.DB, {
+        id: endpoint.id,
+        error: `Recorded the refund but could not remove the customer's runs: ${revoked.error}`,
+      });
+      return done("applied", "recorded, meter update pending");
+    }
   }
 
   if (result.outcome === "applied" && result.grant) {

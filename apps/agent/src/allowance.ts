@@ -491,3 +491,16 @@ export function listAllowanceHolders(
 export function dropAgentAllowances(sql: SqlTaggedTemplate, agentName: string): void {
   sql`DELETE FROM end_user_allowance WHERE agent_name = ${agentName}`;
 }
+
+/**
+ * Take away everything one customer has left on one agent (23 Sep 2026), after
+ * the builder refunded them or lost a chargeback. Marks every grant spent
+ * rather than deleting it, so the customer's dashboard still shows what they
+ * had and used.
+ */
+export function revokeAllowances(sql: SqlTaggedTemplate, endUserId: string, agentName: string): void {
+  sql`
+    UPDATE end_user_allowance SET used = granted
+    WHERE end_user_id = ${endUserId} AND agent_name = ${agentName}
+  `;
+}

@@ -12,7 +12,7 @@ export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 15, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 23, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel

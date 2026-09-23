@@ -10814,6 +10814,14 @@ export default {
         }>()
         .catch(() => null);
       if (!body) return Response.json({ error: "invalid JSON" }, { status: 400 });
+      // A refund or lost chargeback on this customer (23 Sep 2026): spend
+      // whatever they have left, rather than granting anything.
+      if ((body as { revoke?: unknown }).revoke === true) {
+        const who = typeof body.endUserId === "string" ? body.endUserId.trim() : "";
+        if (!who) return Response.json({ error: "endUserId is required" }, { status: 400 });
+        await team.revokeAllowance(who, name);
+        return Response.json({ ok: true, revoked: true });
+      }
       const grantKey = typeof body.grantKey === "string" ? body.grantKey.trim() : "";
       const endUserId = typeof body.endUserId === "string" ? body.endUserId.trim() : "";
       const runs = typeof body.runs === "number" ? body.runs : NaN;

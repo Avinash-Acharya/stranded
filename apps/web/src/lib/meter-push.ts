@@ -132,3 +132,14 @@ export async function pushMetered(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return callAgent(env, organizationId, agentName, "metered", { metered });
 }
+
+/** A refund or lost chargeback: spend whatever this customer has left on this
+ *  agent (23 Sep 2026). Same one-way road as a grant. */
+export async function pushRevoke(
+  env: CloudflareEnv,
+  organizationId: string,
+  agentName: string,
+  endUserId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return callAgent(env, organizationId, agentName, "allowance", { revoke: true, endUserId });
+}

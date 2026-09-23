@@ -1,8 +1,8 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { attachMandate, disarmAutoTopup } from "@/lib/auto-topup";
 import { syncBillingCredit } from "@/lib/billing";
-import { creditableCents, verifyDodoWebhook } from "@/lib/dodo";
-import { recordWalletEntry } from "@/lib/wallet";
+import { creditableCents, reversalCents, verifyDodoWebhook } from "@/lib/dodo";
+import { findWalletEntry, recordWalletEntry } from "@/lib/wallet";
 
 // LAYER 1's WEBHOOK (21 Sep 2026) - Dodo telling us a builder paid US.
 //
@@ -71,6 +71,27 @@ export async function POST(request: Request) {
   }
 
   const event = verified.event;
+
+  // A REFUND OR A LOST DISPUTE takes back the credit its payment bought. The
+  // event names the PAYMENT, not the team - refunds do not carry our
+  // checkout metadata - so the team and the amount come from the wallet row
+  // that payment wrote. A payment we never credited reverses nothing.
+  if (event.type === "refund.succeeded" || event.type.startsWith("dispute.")) {
+    if (!event.paymentId) return done("ignored", "reversal carried no payment_id");
+    const original = await findWalletEntry(env.DB, `dodo:${event.paymentId}`);
+    if (!original || original.amountCents <= 0) return done("ignored", "no credit for that payment");
+    const reversed = await recordWalletEntry(env.DB, {
+      organizationId: original.organizationId,
+      amountCents: -reversalCents(event, original.amountCents),
+      kind: "refund",
+      note: `${event.type === "refund.succeeded" ? "Refund" : "Chargeback"} of Dodo payment ${event.paymentId}`,
+      entryKey: `dodo-reversal:${event.reversalId ?? event.id}`,
+    });
+    if (event.type.startsWith("dispute.")) await disarmAutoTopup(env.DB, original.organizationId);
+    await syncBillingCredit(env, original.organizationId).catch(() => null);
+    return done(reversed ? "applied" : "duplicate", "credit reversed");
+  }
+
   if (!event.organizationId) {
     // A payment with no metadata is one that did not come from our checkout
     // route - a Dodo dashboard test, or a payment link somebody made by hand.

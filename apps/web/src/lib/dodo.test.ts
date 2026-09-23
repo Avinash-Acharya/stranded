@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creditableCents, keyMaterial, parseWebhookSignature, verifyDodoWebhook } from "./dodo";
+import { creditableCents, keyMaterial, parseWebhookSignature, reversalCents, verifyDodoWebhook } from "./dodo";
 import type { DodoEvent } from "./dodo";
 
 // THE SIGNATURE IS THE ENTIRE AUTHENTICATION on Layer 1's webhook - there is
@@ -100,6 +100,8 @@ describe("verifyDodoWebhook", () => {
       settlementCurrency: null,
       paymentId: "pay_123",
       subscriptionId: null,
+      reversalId: null,
+      reversalAmountCents: null,
     });
   });
 
@@ -253,6 +255,8 @@ describe("creditableCents", () => {
     settlementCurrency: null,
     paymentId: "pay_123",
     subscriptionId: null,
+    reversalId: null,
+    reversalAmountCents: null,
     ...over,
   });
 
@@ -287,5 +291,20 @@ describe("creditableCents", () => {
         event({ settlementAmountCents: 270, settlementTaxCents: 270, settlementCurrency: "USD" }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("reversalCents", () => {
+  const base = {
+    id: "m", type: "refund.succeeded", organizationId: null, amountCents: null, taxCents: null,
+    settlementAmountCents: null, settlementTaxCents: null, settlementCurrency: null,
+    paymentId: "pay_1", subscriptionId: null, reversalId: "ref_1",
+  };
+  it("takes back a partial USD refund, capped at what was credited", () => {
+    expect(reversalCents({ ...base, currency: "USD", reversalAmountCents: 500 }, 1500)).toBe(500);
+    expect(reversalCents({ ...base, currency: "USD", reversalAmountCents: 9000 }, 1500)).toBe(1500);
+  });
+  it("takes back the whole credit when the refund is in another currency", () => {
+    expect(reversalCents({ ...base, currency: "INR", reversalAmountCents: 50000 }, 1500)).toBe(1500);
   });
 });

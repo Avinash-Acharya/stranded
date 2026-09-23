@@ -134,3 +134,16 @@ export function monthlyChargeKey(organizationId: string, month: Date): string {
   const mm = String(month.getUTCMonth() + 1).padStart(2, "0");
   return `charge:${organizationId}:${year}-${mm}`;
 }
+
+/** One wallet row by its natural key, for reversing what it credited. */
+export async function findWalletEntry(
+  d1: D1Database,
+  entryKey: string,
+): Promise<{ organizationId: string; amountCents: number } | null> {
+  const [row] = await drizzle(d1, { schema })
+    .select({ organizationId: schema.walletEntry.organizationId, amountCents: schema.walletEntry.amountCents })
+    .from(schema.walletEntry)
+    .where(eq(schema.walletEntry.entryKey, entryKey))
+    .limit(1);
+  return row ?? null;
+}
