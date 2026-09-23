@@ -180,7 +180,7 @@ export default function NewAgentPage() {
         {atAgentLimit && !created && (
           <Card className="mb-6 border-warn-line bg-warn-soft p-4">
             <p className="text-[13px] leading-relaxed text-foreground">
-              This team is using all {maxAgents} of its agents. Delete one on the Agents page
+              This org is using all {maxAgents} of its agents. Delete one on the Agents page
               to free a slot. What that agent wrote to team memory stays with the team, and its
               rows stay in Activity — its own instructions, tasks and chat history do not.
             </p>
@@ -201,7 +201,7 @@ export default function NewAgentPage() {
                 Each saved key is a named config — provider, model and reasoning effort
                 together. &ldquo;Sonnet at low&rdquo; and &ldquo;Sonnet at max&rdquo; are two
                 configs, so you can put an expensive one on the hard job and a cheap one on a
-                daily digest. Keys are encrypted per team and never copied into an agent.
+                daily digest. Keys are encrypted per org and never copied into an agent.
               </InfoHint>
             </p>
 
@@ -255,7 +255,7 @@ export default function NewAgentPage() {
                         title="Key saved"
                         unlocked={
                           <>
-                            Every agent on this team can think with it now — and it is the last
+                            Every agent in this org can think with it now — and it is the last
                             time you&rsquo;ll be asked for it.
                           </>
                         }
@@ -281,7 +281,7 @@ export default function NewAgentPage() {
               </>
             ) : (
               <p className="mb-4 rounded-md border border-border bg-sunken px-3 py-2 text-[13px] leading-relaxed text-muted-foreground">
-                This team has no key yet. Add one below — it takes a paste, and it is the only
+                This org has no key yet. Add one below — it takes a paste, and it is the only
                 thing standing between you and a working agent.
               </p>
             )}

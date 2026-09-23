@@ -31,9 +31,11 @@ export default function PrivacyPolicyPage() {
       <p>We collect information in seven ways:</p>
       <ul>
         <li>
-          <strong>Account information.</strong> Sign-in is Google-only. When you sign in we
-          receive your name, email address, and profile picture from Google. Creating or
-          joining a team also creates organization membership records (role, team name).
+          <strong>Account information.</strong> You sign in with Google or with an email
+          and password. With Google we receive your name, email address, and profile picture;
+          with a password we store your name, email address, and a one-way hash of the
+          password, never the password itself. Creating an org also creates membership
+          records (role, org name).
         </li>
         <li>
           <strong>Content you provide.</strong> Chat messages, agent configuration and

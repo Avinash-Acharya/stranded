@@ -186,7 +186,7 @@ export function TeamSwitcher({
               className="mt-1 flex w-full items-center gap-2 border-t border-border px-2.5 py-1.5 pt-2 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               <Plus className="h-3 w-3 shrink-0" />
-              <span>New team</span>
+              <span>New org</span>
             </Link>
           )}
           {error && (

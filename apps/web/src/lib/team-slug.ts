@@ -97,6 +97,7 @@ export const RESERVED_TEAM_SLUGS: ReadonlySet<string> = new Set([
   "org",
   "overview",
   "privacy",
+  "reset-password",
   "signup",
   "terms",
   ".well-known",

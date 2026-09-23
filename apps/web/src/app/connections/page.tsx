@@ -224,7 +224,7 @@ export default function ConnectionsPage() {
 
       {loaded && !canManage && (
         <p className="rounded-lg mb-8 border border-border bg-foreground/[0.03] px-4 py-3 text-[13px] leading-relaxed text-foreground/70">
-          You can see what this team has connected. Adding, changing, or removing a connection
+          You can see what this org has connected. Adding, changing, or removing a connection
           or model key is owner/admin only.
         </p>
       )}

@@ -69,10 +69,26 @@ export function createAuth(env: CloudflareEnv) {
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
-    // Google is the only sign-in method — no password to leak, reset, or
-    // hash. `disableImplicitSignUp` stays unset (default false): a first-time
-    // Google sign-in creates the account inline, since there's no separate
-    // password-collection step for a signup flow to gate.
+    // Google, or an email and a password (owner, 23 Sep 2026). A password
+    // account cannot sign in until it has clicked the link we mail it, which
+    // is what keeps `emailVerified` true for every session, the same promise
+    // Google made by construction (publishing depends on it).
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => {
+        await sendAuthMail(env, user.email, "Reset your Stranded password", "Someone asked to reset your password. If it was you, open this link within the hour:", url);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await sendAuthMail(env, user.email, "Confirm your email for Stranded", "Open this link to confirm your email and finish signing up:", url);
+      },
+    },
     socialProviders: {
       google: {
         clientId: env.GOOGLE_CLIENT_ID,
@@ -276,7 +292,7 @@ export function createAuth(env: CloudflareEnv) {
             if (await userAlreadyOwnsATeam(env.DB, user.id)) {
               throw new APIError("FORBIDDEN", {
                 message:
-                  "You've already created a team. Ask an existing owner to invite you into another one instead.",
+                  "You have already created an org.",
               });
             }
             // Reserved slugs, and this is the half that actually enforces it:
@@ -296,10 +312,19 @@ export function createAuth(env: CloudflareEnv) {
             // better than a crash in an auth hook.
             if (organization.slug && isReservedSlug(organization.slug)) {
               throw new APIError("BAD_REQUEST", {
-                message: "That team URL is reserved. Try a different team name.",
+                message: "That name is reserved. Try another.",
               });
             }
+            // Names are unique (owner, 23 Sep 2026): the org's name is what
+            // a customer sees as the maker of an agent, so two "Acme"s would
+            // be two makers nobody can tell apart.
+            await refuseTakenOrgName(env, organization.name ?? "", null);
             return { data: { createdBy: user.id } };
+          },
+          beforeUpdateOrganization: async ({ organization, member }) => {
+            if (organization.name !== undefined) {
+              await refuseTakenOrgName(env, organization.name, member.organizationId);
+            }
           },
           // One-owner-per-team rule (Aug 2026): "owner" is not a role anyone
           // can be given - it is only ever the identity of the person who
@@ -363,4 +388,27 @@ export function createAuth(env: CloudflareEnv) {
       }),
     ],
   });
+}
+
+/** The two account emails (verify, reset). Awaited: a link that never
+ *  arrives is a person who cannot get in, so a failure surfaces as an error. */
+async function sendAuthMail(env: CloudflareEnv, to: string, subject: string, line: string, url: string) {
+  if (!env.EMAIL || !env.NOTIFY_FROM) throw new Error("Email is not configured on this deployment.");
+  const safe = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  await env.EMAIL.send({
+    from: { email: env.NOTIFY_FROM, name: "Stranded" },
+    to,
+    subject,
+    text: `${line}\n\n${url}\n\nIf this was not you, ignore this email.\n\n- Stranded`,
+    html: `<p>${line}</p><p><a href="${safe}">${safe}</a></p><p>If this was not you, ignore this email.</p>`,
+  });
+}
+
+async function refuseTakenOrgName(env: CloudflareEnv, name: string, ownId: string | null) {
+  const taken = await env.DB.prepare(
+    "SELECT 1 FROM organization WHERE lower(trim(name)) = lower(trim(?)) AND id IS NOT ? LIMIT 1",
+  )
+    .bind(name, ownId)
+    .first();
+  if (taken) throw new APIError("BAD_REQUEST", { message: "That org name is taken. Try another." });
 }

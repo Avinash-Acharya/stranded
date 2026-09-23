@@ -59,7 +59,7 @@ export function useTeamMembers(ready: boolean): TeamMember[] {
 export function actorDisplayName(actorId: string, members: TeamMember[]): string | null {
   const match = members.find((m) => m.userId === actorId);
   if (!match) return null;
-  return match.username?.trim() || match.name.trim() || match.email;
+  return match.name.trim() || match.email;
 }
 
 // A human actor renders as a name (or the raw id, if the lookup above

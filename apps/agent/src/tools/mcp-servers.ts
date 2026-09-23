@@ -163,15 +163,14 @@ export function forceRefreshDynamicVendors(env: Env): Promise<void> {
 
 /**
  * The catalog as OFFERED to a builder, a customer or the model (owner, 23 Sep
- * 2026): bucket C - our own registered OAuth app, `secretSource: "platform"` -
- * is hidden for now. A vendor already connected stays listed, so it can still
- * be seen and disconnected. Lookups by id (findVendorMcpServer) and token
- * refresh still see the whole catalog.
+ * 2026): one-click connect is hidden for now, the whole catalog. Every vendor
+ * is connected by its MCP server URL plus a token or the builder's own OAuth
+ * app. A vendor already connected stays listed, so it can still be seen and
+ * disconnected. Lookups by id (findVendorMcpServer) and token refresh still
+ * see the whole catalog; the code behind one-click is untouched.
  */
 export function offeredVendors(connected: Record<string, unknown> = {}): VendorMcpServer[] {
-  return [...vendorMcpServers, ...dynamicVendors].filter(
-    (v) => !(v.auth.type === "oauth-registered" && v.auth.secretSource === "platform") || v.id in connected,
-  );
+  return [...vendorMcpServers, ...dynamicVendors].filter((v) => v.id in connected);
 }
 
 export function findVendorMcpServer(id: string): VendorMcpServer | undefined {

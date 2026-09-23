@@ -33,7 +33,7 @@ export default function AcceptInviteClient() {
           Sign up or log in
         </h1>
         <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
-          Then come back to this link to join the team.
+          Then come back to this link to join the org.
         </p>
         <div className="flex gap-3">
           <LinkButton
@@ -74,7 +74,7 @@ export default function AcceptInviteClient() {
   return (
     <AuthShell crossLinkHref="/login" crossLinkLabel="Log in">
       <p className="mb-1 text-[13px] text-muted-foreground">Invitation</p>
-      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join team</h1>
+      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Join org</h1>
       {error && (
         <p role="alert" className="mb-4 rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
           {error}

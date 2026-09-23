@@ -44,7 +44,7 @@ const ROUTES: Route[] = [
     benefit:
       "Nothing to paste and nothing to store yourself. The grant refreshes on its own, and if it ever dies you get told rather than finding out from a silent failure.",
     detail:
-      "This runs a normal OAuth consent flow against the vendor and Stranded keeps only the resulting grant, encrypted in your team's vault. Each agent connects its own account, so your review agent and your deploy agent can be two different GitHub users. Revoking access at the vendor kills it immediately — you never have to remember what you gave us.",
+      "This runs a normal OAuth consent flow against the vendor and Stranded keeps only the resulting grant, encrypted in your org's vault. Each agent connects its own account, so your review agent and your deploy agent can be two different GitHub users. Revoking access at the vendor kills it immediately — you never have to remember what you gave us.",
   },
   {
     id: "token",
@@ -55,7 +55,7 @@ const ROUTES: Route[] = [
     benefit:
       "Works with everything, including the internal server that will never be in anyone's app directory. You choose the scopes at the vendor, so the agent gets exactly the access you decided to give it.",
     detail:
-      "Stranded sends it as Authorization: Bearer <token> by default. A few servers reserve “Bearer” for their own OAuth tokens and want a different prefix — that field is there for those. The token is encrypted per team and is never returned to the browser again after you save it, so treat this screen as write-only.",
+      "Stranded sends it as Authorization: Bearer <token> by default. A few servers reserve “Bearer” for their own OAuth tokens and want a different prefix — that field is there for those. The token is encrypted per org and is never returned to the browser again after you save it, so treat this screen as write-only.",
   },
   {
     id: "none",
@@ -152,12 +152,12 @@ export function PerAgentConnectionNote({
       <span>
         Connections here belong to{" "}
         <span className="font-medium text-foreground">{agentName}</span> alone. Another agent on
-        this team can connect a different account for the same vendor — and each agent holds one
+        this org can connect a different account for the same vendor — and each agent holds one
         account per vendor, so connecting again replaces it rather than adding a second.
       </span>
       <InfoHint label="Why connections are per agent" align="end">
         A review agent and a deploy agent usually want different GitHub identities, and before
-        this they were forced to share one. Credentials still live in your team&rsquo;s vault and
+        this they were forced to share one. Credentials still live in your org&rsquo;s vault and
         are never copied into an agent — the vault just has a shelf per agent now. Agents you
         connected before this change keep working on the team-wide grant until you give them
         their own.

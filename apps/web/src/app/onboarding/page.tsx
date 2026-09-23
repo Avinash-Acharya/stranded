@@ -4,16 +4,16 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { AppShell } from "@/components/app/app-shell";
+import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { Button } from "@/components/ui/button";
-import { Field, Input } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
 import { slugCandidates } from "@/lib/team-slug";
 
-// ONBOARDING IS ONE FORM AND ONE CHAT (23 Sep 2026, owner's spec).
+// ONBOARDING IS TWO NAMES AND ONE CHAT (23 Sep 2026, owner's spec).
 //
-// The only form asks for two names - the team and the agent - because both
+// One screen per name - the org and the agent - because both
 // become addresses (`/<team>/<agent>`) and neither can change afterwards, so
 // they are chosen before anything is addressed. Everything after that is the
 // agent's own chat (agent-setup-chat.tsx): the brain, the job, connections,
@@ -52,6 +52,7 @@ export default function OnboardingPage() {
   const [agent, setAgent] = useState<{ name: string; title: string } | null>(null);
   const [looking, setLooking] = useState(true);
   const [teamName, setTeamName] = useState("");
+  const [orgNamed, setOrgNamed] = useState(false);
   const [agentName, setAgentName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +109,10 @@ export default function OnboardingPage() {
           lastError = error?.message ?? null;
           if ((error as { code?: string } | null)?.code !== "ORGANIZATION_ALREADY_EXISTS") break;
         }
-        if (!created) throw new Error(lastError ?? "Could not create your team.");
+        if (!created) {
+          setOrgNamed(false);
+          throw new Error(lastError ?? "Could not create your org.");
+        }
         await authClient.organization.setActive({ organizationId: created.id });
         funnel("signup");
       }
@@ -134,59 +138,80 @@ export default function OnboardingPage() {
   }
   if (orgPending || looking || (org && llmConfigs.isPending)) return null;
 
+  // No sidebar and no top bar anywhere in onboarding (owner, 23 Sep 2026):
+  // nothing to wander off to until the agent is live. The theme toggle stays,
+  // as it does on every page.
   if (agent) {
     return (
-      <AppShell agent={agent.name} bleed>
+      <div className="min-h-dvh bg-[var(--page-bg)] text-foreground">
+        <ThemeToggleIcon className="fixed right-3 top-3 z-30" />
         <AgentSetupChat
           key={agent.name}
           agentName={agent.name}
           title={agent.title}
           needsBrain={(llmConfigs.data?.length ?? 0) === 0}
         />
-      </AppShell>
+      </div>
     );
   }
 
+  // One question per screen: the org's name (only when there is no org yet),
+  // then the agent's.
+  const askingOrg = !org && !orgNamed;
+  const orgSlug = org?.slug ?? (slugCandidates(teamName)[0] || "your-org");
   return (
-    <AppShell hideNav>
-      <div className="mx-auto flex min-h-[70vh] max-w-md flex-col justify-center px-4">
-        <h1 className="text-3xl font-light tracking-tight text-foreground">Let&apos;s make your agent</h1>
-        <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
-          Two names, then your agent takes it from here. Together they become its address, and neither can be
-          changed later - pick ones you are happy to hand out.
-        </p>
-        <form onSubmit={onSubmit} className="mt-8 space-y-5">
-          {!org && (
-            <Field label="Your team or company" hint="Shown to your customers as the maker of this agent.">
-              <Input value={teamName} onChange={(e) => setTeamName(e.target.value)} placeholder="Acme" required autoFocus />
-            </Field>
-          )}
-          <Field
-            label="Your agent"
-            hint={
-              agentName.trim()
-                ? `It will live at stranded.page/${org?.slug ?? (slugCandidates(teamName)[0] || "your-team")}/${slugPreview(agentName)}`
-                : "Letters and numbers; spaces become hyphens."
-            }
-          >
+    <div className="flex min-h-dvh items-center justify-center bg-[var(--page-bg)] px-4 text-foreground">
+      <ThemeToggleIcon className="fixed right-3 top-3" />
+      <form
+        key={askingOrg ? "org" : "agent"}
+        onSubmit={askingOrg ? (e) => { e.preventDefault(); if (teamName.trim()) setOrgNamed(true); } : onSubmit}
+        className="w-full max-w-sm motion-safe:animate-[fade-up_300ms_ease-out]"
+      >
+        <p className="mb-2 text-[13px] text-muted-foreground">{!org ? (askingOrg ? "1 of 2" : "2 of 2") : "New agent"}</p>
+        <h1 className="text-2xl font-semibold tracking-tight">{askingOrg ? "Name your org" : "Name your agent"}</h1>
+        {askingOrg ? (
+          <Input
+            className="mt-6"
+            value={teamName}
+            onChange={(e) => setTeamName(e.target.value)}
+            placeholder="Acme"
+            aria-label="Org name"
+            required
+            autoFocus
+          />
+        ) : (
+          <>
             <Input
+              className="mt-6"
               value={agentName}
               onChange={(e) => setAgentName(e.target.value)}
               placeholder="Support triage"
+              aria-label="Agent name"
               required
-              autoFocus={!!org}
+              autoFocus
             />
-          </Field>
-          {error && (
-            <p role="alert" className="rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-              {error}
+            <p className="mt-2 font-mono text-[12px] text-muted-foreground">
+              stranded.page/{orgSlug}/{agentName.trim() ? slugPreview(agentName) : "…"}
             </p>
+          </>
+        )}
+        {error && (
+          <p role="alert" className="mt-4 rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+            {error}
+          </p>
+        )}
+        <div className="mt-6 flex items-center gap-3">
+          {!org && !askingOrg && (
+            <Button type="button" variant="outline" onClick={() => { setOrgNamed(false); setError(null); }}>
+              Back
+            </Button>
           )}
-          <Button type="submit" disabled={submitting} className="w-full justify-center">
-            {submitting ? "Bringing it to life…" : "Bring it to life"}
+          <Button type="submit" disabled={submitting} className="flex-1 justify-center">
+            {askingOrg ? "Continue" : submitting ? "Creating…" : "Create agent"}
           </Button>
-        </form>
-      </div>
-    </AppShell>
+        </div>
+      </form>
+      <style>{`@keyframes fade-up{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:none}}`}</style>
+    </div>
   );
 }

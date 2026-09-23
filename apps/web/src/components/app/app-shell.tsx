@@ -7,7 +7,6 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, KeyRound, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
-import { UsernameGate } from "@/components/app/username-gate";
 import { TeamSwitcher } from "@/components/app/team-switcher";
 import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
@@ -201,12 +200,6 @@ export function AppShell({
   const { data: session } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
-  // undefined = not checked yet (or nothing to check - no active org),
-  // null = confirmed missing, string = set. Stays undefined on a fetch
-  // failure - a network hiccup fails open rather than locking someone out
-  // (same "best-effort" spirit as the approvals poll below), so this only
-  // ever blocks on a real, confirmed answer from the server.
-  const [ownUsername, setOwnUsername] = useState<string | null | undefined>(undefined);
 
   // WHICH AGENT THE SIDEBAR IS ABOUT, AND WHY IT SURVIVES A DETOUR.
   //
@@ -327,37 +320,9 @@ export function AppShell({
   }, [needsSetup, router]);
 
 
-  useEffect(() => {
-    if (!org || !session) {
-      setOwnUsername(undefined);
-      return;
-    }
-    let cancelled = false;
-    fetch("/api/team/members")
-      .then((res) => res.json() as Promise<{ members?: { userId: string; username: string | null }[] }>)
-      .then((data) => {
-        if (cancelled) return;
-        const self = data.members?.find((m) => m.userId === session.user.id);
-        setOwnUsername(self ? (self.username ?? null) : undefined);
-      })
-      .catch(() => {
-        // Fail open - see ownUsername's comment.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [org, session]);
-
   async function onSignOut() {
     await authClient.signOut();
     router.push("/login");
-  }
-
-  // Existing members included, not just new signups - this fires on every
-  // authenticated page with an active org, ahead of onboarding too, and
-  // unblocks in place once UsernameGate's own POST succeeds.
-  if (org && ownUsername === null) {
-    return <UsernameGate onSet={setOwnUsername} />;
   }
 
   // Nothing, rather than one frame of a page whose every section would say

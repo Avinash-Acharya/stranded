@@ -15,6 +15,7 @@ import {
   ConnectionCard,
   CustomerFeatureCard,
   ListingCard,
+  PaymentCard,
   PricingCard,
   PublishCard,
   SetupContext,
@@ -422,6 +423,8 @@ export function AgentSetupChat({
         return <CustomerFeatureCard key={key} feature={String(inp.feature)} reason={String(inp.reason ?? "")} />;
       case "tool-show_setup_step":
         switch (inp.step) {
+          case "payment":
+            return <PaymentCard key={key} />;
           case "listing":
             return <ListingCard key={key} />;
           case "test":
@@ -443,7 +446,7 @@ export function AgentSetupChat({
 
   return (
     <SetupContext.Provider value={ctx}>
-      <div className="relative flex h-[calc(100dvh-49px)] min-h-[30rem] w-full flex-col md:h-[calc(100dvh-52px)]">
+      <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the
               rail under it. */}

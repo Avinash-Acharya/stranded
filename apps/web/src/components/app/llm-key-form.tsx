@@ -49,22 +49,6 @@ const FALLBACK_EFFORTS: ReasoningEffort[] = [
  *  stated default back to it. */
 const PROVIDER_DEFAULT = "";
 
-// Which model to land on once a real list comes back, when the provider has
-// an obvious answer. This used to pre-fill the model field *before* any list
-// was fetched, which meant the form showed a hardcoded model name as though
-// it were a fact about the key you had just typed - and it could be one that
-// account cannot actually call. Now it is only ever a preference applied to
-// models the provider itself just returned; if it is not among them, the
-// first real entry wins. No entry for "custom": there is no sensible default
-// across arbitrary OpenAI-compatible servers (Together, Fireworks, DeepSeek,
-// Mistral, a self-hosted vLLM/Ollama, ...).
-const PREFERRED_MODELS: Partial<Record<LlmProvider, string>> = {
-  anthropic: "claude-sonnet-5",
-  openai: "gpt-5.6-terra",
-  openrouter: "openai/gpt-oss-20b:free",
-  groq: "openai/gpt-oss-20b",
-};
-
 /**
  * The reasoning-effort control, shared by this form and Connections' lighter
  * "change model" card so the two can never offer different levels for the
@@ -180,7 +164,7 @@ export function LlmKeyForm({
    *  slot (the default "llm" credential, or an existing config's own id the
    *  caller already knows), so `id` is undefined for those and callers that
    *  don't need it can keep the zero-arg `() => {...}` they already had. */
-  onSaved: (id?: string) => void;
+  onSaved: (id?: string, model?: string) => void;
   endpoint?: string;
   method?: "POST" | "PATCH";
   showNameField?: boolean;
@@ -204,7 +188,7 @@ export function LlmKeyForm({
   const [apiKey, setApiKey] = useState("");
   const [baseURL, setBaseURL] = useState(initialBaseURL);
   const [models, setModels] = useState<ModelEntry[] | null>(null);
-  // Empty until a real list is loaded - see PREFERRED_MODELS.
+  // Empty until the builder picks one from a real list.
   const [selectedModel, setSelectedModel] = useState("");
   // "" is Provider default (send nothing) - see PROVIDER_DEFAULT.
   const [effort, setEffort] = useState<string>(PROVIDER_DEFAULT);
@@ -255,18 +239,10 @@ export function LlmKeyForm({
       return;
     }
     setModels(data.models);
-    const pool =
-      provider === "openrouter" && !showAllOpenRouterModels
-        ? data.models.filter((m) => m.id.endsWith(":free"))
-        : data.models;
-    if (!pool.some((m) => m.id === selectedModel)) {
-      const preferred = PREFERRED_MODELS[provider];
-      setSelectedModel(
-        (preferred && pool.some((m) => m.id === preferred) ? preferred : undefined) ??
-          pool[0]?.id ??
-          data.models[0]?.id ??
-          "",
-      );
+    // Nothing is picked for them (owner, 23 Sep 2026): the model is the
+    // builder's choice, so the list opens on "Choose a model".
+    if (!data.models.some((m) => m.id === selectedModel)) {
+      setSelectedModel("");
       setEffort(PROVIDER_DEFAULT);
     }
   }
@@ -294,7 +270,7 @@ export function LlmKeyForm({
       setError(data.error ?? "request failed");
       return;
     }
-    onSaved(data.id);
+    onSaved(data.id, selectedModel);
   }
 
   const visibleModels =
@@ -312,12 +288,8 @@ export function LlmKeyForm({
           this works, and nothing in the product said it anywhere: a team
           that picks a cheap, small model and then finds the agent
           "unreliable" has diagnosed the wrong component. */}
-      <p className="rounded-lg border border-border bg-foreground/[0.03] px-3 py-2 text-[13px] leading-relaxed text-foreground/70">
-        <span className="font-bold uppercase tracking-widest">Worth knowing.</span> How well your
-        agents actually work — how reliably they use tools, follow instructions, and finish a job
-        unattended — depends far more on the model you pick here than on anything else in
-        Stranded. A smaller or older model will be cheaper and noticeably less capable at the
-        same task. You can change this later, per agent.
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
+        How well your agent works depends mostly on the model you pick. You can change it later.
       </p>
       {showNameField && (
         <Field label="Name">
@@ -437,6 +409,9 @@ export function LlmKeyForm({
             <div className="min-h-0 space-y-3">
               <Field label="Model">
                 <Select value={selectedModel} onChange={(e) => onModelChange(e.target.value)}>
+                  <option value="" disabled>
+                    Choose a model
+                  </option>
                   {visibleModels.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.id}

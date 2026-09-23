@@ -811,7 +811,7 @@ export default function ChatClient() {
     if (senderId === SCHEDULER_SENDER_ID) return "scheduler";
     if (senderId) {
       const member = teamMembers.find((tm) => tm.userId === senderId);
-      if (member) return member.username || member.email;
+      if (member) return member.name || member.email;
       // In the team but not in the members list (removed since), or a stale
       // id: better a plain "user" than confidently the wrong name.
       return "user";
@@ -819,7 +819,7 @@ export default function ChatClient() {
     // No stamp at all - a message stored before attribution shipped. On a
     // one-person team there is only one possible sender, so naming them is
     // safe; with more members, guessing is exactly the bug being fixed.
-    if (teamMembers.length === 1) return teamMembers[0].username || teamMembers[0].email;
+    if (teamMembers.length === 1) return teamMembers[0].name || teamMembers[0].email;
     return "user";
   }
 

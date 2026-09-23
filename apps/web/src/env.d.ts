@@ -22,6 +22,7 @@ declare global {
     // holds every user, session and organization row.
     CAPTURE_EMAIL_LIMITER: RateLimit;
     MCP_REGISTER_LIMITER: RateLimit;
+    PASSWORD_AUTH_LIMITER: RateLimit;
     // End-user auth (14 Sep 2026): /api/end-user-token, a D1 write on every
     // call reachable by any signed-in Google account with no team
     // relationship - same reasoning as the two above.

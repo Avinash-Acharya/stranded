@@ -160,8 +160,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
       <p className="text-[13px] leading-relaxed text-muted-foreground">
         Reference material this agent can search while it works — handbooks, policies, product
         docs. It is stored per agent, so every conversation with it sees the same documents,
-        including visitors on its public page. It is separate from team memory, which is what the
-        agent learns from your conversations.
+        including your customers.
       </p>
 
       {isPending ? (

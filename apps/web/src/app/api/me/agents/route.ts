@@ -120,5 +120,6 @@ export async function GET(request: Request) {
     }),
   );
 
-  return Response.json({ teams: results });
+  // An operator whose agents this person never opened is not one of theirs.
+  return Response.json({ teams: results.filter((t) => t.error || t.agents.length > 0) });
 }

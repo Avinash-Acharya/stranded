@@ -40,6 +40,7 @@ import { MockLanguageModelV4, simulateReadableStream } from "ai/test";
 import { z } from "zod";
 import {
   buildDraftPrompt,
+  canonicalCategory,
   fallbackDraft,
   listingDraftSchema,
   normaliseDraft,
@@ -836,18 +837,18 @@ function builderModeInstructions(
   "connected mailbox. It cannot send, reply to, or compose email. Never propose it, or " +
   "describe it, as a way to send or deliver anything.\n" +
   "2. Everything else - Sentry, GitHub, Linear, an email-sending service, or any other " +
-  "vendor - connects as that vendor's own remote MCP server. There are two cases, and you " +
-  "must work out which one applies BEFORE describing how it will be connected:\n" +
-  "   2a. ONE-CLICK. Already set up on this deployment, so connecting it is a single " +
-  "Connect button and the user pastes nothing at all: " + oneClickList + ". If the job " +
-  "needs one of these, say so plainly (\"that one is a single click on the next screen\") " +
-  "and use its exact id from that list as `vendorId` in propose_config's " +
-  "`connections`.\n" +
-  "   2b. NOT ONE-CLICK. Every other vendor. The user pastes that vendor's MCP server URL " +
-  "on the next screen, and depending on the server that is either no auth at all, a bearer " +
-  "token, or an OAuth app - the screen works that out from the server itself, so do NOT " +
-  "tell the user which of the three it will be, and never guess. Set `vendorId` to null " +
-  "for these and put the vendor's name in `label`.\n" +
+  "vendor - connects as that vendor's own remote MCP server.\n" +
+  (oneClickVendors.length > 0
+    ? "   2a. ONE-CLICK. Already set up on this deployment, so connecting it is a single " +
+      "Connect button and the user pastes nothing at all: " + oneClickList + ". If the job " +
+      "needs one of these, use its exact id from that list as `vendorId` in propose_config's " +
+      "`connections`.\n" +
+      "   2b. Every other vendor. "
+    : "   Every vendor: ") +
+  "The user pastes that vendor's MCP server URL on the connect card and picks how it signs " +
+  "in - a token, or their own OAuth app (client ID and secret) when each customer should " +
+  "connect their own account. Never guess which. Set `vendorId` to null and put the " +
+  "vendor's name in `label`.\n" +
   "   Never ask the user to paste a URL, token, or any other secret into this conversation " +
   "- the next screen collects them. Never put a vendor id in the `tools` array; that " +
   "array is bucket-A only. Every vendor the job needs goes in `connections`, one entry " +
@@ -1888,12 +1889,19 @@ async function handleEndUserApiRequest(
   }
 
   if (route === "overview" && request.method === "GET") {
-    const briefs = await team.getEndUserAgentBriefs(identity.endUserId);
+    const [briefs, instances] = await Promise.all([
+      team.getEndUserAgentBriefs(identity.endUserId),
+      team.listInstancesForEndUser(identity.endUserId),
+    ]);
     const byName = new Map(briefs.map((b) => [b.agentName, b]));
+    // ONLY THE AGENTS THIS PERSON ACTUALLY TOOK ON (23 Sep 2026). Being a
+    // customer of an operator is not the same as holding every agent they
+    // make: opening one of theirs used to put all of them on the dashboard.
+    const held = new Set(instances.map((i) => i.definition_name));
     return Response.json({
       teamSlug: identity.teamSlug,
       agents: agentRows
-        .filter((row) => validNames.includes(row.name))
+        .filter((row) => validNames.includes(row.name) && held.has(row.name))
         .map((row) => {
           const brief = byName.get(row.name);
           return {
@@ -8177,6 +8185,7 @@ ${base}
           purpose,
           instructions: config.instructions,
           toolLabels: config.tools,
+          builderSaid: builderSaidInSetup(this.messages),
         }),
       });
       const draft = normaliseDraft(object);
@@ -10651,6 +10660,14 @@ export default {
       // error naming the bad id, rather than storing something that renders
       // as a dead Connect button later. A null vendorId is the "not on the
       // one-click list" case and is always allowed.
+      // A category is one from the directory's fixed list, or none.
+      if (typeof body.category === "string" && body.category.trim()) {
+        const canonical = canonicalCategory(body.category);
+        if (!canonical) {
+          return Response.json({ error: "Pick a category from the list." }, { status: 400 });
+        }
+        body.category = canonical;
+      }
       const badVendorIds = (body.profile?.recommendedConnections ?? [])
         .map((c) => c.vendorId)
         .filter((id): id is string => typeof id === "string" && !findVendorMcpServer(id));
@@ -12272,22 +12289,27 @@ export default {
           { status: 400 },
         );
       }
-      const id = slugifyVendorName(name);
-      if (!id) {
+      const slug = slugifyVendorName(name);
+      if (!slug) {
         return Response.json({ error: "name must contain at least one letter or digit" }, { status: 400 });
       }
-      if (findVendorMcpServer(id)) {
-        return Response.json({ error: `"${id}" collides with a built-in vendor id` }, { status: 400 });
-      }
+      // A builder pasting their own GitHub server must not be refused because
+      // the (hidden) catalog also has a "github": the id is internal, so it
+      // just steps aside. The label they see is still their own.
+      const id = findVendorMcpServer(slug) ? `${slug}-own` : slug;
       const urlError = rejectUnsafeVendorUrl(rawUrl);
       if (urlError) {
         return Response.json({ error: `Invalid server URL: ${urlError}` }, { status: 400 });
       }
       const team = await getAgentByName(env.TeamDO, identity.teamId);
       const existing = await team.getCustomMcpServer(id);
-      if (existing) {
+      // The same server again is a retry with different sign-in (a token that
+      // did not work, then an OAuth app), so it replaces the row. A different
+      // server under the same name is still refused.
+      if (existing && existing.url !== rawUrl.trim()) {
         return Response.json({ error: `A custom server named "${id}" already exists` }, { status: 400 });
       }
+      if (existing) await team.removeCustomMcpServer(id);
       const authType = wantsOAuth ? "oauth" : token?.trim() ? "token" : "none";
       await team.addCustomMcpServer(id, name.trim(), rawUrl.trim(), authType, authType === "token" ? trimmedHeaderPrefix : null);
       if (authType === "token") {
@@ -12946,3 +12968,20 @@ export default {
     });
   },
 } satisfies ExportedHandler<Env>;
+
+/** The builder's own words from the setup chat, for the listing draft:
+ *  typed messages only (receipts start with a tick or "Skipped"), the last
+ *  ten, each clipped. Quoted inside the draft prompt's fence, never obeyed. */
+function builderSaidInSetup(messages: readonly { role: string; parts?: readonly unknown[] }[]): string[] {
+  return messages
+    .filter((m) => m.role === "user")
+    .map((m) =>
+      (m.parts ?? [])
+        .map((p) => ((p as { type?: string }).type === "text" ? ((p as { text?: string }).text ?? "") : ""))
+        .join(" ")
+        .trim(),
+    )
+    .filter((t) => t && !/^(✓|Skipped)/.test(t))
+    .slice(-10)
+    .map((t) => (t.length > 400 ? `${t.slice(0, 400)}…` : t));
+}

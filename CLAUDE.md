@@ -86,13 +86,15 @@ rules below — both closed, not up for reinterpretation.
   happened once, deliberately, to preview). `web`/`admin` are free to rename.
 - **`agent` never reads D1 for auth** — it trusts only the capability token from
   `resolveIdentity()`/`resolveEndUserIdentity()`. Nothing else should read a team ID directly.
-- **Google is the only sign-in method**, and that is load-bearing, not a convenience: it is what
-  makes `emailVerified` true by construction and lets §10's "email verification before
-  publishing" ship as *nothing to build* (decided 15 Sep 2026 — no mail provider, no recurring
-  bill). Adding a second provider reopens that abuse gate in the same commit. Mail is sent for
-  exactly one thing: CRITICAL notifications (`CRITICAL_KINDS` in `web/src/lib/notifications.ts`
-  - out of credit, unmatched payment), via Cloudflare Email Sending, owner's rule 23 Sep 2026.
-  Everything else is in-app (the bell). Renewals/receipts are the builder's processor's job.
+- **Sign-in is Google or email + password** (owner, 23 Sep 2026; Google-only until then). The
+  password path sets `requireEmailVerification`, so no session exists until the mailed link is
+  clicked - that is what keeps `emailVerified` true for every account, which publishing relies
+  on. Never turn it off. The password routes carry `PASSWORD_AUTH_LIMITER` (per IP, edge,
+  best-effort). Mail goes out via Cloudflare Email Sending for exactly three things: CRITICAL
+  notifications (`CRITICAL_KINDS` in `web/src/lib/notifications.ts`), the verify-email link and
+  the password-reset link. Everything else is in-app (the bell). There is no username any more
+  - people are shown by name, then email - and org names are unique (`refuseTakenOrgName`).
+  The UI says "org", never "team"; code identifiers still say team.
 - **Dark theme by default** (21 Sep 2026), light supported, a toggle on every page. The default
   lives in `ThemeScript`, which tests the stored value for `"light"` rather than for `"dark"` -
   an absent value is a first visit, and reading it as "not dark" is what made light the default
@@ -472,7 +474,12 @@ rules below — both closed, not up for reinterpretation.
   to our API - it must never become a chat message. The journey lives in `agent_meta`
   (`setupJourney`), is started at creation and ended by publishing; agents older than it never
   have one. Customers get `request_connection` too, drawing their own Connect card (their
-  accounts only), exempt from approval because it acts on nothing.
+  accounts only), exempt from approval because it acts on nothing. Steps: name, brain (the Keys form -
+  the builder picks model and effort, nothing is preselected), job, tools (URL + a token or
+  the builder's own OAuth app; the one-click catalog is hidden by `offeredVendors`, code kept),
+  customers, payment (Dodo mandate for Stranded's own bill), listing (category from the fixed
+  `LISTING_CATEGORIES`, mirrored in both apps), test, pricing, live. Onboarding draws no
+  sidebar and no top bar.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)

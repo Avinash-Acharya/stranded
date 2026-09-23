@@ -22,8 +22,20 @@ async function handler(request: Request) {
     if (refusal) return Response.json(refusal.body, { status: refusal.status });
   }
 
+  // The password routes are the one guessable secret here. Edge limiter,
+  // best-effort like every other one, keyed on the unforgeable client IP.
+  if (request.method === "POST" && PASSWORD_ROUTES.some((r) => new URL(request.url).pathname.endsWith(r))) {
+    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+    const { success } = await env.PASSWORD_AUTH_LIMITER.limit({ key: ip });
+    if (!success) {
+      return Response.json({ message: "Too many attempts. Wait a minute and try again." }, { status: 429 });
+    }
+  }
+
   return createAuth(env).handler(request);
 }
+
+const PASSWORD_ROUTES = ["/sign-in/email", "/sign-up/email", "/request-password-reset", "/send-verification-email"];
 
 async function refuseRegistration(env: CloudflareEnv, request: Request) {
   // The docs advise against IP keys in general; DCR has no better one, since

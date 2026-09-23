@@ -7,6 +7,7 @@ import { AuthShell } from "@/components/app/auth-shell";
 import { Button } from "@/components/ui/button";
 import { GoogleIcon } from "@/components/ui/google-icon";
 import { safeNext } from "@/lib/safe-next";
+import { OrDivider, PasswordAuth } from "@/components/app/password-auth";
 
 export default function SignupClient() {
   const params = useSearchParams();
@@ -54,6 +55,8 @@ export default function SignupClient() {
         <GoogleIcon className="size-4" />
         {pending ? "Redirecting…" : "Continue with Google"}
       </Button>
+      <OrDivider />
+      <PasswordAuth mode="signup" callbackURL={next ?? "/onboarding"} />
     </AuthShell>
   );
 }

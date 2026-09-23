@@ -66,7 +66,7 @@ export default function DocsPage() {
         <p>
           Sign in, paste your model key, name your agent, tell it what its job is, connect
           the tools it needs, edit the listing it writes about itself, and press publish. It
-          is then live at <code>stranded.page/your-team/your-agent</code> and anyone can sign
+          is then live at <code>stranded.page/your-org/your-agent</code> and anyone can sign
           in and use it. Charging for it is a separate step you can take whenever you like.
         </p>
       </div>
@@ -80,11 +80,11 @@ export default function DocsPage() {
         password.
       </p>
 
-      <h2>2. Your team, and the slug that becomes your address</h2>
+      <h2>2. Your org, and the slug that becomes your address</h2>
       <p>
-        Your first sign-in creates a team. Its slug is the first half of every URL you will
-        ever hand a customer — <code>stranded.page/&lt;team&gt;/&lt;agent&gt;</code> — so pick
-        the name you would put on an invoice rather than a scratch name. A team is not a
+        Your first sign-in creates an org. Its slug is the first half of every URL you will
+        ever hand a customer — <code>stranded.page/&lt;org&gt;/&lt;agent&gt;</code> — so pick
+        the name you would put on an invoice rather than a scratch name. An org is not a
         login: you can invite people into it as members or admins, and what they may do is
         scoped by that role.
       </p>
@@ -93,7 +93,7 @@ export default function DocsPage() {
       <p>
         Stranded does not sell you tokens. You paste a key from Anthropic, OpenAI, OpenRouter,
         Groq or any OpenAI-compatible endpoint, and every run your agents make bills to your
-        account with that provider. We store it in a per-team vault and never in a Durable
+        account with that provider. We store it in a per-org vault and never in a Durable
         Object, and the only thing we do with it is call the model you picked.
       </p>
       <p>
@@ -157,7 +157,7 @@ export default function DocsPage() {
       </p>
       <p>
         Publishing governs the directory and the public page, never access: the address{" "}
-        <code>stranded.page/&lt;team&gt;/&lt;agent&gt;</code> already works for anyone you send
+        <code>stranded.page/&lt;org&gt;/&lt;agent&gt;</code> already works for anyone you send
         it to, published or not. The listing shows your agent&apos;s instructions and the tools
         it can reach, so someone deciding whether to trust it can see what it does. Nothing
         belonging to your customers is ever part of a listing. You can rewrite the words or
@@ -196,11 +196,6 @@ export default function DocsPage() {
 
       <h2>9. Capabilities worth knowing about</h2>
       <ul>
-        <li>
-          <strong>Memory.</strong> What an agent learns outlives the run that learned it, and
-          every agent on your team reads the same store. Facts, with who decided them and
-          when — not transcripts.
-        </li>
         <li>
           <strong>Knowledge.</strong> Upload documents or point it at URLs and they are
           chunked, embedded and retrievable. PDFs, Word files, spreadsheets and web pages all

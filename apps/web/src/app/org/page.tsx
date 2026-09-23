@@ -1,12 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
-import { fetchTeamPlan, isUnlimited } from "@/lib/plan-client";
 import { AppShell, PageBody, PageHeader, SectionHeader } from "@/components/app/app-shell";
 import { CodingAgentSetup } from "@/components/app/coding-agents";
 import { TeamTriggerLimit } from "@/components/app/team-trigger-limit";
@@ -14,8 +12,7 @@ import { AuthShell } from "@/components/app/auth-shell";
 import { PageToc } from "@/components/app/page-toc";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Field, Input, Select } from "@/components/ui/input";
+import { Field, Input } from "@/components/ui/input";
 import { SkeletonRows } from "@/components/ui/skeleton";
 
 export default function OrgPage() {
@@ -23,35 +20,11 @@ export default function OrgPage() {
   const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending, refetch } = authClient.useActiveOrganization();
   const { data: orgs, isPending: orgsPending } = authClient.useListOrganizations();
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"member" | "admin">("member");
-  const [inviteResult, setInviteResult] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [offboardConfirm, setOffboardConfirm] = useState("");
   const [offboarding, setOffboarding] = useState(false);
   const [offboardError, setOffboardError] = useState<string | null>(null);
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const [removingId, setRemovingId] = useState<string | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
-  const [updatingRoleId, setUpdatingRoleId] = useState<string | null>(null);
-  const [roleError, setRoleError] = useState<string | null>(null);
-  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
-  const [copyError, setCopyError] = useState<string | null>(null);
-  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // The team's people ceiling. Only the *limit* is taken from here - the
-  // usage is computed below from `org`, which this page already refetches
-  // after every invite and removal, so the count on screen can't lag behind
-  // the list it sits under.
-  const { data: teamPlan } = useQuery({
-    queryKey: ["team-plan"],
-    queryFn: fetchTeamPlan,
-    enabled: !!org,
-    staleTime: 60_000,
-  });
-
   // Is this person a CUSTOMER of anything? Asked only when they have no team
   // of their own, because that is the only case where the answer changes
   // anything - see the "One last step" screen below for the dead end it closes.
@@ -66,12 +39,6 @@ export default function OrgPage() {
     staleTime: 60_000,
   });
 
-  useEffect(() => {
-    return () => {
-      if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    };
-  }, []);
-
   // The "this team never finished setting up, send it back through the flow"
   // check used to live here, because login lands on /org. It now lives in
   // AppShell instead, so it covers every page rather than only the one people
@@ -82,104 +49,6 @@ export default function OrgPage() {
   if (!session) {
     router.push("/login");
     return null;
-  }
-
-  async function onInvite(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setInviteResult(null);
-    if (!org) return;
-    const { data, error } = await authClient.organization.inviteMember({
-      email: inviteEmail,
-      role: inviteRole,
-      organizationId: org.id,
-    });
-    if (error || !data) {
-      setError(error?.message ?? "Could not send invite");
-      return;
-    }
-    setInviteResult(inviteEmail);
-    setInviteEmail("");
-    void refetch();
-  }
-
-  // The invite link is never rendered as text - there is nothing useful to
-  // read in `/accept-invite?id=<uuid>`, and a bare path was the old behaviour
-  // that quietly shipped a *relative* link people then pasted into a chat
-  // where it resolved against nothing. Origin comes from
-  // window.location.origin at click time rather than a build-time env var, so
-  // the copied link always points at the host the person is actually looking
-  // at (localhost in dev, stranded.page in production) - and reading it in
-  // the handler, not during render, keeps it out of the SSR pass.
-  //
-  // No delete step is needed once the invite is used: better-auth flips the
-  // invitation's status to "accepted" and the list below only ever renders
-  // `status === "pending"`, so the row - and with it the only way to copy
-  // that link - disappears on its own.
-  async function onCopyInvite(invitationId: string) {
-    setCopyError(null);
-    const url = `${window.location.origin}/accept-invite?id=${invitationId}`;
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      // Clipboard access can be refused outright (insecure context, browser
-      // permission) - say so rather than flashing a checkmark that lies.
-      setCopyError("Couldn't copy — your browser blocked clipboard access.");
-      return;
-    }
-    setCopiedInviteId(invitationId);
-    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    copyResetTimer.current = setTimeout(() => setCopiedInviteId(null), 2000);
-  }
-
-  // The MCP connect command. Built here rather than fetched because every
-  // part of it is already on this page: the origin the person is looking at
-  // (same reasoning as onCopyInvite above) and the team slug from
-  // useActiveOrganization. One expression, so what is shown and what is
-  // copied cannot diverge.
-  //
-  // better-auth's own remove-member endpoint (crud-members.mjs) already
-  // enforces the rules that matter server-side - the "member: delete"
-  // permission (owner/admin by default, plain member has none) and refusing
-  // to remove the org's last owner - so this is just the UI trigger, not a
-  // second copy of that logic.
-  async function onRemoveMember(memberId: string) {
-    if (!org) return;
-    setRemovingId(memberId);
-    setRemoveError(null);
-    const { error } = await authClient.organization.removeMember({
-      memberIdOrEmail: memberId,
-      organizationId: org.id,
-    });
-    setRemovingId(null);
-    setConfirmRemoveId(null);
-    if (error) {
-      setRemoveError(error.message ?? "Could not remove member");
-      return;
-    }
-    void refetch();
-  }
-
-  // A team has exactly one owner - whoever created it - so the picker below
-  // offers only member/admin and the owner's own row is never editable.
-  // The rule is enforced server-side in auth.ts's beforeUpdateMemberRole
-  // (better-auth's built-in check stops an admin from minting owners but
-  // lets an owner promote a second one); this is only the UI half.
-  async function onChangeRole(memberId: string, role: string) {
-    if (!org) return;
-    setUpdatingRoleId(memberId);
-    setRoleError(null);
-    const { error } = await authClient.organization.updateMemberRole({
-      memberId,
-      role,
-      organizationId: org.id,
-    });
-    setUpdatingRoleId(null);
-    if (error) {
-      setRoleError(error.message ?? "Could not update role");
-      return;
-    }
-    void refetch();
   }
 
   // The escape hatch on the two screens below. Both are reached *signed in*,
@@ -229,7 +98,7 @@ export default function OrgPage() {
       const res = await fetch("/api/team/offboard", { method: "POST" });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
-        setOffboardError(data.error ?? "Could not offboard team");
+        setOffboardError(data.error ?? "Could not delete org");
         setOffboarding(false);
         return;
       }
@@ -271,17 +140,17 @@ export default function OrgPage() {
       return (
         <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
           <p className="mb-1 text-[13px] text-muted-foreground">
-            {orgs.length > 1 ? "Multiple teams" : "Your teams"}
+            {orgs.length > 1 ? "Multiple orgs" : "Your orgs"}
           </p>
           <h1 className="mb-3 font-sans text-3xl font-thin uppercase tracking-tight">
-            Pick a team
+            Pick an org
           </h1>
           {/* Most people arrive here redirected out of /agents or /chat by
               AppShell, with no idea why they were moved. Say it. */}
           <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
             {orgs.length > 1
-              ? "You're in more than one team, so Stranded won't guess which one to open. Pick one — you can come back here to change it."
-              : "Open your team to carry on."}
+              ? "You're in more than one org, so Stranded won't guess which one to open. Pick one — you can come back here to change it."
+              : "Open your org to carry on."}
           </p>
           <div className="space-y-3">
             {orgs.map((o) => (
@@ -322,11 +191,10 @@ export default function OrgPage() {
           One last step
         </h1>
         <p className="mb-6 text-[13px] leading-relaxed text-muted-foreground">
-          Stranded keeps memory, agents and history per team, so there has to be a team before
-          there is anything to open. Yours takes one field.
+          Name your org and your first agent, and the agent sets itself up with you.
         </p>
-        <LinkButton href="/org/new" className="w-full justify-center">
-          Create your team
+        <LinkButton href="/onboarding" className="w-full justify-center">
+          Get started
         </LinkButton>
         {/* THE WAY OUT, for somebody who is not here to build (15 Sep 2026).
             Sign-in lands on /overview, AppShell sees a session with no active
@@ -347,7 +215,7 @@ export default function OrgPage() {
               Go to your dashboard
             </Link>{" "}
             — the agents you already use, your connected accounts and your history are there. You
-            do not need a team for any of it.
+            do not need an org for any of it.
           </p>
         )}
         {session?.user?.email && (
@@ -359,21 +227,8 @@ export default function OrgPage() {
     );
   }
 
-  const pendingInvitations = org.invitations?.filter((i) => i.status === "pending") ?? [];
-  // Seat math, matching lib/plan.ts's seatsInUse: a pending invitation holds
-  // a seat, but only while it can still be accepted. An expired one is not
-  // costing the team anything, so it is listed below but not counted here.
-  const liveInvitations = pendingInvitations.filter(
-    (i) => !i.expiresAt || new Date(i.expiresAt).getTime() > Date.now(),
-  );
-  const memberCount = org.members?.length ?? 0;
-  const seatsUsed = memberCount + liveInvitations.length;
-  const maxMembers = teamPlan?.limits.maxMembers;
-  const seatsCapped = maxMembers !== undefined && !isUnlimited(maxMembers);
-  const atSeatLimit = seatsCapped && seatsUsed >= maxMembers;
-  const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
   const canManageMembers = role === "owner" || role === "admin";
-
+  const isOwner = org.members?.some((m) => m.userId === session.user.id && m.role === "owner");
   // One endpoint per team (lib/mcp-team.ts). The slug, not the id: it is the
   // half of this URL a person can read and recognise as their own team.
   const connectOrigin = typeof window === "undefined" ? "" : window.location.origin;
@@ -408,9 +263,6 @@ export default function OrgPage() {
       <PageToc
         items={[
           { id: "address", label: "Address" },
-          { id: "members", label: "People" },
-          ...(pendingInvitations.length > 0 ? [{ id: "pending-invitations", label: "Invitations" }] : []),
-          { id: "invite", label: "Invite" },
           { id: "connect", label: "Connect" },
           { id: "limits", label: "Limits" },
           ...(canManageMembers ? [{ id: "export", label: "Export" }] : []),
@@ -437,227 +289,9 @@ export default function OrgPage() {
             {connectOrigin}/{org.slug}/<span className="text-muted-foreground">&lt;agent&gt;</span>
           </p>
           <p className="text-[13px] leading-relaxed text-muted-foreground">
-            The address cannot be changed after a team is created — it is what every published
+            The address cannot be changed after an org is created — it is what every published
             link, and every connected coding agent, already points at.
           </p>
-        </Card>
-      </section>
-      {/* Demoted from the top of the page, and renamed. Most builders here are
-          one person; a roster was never the first thing they needed to see,
-          and calling it "Members" made this read as a collaboration product
-          rather than as the access control it actually is.
-
-          The copy under it says what a second person is FOR (19 Sep 2026).
-          Two people co-writing one agent is not a thing this product does -
-          an agent is configured by talking to it, which is one socket into
-          one Durable Object - so anyone reading this as a collaboration
-          feature is being set up to wonder why it is here. What it is for is
-          continuity: ownership cannot be transferred (auth.ts's
-          beforeUpdateMemberRole), sign-in is Google-only so there is no
-          password to reset, and there is no mail provider to send a recovery
-          link with. An admin is the only spare key that exists, and the
-          owner/admin split already draws the right line by accident - the
-          only owner-only routes in the product are the two that delete the
-          team (server.ts's offboard/archive and offboard/destroy). */}
-      <section id="members" className="scroll-mt-24">
-        <SectionHeader label="People with access" count={org.members?.length ?? 0} />
-        <Card>
-          <ul className="divide-y divide-border">
-            {org.members?.map((m) => (
-              <li key={m.id} className="flex items-center justify-between gap-4 px-6 py-3">
-                <span className="font-mono text-sm">{m.user?.email ?? m.userId}</span>
-                <div className="flex items-center gap-3">
-                  {canManageMembers && m.userId !== session.user.id && m.role !== "owner" ? (
-                    <Select
-                      value={m.role}
-                      disabled={updatingRoleId === m.id}
-                      onChange={(e) => onChangeRole(m.id, e.target.value)}
-                      className="w-auto py-1 text-xs"
-                    >
-                      <option value="member">member</option>
-                      <option value="admin">admin</option>
-                    </Select>
-                  ) : (
-                    <Badge>{m.role}</Badge>
-                  )}
-                  {canManageMembers && m.userId !== session.user.id && (
-                    <>
-                      {confirmRemoveId === m.id ? (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            disabled={removingId === m.id}
-                            onClick={() => onRemoveMember(m.id)}
-                          >
-                            {removingId === m.id ? "Removing…" : "Confirm"}
-                          </Button>
-                          <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(null)}>
-                            Cancel
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button variant="ghost" size="sm" onClick={() => setConfirmRemoveId(m.id)}>
-                          Remove
-                        </Button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-          {(removeError || roleError) && (
-            <p role="alert" className="border-t border-border px-6 py-3 text-[13px] leading-relaxed text-err">
-              {removeError || roleError}
-            </p>
-          )}
-        </Card>
-        {canManageMembers && (
-          <div className="mt-3 space-y-2 text-[13px] leading-relaxed text-muted-foreground">
-            <p>
-              A team has one owner — whoever created it — and that cannot be handed over.
-              Everyone else is an admin or a member.
-            </p>
-            <p>
-              An <strong className="font-semibold text-foreground">admin</strong> can do
-              everything the owner can except delete the team. That makes them your spare
-              key: sign-in here is Google-only, so if you ever lose that account, an admin
-              is the only person who can keep your published agents running.
-            </p>
-            <p>
-              A <strong className="font-semibold text-foreground">member</strong> can talk to
-              your agents but cannot change them — no config, no keys, no connected accounts,
-              and no customer list.
-            </p>
-          </div>
-        )}
-        {/* Shown to everyone, not just admins: how full the team is isn't
-            privileged information about a team you're already in, and a
-            member who can see it can ask for a seat before an admin
-            discovers the cap by hitting it. */}
-        {seatsCapped && (
-          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
-            {seatsUsed} of {maxMembers} seats used
-            {liveInvitations.length > 0 && ` (${liveInvitations.length} invited, not yet joined)`}.
-          </p>
-        )}
-      </section>
-
-      {pendingInvitations.length > 0 && (
-        <section id="pending-invitations" className="scroll-mt-24">
-          <SectionHeader label="Pending invitations" count={pendingInvitations.length} />
-          <Card>
-            <ul className="divide-y divide-border">
-              {pendingInvitations.map((i) => (
-                <li key={i.id} className="flex items-center justify-between gap-4 px-6 py-3">
-                  <span className="truncate font-mono text-sm">{i.email}</span>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <Badge tone="wait">{i.role ?? "member"}</Badge>
-                    <button
-                      onClick={() => onCopyInvite(i.id)}
-                      aria-label={`Copy invite link for ${i.email}`}
-                      title="Copy invite link"
-                      className="rounded-lg flex h-7 w-7 items-center justify-center border border-border-strong transition-colors hover:bg-foreground hover:text-background"
-                    >
-                      {copiedInviteId === i.id ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span className="sr-only">
-                        {copiedInviteId === i.id ? "Copied" : "Copy invite link"}
-                      </span>
-                    </button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            {copyError && (
-              <p
-                role="alert"
-                className="border-t border-border px-6 py-3 text-[13px] leading-relaxed text-err"
-              >
-                {copyError}
-              </p>
-            )}
-          </Card>
-          <p className="mt-3 text-[13px] text-muted-foreground">
-            No mail is sent yet — copy the link and send it to them yourself. It stops working
-            once they join.
-          </p>
-        </section>
-      )}
-
-      <section id="invite" className="scroll-mt-24">
-        <SectionHeader label="Invite someone" />
-        <Card className="p-6">
-          {/* At the cap the form goes away rather than staying live and
-              failing on submit. The server refuses it either way
-              (auth.ts's beforeCreateInvitation) - this is only about not
-              inviting someone to type an address that can't be accepted. */}
-          {atSeatLimit ? (
-            <div className="space-y-3">
-              <p className="text-[13px] leading-relaxed text-muted-foreground">
-                This team is full — {maxMembers} of {maxMembers} seats are taken
-                {liveInvitations.length > 0 &&
-                  `, including ${liveInvitations.length} invitation${liveInvitations.length === 1 ? "" : "s"} nobody has accepted yet`}
-                . Remove someone, or let an invitation expire, to free a seat.
-              </p>
-            </div>
-          ) : (
-          <form onSubmit={onInvite} className="space-y-4">
-            <div className="flex flex-col gap-4 sm:flex-row">
-              <div className="flex-1">
-                <Field label="Email">
-                  <Input
-                    type="email"
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    required
-                  />
-                </Field>
-              </div>
-              <div className="sm:w-40">
-                <Field label="Role">
-                  <Select
-                    value={inviteRole}
-                    onChange={(e) => setInviteRole(e.target.value as "member" | "admin")}
-                  >
-                    <option value="member">member</option>
-                    <option value="admin">admin</option>
-                  </Select>
-                </Field>
-              </div>
-            </div>
-            {error && (
-              <p role="alert" className="rounded-md border border-err-line bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-                {error}
-              </p>
-            )}
-            {/* The role picker is two words with no explanation anywhere near
-                it, and the difference between them is "can keep the business
-                running if you vanish" versus "can send the agent a message".
-                Say it beside the control rather than only in the section
-                above, which is a scroll away once this form is in view. */}
-            <p className="text-[13px] leading-relaxed text-muted-foreground">
-              {inviteRole === "admin"
-                ? "An admin can do everything you can except delete the team — including your model keys and connected accounts. Invite someone at this level if you want a spare key to your live agents."
-                : "A member can talk to your agents, and change nothing about them. Choose admin instead if you want someone who could keep your agents running without you."}
-            </p>
-            <Button type="submit">Invite</Button>
-            {seatsCapped && (
-              <p className="text-[13px] text-muted-foreground">
-                {maxMembers - seatsUsed} of {maxMembers} seats left.
-              </p>
-            )}
-          </form>
-          )}
-          {inviteResult && (
-            <p className="mt-4 border-t border-border pt-4 text-[13px] text-muted-foreground">
-              Invited {inviteResult} — copy their link from Pending invitations above.
-            </p>
-          )}
         </Card>
       </section>
 
@@ -704,7 +338,7 @@ export default function OrgPage() {
           <SectionHeader label="Export" />
           <Card className="p-6">
             <p className="mb-4 text-[13px] leading-relaxed text-foreground/70">
-              One JSON file with every agent on this team: its instructions, its enabled
+              One JSON file with every agent in this org: its instructions, its enabled
               tools, its scheduled tasks, and every knowledge document in full — the original
               text, not the embeddings.
             </p>
@@ -734,7 +368,7 @@ export default function OrgPage() {
           <SectionHeader label={<span className="text-err">Danger zone</span>} />
           <Card className="border-err-line p-6">
             <p className="mb-4 text-[13px] text-foreground/70">
-              Permanently deletes this team: removes every member and destroys every agent,
+              Permanently deletes this org: removes every member and destroys every agent,
               its memory, and its stored credentials. This cannot be undone, and nothing here
               is recoverable afterwards — download the export above first.
             </p>
@@ -755,7 +389,7 @@ export default function OrgPage() {
               disabled={offboardConfirm !== org.name || offboarding}
               onClick={onOffboard}
             >
-              {offboarding ? "Offboarding…" : "Offboard team"}
+              {offboarding ? "Deleting…" : "Delete org"}
             </Button>
           </Card>
         </section>

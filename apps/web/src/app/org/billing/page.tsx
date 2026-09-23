@@ -171,7 +171,7 @@ function BillingInner() {
   return (
     <PageBody width="narrow">
       <PageHeader
-        eyebrow="Team"
+        eyebrow="Org"
         title="Billing"
         description={data?.price ?? "What Stranded charges this team."}
       />
@@ -207,7 +207,7 @@ function BillingInner() {
         // simply could not load reads it as their money being gone.
         <Card className="mb-5 p-4">
           <p className="text-[13px] text-err">
-            Couldn&apos;t load this team&apos;s billing ({loadError.message}).{" "}
+            Couldn&apos;t load this org&apos;s billing ({loadError.message}).{" "}
             <button type="button" className="underline" onClick={() => refetch()}>
               Try again
             </button>

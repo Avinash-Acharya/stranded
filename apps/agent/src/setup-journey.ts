@@ -26,6 +26,7 @@ export const SETUP_STEPS = [
   "job",
   "tools",
   "customers",
+  "payment",
   "listing",
   "test",
   "pricing",
@@ -74,8 +75,8 @@ export const setupJourneyTools: ToolSet = {
   request_connection: tool({
     description:
       "Show the builder a card, right here in the chat, that connects one tool this agent " +
-      "needs: a vendor's MCP server or the built-in IMAP inbox. The card walks them through " +
-      "getting any token or OAuth app and takes the secret itself - you never see it and must " +
+      "needs: a vendor's MCP server or the built-in IMAP inbox. The card takes the URL, " +
+      "lets the builder choose a token or their own OAuth app, and takes the secret itself - you never see it and must " +
       "never ask for it in the chat. One card per call, one vendor at a time; wait for the " +
       "receipt message before asking for the next.",
     inputSchema: z.object({
@@ -83,8 +84,8 @@ export const setupJourneyTools: ToolSet = {
         .string()
         .nullable()
         .describe(
-          "A one-click vendor id from the catalog, \"imap\" for the inbox tool, or null for a " +
-            "vendor that is not in the catalog (the builder pastes its MCP server URL).",
+          "\"imap\" for the inbox tool, or null for any vendor (the builder pastes its MCP " +
+            "server URL and picks a token or their own OAuth app on the card).",
         ),
       label: z.string().describe("The vendor's name, e.g. \"Linear\""),
       reason: z.string().describe("One short sentence: what this agent will use it for"),
@@ -107,12 +108,14 @@ export const setupJourneyTools: ToolSet = {
   }),
   show_setup_step: tool({
     description:
-      "Put the card for one later setup step in the chat. listing: a draft of the public " +
+      "Put the card for one later setup step in the chat. payment: the builder adds a " +
+      "payment method for Stranded's own bill in a secure Dodo Payments window. listing: a " +
+      "draft of the public " +
       "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
       "customer would. pricing: the pricing editor (free is a fine answer). publish: the final " +
       "check and the Publish button - only after the other steps are done or skipped.",
     inputSchema: z.object({
-      step: z.enum(["listing", "test", "pricing", "publish"]),
+      step: z.enum(["payment", "listing", "test", "pricing", "publish"]),
     }),
     execute: async (input) => ({ shown: true, ...input }),
   }),
@@ -127,7 +130,7 @@ export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatu
         "the top of their screen moves. Call it with \"skipped\" whenever they tell you to " +
         "skip one. Cards record \"done\" themselves, so you rarely need that.",
       inputSchema: z.object({
-        step: z.enum(["job", "tools", "customers", "listing", "test", "pricing"]),
+        step: z.enum(["job", "tools", "customers", "payment", "listing", "test", "pricing"]),
         status: z.enum(["done", "skipped"]),
       }),
       execute: async ({ step, status }) => {
@@ -171,10 +174,16 @@ export function setupGuideInstructions(configured: boolean): string {
     "this chat connections happen on those cards, never on another screen. Never ask for a " +
     "URL, token, client id or secret in the chat - the card collects it and you never see it.\n" +
     "3. customers - for each feature that fits the job, call offer_to_customers.\n" +
-    "4. listing - show_setup_step listing.\n" +
-    "5. test - show_setup_step test, and suggest one realistic thing to try.\n" +
-    "6. pricing - show_setup_step pricing. Free is a fine answer.\n" +
-    "7. publish - show_setup_step publish, last of all. Nothing is public before this.\n" +
+    "4. payment - show_setup_step payment. The builder adds a card for Stranded's own " +
+    "bill (they pay per active customer). The card opens Dodo Payments in a window.\n" +
+    "5. listing - show_setup_step listing.\n" +
+    "6. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
+    "opens their agent in a new tab; tell them to press it, and suggest one realistic thing " +
+    "to try there.\n" +
+    "7. pricing - show_setup_step pricing. Free is a fine answer.\n" +
+    "8. publish - show_setup_step publish, last of all. Nothing is public before this.\n" +
+    "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
+    "screen or settings; point at the card below your message instead.\n" +
     "When a card finishes, the builder's side of the chat gets a short receipt (starting " +
     "with ✓ or \"Skipped\"); treat it as the answer and go on to the next step.\n" +
     (configured

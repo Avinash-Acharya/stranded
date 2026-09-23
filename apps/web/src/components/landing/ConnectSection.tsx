@@ -64,7 +64,7 @@ export function ConnectSection() {
               lead={
                 <>
                   One line, once, into the terminal you already have open.{" "}
-                  <Mark>Every agent on your team</Mark> and{" "}
+                  <Mark>Every agent in your org</Mark> and{" "}
                   <Mark>the knowledge you loaded into it</Mark> turn up as tools in that
                   session.
                 </>

@@ -1,20 +1,13 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { ExternalLink, KeyRound, Lock, Plug, Sparkles } from "lucide-react";
+import { CreditCard, ExternalLink, KeyRound, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Textarea } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { LISTING_CATEGORIES, listedCategory } from "@/lib/listing-categories";
 import { SuccessTick } from "@/components/ui/success-tick";
-import {
-  GuideSteps,
-  LLM_PROVIDER_LABEL,
-  customServerGuide,
-  imapGuide,
-  llmGuide,
-  oauthAppGuide,
-  tokenGuide,
-  type LlmGuideProvider,
-} from "@/components/app/connect-guides";
+import { CopyValue } from "@/components/app/connect-guides";
+import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { PricingEditor } from "@/components/app/pricing-editor";
 import { customerAgentHref, agentListingHref } from "@/lib/customer-nav";
 import { openBlankPopup, runOAuthPopup } from "@/lib/connect-popup";
@@ -119,68 +112,17 @@ function ErrorLine({ text }: { text: string | null }) {
 
 // ------------------------------------------------------------------ brain
 
-const PREFERRED: Partial<Record<LlmGuideProvider, string>> = {
-  anthropic: "claude-sonnet-5",
-  openai: "gpt-5.6-terra",
-  openrouter: "openai/gpt-oss-20b:free",
-};
-
 /** The one card with no model behind it: the agent cannot think until it has
- *  a key, so this step is scripted. */
+ *  a key, so this step is scripted. It is the same key form as Keys, so the
+ *  builder picks the provider, the model and the effort themselves. */
 export function BrainCard({ onSaved }: { onSaved: (model: string) => void }) {
-  const { requestSecure } = useSetup();
-  const [provider, setProvider] = useState<LlmGuideProvider | null>(null);
   const [done, setDone] = useState<string | null>(null);
-
-  function ask(p: LlmGuideProvider) {
-    setProvider(p);
-    const fields: SecureField[] = [
-      ...(p === "custom"
-        ? [{ key: "baseURL", label: "Base URL", placeholder: "https://api.example.com/v1" }]
-        : []),
-      { key: "apiKey", label: `${LLM_PROVIDER_LABEL[p]} API key`, secret: true, placeholder: "Paste the key" },
-    ];
-    requestSecure({
-      title: `${LLM_PROVIDER_LABEL[p]} key`,
-      fields,
-      submit: async (v) => {
-        const query =
-          p === "custom" ? `provider=${p}&baseURL=${encodeURIComponent(v.baseURL ?? "")}` : `provider=${p}`;
-        const modelsRes = await fetch(`/api/team/models?${query}`, { headers: { "X-Llm-Api-Key": v.apiKey } });
-        const models = (await modelsRes.json().catch(() => ({}))) as { models?: { id: string }[]; error?: string };
-        if (!modelsRes.ok || !models.models?.length) {
-          return models.error ?? "That key did not work - check it and paste it again.";
-        }
-        const pool = p === "openrouter" ? models.models.filter((m) => m.id.endsWith(":free")) : models.models;
-        const preferred = PREFERRED[p];
-        const model =
-          (preferred && pool.some((m) => m.id === preferred) ? preferred : undefined) ??
-          pool[0]?.id ??
-          models.models[0].id;
-        const res = await fetch("/api/team/credential", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(
-            p === "custom"
-              ? { provider: p, apiKey: v.apiKey, model, baseURL: v.baseURL }
-              : { provider: p, apiKey: v.apiKey, model },
-          ),
-        });
-        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) return data.error ?? "Could not save the key.";
-        setDone(model);
-        onSaved(model);
-        return null;
-      },
-    });
-  }
 
   if (done) {
     return (
       <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title="Brain connected" done>
         <p className="text-[14px] leading-relaxed text-muted-foreground">
-          Thinking with <span className="font-mono text-[13px] text-foreground">{done}</span>. You can
-          switch models any time in Settings.
+          Thinking with <span className="font-mono text-[13px] text-foreground">{done}</span>.
         </p>
       </SetupCardFrame>
     );
@@ -188,31 +130,13 @@ export function BrainCard({ onSaved }: { onSaved: (model: string) => void }) {
 
   return (
     <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title="Give me a brain">
-      <p className="mb-3 text-[14px] leading-relaxed text-muted-foreground">
-        Where should my thinking come from? Your key is encrypted, used only for your agents, and never
-        shown again.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        {(Object.keys(LLM_PROVIDER_LABEL) as LlmGuideProvider[]).map((p) => (
-          <button
-            key={p}
-            type="button"
-            onClick={() => ask(p)}
-            className={cn(
-              "rounded-md px-3 py-1.5 text-[13px] transition-colors",
-              provider === p ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-elevated",
-            )}
-          >
-            {LLM_PROVIDER_LABEL[p]}
-          </button>
-        ))}
-      </div>
-      {provider && <GuideSteps steps={llmGuide(provider)} className="mt-4" />}
-      {provider && (
-        <p className="mt-3 flex items-center gap-1.5 text-[13px] text-muted-foreground">
-          <Lock className="h-3.5 w-3.5" /> Paste it in the box below - it is locked while you do.
-        </p>
-      )}
+      <LlmKeyForm
+        submitLabel="Connect"
+        onSaved={(_id, model) => {
+          setDone(model ?? "your model");
+          onSaved(model ?? "");
+        }}
+      />
     </SetupCardFrame>
   );
 }
@@ -257,24 +181,20 @@ export function ConnectionCard({
   const { agentName, requestSecure, receipt, markStep, celebrate } = useSetup();
   const [conns, setConns] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
-  const [useOAuthApp, setUseOAuthApp] = useState(false);
-  const [customUrl, setCustomUrl] = useState("");
+  const [how, setHow] = useState<"token" | "oauth" | null>(null);
 
   useEffect(() => {
     void readConnections(agentName).then(setConns);
   }, [agentName]);
 
-  // Which of three things this is: the IMAP inbox, a catalog vendor (by id,
-  // or by name when the model passed null for one that is in the catalog),
-  // or a server that is not in the catalog at all.
+  // The IMAP inbox, or any vendor by its MCP server URL. One-click catalog
+  // vendors are hidden (owner, 23 Sep 2026); one already connected still
+  // shows as done.
   const imap = vendorId === "imap" ? conns?.bucketA?.find((a) => a.id === "imap") : undefined;
-  const vendor =
-    conns?.bucketB?.find((b) => b.id === vendorId) ??
-    (vendorId === null
-      ? conns?.bucketB?.find((b) => b.label.toLowerCase() === label.toLowerCase())
-      : undefined);
+  const vendor = conns?.bucketB?.find(
+    (b) => b.id === vendorId || b.label.toLowerCase() === label.toLowerCase(),
+  );
   const isDone = connected || Boolean(imap?.connected) || Boolean(vendor?.connected && !vendor.broken);
 
   async function succeed() {
@@ -284,34 +204,26 @@ export function ConnectionCard({
     receipt(`✓ ${label} connected.`);
   }
 
-  async function isVendorConnected(id: string): Promise<boolean> {
-    const fresh = await readConnections(agentName);
-    setConns(fresh);
-    return Boolean(fresh.bucketB?.find((b) => b.id === id)?.connected);
-  }
-
-  /** POST something that may answer with an OAuth URL, and follow it in a
-   *  popup. Returns an error to show, or null. */
-  async function connectVia(path: string, body: Record<string, unknown>, id: string | null, popup: Window | null) {
-    const res = await fetch(path, {
+  /** POST the server, and follow an OAuth URL in a popup if one comes back. */
+  async function addServer(body: Record<string, unknown>, popup: Window | null): Promise<string | null> {
+    const res = await fetch("/api/team/mcp/custom", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...body, agentName }),
+      body: JSON.stringify({ ...body, name: label, agentName }),
     });
     const data = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string; id?: string };
     if (!res.ok || data.error) {
       popup?.close();
       return data.error ?? "That did not connect.";
     }
-    const target = id ?? data.id ?? null;
     if (data.authUrl) {
-      const ok = await runOAuthPopup(popup, data.authUrl, () =>
-        target ? isVendorConnected(target) : readConnections(agentName).then((c) => {
-          setConns(c);
-          return Boolean(c.bucketB?.find((b) => b.label === label && b.connected));
-        }),
-      );
-      if (!ok) return "The sign-in window closed before it finished. Press Connect to try again.";
+      const id = data.id;
+      const ok = await runOAuthPopup(popup, data.authUrl, async () => {
+        const fresh = await readConnections(agentName);
+        setConns(fresh);
+        return Boolean(fresh.bucketB?.find((b) => b.id === id)?.connected);
+      });
+      if (!ok) return "The sign-in window closed before it finished. Try again.";
     } else {
       popup?.close();
     }
@@ -319,53 +231,31 @@ export function ConnectionCard({
     return null;
   }
 
-  async function oneClick(v: BucketB) {
-    setBusy(true);
+  function ask(kind: "token" | "oauth" | "none") {
     setError(null);
-    const popup = openBlankPopup();
-    const err = await connectVia("/api/team/mcp/connect", { id: v.id }, v.id, popup);
-    // A catalog vendor that takes a pasted token names the credential it is
-    // missing; collect it in the locked input and try again.
-    const missing = err?.match(/No credential stored for "([^"]+)"/)?.[1];
-    const entry = missing ? conns?.bucketA?.find((a) => a.id === missing) : undefined;
-    setBusy(false);
-    if (entry) {
-      askToken(v, entry);
-      return;
-    }
-    setError(err);
-  }
-
-  function askToken(v: BucketB, entry: BucketA) {
+    const url: SecureField = { key: "url", label: "Server URL", placeholder: "https://…/mcp" };
+    const fields: SecureField[] =
+      kind === "token"
+        ? [url, { key: "token", label: "Token", secret: true, placeholder: "Paste the token" }]
+        : kind === "oauth"
+          ? [
+              url,
+              { key: "clientId", label: "Client ID", placeholder: "Paste the client ID" },
+              { key: "clientSecret", label: "Client secret", secret: true, placeholder: "Paste the client secret" },
+            ]
+          : [url];
     requestSecure({
-      title: `${v.label} token`,
-      fields: fieldsFor(entry),
-      submit: async (values) => {
-        const res = await fetch("/api/team/credential", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ provider: entry.id, ...values }),
-        });
-        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) return data.error ?? "That token did not work.";
-        return connectVia("/api/team/mcp/connect", { id: v.id }, v.id, null);
-      },
-    });
-  }
-
-  function askOAuthApp(v: BucketB | null, url?: string) {
-    requestSecure({
-      title: `${label} OAuth app`,
-      fields: [
-        { key: "clientId", label: "Client ID", placeholder: "Paste the client ID" },
-        { key: "clientSecret", label: "Client secret", secret: true, placeholder: "Paste the client secret" },
-      ],
-      submit: async (values) => {
-        const popup = openBlankPopup();
-        return v
-          ? connectVia("/api/team/mcp/oauth-app", { id: v.id, ...values }, v.id, popup)
-          : connectVia("/api/team/mcp/custom", { name: label, url, ...values }, null, popup);
-      },
+      title: `${label}`,
+      fields,
+      submit: (v) =>
+        addServer(
+          kind === "token"
+            ? { url: v.url, token: v.token }
+            : kind === "oauth"
+              ? { url: v.url, clientId: v.clientId, clientSecret: v.clientSecret }
+              : { url: v.url },
+          kind === "token" ? null : openBlankPopup(),
+        ),
     });
   }
 
@@ -387,38 +277,10 @@ export function ConnectionCard({
     });
   }
 
-  function askCustom() {
-    let serverUrl = "";
-    requestSecure({
-      title: `${label} MCP server`,
-      fields: [
-        { key: "url", label: "Server URL", placeholder: "https://…/mcp" },
-        { key: "token", label: "Token (leave empty if it has none)", secret: true, optional: true },
-      ],
-      submit: async (values) => {
-        serverUrl = values.url.trim();
-        const popup = values.token ? null : openBlankPopup();
-        const err = await connectVia(
-          "/api/team/mcp/custom",
-          { name: label, url: serverUrl, token: values.token || undefined },
-          null,
-          popup,
-        );
-        if (err && !values.token) {
-          // No token and no automatic sign-in: the server most likely wants
-          // an OAuth app of the builder's own.
-          setUseOAuthApp(true);
-          setCustomUrl(serverUrl);
-        }
-        return err;
-      },
-    });
-  }
-
   if (!conns) {
     return (
       <SetupCardFrame icon={<Plug className="h-4 w-4" />} title={`Connect ${label}`}>
-        <p className="text-[14px] text-muted-foreground">Checking what {label} needs…</p>
+        <p className="text-[14px] text-muted-foreground">One moment…</p>
       </SetupCardFrame>
     );
   }
@@ -431,79 +293,66 @@ export function ConnectionCard({
     );
   }
 
-  const callbackUrl = conns.callbackUrl ?? "";
-  let body: ReactNode;
-  if (imap) {
-    body = (
-      <>
-        <GuideSteps steps={imapGuide()} />
-        <Button className="mt-4" onClick={() => askImap(imap)}>
-          <KeyRound className="h-4 w-4" /> Enter mailbox details
-        </Button>
-      </>
-    );
-  } else if (vendor && vendor.needsOAuthApp && !vendor.hasOAuthApp) {
-    body = (
-      <>
-        <GuideSteps steps={oauthAppGuide(vendor.label, callbackUrl)} />
-        <Button className="mt-4" onClick={() => askOAuthApp(vendor)}>
-          <KeyRound className="h-4 w-4" /> Paste client ID and secret
-        </Button>
-      </>
-    );
-  } else if (vendor) {
-    body = (
-      <>
-        <p className="text-[14px] leading-relaxed text-muted-foreground">
-          One click. A {vendor.label} window opens, you approve access there, and you are back here.
-        </p>
-        <Button className="mt-4" disabled={busy} onClick={() => oneClick(vendor)}>
-          <Plug className="h-4 w-4" /> {busy ? "Waiting for approval…" : `Connect ${vendor.label}`}
-        </Button>
-        {!vendor.connected && <TokenFallbackNote label={vendor.label} />}
-      </>
-    );
-  } else if (useOAuthApp) {
-    body = (
-      <>
-        <p className="mb-3 text-[14px] leading-relaxed text-muted-foreground">
-          That server wants an OAuth app of your own. Here is how:
-        </p>
-        <GuideSteps steps={oauthAppGuide(label, callbackUrl)} />
-        <Button className="mt-4" onClick={() => askOAuthApp(null, customUrl)}>
-          <KeyRound className="h-4 w-4" /> Paste client ID and secret
-        </Button>
-      </>
-    );
-  } else {
-    body = (
-      <>
-        <GuideSteps steps={customServerGuide(label)} />
-        <Button className="mt-4" onClick={askCustom}>
-          <KeyRound className="h-4 w-4" /> Paste the server URL
-        </Button>
-        <details className="mt-3 text-[13px] text-muted-foreground">
-          <summary className="cursor-pointer">How do I get a token for it?</summary>
-          <GuideSteps steps={tokenGuide(label)} className="mt-2" />
-        </details>
-      </>
-    );
-  }
+  const choice = (value: "token" | "oauth", text: string) => (
+    <button
+      type="button"
+      onClick={() => setHow(value)}
+      className={cn(
+        "rounded-md px-3 py-1.5 text-[13px] transition-colors",
+        how === value ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-elevated",
+      )}
+    >
+      {text}
+    </button>
+  );
 
   return (
     <SetupCardFrame icon={<Plug className="h-4 w-4" />} title={`Connect ${label}`}>
       <p className="mb-3 text-[14px] leading-relaxed text-foreground/80">{reason}</p>
-      {body}
+      {imap ? (
+        <>
+          <p className="text-[14px] leading-relaxed text-muted-foreground">
+            Needs an app password, not your normal one. Gmail: host <code className="font-mono text-[12px]">imap.gmail.com</code>,
+            port <code className="font-mono text-[12px]">993</code>. Outlook does not allow this.
+          </p>
+          <Button className="mt-4" onClick={() => askImap(imap)}>
+            <KeyRound className="h-4 w-4" /> Enter mailbox details
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="mb-2 text-[13px] text-muted-foreground">How does it sign in?</p>
+          <div className="flex flex-wrap gap-2">
+            {choice("token", "A token")}
+            {choice("oauth", "OAuth app (each customer connects their own)")}
+          </div>
+          {how && (
+            <div className="mt-4 space-y-2 text-[14px] leading-relaxed text-muted-foreground">
+              <p>You need {label}&apos;s MCP server URL - its docs list it, usually ending in <code className="font-mono text-[12px]">/mcp</code>.</p>
+              {how === "token" ? (
+                <p>Then create a token in {label}&apos;s settings with only the access this job needs.</p>
+              ) : (
+                <div>
+                  Then create an OAuth app in {label}&apos;s developer settings with this callback URL:
+                  <CopyValue value={conns.callbackUrl ?? ""} />
+                </div>
+              )}
+              <Button className="mt-2" onClick={() => ask(how)}>
+                <KeyRound className="h-4 w-4" /> {how === "token" ? "Enter URL and token" : "Enter URL, client ID and secret"}
+              </Button>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => ask("none")}
+            className="mt-3 block text-[12px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          >
+            It needs neither
+          </button>
+        </>
+      )}
       <ErrorLine text={error} />
     </SetupCardFrame>
-  );
-}
-
-function TokenFallbackNote({ label }: { label: string }) {
-  return (
-    <p className="mt-3 text-[12px] leading-relaxed text-muted-foreground">
-      If {label} asks for a token instead, the box below locks and asks for it.
-    </p>
   );
 }
 
@@ -574,6 +423,96 @@ export function CustomerFeatureCard({ feature, reason }: { feature: string; reas
   );
 }
 
+// ---------------------------------------------------------------- payment
+
+/** Stranded's own bill (owner, 23 Sep 2026): before the listing, the builder
+ *  saves a card with Dodo Payments. It is the auto top-up mandate the Billing
+ *  page arms, with its defaults; the card itself only ever reaches Dodo. */
+export function PaymentCard() {
+  const { receipt, markStep, celebrate } = useSetup();
+  const [state, setState] = useState<{ armed: boolean; available: boolean; price: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function read() {
+    const res = await fetch("/api/team/billing", { cache: "no-store" });
+    const b = (await res.json().catch(() => ({}))) as {
+      autoTopup?: { subscriptionId: string | null } | null;
+      topupAvailable?: boolean;
+      price?: string;
+      error?: string;
+    };
+    const next = { armed: Boolean(b.autoTopup?.subscriptionId), available: Boolean(b.topupAvailable), price: b.price ?? "" };
+    setState(next);
+    return next;
+  }
+
+  useEffect(() => {
+    void read();
+  }, []);
+
+  async function done() {
+    setState((s) => (s ? { ...s, armed: true } : s));
+    celebrate();
+    await markStep("payment", "done");
+    receipt("✓ Payment method added.");
+  }
+
+  async function add() {
+    setBusy(true);
+    setError(null);
+    const popup = openBlankPopup();
+    const res = await fetch("/api/team/billing/auto-topup", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ thresholdCents: 500, amountCents: 2000 }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { checkoutUrl?: string | null; error?: string };
+    if (!res.ok || body.error) {
+      popup?.close();
+      setBusy(false);
+      setError(body.error ?? "Could not open Dodo Payments. Try again.");
+      return;
+    }
+    const ok = body.checkoutUrl
+      ? await runOAuthPopup(popup, body.checkoutUrl, async () => (await read()).armed)
+      : (popup?.close(), true);
+    setBusy(false);
+    if (!ok) {
+      setError("The payment window closed before it finished. Try again.");
+      return;
+    }
+    await done();
+  }
+
+  if (!state) {
+    return (
+      <SetupCardFrame icon={<CreditCard className="h-4 w-4" />} title="Payment method">
+        <p className="text-[14px] text-muted-foreground">One moment…</p>
+      </SetupCardFrame>
+    );
+  }
+
+  return (
+    <SetupCardFrame icon={<CreditCard className="h-4 w-4" />} title={state.armed ? "Payment method added" : "Payment method"} done={state.armed}>
+      <p className="text-[14px] leading-relaxed text-muted-foreground">
+        {state.armed
+          ? "Your balance tops up by $20 whenever it drops below $5. Change it any time under Billing."
+          : `${state.price ? `${state.price}. ` : ""}Add a card once and we top up your balance by $20 when it drops below $5.`}
+      </p>
+      {!state.armed &&
+        (state.available ? (
+          <Button className="mt-4" disabled={busy} onClick={add}>
+            <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add payment method"}
+          </Button>
+        ) : (
+          <p className="mt-3 text-[13px] text-muted-foreground">Payments are not switched on here yet, so you can skip this.</p>
+        ))}
+      <ErrorLine text={error} />
+    </SetupCardFrame>
+  );
+}
+
 // ---------------------------------------------------------------- listing
 
 export function ListingCard() {
@@ -594,7 +533,7 @@ export function ListingCard() {
         .then((r) => r.json())
         .catch(() => ({}))) as { category?: string | null; description?: string | null; pricingNote?: string | null };
       if (cancelled) return;
-      setCategory((v) => v || cfg.category || "");
+      setCategory((v) => v || listedCategory(cfg.category));
       setDescription((v) => v || cfg.description || "");
       setPricingNote((v) => v || cfg.pricingNote || "");
       if (!cfg.description) {
@@ -603,7 +542,7 @@ export function ListingCard() {
           draft?: { category: string; description: string; pricingNote: string };
         };
         if (!cancelled && body.draft) {
-          setCategory((v) => v || body.draft!.category);
+          setCategory((v) => v || listedCategory(body.draft!.category));
           setDescription((v) => v || body.draft!.description);
           setPricingNote((v) => v || body.draft!.pricingNote);
         }
@@ -644,7 +583,14 @@ export function ListingCard() {
       </p>
       <form onSubmit={save} className="space-y-3">
         <Field label="Category">
-          <Input value={category} maxLength={40} onChange={(e) => { setCategory(e.target.value); setSaved(false); }} placeholder="Support" />
+          <Select value={category} onChange={(e) => { setCategory(e.target.value); setSaved(false); }}>
+              <option value="">Choose a category</option>
+              {LISTING_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
         </Field>
         <Field label="What it does">
           <Textarea
@@ -752,6 +698,7 @@ const CHECKLIST: { step: SetupStep; label: string }[] = [
   { step: "job", label: "Job" },
   { step: "tools", label: "Tools" },
   { step: "customers", label: "Customer features" },
+  { step: "payment", label: "Payment method" },
   { step: "listing", label: "Listing" },
   { step: "test", label: "Tested" },
   { step: "pricing", label: "Pricing" },

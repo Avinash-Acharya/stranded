@@ -9,7 +9,8 @@ import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Field, Input, Textarea } from "@/components/ui/input";
+import { Field, Input, Select, Textarea } from "@/components/ui/input";
+import { LISTING_CATEGORIES, listedCategory } from "@/lib/listing-categories";
 import { Skeleton } from "@/components/ui/skeleton";
 import { patchAgentConfig } from "@/lib/agent-config";
 import { MAX_DEMO_TURNS, type TranscriptTurn } from "@/lib/listing-demo";
@@ -80,7 +81,7 @@ function ListingTab({
   invalidate,
 }: Parameters<Parameters<typeof AgentTabShell>[0]["children"]>[0]) {
   const queryClient = useQueryClient();
-  const [category, setCategory] = useState(config.category ?? "");
+  const [category, setCategory] = useState(listedCategory(config.category));
   const [description, setDescription] = useState(config.description ?? "");
   const [pricingNote, setPricingNote] = useState(config.pricingNote ?? "");
   const [saving, setSaving] = useState(false);
@@ -206,16 +207,15 @@ function ListingTab({
       <form onSubmit={onSubmit} className="space-y-6">
         <Card className="space-y-5 p-6">
           <SectionHeader label="Listing copy" />
-          <Field
-            label="Category"
-            hint="One or two words. What kind of job this is, not what it is called."
-          >
-            <Input
-              value={category}
-              onChange={(e) => setCategory(e.target.value.slice(0, MAX_CATEGORY))}
-              disabled={!canManage}
-              placeholder="e.g. customer support, research, coding"
-            />
+          <Field label="Category">
+            <Select value={category} onChange={(e) => setCategory(e.target.value)} disabled={!canManage}>
+              <option value="">Choose a category</option>
+              {LISTING_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </Select>
           </Field>
           <Field
             label="Description"

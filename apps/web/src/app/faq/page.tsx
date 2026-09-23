@@ -153,7 +153,7 @@ const BUILDER: Entry[] = [
       <>
         Not yet - both are coming soon. Browsing will read a page as markdown and pull fields
         out of it, or drive a real Chrome through a sign-in and a form. Code execution will
-        run a real container, granted per team because it bills for every second it is awake.
+        run a real container, granted per org because it bills for every second it is awake.
       </>
     ),
   },
@@ -181,9 +181,9 @@ const BUILDER: Entry[] = [
     q: "What if I want to leave?",
     a: (
       <>
-        Offboarding removes your team and its agents, and unpublishes their listings. Your
+        Offboarding removes your org and its agents, and unpublishes their listings. Your
         model key and your customers&apos; connected accounts were only ever held in your
-        team&apos;s vault, and they go with it. Your payment processor is yours and is
+        org&apos;s vault, and they go with it. Your payment processor is yours and is
         untouched — we were never in it.
       </>
     ),

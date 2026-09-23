@@ -24,7 +24,7 @@ export default function NewOrgPage() {
       .then(async (res) => {
         // Only a 200 carries an answer. Reading `canCreate` off a non-ok body
         // defaulted it to false, so a 401 - the route's own answer for "no
-        // session yet" - rendered "You already have a team" at someone who
+        // session yet" - rendered "You already have an org" at someone who
         // has none, which is both wrong and a dead end.
         if (!res.ok) return { canCreate: true };
         return (await res.json()) as { canCreate?: boolean };
@@ -93,17 +93,17 @@ export default function NewOrgPage() {
     return (
       <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
         <p className="mb-1 text-[13px] text-muted-foreground">
-          One team per person
+          One org per person
         </p>
         <h1 className="mb-6 font-sans text-3xl font-thin uppercase tracking-tight">
-          You already have a team
+          You already have an org
         </h1>
         <p className="mb-8 text-sm text-muted-foreground">
-          Each account creates one team. You can still be invited into as many others as you
+          Each account creates one org. You can still be invited into as many others as you
           like — ask an owner to send you an invite.
         </p>
         <LinkButton href="/org" className="w-full justify-center">
-          Back to your team
+          Back to your org
         </LinkButton>
       </AuthShell>
     );
@@ -112,10 +112,10 @@ export default function NewOrgPage() {
   return (
     <AuthShell crossLinkLabel="Sign out" onCrossLinkClick={onSignOut}>
       <p className="mb-1 text-[13px] text-muted-foreground">One more thing</p>
-      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Create a team</h1>
+      <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Create an org</h1>
 
       <form onSubmit={onSubmit} className="space-y-5">
-        <Field label="Team name">
+        <Field label="Org name">
           <Input value={name} onChange={(e) => setName(e.target.value)} required />
         </Field>
         {error && (
@@ -124,7 +124,7 @@ export default function NewOrgPage() {
           </p>
         )}
         <Button type="submit" className="w-full justify-center">
-          Create team
+          Create org
         </Button>
       </form>
     </AuthShell>

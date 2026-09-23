@@ -107,6 +107,7 @@ export const SETUP_STEPS = [
   "job",
   "tools",
   "customers",
+  "payment",
   "listing",
   "test",
   "pricing",

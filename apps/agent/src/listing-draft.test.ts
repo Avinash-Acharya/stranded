@@ -44,13 +44,14 @@ describe("clamping a drafted field", () => {
 });
 
 describe("normalising a whole draft", () => {
-  it("lowercases the category and keeps the description's own case", () => {
+  it("maps the category onto the fixed list and keeps the description's own case", () => {
     const draft = normaliseDraft({
       category: "Customer Support",
       description: "Triages inbound email. Escalates what it cannot answer.",
       pricingNote: "Free",
     });
-    expect(draft.category).toBe("customer support");
+    expect(draft.category).toBe("Customer support");
+    expect(normaliseDraft({ category: "lease review" }).category).toBe("");
     expect(draft.description).toBe("Triages inbound email. Escalates what it cannot answer.");
     expect(draft.pricingNote).toBe("Free");
   });

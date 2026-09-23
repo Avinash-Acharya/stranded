@@ -74,11 +74,11 @@ export default function TermsOfServicePage() {
       </p>
       <p>
         There are two ways to be here, and these Terms cover both. As a{" "}
-        <strong>builder</strong>, you sign in with Google, join or create a team
+        <strong>builder</strong>, you sign in, create an org
         (&ldquo;organization&rdquo;), and build, configure and run agents within it; everything
         below about your agents, your keys and your content is addressed to you. As an{" "}
-        <strong>end user</strong>, you sign in with Google to use an agent someone else built and
-        published — you do not need a team, and the agent&rsquo;s behaviour, purpose and output
+        <strong>end user</strong>, you sign in to use an agent someone else built and
+        published — you do not need an org, and the agent&rsquo;s behaviour, purpose and output
         are that builder&rsquo;s responsibility rather than ours (see sections 4 and 7).
       </p>
       <p>

@@ -69,16 +69,16 @@ export const metadata: Metadata = {
   metadataBase: new URL(LEGAL_CONFIG.siteUrl),
   title: "Stranded",
   description:
-    "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
-    "Flat price, no per-seat, no per-run.",
+    "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
+    "Bring your own model, your own tools.",
   openGraph: {
     type: "website",
     siteName: "Stranded",
     url: LEGAL_CONFIG.siteUrl,
-    title: "Stranded — background agents for your whole team",
+    title: "Stranded — the harness for vertical AI agents",
     description:
-      "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
-      "Flat price, no per-seat, no per-run.",
+      "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
+      "Bring your own model, your own tools.",
     images: [
       {
         url: "/og.png",
@@ -93,10 +93,10 @@ export const metadata: Metadata = {
   twitter: {
     // The large card, because the image is the whole point of it.
     card: "summary_large_image",
-    title: "Stranded — background agents for your whole team",
+    title: "Stranded — the harness for vertical AI agents",
     description:
-      "A fleet of background AI agents for your team and their coding agent, sharing one memory. " +
-      "Flat price, no per-seat, no per-run.",
+      "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
+      "Bring your own model, your own tools.",
     images: ["/og.png"],
   },
 };
