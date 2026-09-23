@@ -151,10 +151,9 @@ const BUILDER: Entry[] = [
     q: "Can my agent run code, or browse the web?",
     a: (
       <>
-        Browsing is included and switched on per agent, at one of two rungs: read a page as
-        markdown and pull fields out of it, or drive a real Chrome through a sign-in and a
-        form. Code execution runs a real container and bills for every second it is awake, so
-        it is an add-on granted per team — ask for it.
+        Not yet - both are coming soon. Browsing will read a page as markdown and pull fields
+        out of it, or drive a real Chrome through a sign-in and a form. Code execution will
+        run a real container, granted per team because it bills for every second it is awake.
       </>
     ),
   },
@@ -165,8 +164,7 @@ const BUILDER: Entry[] = [
         Runs stop, which your customers experience as a dead product rather than as an unpaid
         invoice — so set an automatic recharge. You approve a mandate once on the
         processor&apos;s own page and pick your own threshold and amount; a declining card is
-        retried the next day rather than on every page load. New teams start with credit in
-        the wallet and nothing expires it.
+        retried the next day rather than on every page load.
       </>
     ),
   },

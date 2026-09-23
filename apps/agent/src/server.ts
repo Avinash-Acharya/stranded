@@ -278,6 +278,11 @@ import {
 } from "./browser-access";
 import { browserToolsFor } from "./browser-tools";
 import { sandboxAccessFromRow, sandboxLimitMessage } from "./sandbox-access";
+
+// COMING SOON (owner, 23 Sep 2026): browser access and code execution are
+// built but not yet tested end to end, so neither is offered to any agent.
+// Stored grants are kept, so flipping this back restores them as they were.
+export const BROWSER_AND_SANDBOX_COMING_SOON = true;
 import { runCodeTool, type SandboxRunner } from "./tools/run-code";
 import { searchKnowledgeTool } from "./tools/search-knowledge";
 import { MAX_DOC_CHARS, MAX_DOCS_PER_AGENT } from "./knowledge-ingest";
@@ -7190,6 +7195,7 @@ export class StrandedAgent extends Think<Env> {
    * revocation land on the next turn rather than on the next deploy.
    */
   private browserAccessLevel(): BrowserAccess {
+    if (BROWSER_AND_SANDBOX_COMING_SOON) return "off";
     return browserAccessFromRow(this.getAgentProfileRow());
   }
 
@@ -7817,7 +7823,7 @@ export class StrandedAgent extends Think<Env> {
     // (see the config GET), so a granted agent is one whose team had it at
     // the time - which is what keeps this from being a tool that is always
     // present and always refuses.
-    const sandboxTools = sandboxAccessFromRow(this.getAgentProfileRow())
+    const sandboxTools = !BROWSER_AND_SANDBOX_COMING_SOON && sandboxAccessFromRow(this.getAgentProfileRow())
       ? runCodeTool({
           // THE TENANT BOUNDARY. this Durable Object's own NAME is the instance key - team + agent + end user -
           // which is exactly the granularity a container must not be
@@ -8066,9 +8072,9 @@ export class StrandedAgent extends Think<Env> {
       endUserWebhooks: endUserWebhooksFromRow(this.getAgentProfileRow()),
       endUserUploads: endUserUploadsFromRow(this.getAgentProfileRow()),
       endUserApproval: endUserApprovalFromRow(this.getAgentProfileRow()),
-      browserAccess: browserAccessFromRow(this.getAgentProfileRow()),
+      browserAccess: this.browserAccessLevel(),
       egressHosts: parseEgressHosts(this.getAgentProfileRow()?.egress_hosts),
-      sandboxAccess: sandboxAccessFromRow(this.getAgentProfileRow()),
+      sandboxAccess: !BROWSER_AND_SANDBOX_COMING_SOON && sandboxAccessFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,

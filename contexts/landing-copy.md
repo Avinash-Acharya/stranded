@@ -245,8 +245,8 @@ customer's hours. Changing the unit is a change to `lib/pricing.ts` and
 
 Add-ons row, two cells:
 
-> **Code execution** — `Add-on`. Your agent writes a program and runs it in a real container - not a calculator, not a snippet evaluator. It bills for every second the container is awake, so it is granted per team on request rather than left running for everyone. Ask and it is yours.
-> **Browser access** — `Included`. Read a page as markdown, pull fields out of it, screenshot it - or let the agent drive a real Chrome through a sign-in and a form. Two rungs, switched on per agent, no add-on.
+> **Code execution** — `Coming soon`. Your agent writes a program and runs it in a real container - not a calculator, not a snippet evaluator. It bills for every second the container is awake, so it will be granted per team on request rather than left running for everyone.
+> **Browser access** — `Coming soon`. Read a page as markdown, pull fields out of it, screenshot it - or let the agent drive a real Chrome through a sign-in and a form. Two rungs, switched on per agent.
 
 **Every number in this section is imported from `lib/pricing.ts`, never typed.**
 

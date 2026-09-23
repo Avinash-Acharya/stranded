@@ -162,15 +162,15 @@ export function PricingSection() {
                 <span className="flex items-center justify-between gap-4">
                   <Container strokeWidth={1.25} className="h-7 w-7 shrink-0" />
                   <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/40">
-                    Add-on
+                    Coming soon
                   </span>
                 </span>
                 <p className="text-xl font-light leading-tight tracking-tight">Code execution</p>
                 <p className="mt-auto text-[13px] font-light leading-snug text-ink/50 md:text-sm">
                   Your agent writes a program and runs it in a real container - not a
                   calculator, not a snippet evaluator. It bills for every second the container
-                  is awake, so it is granted per team on request rather than left running for
-                  everyone. Ask and it is yours.
+                  is awake, so it will be granted per team on request rather than left running
+                  for everyone.
                 </p>
               </div>
 
@@ -178,14 +178,14 @@ export function PricingSection() {
                 <span className="flex items-center justify-between gap-4">
                   <Globe strokeWidth={1.25} className="h-7 w-7 shrink-0" />
                   <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/40">
-                    Included
+                    Coming soon
                   </span>
                 </span>
                 <p className="text-xl font-light leading-tight tracking-tight">Browser access</p>
                 <p className="mt-auto text-[13px] font-light leading-snug text-ink/50 md:text-sm">
                   Read a page as markdown, pull fields out of it, screenshot it - or let the
                   agent drive a real Chrome through a sign-in and a form. Two rungs, switched
-                  on per agent, no add-on.
+                  on per agent.
                 </p>
               </div>
             </div>

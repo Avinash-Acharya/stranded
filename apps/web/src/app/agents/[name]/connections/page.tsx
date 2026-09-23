@@ -4,11 +4,10 @@ import { Inbox } from "lucide-react";
 import { AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
 import { ConnectionGuide, PerAgentConnectionNote } from "@/components/app/connection-guide";
-import { BrowserAccessCard } from "@/components/app/browser-access-card";
 import { EndUserMcpToggle } from "@/components/app/end-user-mcp-toggle";
 import { MailboxTool } from "@/components/app/mailbox-tool";
-import { SandboxAccessCard } from "@/components/app/sandbox-access-card";
 import { VendorConnections } from "@/components/app/vendor-connections";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 
 // What this agent can reach, and as whom.
@@ -69,28 +68,20 @@ export default function AgentConnectionsPage() {
               `?? "off"` because an older agent Worker answers this GET
               without the field at all, and an undefined rung must render as
               no access rather than as a blank radio group. */}
-          <BrowserAccessCard
-            agentName={ctx.name}
-            access={ctx.config.browserAccess ?? "off"}
-            allowedHosts={ctx.config.egressHosts ?? []}
-            canManage={ctx.canManage}
-            onSaved={ctx.invalidate}
-          />
-          {/* Only when the TEAM holds the add-on. Not drawn-and-disabled:
-              a greyed switch with "upgrade to unlock" beside it is the
-              upsell this product has refused to draw since
-              end-user-schedules.tsx, and a builder who could grant it
-              without the add-on would get an agent carrying a tool that
-              always refuses - which reads as our bug rather than as
-              something they have not got. */}
-          {ctx.config.sandboxAddon && (
-            <SandboxAccessCard
-              agentName={ctx.name}
-              enabled={ctx.config.sandboxAccess ?? false}
-              canManage={ctx.canManage}
-              onSaved={ctx.invalidate}
-            />
-          )}
+          {/* COMING SOON (owner, 23 Sep 2026): browser access and code
+              execution are built (BrowserAccessCard, SandboxAccessCard) but
+              not tested end to end, and the agent Worker offers neither
+              (BROWSER_AND_SANDBOX_COMING_SOON). Swap the cards back in when
+              that flag flips. */}
+          <Card className="mb-6 p-6">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[15px] font-semibold tracking-tight">Web browsing and code execution</p>
+              <Badge>Coming soon</Badge>
+            </div>
+            <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+              Let this agent read and drive web pages, and run its own programs in a sandbox.
+            </p>
+          </Card>
           <Card className="mb-6 p-6">
             <SectionHeader label="Mailbox" icon={Inbox} />
             <MailboxTool agentName={ctx.name} canManage={ctx.canManage} />
