@@ -223,6 +223,16 @@ export interface AgentProfileRow {
    * through applyConfigPatch or propose_config.
    */
   egress_hosts: string | null;
+  /**
+   * THE BUILDER'S LIMITS (23 Sep 2026): tokens one message may spend, and
+   * runs one customer may make per hour. Both spend the builder's own model
+   * key, so the builder sets them; NULL means the default. Absent from
+   * `AgentProfileWrite` for the same reason as the grants above: an agent
+   * that could raise its own spending limit is one a hostile page could
+   * talk into it.
+   */
+  turn_token_budget?: number | null;
+  customer_runs_per_hour?: number | null;
 }
 
 /**
@@ -255,6 +265,8 @@ export type AgentProfileWrite = Omit<
   | "browser_access"
   | "sandbox_access"
   | "egress_hosts"
+  | "turn_token_budget"
+  | "customer_runs_per_hour"
 >;
 
 /** Whether this agent's customers may manage their own schedules. Defaults

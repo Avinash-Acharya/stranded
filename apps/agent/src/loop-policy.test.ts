@@ -2,70 +2,66 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DO_WALLCLOCK_CEILING_MS,
   TOKEN_CEILING,
-  TOOL_CALL_CEILING,
-  loopPolicyStopWhen,
+  turnPolicy,
+  turnTokenBudgetFromRow,
 } from "./loop-policy";
 
-/** A completed step carrying `n` tool calls and `tokens` of usage. */
-function step(n: number, tokens = 0) {
+/** A completed step carrying `tokens` of usage and `n` tool calls. */
+function step(tokens: number, n = 1) {
   return { usage: { totalTokens: tokens }, toolCalls: new Array(n).fill({}) };
 }
 
-/** True when ANY predicate says stop - which is how the SDK combines them. */
-function stops(
-  predicates: ReturnType<typeof loopPolicyStopWhen>,
-  steps: ReturnType<typeof step>[],
-) {
-  return predicates.some((p) => p({ steps }));
+function stops(policy: ReturnType<typeof turnPolicy>, steps: ReturnType<typeof step>[]) {
+  return policy.stopWhen.some((p) => p({ steps }));
 }
 
-describe("loopPolicyStopWhen", () => {
+describe("turnPolicy", () => {
   it("lets an ordinary turn through", () => {
-    expect(stops(loopPolicyStopWhen(), [step(1, 900), step(0, 400)])).toBe(false);
+    const p = turnPolicy();
+    expect(stops(p, [step(900), step(400)])).toBe(false);
+    expect(p.shouldWrapUp([step(900)])).toBe(false);
   });
 
-  it("stops a turn that reached the tool-call ceiling", () => {
-    const steps = Array.from({ length: TOOL_CALL_CEILING }, () => step(1));
-    expect(stops(loopPolicyStopWhen(), steps)).toBe(true);
+  // The ten-call ceiling is gone: many cheap calls under budget keep going.
+  it("does not stop on tool-call count", () => {
+    const steps = Array.from({ length: 40 }, () => step(1_000));
+    expect(stops(turnPolicy(), steps)).toBe(false);
   });
 
-  it("lets one call under the ceiling through", () => {
-    const steps = Array.from({ length: TOOL_CALL_CEILING - 1 }, () => step(1));
-    expect(stops(loopPolicyStopWhen(), steps)).toBe(false);
+  // Wrap up AT the budget, stop only above it, so the closing tool-free
+  // answer has room to happen.
+  it("wraps up at the budget and hard-stops above it", () => {
+    const p = turnPolicy(100_000);
+    expect(p.shouldWrapUp([step(100_000)])).toBe(true);
+    expect(stops(p, [step(100_000)])).toBe(false);
+    expect(stops(p, [step(125_000)])).toBe(true);
   });
 
-  // The whole reason the count is across the turn rather than per step: a
-  // model may ask for several tools in one round-trip, and a per-step cap
-  // would bound nothing.
-  it("counts several tool calls made in one step", () => {
-    expect(stops(loopPolicyStopWhen(), [step(TOOL_CALL_CEILING)])).toBe(true);
+  it("honours a builder's larger budget", () => {
+    const p = turnPolicy(1_000_000);
+    expect(p.shouldWrapUp([step(500_000)])).toBe(false);
   });
 
-  it("ignores a step with no tool calls", () => {
-    const steps = Array.from({ length: TOOL_CALL_CEILING * 2 }, () => step(0, 10));
-    expect(stops(loopPolicyStopWhen(), steps)).toBe(false);
-  });
-
-  // A step from an older SDK shape, or one the type says nothing about:
-  // absent is zero, never NaN.
-  it("treats a step with no toolCalls field as zero", () => {
-    const predicates = loopPolicyStopWhen();
-    expect(predicates.some((p) => p({ steps: [{ usage: { totalTokens: 5 } }] }))).toBe(false);
-  });
-
-  it("still stops on tokens alone, with no tool call anywhere", () => {
-    expect(stops(loopPolicyStopWhen(), [step(0, TOKEN_CEILING)])).toBe(true);
-  });
-
-  it("still stops on wall clock, with an empty turn", () => {
+  it("wraps up before the wall clock and stops at it", () => {
     vi.useFakeTimers();
     try {
-      const predicates = loopPolicyStopWhen();
-      expect(stops(predicates, [])).toBe(false);
-      vi.advanceTimersByTime(DO_WALLCLOCK_CEILING_MS);
-      expect(stops(predicates, [])).toBe(true);
+      const p = turnPolicy();
+      vi.advanceTimersByTime(DO_WALLCLOCK_CEILING_MS - 30_000);
+      expect(p.shouldWrapUp([])).toBe(true);
+      expect(stops(p, [])).toBe(false);
+      vi.advanceTimersByTime(30_000);
+      expect(stops(p, [])).toBe(true);
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("turnTokenBudgetFromRow", () => {
+  it("defaults when absent or not a listed choice", () => {
+    expect(turnTokenBudgetFromRow(null)).toBe(TOKEN_CEILING);
+    expect(turnTokenBudgetFromRow({ turn_token_budget: null })).toBe(TOKEN_CEILING);
+    expect(turnTokenBudgetFromRow({ turn_token_budget: 123 })).toBe(TOKEN_CEILING);
+    expect(turnTokenBudgetFromRow({ turn_token_budget: 500_000 })).toBe(500_000);
   });
 });

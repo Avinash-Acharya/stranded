@@ -76,6 +76,11 @@ export type AgentConfigResponse = {
   /** Has the builder switched code execution on for this agent (18 Sep
    *  2026)? Half a grant on its own - see `sandboxAddon`. */
   sandboxAccess: boolean;
+  /** The builder's limits (23 Sep 2026): tokens one message may spend and
+   *  runs one customer may make per hour, both on the builder's own key.
+   *  Optional because an older agent Worker answers without them. */
+  turnTokenBudget?: number;
+  customerRunsPerHour?: number;
   /** Does this agent's TEAM hold the sandbox add-on? An operator switch,
    *  not a plan tier and not anything a builder can set.
    *

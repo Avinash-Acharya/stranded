@@ -3,7 +3,9 @@ import { discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/cl
 import { Think } from "@cloudflare/think";
 import type {
   ChatResponseResult,
+  PrepareStepContext,
   Session,
+  StepConfig,
   StepContext,
   ThinkScheduledTasks,
   ToolCallContext,
@@ -98,7 +100,13 @@ import {
   MAX_END_USER_TASKS,
 } from "./end-user-schedules";
 import { isLowBalance, runWasBillable } from "./allowance";
-import { loopPolicyStopWhen } from "./loop-policy";
+import {
+  loopPolicyStopWhen,
+  MAX_STEPS,
+  turnPolicy,
+  turnTokenBudgetFromRow,
+  TURN_TOKEN_BUDGETS,
+} from "./loop-policy";
 import { agentNamesForFanout, primaryAgentName } from "./agent-fanout";
 import {
   MAX_TRANSCRIPT_TURNS,
@@ -114,7 +122,8 @@ import {
   forwardableHeaders,
   generateWebhookSecret,
   HOOK_FIRES_PER_HOUR,
-  END_USER_INSTANCE_RUNS_PER_HOUR,
+  CUSTOMER_RUNS_PER_HOUR_CHOICES,
+  customerRunsPerHourFromRow,
   INSTANCE_RUNS_PER_HOUR,
   EXPORTS_PER_HOUR,
   MAX_WEBHOOK_BODY_BYTES,
@@ -3509,7 +3518,9 @@ export class StrandedAgent extends Think<Env> {
     const { next, allowed } = evaluateRateWindow(
       row ? { windowStartedAt: row.window_started_at, count: row.count } : null,
       Date.now(),
-      this.instanceRef.endUserId === null ? INSTANCE_RUNS_PER_HOUR : END_USER_INSTANCE_RUNS_PER_HOUR,
+      this.instanceRef.endUserId === null
+        ? INSTANCE_RUNS_PER_HOUR
+        : customerRunsPerHourFromRow(this.getAgentProfileRow()),
     );
     this.sql`
       INSERT INTO agent_run_rate (id, window_started_at, count)
@@ -3693,6 +3704,18 @@ export class StrandedAgent extends Think<Env> {
       this.sql`ALTER TABLE agent_profile ADD COLUMN sandbox_access INTEGER NOT NULL DEFAULT 0`;
     } catch {
       // Column already exists - expected on every call after the first.
+    }
+    // The builder's limits (23 Sep 2026). NULL = the default; see
+    // AgentProfileRow.turn_token_budget.
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN turn_token_budget INTEGER`;
+    } catch {
+      // Column already exists.
+    }
+    try {
+      this.sql`ALTER TABLE agent_profile ADD COLUMN customer_runs_per_hour INTEGER`;
+    } catch {
+      // Column already exists.
     }
     // Nullable with no default on purpose. Every agent whose row predates this
     // column reads back configured_at = NULL, which would drop an
@@ -6108,6 +6131,23 @@ export class StrandedAgent extends Think<Env> {
   // currentRunKind/currentUserId are: those exist because getModel() can't
   // await, but beforeTurn() can, so there's no sync/async gap to bridge and
   // therefore no hibernation-lifetime question to reason about here at all.
+  /** This turn's wrap-up test, set where the turn's config is built. Read
+   *  only by beforeStep within the same turn, so no hibernation gap to span. */
+  private turnWrapUp: ((steps: PrepareStepContext["steps"]) => boolean) | null = null;
+
+  /**
+   * THE CLOSING STEP (23 Sep 2026): once the turn has spent its budget or is
+   * near the wall clock, take the tools away so the next step has to be an
+   * answer. Without this a turn that hit its limit ended on a tool step and
+   * the person saw no reply at all.
+   */
+  beforeStep(ctx: PrepareStepContext): StepConfig | undefined {
+    // Cast: StepConfig is an Omit over a union, which drops toolChoice from
+    // the type though the AI SDK reads it (PrepareStepResult).
+    if (this.turnWrapUp?.(ctx.steps)) return { toolChoice: "none" } as StepConfig;
+    return undefined;
+  }
+
   async beforeTurn(ctx: TurnContext): Promise<TurnConfig | void> {
     // Opens the live-turn window read back by onConnect (see getLiveTurn).
     // Started here rather than in the WebSocket handler because *every* way
@@ -6279,10 +6319,13 @@ export class StrandedAgent extends Think<Env> {
     // so a team that never touched the setting sends byte-for-byte the same
     // request it did before this shipped.
     const gatedTools = await this.approvalOverrides(ctx.tools);
+    const policy = turnPolicy(turnTokenBudgetFromRow(this.getAgentProfileRow()));
+    this.turnWrapUp = policy.shouldWrapUp;
     return {
       model: resolvedLlm.model,
       providerOptions: resolvedLlm.providerOptions,
-      stopWhen: loopPolicyStopWhen(),
+      stopWhen: policy.stopWhen,
+      maxSteps: MAX_STEPS,
       activeTools,
       ...(gatedTools ? { tools: gatedTools } : {}),
       // Present only when the upload grant actually removed something.
@@ -7033,6 +7076,20 @@ export class StrandedAgent extends Think<Env> {
    * UPDATE for the same reason as `setEndUserUploads` below: the column is
    * absent from `AgentProfileWrite`, so no config save can flip it.
    */
+  /** The builder's limits' only writer (23 Sep 2026) - its own RPC for the
+   *  reason every grant has one: absent from AgentProfileWrite, so neither a
+   *  config save nor propose_config can carry it. Callers validate first. */
+  async setAgentLimits(limits: { turnTokenBudget?: number; customerRunsPerHour?: number }): Promise<void> {
+    this.ensureAgentProfileReady();
+    if (!this.getAgentProfileRow()) await this.setEndUserUploads(false);
+    if (limits.turnTokenBudget !== undefined) {
+      this.sql`UPDATE agent_profile SET turn_token_budget = ${limits.turnTokenBudget} WHERE id = 1`;
+    }
+    if (limits.customerRunsPerHour !== undefined) {
+      this.sql`UPDATE agent_profile SET customer_runs_per_hour = ${limits.customerRunsPerHour} WHERE id = 1`;
+    }
+  }
+
   async setEndUserApproval(enabled: boolean): Promise<void> {
     this.ensureAgentProfileReady();
     if (!this.getAgentProfileRow()) await this.setEndUserUploads(false);
@@ -8065,6 +8122,10 @@ export class StrandedAgent extends Think<Env> {
     /** Has the builder switched code execution on for this agent? The
      *  builder's half of the gate. */
     sandboxAccess: boolean;
+    /** Tokens one message may spend on the builder's key. */
+    turnTokenBudget: number;
+    /** Runs one customer may make per hour. */
+    customerRunsPerHour: number;
   }> {
     return {
       chatRetentionDays: CHAT_RETENTION_DAYS,
@@ -8075,6 +8136,8 @@ export class StrandedAgent extends Think<Env> {
       browserAccess: this.browserAccessLevel(),
       egressHosts: parseEgressHosts(this.getAgentProfileRow()?.egress_hosts),
       sandboxAccess: !BROWSER_AND_SANDBOX_COMING_SOON && sandboxAccessFromRow(this.getAgentProfileRow()),
+      turnTokenBudget: turnTokenBudgetFromRow(this.getAgentProfileRow()),
+      customerRunsPerHour: customerRunsPerHourFromRow(this.getAgentProfileRow()),
       instructions: this.getAgentInstructions(),
       tools: this.getProfileToolIds(),
       tasks: this.sql<AgentTaskRow>`SELECT * FROM agent_tasks ORDER BY created_at ASC`,
@@ -10445,6 +10508,10 @@ export default {
           // an operator switch. Same reason as every field above for not
           // living inside `profile`.
           sandboxAccess?: boolean;
+          // The builder's limits (23 Sep 2026) - their own fields for the
+          // same reason: they spend the builder's key, so no agent may ask.
+          turnTokenBudget?: number;
+          customerRunsPerHour?: number;
         }
       >();
       // The vendor-catalog half of validateConfigPatch's recommendedConnections
@@ -10553,6 +10620,21 @@ export default {
         changeParts.push(
           body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
         );
+      }
+      if (body.turnTokenBudget !== undefined || body.customerRunsPerHour !== undefined) {
+        if (
+          (body.turnTokenBudget !== undefined &&
+            !(TURN_TOKEN_BUDGETS as readonly number[]).includes(body.turnTokenBudget)) ||
+          (body.customerRunsPerHour !== undefined &&
+            !(CUSTOMER_RUNS_PER_HOUR_CHOICES as readonly number[]).includes(body.customerRunsPerHour))
+        ) {
+          return Response.json({ error: "Unknown limit value." }, { status: 400 });
+        }
+        await agent.setAgentLimits({
+          turnTokenBudget: body.turnTokenBudget,
+          customerRunsPerHour: body.customerRunsPerHour,
+        });
+        changeParts.push("limits updated");
       }
       if (typeof body.endUserApproval === "boolean") {
         await agent.setEndUserApproval(body.endUserApproval);

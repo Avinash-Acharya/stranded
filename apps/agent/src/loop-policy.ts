@@ -1,85 +1,90 @@
 // WHAT ENDS A TURN THAT WILL NOT END ITSELF.
 //
-// Three ceilings, layered on top of Think's own maxSteps safety bound rather
-// than replacing it. Confirmed against the `ai` package's types: every
-// `stopWhen` predicate is handed every completed step's full StepResult
-// (usage, toolCalls, content) and ends the turn by returning true.
+// Two ceilings: tokens and wall clock. Confirmed against the `ai` package's
+// types: every `stopWhen` predicate is handed every completed step's full
+// StepResult (usage, toolCalls, content) and ends the turn by returning true.
 //
-// Lifted out of server.ts on 22 Sep 2026, when the third one was added.
-// Nothing about the first two changed; they moved so the arithmetic could be
-// tested without a Workers runtime, which is the only reason this file
-// exists. Anything needing the Durable Object belongs back in server.ts.
+// Lifted out of server.ts on 22 Sep 2026 so the arithmetic could be tested
+// without a Workers runtime, which is the only reason this file exists.
+// Anything needing the Durable Object belongs back in server.ts.
+//
+// WHOSE LIMIT IS WHICH (owner, 23 Sep 2026). The token budget spends the
+// BUILDER's model key, so the builder sets it per agent
+// (`agent_profile.turn_token_budget`); TOKEN_CEILING is only the default.
+// The wall clock holds OUR Durable Object awake, so it stays ours and fixed.
+// The old ten-tool-call ceiling is gone: every tool call is a model step and
+// every model step resends the transcript, so the token budget already
+// bounds a loop of cheap calls - the count was a second, blunter copy of the
+// same limit, and it was the one that ended real jobs mid-way.
+//
+// A TURN ENDS ON AN ANSWER, NOT ON A TOOL STEP. `shouldWrapUp` goes true
+// before the hard stop; server.ts's `beforeStep` then takes the tools away
+// (toolChoice "none") so the next step has to be words. The hard stop sits
+// above the budget so that closing step has room to happen.
 
-// KB §12 ("ship with billing, not after") / open decision #5: the two
-// halt-based caps that must exist before real subscription billing, not
-// billing itself. Numbers are the KB-decided ones.
 export const TOKEN_CEILING = 100_000;
 export const DO_WALLCLOCK_CEILING_MS = 5 * 60 * 1000;
 
+/** What a builder may choose for the per-message token budget. The lowest
+ *  still fits a real tool-using turn; the highest is a deliberate choice to
+ *  let one message run long on their own key. */
+export const TURN_TOKEN_BUDGETS = [50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000] as const;
+
+/** Headroom above the budget for the closing, tool-free answer. */
+const HARD_STOP_FACTOR = 1.25;
+/** Wrap up this long before the wall-clock ceiling, for the same reason. */
+const WALLCLOCK_WRAP_UP_MS = 45_000;
+
 /**
- * How many tool calls one turn may make (22 Sep 2026).
- *
- * THE UNIT OF SPEND IS THE MODEL CALL, AND THE UNIT OF PRICE IS NOT. A turn
- * with ten tool calls is eleven provider round-trips on the builder's own
- * key, and it is billed as one run - which is deliberate (per-step pricing is
- * refused in CLAUDE.md, because a unit the buyer cannot count before spending
- * it is not one they can choose between). The consequence of keeping the
- * price unit coarse is that the *quantity* underneath it has to be bounded
- * somewhere, or one sentence can fan out into fifteen steps against a key the
- * person who typed it does not pay for. This is that bound.
- *
- * TEN, because that is the point past which a turn is nearly always a loop
- * rather than a long job: the tools here fetch, search, read and write
- * discrete things, and a genuine ten-call turn is already an outlier. The
- * long-running work this product is actually for does not happen inside one
- * turn - it happens across scheduled runs and multi-day tasks, which each get
- * their own fresh ceiling.
- *
- * NOT A REPLACEMENT FOR THE TOKEN CEILING. A turn can burn 100k tokens in
- * three calls, and a turn can make ten cheap ones; the two catch different
- * runaways, and neither implies the other.
+ * Think's own step bound (its default is 10, which was a second, hidden
+ * ten-call ceiling). Set high on purpose: tokens and wall clock are what end
+ * a turn now, and this only exists so a pathological zero-token step loop
+ * still terminates.
  */
-export const TOOL_CALL_CEILING = 10;
+export const MAX_STEPS = 200;
 
 /** The shape each predicate reads off a completed step. Deliberately the
- *  narrowest view of `StepResult` that answers these three questions - a
- *  wider type here would tie this file to the SDK's version. */
+ *  narrowest view of `StepResult` - a wider type would tie this file to the
+ *  SDK's version. */
 interface PolicyStep {
   usage?: { totalTokens?: number };
-  toolCalls?: ReadonlyArray<unknown>;
+}
+
+function tokensSpent(steps: ReadonlyArray<PolicyStep>): number {
+  return steps.reduce((sum, s) => sum + (s.usage?.totalTokens ?? 0), 0);
+}
+
+/** A stored budget, or the default when absent or not one of the choices. */
+export function turnTokenBudgetFromRow(row: { turn_token_budget?: number | null } | null): number {
+  const v = row?.turn_token_budget;
+  return (TURN_TOKEN_BUDGETS as readonly number[]).includes(v ?? -1) ? (v as number) : TOKEN_CEILING;
 }
 
 /**
- * Deliberately a closure, not an instance field, for `startedAt`: this
- * codebase has been bitten once by trusting a plain field across a
- * hibernation gap (currentUserId, KB Block 10) - a value captured in a
- * closure and used only by the predicates returned for *this* turn has no
- * "does this survive a DO wake" question to answer, because nothing is ever
- * stored on `this`. The tool-call count needs no closure at all: it is
- * derived from the steps handed in, so it is correct even on a turn that
- * resumed after a wake.
+ * One turn's limits. `startedAt` is captured in the closure rather than on
+ * `this` in server.ts - a plain instance field has bitten this codebase
+ * across a hibernation gap before (currentUserId, KB Block 10).
  *
- * Known limitation, partially addressed: stopWhen is only evaluated
- * *between* AI SDK steps, so a single tool call that hangs sails straight
- * past the wall-clock cap (wrangler.jsonc's limits.cpu_ms doesn't catch it
- * either, since network wait isn't CPU time) - the step containing it never
- * completes, so these predicates never get a chance to run. Fixed at the
- * harness level for the "step never completes" half: tools/registry.ts's
- * `buildToolSet` wraps every tool call in its own hard timeout, so a hang
- * throws a recoverable tool-result error instead of blocking the step
- * forever, letting the checks below actually run on the next step. Still not
- * full cancellation of the underlying operation (KB §12/open decision #5).
+ * Known limitation: stopWhen and prepareStep run only BETWEEN steps, so one
+ * tool call that hangs is caught by the per-call timeout in
+ * tools/registry.ts (and the MCP SDK's own request timeout), not here.
  */
-export function loopPolicyStopWhen(): Array<(options: { steps: PolicyStep[] }) => boolean> {
+export function turnPolicy(tokenBudget: number = TOKEN_CEILING) {
   const startedAt = Date.now();
-  return [
-    ({ steps }) =>
-      steps.reduce((sum, s) => sum + (s.usage?.totalTokens ?? 0), 0) >= TOKEN_CEILING,
+  const stopWhen: Array<(options: { steps: PolicyStep[] }) => boolean> = [
+    ({ steps }) => tokensSpent(steps) >= tokenBudget * HARD_STOP_FACTOR,
     () => Date.now() - startedAt >= DO_WALLCLOCK_CEILING_MS,
-    // Counted across the whole turn rather than per step, because a model is
-    // free to ask for several tools in one step and a per-step cap would
-    // bound nothing.
-    ({ steps }) =>
-      steps.reduce((n, s) => n + (s.toolCalls?.length ?? 0), 0) >= TOOL_CALL_CEILING,
   ];
+  return {
+    stopWhen,
+    shouldWrapUp: (steps: ReadonlyArray<PolicyStep>) =>
+      tokensSpent(steps) >= tokenBudget ||
+      Date.now() - startedAt >= DO_WALLCLOCK_CEILING_MS - WALLCLOCK_WRAP_UP_MS,
+  };
+}
+
+/** The stop predicates alone, for the canned-model turns that never call a
+ *  tool and need no wrap-up. */
+export function loopPolicyStopWhen(tokenBudget?: number) {
+  return turnPolicy(tokenBudget).stopWhen;
 }

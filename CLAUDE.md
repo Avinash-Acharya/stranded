@@ -163,6 +163,11 @@ rules below — both closed, not up for reinterpretation.
   write is one that never runs after the first wake — which froze every agent's instructions
   permanently, builder chats included, until 15 Sep 2026. The fingerprint is durable now, and
   unknown provenance means rebuild (`session-instructions.ts`).
+- **A turn is bounded by tokens and wall clock, never by a tool-call count** (23 Sep 2026,
+  `loop-policy.ts`). The token budget is the builder's (`turn_token_budget`, their key); the
+  5-minute wall clock is ours. At either limit `beforeStep` removes the tools so the turn ends
+  on an answer rather than a tool step. Think's own `maxSteps` defaults to 10 - a hidden second
+  ceiling - so the turn config sets `MAX_STEPS`.
 - Never hold a Durable Object open waiting on a long external job — use the lifecycle/
   `keepAlive()` pattern instead (~100x cost difference).
 - **A link into an agent names a tab, on both sides.** `/agents/<name>` is a redirect and so
@@ -475,7 +480,7 @@ rules below — both closed, not up for reinterpretation.
   must never be what protects spend. A new UNATTENDED trigger's cap ships in the same commit,
   added to `TeamDO.recordTriggerFire`'s shared per-team counter (2,000/h). Customer chat is
   NOT on it (one customer used to be able to spend the team's hour): it is bounded by the
-  per-instance breaker (`END_USER_INSTANCE_RUNS_PER_HOUR`) and, if metered, runs. Every turn
+  per-instance breaker (the builder sets it per agent, `customer_runs_per_hour`, default `END_USER_INSTANCE_RUNS_PER_HOUR`) and, if metered, runs. Every turn
   passes `TeamDO.admitTurn` - one RPC for suspension, spend gate and meter - and only an
   ADMITTED turn is billed.
 - `agent_profile` is shared between a definition's owner and its end-user instances via one

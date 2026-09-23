@@ -102,6 +102,20 @@ export const INSTANCE_RUNS_PER_HOUR = 200;
 export const END_USER_INSTANCE_RUNS_PER_HOUR = 120;
 
 /**
+ * What a builder may set that breaker to, per agent (owner, 23 Sep 2026):
+ * it spends THEIR model key, so it is their call. A value under 120 means a
+ * customer's Slack can hit it mid-conversation - the builder's trade to make.
+ */
+export const CUSTOMER_RUNS_PER_HOUR_CHOICES = [30, 60, 120, 200, 500, 1000] as const;
+
+export function customerRunsPerHourFromRow(row: { customer_runs_per_hour?: number | null } | null): number {
+  const v = row?.customer_runs_per_hour;
+  return (CUSTOMER_RUNS_PER_HOUR_CHOICES as readonly number[]).includes(v ?? -1)
+    ? (v as number)
+    : END_USER_INSTANCE_RUNS_PER_HOUR;
+}
+
+/**
  * The per-team cap on knowledge ingestion (Tier 1, pivot doc §9).
  *
  * ITS OWN COUNTER, NOT `recordTriggerFire`'S - which is a deliberate exception

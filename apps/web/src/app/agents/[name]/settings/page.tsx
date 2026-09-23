@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
 import { SectionHeader } from "@/components/app/app-shell";
+import { AgentLimitsCard } from "@/components/app/agent-limits-card";
 import { EndUserUploadsToggle } from "@/components/app/end-user-uploads-toggle";
 import { EndUserApprovalToggle } from "@/components/app/end-user-approval-toggle";
 import { PromptFootprint } from "@/components/app/prompt-footprint";
@@ -212,6 +213,14 @@ function SettingsForm({
       <EndUserApprovalToggle
         agentName={name}
         enabled={config.endUserApproval}
+        canManage={canManage}
+        onSaved={invalidate}
+      />
+
+      <AgentLimitsCard
+        agentName={name}
+        turnTokenBudget={config.turnTokenBudget ?? 100_000}
+        customerRunsPerHour={config.customerRunsPerHour ?? 120}
         canManage={canManage}
         onSaved={invalidate}
       />
