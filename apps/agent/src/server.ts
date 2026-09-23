@@ -210,6 +210,7 @@ import { readOnlySkills } from "./read-only-skills";
 import { sanitizeChatFrame } from "./chat-intake";
 import { notifyWeb, utcDay } from "./notify-web";
 import { gatewayBaseUrl, gatewayFromEnv, gatewayHeaders, type GatewayConfig } from "./ai-gateway";
+import { dropCannedReplies } from "./canned-replies";
 import { approvalGatedTools } from "./end-user-approval";
 import {
   DAY_MS,
@@ -1090,6 +1091,16 @@ export const NO_ALLOWANCE_MESSAGE =
   "This agent needs an active plan before it can take a turn. " +
   "See Billing in your dashboard to pick one.";
 
+const CANNED_REPLIES: ReadonlySet<string> = new Set([
+  NO_LLM_KEY_MESSAGE,
+  CHAT_RATE_LIMITED_MESSAGE,
+  INSTANCE_RUN_LIMITED_MESSAGE,
+  OUT_OF_CREDIT_MESSAGE,
+  SUSPENDED_MESSAGE,
+  OUT_OF_RUNS_MESSAGE,
+  NO_ALLOWANCE_MESSAGE,
+]);
+
 function outOfRunsModel(everGranted: boolean): MockLanguageModelV4 {
   const message = everGranted ? OUT_OF_RUNS_MESSAGE : NO_ALLOWANCE_MESSAGE;
   return new MockLanguageModelV4({
@@ -1265,6 +1276,15 @@ function withProviderErrorDetail(
   });
 }
 
+/** The OpenAI-compatible provider a "custom" base URL really is, if any. */
+function knownProviderForBaseUrl(baseURL: string | undefined): "openai" | "openrouter" | "groq" | null {
+  const url = baseURL?.trim().replace(/\/+$/, "");
+  for (const id of ["openai", "openrouter", "groq"] as const) {
+    if (LLM_PROVIDERS[id].baseURL === url) return id;
+  }
+  return null;
+}
+
 function resolveBYOK(
   credential: string | null,
   route?: { gateway: GatewayConfig | null; tags: Parameters<typeof gatewayHeaders>[0] },
@@ -1291,14 +1311,18 @@ function resolveBYOK(
   // a normal path.
   const resolvedModel = model ?? (provider === "custom" ? null : LLM_PROVIDERS[provider].defaultModel);
   if (!resolvedModel) return null;
-  // Through AI Gateway when this deployment has one - see ai-gateway.ts.
-  const viaGateway = provider !== "custom" && route?.gateway ? route.gateway : null;
+  // Through AI Gateway when this deployment has one - see ai-gateway.ts. A
+  // "custom" key pointed at a provider we know (Groq pasted as custom, seen on
+  // preview 23 Sep 2026) is routed as that provider; a truly custom server is not.
+  const gatewayProvider =
+    provider === "custom" ? knownProviderForBaseUrl(baseURL) : provider;
+  const viaGateway = gatewayProvider && route?.gateway ? route.gateway : null;
   const headers = viaGateway && route ? gatewayHeaders(route.tags) : undefined;
   const resolvedBaseURL =
-    provider === "custom"
-      ? baseURL
-      : viaGateway
-        ? gatewayBaseUrl(provider, viaGateway)
+    viaGateway && gatewayProvider
+      ? gatewayBaseUrl(gatewayProvider, viaGateway)
+      : provider === "custom"
+        ? baseURL
         : LLM_PROVIDERS[provider].baseURL;
   // createOpenAI(...)(modelId) - the bare callable - defaults to OpenAI's
   // Responses API (@ai-sdk/openai's own dist/index.js literally throws
@@ -1986,7 +2010,11 @@ async function handleEndUserApiRequest(
             .json<{ agent?: string }>()
             .catch(() => ({}) as { agent?: string })
         ).agent ?? null);
-  const agentName = (request.method === "GET" ? url.searchParams.get("agent") : bodyAgent)
+  // A POST may name the agent in its body OR its query string: `web`'s proxy
+  // puts it in the query (`search: { agent }`), and reading only the body
+  // made every dismissal of a change notice a 404 (23 Sep 2026).
+  const agentName = (request.method === "GET" ? null : bodyAgent)
+    ?? url.searchParams.get("agent")
     ?? identity.agentName;
   if (!validNames.includes(agentName)) {
     return Response.json({ error: `unknown or unavailable agent '${agentName}'` }, { status: 404 });
@@ -3990,15 +4018,28 @@ export class StrandedAgent extends Think<Env> {
         seen       INTEGER NOT NULL DEFAULT 0
       )
     `;
+    // `reach` was computed but never stored until 23 Sep 2026, so a widened
+    // egress list was never announced. NULL on old rows = "not known yet",
+    // which changedFields reads as no change rather than a false alarm.
+    try {
+      this.sql`ALTER TABLE definition_snapshot ADD COLUMN reach TEXT`;
+    } catch {
+      // Column already exists.
+    }
     this.definitionChangesReady = true;
   }
 
   private readDefinitionSnapshot(): DefinitionSnapshot | null {
     this.ensureDefinitionChangesReady();
-    const row = this.sql<{ instructions: string; connections: string }>`
-      SELECT instructions, connections FROM definition_snapshot WHERE id = 1
+    const row = this.sql<{ instructions: string; connections: string; reach: string | null }>`
+      SELECT instructions, connections, reach FROM definition_snapshot WHERE id = 1
     `[0];
-    return row ? { instructions: row.instructions, connections: row.connections } : null;
+    if (!row) return null;
+    return {
+      instructions: row.instructions,
+      connections: row.connections,
+      ...(row.reach !== null ? { reach: row.reach } : {}),
+    };
   }
 
   private noticeDefinitionChange(): void {
@@ -4012,11 +4053,12 @@ export class StrandedAgent extends Think<Env> {
       // notice, where a save that fails before it would re-announce the same
       // change on every turn until the customer's next visit.
       this.sql`
-        INSERT INTO definition_snapshot (id, instructions, connections, taken_at)
-        VALUES (1, ${next.instructions}, ${next.connections}, ${now})
+        INSERT INTO definition_snapshot (id, instructions, connections, reach, taken_at)
+        VALUES (1, ${next.instructions}, ${next.connections}, ${next.reach ?? null}, ${now})
         ON CONFLICT(id) DO UPDATE SET
           instructions = ${next.instructions},
           connections = ${next.connections},
+          reach = ${next.reach ?? null},
           taken_at = ${now}
       `;
       if (kinds.length === 0) return;
@@ -6168,6 +6210,13 @@ export class StrandedAgent extends Think<Env> {
         );
         strippedMessages = stripped.messages as typeof ctx.messages;
       }
+    }
+
+    // Our own refusals, persisted by Think, are not the agent's words - see
+    // canned-replies.ts for the turn that repeated one on a funded team.
+    const withoutCanned = dropCannedReplies(strippedMessages ?? ctx.messages, CANNED_REPLIES);
+    if (withoutCanned !== (strippedMessages ?? ctx.messages)) {
+      strippedMessages = withoutCanned as typeof ctx.messages;
     }
 
     // Both instance kinds, deliberately. The end-user case is the one that
