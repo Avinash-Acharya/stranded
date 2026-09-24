@@ -32,13 +32,16 @@ export interface GatewayConfig {
   token?: string;
 }
 
-export type GatewayProvider = "anthropic" | "openai" | "openrouter" | "groq";
+export type GatewayProvider = "anthropic" | "openai" | "openrouter" | "groq" | "google";
 
 /** The gateway's base URL for a provider, in the shape each AI SDK provider
  *  expects (Anthropic's SDK appends `/messages`, so it needs the `/v1`). */
 export function gatewayBaseUrl(provider: GatewayProvider, gateway: GatewayConfig): string {
   const root = `https://gateway.ai.cloudflare.com/v1/${gateway.accountId}/${gateway.gatewayId}`;
-  return provider === "anthropic" ? `${root}/anthropic/v1` : `${root}/${provider}`;
+  if (provider === "anthropic") return `${root}/anthropic/v1`;
+  // The gateway calls Gemini "google-ai-studio"; the SDK appends `/models/...`.
+  if (provider === "google") return `${root}/google-ai-studio/v1beta`;
+  return `${root}/${provider}`;
 }
 
 export function gatewayHeaders(

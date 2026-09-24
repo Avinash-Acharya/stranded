@@ -134,6 +134,7 @@ function parseOpenRouterEntry(model: Record<string, unknown>): ModelEffortInfo {
 const NOT_A_CHAT_MODEL = /whisper|tts|transcribe|guard|embed|moderation|dall-e|image|orpheus|playai|babbage|davinci/i;
 
 export function parseModelList(provider: string, body: unknown): ModelEntry[] {
+  if (provider === "google") return parseGoogleModelList(body);
   const data = (body as { data?: unknown } | null | undefined)?.data;
   if (!Array.isArray(data)) return [];
   const out: ModelEntry[] = [];
@@ -152,6 +153,26 @@ export function parseModelList(provider: string, body: unknown): ModelEntry[] {
             // told") rather than [] ("we are told there is none").
             { ...NO_INFO };
     out.push({ id: model.id, ...rest });
+  }
+  return out;
+}
+
+/** Gemini's native list: `{ models: [{ name: "models/<id>", supportedGenerationMethods }] }`.
+ *  ponytail: no effort control offered - Gemini 2.5 takes a token budget and
+ *  Gemini 3 a level, and the list says neither; add a thinkingConfig mapping
+ *  when a builder asks for it. */
+function parseGoogleModelList(body: unknown): ModelEntry[] {
+  const models = (body as { models?: unknown } | null | undefined)?.models;
+  if (!Array.isArray(models)) return [];
+  const out: ModelEntry[] = [];
+  for (const raw of models) {
+    const model = raw as { name?: unknown; supportedGenerationMethods?: unknown } | null;
+    if (typeof model?.name !== "string") continue;
+    const id = model.name.replace(/^models\//, "");
+    if (!id || NOT_A_CHAT_MODEL.test(id)) continue;
+    const methods = model.supportedGenerationMethods;
+    if (!Array.isArray(methods) || !methods.includes("generateContent")) continue;
+    out.push({ id, ...NO_EFFORT_CONTROL });
   }
   return out;
 }
@@ -187,7 +208,7 @@ export function effortProviderOptions(
   provider: string,
   effort: unknown,
 ): EffortProviderOptions | undefined {
-  if (!isReasoningEffort(effort)) return undefined;
+  if (!isReasoningEffort(effort) || provider === "google") return undefined;
   return provider === "anthropic"
     ? { anthropic: { effort } }
     : { openai: { reasoningEffort: effort } };

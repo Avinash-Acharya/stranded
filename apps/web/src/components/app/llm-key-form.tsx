@@ -11,9 +11,11 @@ import { cn } from "@/lib/utils";
 // somebody already saved, which opens this form with `providerLocked` and
 // that stored provider. You cannot pick it any more; an existing one keeps
 // working.
-export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "custom";
+export type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "google" | "custom";
 
-const SELECTABLE_PROVIDERS: LlmProvider[] = ["anthropic", "openai", "openrouter", "custom"];
+// Google is native, not "custom": a free Gemini key did not work through its
+// OpenAI-compatible endpoint (24 Sep 2026).
+const SELECTABLE_PROVIDERS: LlmProvider[] = ["anthropic", "openai", "openrouter", "google", "custom"];
 
 // Reasoning effort. The wire shape of one row from GET /api/team/models -
 // mirrored from the agent Worker's `ModelEntry` (apps/agent/src/llm-effort.ts),
@@ -317,7 +319,7 @@ export function LlmKeyForm({
         <span className="mb-1 block text-[13px] text-muted-foreground">
           Provider
         </span>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
           {/* The stored provider is appended when it is one we no longer
               offer (Groq), so rotating that config's key still shows what it
               is instead of a row of buttons with nothing selected. */}

@@ -15,6 +15,7 @@ import type {
 } from "@cloudflare/think";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import {
   effortProviderOptions,
   isReasoningEffort,
@@ -1175,7 +1176,9 @@ function outOfRunsModel(everGranted: boolean): MockLanguageModelV4 {
 // so it's not a row in LLM_PROVIDERS at all - see resolveCustomProviderConfig
 // below and its three call sites (GET /api/team/models, POST
 // /api/team/credential, beforeTurn).
-type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "custom";
+// Google is native too (24 Sep 2026): a builder's free Gemini key did not work
+// through Google's OpenAI-compatible endpoint pasted as "custom".
+type LlmProvider = "anthropic" | "openai" | "openrouter" | "groq" | "google" | "custom";
 
 // Named providers only - "custom" has no fixed entry here since its baseURL
 // is team-supplied per request, not something this table can hardcode.
@@ -1183,7 +1186,7 @@ const LLM_PROVIDERS: Record<
   Exclude<LlmProvider, "custom">,
   {
     defaultModel: string;
-    baseURL?: string; // absent for anthropic - native SDK takes no baseURL
+    baseURL?: string; // absent for anthropic and google - native SDKs take no baseURL
     modelsUrl: string; // for the /api/team/models list fetch
     validateUrl: string; // for the pre-store live-validation check
     validateHeaders(apiKey: string): HeadersInit;
@@ -1233,6 +1236,12 @@ const LLM_PROVIDERS: Record<
     validateUrl: "https://api.groq.com/openai/v1/models",
     validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
   },
+  google: {
+    defaultModel: "gemini-2.5-flash",
+    modelsUrl: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    validateUrl: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+    validateHeaders: (apiKey) => ({ "x-goog-api-key": apiKey }),
+  },
 };
 
 function isLlmProvider(value: unknown): value is LlmProvider {
@@ -1241,6 +1250,7 @@ function isLlmProvider(value: unknown): value is LlmProvider {
     value === "openai" ||
     value === "openrouter" ||
     value === "groq" ||
+    value === "google" ||
     value === "custom"
   );
 }
@@ -1370,6 +1380,8 @@ function resolveBYOK(
   const resolved =
     provider === "anthropic"
       ? createAnthropic({ apiKey, ...(viaGateway ? { baseURL: resolvedBaseURL, headers } : {}) })(resolvedModel)
+      : provider === "google"
+        ? createGoogleGenerativeAI({ apiKey, ...(viaGateway ? { baseURL: resolvedBaseURL, headers } : {}) })(resolvedModel)
       : provider === "openai"
         ? createOpenAI({ apiKey, baseURL: resolvedBaseURL, headers })(resolvedModel)
         : createOpenAI({ apiKey, baseURL: resolvedBaseURL, headers }).chat(resolvedModel);

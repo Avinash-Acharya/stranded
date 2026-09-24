@@ -306,6 +306,14 @@ export default function PrivacyPolicyPage() {
               </td>
             </tr>
             <tr>
+              <td>Google (Gemini)</td>
+              <td>
+                <Link href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer">
+                  ai.google.dev/gemini-api/terms
+                </Link>
+              </td>
+            </tr>
+            <tr>
               <td>Groq</td>
               <td>
                 <Link href="https://groq.com/privacy-policy/" target="_blank" rel="noreferrer">

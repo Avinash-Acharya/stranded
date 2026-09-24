@@ -8,6 +8,7 @@ describe("ai gateway", () => {
     expect(gatewayBaseUrl("anthropic", gw)).toBe("https://gateway.ai.cloudflare.com/v1/acc/stranded/anthropic/v1");
     expect(gatewayBaseUrl("openai", gw)).toBe("https://gateway.ai.cloudflare.com/v1/acc/stranded/openai");
     expect(gatewayBaseUrl("groq", gw)).toBe("https://gateway.ai.cloudflare.com/v1/acc/stranded/groq");
+    expect(gatewayBaseUrl("google", gw)).toBe("https://gateway.ai.cloudflare.com/v1/acc/stranded/google-ai-studio/v1beta");
   });
   it("never logs payloads and never names the customer", () => {
     const h = gatewayHeaders({ teamId: "t1", agentName: "triage", customer: true });

@@ -256,3 +256,19 @@ describe("parseModelList - drops models that cannot chat", () => {
     expect(ids).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
   });
 });
+
+describe("parseModelList - google", () => {
+  it("reads Gemini's native list and keeps only models that chat", () => {
+    const body = {
+      models: [
+        { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent", "countTokens"] },
+        { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+        { name: "models/gemini-2.5-flash-preview-tts", supportedGenerationMethods: ["generateContent"] },
+      ],
+    };
+    expect(parseModelList("google", body)).toEqual([
+      { id: "gemini-2.5-flash", efforts: [], defaultEffort: null, effortMandatory: false },
+    ]);
+    expect(effortProviderOptions("google", "high")).toBeUndefined();
+  });
+});
