@@ -556,17 +556,15 @@ export function VendorConnections({
 
           <div>
             <h3 className="mb-3 text-[13px] font-semibold text-foreground">
-              Available vendors
+              Add a vendor
             </h3>
-            {/* The whole catalog used to be listed right here, underneath
-                whatever this agent had connected. That made the card grow
-                with the deployment, and pushed the two things that actually
-                describe *this* agent - what it asked for, what it has - under
-                a list that is identical on every agent's page. The catalog is
-                a room you go into now, not the furniture. */}
+            {/* One-click connect is hidden for now (owner, 24 Sep 2026): the
+                API offers no catalog vendor that is not already connected, so
+                availableB is empty and this card must not talk about a
+                catalog nobody can see. The code behind it is kept. */}
             <p className="mb-3 text-[13px] text-muted-foreground">
               {availableB.length === 0
-                ? "Everything in this deployment's catalog is already connected here."
+                ? "Connect any vendor by its MCP server URL."
                 : `${availableB.length} ${availableB.length === 1 ? "vendor" : "vendors"} in this deployment's catalog ${availableB.length === 1 ? "connects" : "connect"} in one click.`}
             </p>
             {/* Shown to members too. Browsing connects nothing - every
@@ -574,7 +572,7 @@ export function VendorConnections({
                 "what could this agent reach" is a fair question for anyone
                 on the team to be able to answer. */}
             <Button variant="outline" size="sm" onClick={() => setPickerOpen(true)}>
-              Browse vendors
+              {availableB.length === 0 ? "Add an MCP server" : "Browse vendors"}
             </Button>
           </div>
 
@@ -594,16 +592,17 @@ export function VendorConnections({
         open={pickerOpen}
         onClose={() => setPickerOpen(false)}
         title="Connect a vendor"
-        description={`One click each, connected to ${agentName}. Anything not listed can be added as a custom MCP server.`}
+        description={
+          availableB.length === 0
+            ? `Connected to ${agentName} by its MCP server URL.`
+            : `One click each, connected to ${agentName}. Anything not listed can be added as a custom MCP server.`
+        }
       >
         <div className="space-y-8">
-          <div>
+          <div hidden={availableB.length === 0}>
             <h3 className="mb-3 text-[13px] font-semibold text-foreground">
               Available vendors
             </h3>
-            {availableB.length === 0 && (
-              <p className="font-mono text-xs text-muted-foreground">No more vendors available.</p>
-            )}
             <div className="space-y-3">
               {availableB.map((v) =>
                 v.needsOAuthApp && !v.hasOAuthApp ? (
