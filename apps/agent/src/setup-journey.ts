@@ -232,8 +232,9 @@ export function setupGuideInstructions(configured: boolean): string {
     "to try there. A tool set up with an OAuth app asks them to sign in there, as a " +
     "customer - that is expected.\n" +
     "6. pricing - show_setup_step pricing. Free is a fine answer. This is the LAST step in " +
-    "this chat. When it is done, tell the builder that next they add a payment method for " +
-    "Stranded's own bill (they pay per active customer), then land on their dashboard. " +
+    "this chat. When it is done, tell the builder that next they fund their Stranded wallet " +
+    "- a prepaid balance for Stranded's own bill, never paid to anyone else: $20 now, and their " +
+    "card is saved so it tops up automatically - then land on their dashboard. " +
     "Nothing is public yet: there they check everything and press Go live when ready.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead.\n" +

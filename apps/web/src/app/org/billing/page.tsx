@@ -85,6 +85,7 @@ function BillingInner() {
   const [arming, setArming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
+  const [charged, setCharged] = useState<number | null>(null);
 
   const { data, isPending, isError, error: loadError, refetch } = useQuery<BillingResponse>({
     queryKey: ["team-billing"],
@@ -104,7 +105,13 @@ function BillingInner() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ amountCents }),
       });
-      const body = await res.json<{ checkoutUrl?: string; error?: string }>();
+      const body = await res.json<{ checkoutUrl?: string | null; charged?: boolean; error?: string }>();
+      if (res.ok && body.charged) {
+        // Charged to the card already on file - no checkout to fill in.
+        setCharged(amountCents);
+        setTimeout(() => void refetch(), 4000);
+        return;
+      }
       if (!res.ok || !body.checkoutUrl) {
         setError(body.error ?? "Could not start checkout.");
         return;
@@ -188,6 +195,18 @@ function BillingInner() {
         </Card>
       )}
 
+      {charged !== null && (
+        <Card className="mb-5 p-4">
+          <p className="text-[13px]">
+            Charging {money(charged)} to your card on file. Your balance updates as soon as the
+            payment provider confirms it, usually within a few seconds.{" "}
+            <button type="button" className="underline" onClick={() => refetch()}>
+              Check again
+            </button>
+          </p>
+        </Card>
+      )}
+
       {justPaid && (
         <Card className="mb-5 p-4">
           <p className="text-[13px]">
@@ -218,7 +237,7 @@ function BillingInner() {
           <Card className="mb-5 p-5">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
-                <p className="text-[12px] text-muted-foreground">Balance</p>
+                <p className="text-[12px] text-muted-foreground">Stranded wallet</p>
                 <p className="mt-1 font-mono text-[28px] font-semibold leading-none">
                   {money(balance)}
                 </p>
@@ -232,6 +251,10 @@ function BillingInner() {
                 balance < 0 && <Badge tone="wait">Below zero</Badge>
               )}
             </div>
+            <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">
+              A prepaid balance for Stranded&apos;s own bill. Your agents draw on it; it never
+              goes to anyone else. When it runs out, your agents pause.
+            </p>
             {data?.topupAvailable ? (
               <div className="mt-5 flex flex-wrap gap-2">
                 {TOPUP_CHOICES.map((amount) => (

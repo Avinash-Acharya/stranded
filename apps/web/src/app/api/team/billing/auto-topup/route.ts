@@ -45,8 +45,8 @@ export async function POST(request: Request) {
   }
 
   const body = await request
-    .json<{ thresholdCents?: unknown; amountCents?: unknown }>()
-    .catch(() => ({}) as { thresholdCents?: unknown; amountCents?: unknown });
+    .json<{ thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown }>()
+    .catch(() => ({}) as { thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown });
   const thresholdCents = body.thresholdCents;
   const amountCents = body.amountCents;
 
@@ -99,6 +99,9 @@ export async function POST(request: Request) {
   const result = await createMandateCheckout(env, {
     organizationId: minted.teamId,
     returnUrl,
+    // The setup wall charges the first recharge with the mandate, so the
+    // wallet is not empty when setup ends. Same amount, same band.
+    initialCents: body.chargeNow === true ? amountCents : undefined,
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   return Response.json({ ok: true, checkoutUrl: result.checkoutUrl });

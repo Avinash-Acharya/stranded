@@ -480,7 +480,7 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
     const res = await fetch("/api/team/billing/auto-topup", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ thresholdCents: 500, amountCents: 2000 }),
+      body: JSON.stringify({ thresholdCents: 500, amountCents: 2000, chargeNow: true }),
     });
     const body = (await res.json().catch(() => ({}))) as { checkoutUrl?: string | null; error?: string };
     if (!res.ok || body.error) {
@@ -506,18 +506,25 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
         <span className="flex h-9 w-9 items-center justify-center rounded-md bg-accent/15 text-accent">
           <CreditCard className="h-5 w-5" />
         </span>
-        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">One last thing: a payment method</h2>
+        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">One last thing: fund your Stranded wallet</h2>
         {!state || state.armed ? (
           <p className="mt-2 text-[14px] text-muted-foreground">One moment…</p>
         ) : state.available ? (
           <>
             <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
-              Add a card for Stranded&apos;s own bill before you go to your dashboard.{" "}
-              {state.price ? `${state.price}. ` : ""}We top up your balance by $20 whenever it drops below $5.
-              Nothing is public yet - you go live from the dashboard when you are ready.
+              Your agents run on a prepaid Stranded wallet. This money pays Stranded&apos;s own bill, not
+              anyone else.{state.price ? ` Pricing: ${state.price}` : ""}
+            </p>
+            <ul className="mt-3 space-y-1.5 text-[14px] leading-relaxed text-muted-foreground">
+              <li>We charge $20 now, straight into your wallet.</li>
+              <li>Your card is saved. Whenever the wallet drops below $5, we add $20 automatically.</li>
+              <li>You can turn this off or change it on the Billing page.</li>
+            </ul>
+            <p className="mt-3 text-[13px] text-muted-foreground">
+              Payment is handled by Dodo Payments. Nothing is public yet - you go live from the dashboard.
             </p>
             <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
-              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add payment method"}
+              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add $20 and save card"}
             </Button>
           </>
         ) : (

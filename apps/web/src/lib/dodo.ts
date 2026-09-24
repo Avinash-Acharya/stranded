@@ -133,7 +133,7 @@ export async function createTopupCheckout(
  */
 export async function createMandateCheckout(
   env: CloudflareEnv,
-  params: { organizationId: string; returnUrl: string },
+  params: { organizationId: string; returnUrl: string; initialCents?: number },
 ): Promise<CheckoutResult> {
   const apiKey = env.DODO_API_KEY;
   const productId = env.DODO_MANDATE_PRODUCT_ID;
@@ -148,10 +148,21 @@ export async function createMandateCheckout(
         product_cart: [{ product_id: productId, quantity: 1 }],
         return_url: params.returnUrl,
         metadata: { organizationId: params.organizationId },
-        // `mandate_only` is the whole request. Anything that collected an
-        // initial charge here would be a surprise payment on a page whose
-        // own button says "authorize".
-        subscription_data: { on_demand: { mandate_only: true } },
+        // Mandate only, unless the caller asks for a first top-up with it
+        // (the setup payment wall, 24 Sep 2026): a $0 checkout read as
+        // "paying nothing" and left the wallet empty, so the agent was paused
+        // the moment setup ended. The first charge credits the wallet through
+        // the same `payment.succeeded` webhook, via this checkout's metadata.
+        subscription_data: {
+          on_demand: params.initialCents
+            ? {
+                mandate_only: false,
+                product_price: params.initialCents,
+                product_currency: "USD",
+                product_description: "Stranded wallet credit",
+              }
+            : { mandate_only: true },
+        },
       }),
       signal: AbortSignal.timeout(10_000),
     });
