@@ -91,7 +91,7 @@ function gated<T extends object>(journey: () => SetupJourney | null, step: Setup
   if (!first) return { shown: true, ...input };
   return {
     shown: false,
-    error: `Not yet: the "${first}" step is not finished. Finish it with the builder (or mark_setup_step "skipped" if they say to skip it), then show this card.`,
+    error: `Not yet: the "${first}" step is not finished. Finish it with the builder and mark_setup_step it "done" (or "skipped" if they say to skip it), then show this card.`,
   };
 }
 
@@ -161,7 +161,9 @@ export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatu
       description:
         "Record that the builder finished or skipped a setup step, so the progress rail at " +
         "the top of their screen moves. Call it with \"skipped\" whenever they tell you to " +
-        "skip one. Cards record \"done\" themselves, so you rarely need that.",
+        "skip one. The tools and customers steps can take several cards, so their cards never " +
+        "finish the step: call it with \"done\" once the builder says nothing else is needed there. " +
+        "Other cards record \"done\" themselves.",
       inputSchema: z.object({
         step: z.enum(["job", "tools", "customers", "payment", "listing", "test", "pricing"]),
         status: z.enum(["done", "skipped"]),
@@ -214,12 +216,18 @@ export function setupGuideInstructions(configured: boolean): string {
     "thing at a time. The builder can skip any step just by saying so: then call " +
     "mark_setup_step with \"skipped\" and move to the next. The steps, in order:\n" +
     "1. job - agree what you do, then propose_config (the builder confirms it on a card).\n" +
-    "2. tools - for each vendor the job needs, call request_connection, one at a time. In " +
+    "2. tools - first name EVERY tool the job needs (a job often needs several - e.g. an " +
+    "inbox to read from and a tracker to write to) and agree the list with the builder. Then " +
+    "call request_connection for each, one at a time, in order. After each receipt, move to " +
+    "the next tool on the list; when the list is done, ask whether anything else is needed, " +
+    "and only then call mark_setup_step tools \"done\". In " +
     "this chat connections happen on those cards, never on another screen. Never ask for a " +
     "URL, token, client id or secret in the chat - the card collects it and you never see it. " +
     "The card recommends an OAuth app, so each customer signs in with their own account; a " +
     "token is one key of the builder's shared by every customer.\n" +
-    "3. customers - for each feature that fits the job, call offer_to_customers.\n" +
+    "3. customers - go through EVERY feature that fits the job, calling offer_to_customers " +
+    "for each, one at a time. When you have offered all of them, call mark_setup_step " +
+    "customers \"done\".\n" +
     "4. payment - show_setup_step payment. The builder adds a card for Stranded's own " +
     "bill (they pay per active customer). The card opens Dodo Payments in a window.\n" +
     "5. listing - show_setup_step listing.\n" +
@@ -232,7 +240,8 @@ export function setupGuideInstructions(configured: boolean): string {
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead.\n" +
     "When a card finishes, the builder's side of the chat gets a short receipt (starting " +
-    "with ✓ or \"Skipped\"); treat it as the answer and go on to the next step.\n" +
+    "with ✓ or \"Skipped\"); treat it as the answer. A receipt finishes that ONE card, not always the step: in " +
+    "tools and customers, carry on with the next item until the step is complete.\n" +
     (configured
       ? "Your job is already confirmed - continue from the first step that is not done."
       : "Start with the job.")

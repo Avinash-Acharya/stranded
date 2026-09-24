@@ -178,7 +178,7 @@ export function ConnectionCard({
   label: string;
   reason: string;
 }) {
-  const { agentName, requestSecure, receipt, markStep, celebrate } = useSetup();
+  const { agentName, requestSecure, receipt, celebrate } = useSetup();
   const [conns, setConns] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
@@ -207,7 +207,9 @@ export function ConnectionCard({
     setConnected(true);
     setSavedApp(saved);
     celebrate();
-    await markStep("tools", "done");
+    // Not markStep: a job can need several tools, and one card finishing the
+    // step moved setup on after the first (24 Sep 2026). The agent marks
+    // "tools" done once the builder says nothing else is needed.
     receipt(
       saved
         ? `✓ ${label} OAuth app saved. Each customer signs in with their own ${label} account - the builder too, when testing as a customer.`
@@ -404,7 +406,7 @@ const FEATURES: Record<string, { key: string; title: string; what: string }> = {
 };
 
 export function CustomerFeatureCard({ feature, reason }: { feature: string; reason: string }) {
-  const { agentName, receipt, markStep, celebrate } = useSetup();
+  const { agentName, receipt, celebrate } = useSetup();
   const f = FEATURES[feature];
   const [answer, setAnswer] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -419,7 +421,7 @@ export function CustomerFeatureCard({ feature, reason }: { feature: string; reas
     }
     setAnswer(on);
     celebrate();
-    await markStep("customers", "done");
+    // One feature is not the step; the agent marks "customers" done (see tools).
     receipt(on ? `✓ Customers get: ${f.title.toLowerCase()}.` : `✓ Not for customers: ${f.title.toLowerCase()}.`);
   }
 
