@@ -83,6 +83,10 @@ export function AgentSetupChat({
   const [journey, setJourney] = useState<SetupJourney | null>(null);
   const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
   const [mood, setMood] = useState<Expression | null>(null);
+  // A failed turn (24 Sep 2026): the agent broadcasts `stranded_turn_error`
+  // and this chat used to drop it, so a free OpenRouter model answering 429
+  // looked like a face that never replied.
+  const [turnError, setTurnError] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
   const proposedTasksRef = useRef<ProposedTask[] | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -172,6 +176,15 @@ export function AgentSetupChat({
         setStage(msg.stage ?? null);
         return;
       }
+      if (msg.type === "stranded_turn_error") {
+        setTurnError(typeof msg.error === "string" && msg.error ? msg.error : "That turn failed - try again.");
+        setAwaitingReply(false);
+        setStage(null);
+        setStreamingMessage(null);
+        activeStreamRef.current = null;
+        flash(sad, 1800);
+        return;
+      }
       if (msg.type === "cf_agent_use_chat_response") {
         const active = activeStreamRef.current;
         if (!active || msg.id !== active.requestId) return;
@@ -181,6 +194,7 @@ export function AgentSetupChat({
           } catch {}
           activeStreamRef.current = null;
           setAwaitingReply(false);
+          setTurnError(typeof msg.body === "string" && msg.body.trim() ? msg.body : "That message did not go through - try again.");
           return;
         }
         if (typeof msg.body === "string" && msg.body.trim()) {
@@ -283,6 +297,7 @@ export function AgentSetupChat({
       }),
     );
     setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    setTurnError(null);
     setAwaitingReply(true);
     setStage(null);
   }
@@ -552,6 +567,11 @@ export function AgentSetupChat({
                 </div>
               );
             })}
+            {turnError && (
+              <p role="alert" className="rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+                {turnError}
+              </p>
+            )}
           </div>
         </div>
 
