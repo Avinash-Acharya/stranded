@@ -224,17 +224,26 @@ export function LlmKeyForm({
   // until a provider has answered for this specific key.
   async function onLoadModels() {
     setModelsError(null);
+    setModels(null);
     setLoadingModels(true);
     const query =
       provider === "custom"
         ? `provider=${provider}&baseURL=${encodeURIComponent(baseURL)}`
         : `provider=${provider}`;
-    const res = await fetch(`/api/team/models?${query}`, {
+    // A request that throws or never answers used to leave the button on
+    // "Loading…" for good (24 Sep 2026). The server gives the provider 10s
+    // per call and makes two; 30s here is past both.
+    const data = await fetch(`/api/team/models?${query}`, {
       headers: { "X-Llm-Api-Key": apiKey },
-    });
-    setLoadingModels(false);
-    const data = (await res.json()) as { models?: ModelEntry[]; error?: string };
-    if (!res.ok || !data.models) {
+      signal: AbortSignal.timeout(30_000),
+    })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => ({}))) as { models?: ModelEntry[]; error?: string };
+        return res.ok ? body : { error: body.error ?? `could not load models (HTTP ${res.status})` };
+      })
+      .catch(() => ({ error: "the provider didn't answer - check the key and try again" }) as { models?: ModelEntry[]; error?: string })
+      .finally(() => setLoadingModels(false));
+    if (!data.models) {
       setModelsError(data.error ?? "could not load models");
       return;
     }
@@ -263,10 +272,13 @@ export function LlmKeyForm({
       method,
       headers: { "content-type": "application/json" },
       body: JSON.stringify(showNameField ? { name, ...fields } : fields),
-    });
-    const data = (await res.json()) as { ok?: boolean; error?: string; id?: string };
+      signal: AbortSignal.timeout(30_000),
+    }).catch(() => null);
+    const data = ((await res?.json().catch(() => null)) ?? {
+      error: res ? `request failed (HTTP ${res.status})` : "the provider didn't answer - try again",
+    }) as { ok?: boolean; error?: string; id?: string };
     setSubmitting(false);
-    if (!res.ok || !data.ok) {
+    if (!res?.ok || !data.ok) {
       setError(data.error ?? "request failed");
       return;
     }
@@ -442,8 +454,11 @@ export function LlmKeyForm({
       {/* An escape hatch, not a default: an OpenAI-compatible server that
           does not implement /models would otherwise be impossible to save at
           all, now that nothing is pre-filled. Empty, so it is still the
-          person's own answer and never a hardcoded guess. */}
-      {!models && modelsError && (
+          person's own answer and never a hardcoded guess. Custom only
+          (24 Sep 2026): for a named provider a failed list means a bad key,
+          and a model picker under "that key didn't work" reads as if it
+          half-worked. */}
+      {!models && modelsError && provider === "custom" && (
         <div className="space-y-3">
           <Field label="Model">
             <Input

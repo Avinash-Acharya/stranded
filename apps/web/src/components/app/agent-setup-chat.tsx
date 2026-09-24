@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ArrowUp, Lock } from "lucide-react";
 import { happy, love, sad, thinking, type Expression } from "blobatar/expression";
@@ -60,11 +60,15 @@ export function AgentSetupChat({
   agentName,
   title,
   needsBrain,
+  birth = false,
 }: {
   agentName: string;
   title: string;
   /** The team has no model key yet: open on the scripted brain step. */
   needsBrain: boolean;
+  /** Just named: the face is born in the middle of the screen, then moves up
+   *  to its place and the rest of the page fades in around it. */
+  birth?: boolean;
 }) {
   const orgSlug = authClient.useActiveOrganization().data?.slug ?? "";
 
@@ -89,6 +93,30 @@ export function AgentSetupChat({
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // THE BIRTH (24 Sep 2026, owner's ask). The face is laid out where it lives,
+  // then translated to the middle of the viewport before the first paint, so
+  // it pops in there (blob-in) and slides home. Measured, not hardcoded: the
+  // stage's height depends on the title and the rail.
+  const faceRef = useRef<HTMLDivElement | null>(null);
+  const [landed, setLanded] = useState(!birth);
+  useLayoutEffect(() => {
+    const el = faceRef.current;
+    if (!birth || !el) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setLanded(true);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    el.style.transform = `translateY(${window.innerHeight / 2 - (r.top + r.height / 2)}px) scale(1.4)`;
+    const t = setTimeout(() => {
+      el.style.transition = "transform 800ms cubic-bezier(.3,.9,.3,1)";
+      el.style.transform = "";
+      setLanded(true);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [birth]);
+  const fadeIn = cn("transition-opacity duration-700", landed ? "opacity-100" : "opacity-0");
 
   // --------------------------------------------------------- the secure box
   const [secure, setSecure] = useState<SecureRequest | null>(null);
@@ -451,18 +479,22 @@ export function AgentSetupChat({
           {/* THE STAGE: the face, pinned and big enough to read, and the
               rail under it. */}
           <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-80% to-transparent px-4 pb-5 pt-4">
-            <div className="relative motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
-              <Ripple burst={burst} />
-              <LiveBlobatar seed={face} size={displayMessages.length === 0 && brainDone ? 132 : 96} pinned={pinned} />
+            <div ref={faceRef} className="relative z-10">
+              <div className="relative motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
+                <Ripple burst={burst} />
+                <LiveBlobatar seed={face} size={displayMessages.length === 0 && brainDone ? 132 : 96} pinned={pinned} />
+              </div>
             </div>
-            <h1 className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">{title}</h1>
-            <p className="mb-3 h-[18px] text-[13px] text-muted-foreground">
-              {awaitingReply ? (stage ?? "Thinking…") : status === "error" || status === "closed" ? "Reconnecting…" : ""}
-            </p>
-            <SetupRail journey={journey} brainDone={brainDone} />
+            <div className={cn("flex flex-col items-center", fadeIn)}>
+              <h1 className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">{title}</h1>
+              <p className="mb-3 h-[18px] text-[13px] text-muted-foreground">
+                {awaitingReply ? (stage ?? "Thinking…") : status === "error" || status === "closed" ? "Reconnecting…" : ""}
+              </p>
+              <SetupRail journey={journey} brainDone={brainDone} />
+            </div>
           </div>
 
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
+          <div className={cn("mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6", fadeIn)}>
             {/* The scripted opening. No model yet, so these words are ours. */}
             {needsBrain && (
               <div className="min-w-0">
@@ -523,7 +555,7 @@ export function AgentSetupChat({
           </div>
         </div>
 
-        <div className="mx-auto w-full max-w-3xl px-4 pb-3 pt-1 md:px-6">
+        <div className={cn("mx-auto w-full max-w-3xl px-4 pb-3 pt-1 md:px-6", fadeIn)}>
           {secure && secureField ? (
             <form onSubmit={secureNext} className="rounded-lg bg-card p-2 shadow-raise ring-2 ring-accent/50">
               <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-1">

@@ -219,7 +219,7 @@ export function AppShell({
   const [remembered, setRemembered] = useState<string | null>(null);
   // Shares the query key, fetcher and cache the agent picker and every
   // agent-aware page already use, so this is free after the first page.
-  const { data: agents } = useQuery({
+  const { data: agents, isPending: agentsPending } = useQuery({
     queryKey: TEAM_AGENTS_QUERY_KEY,
     queryFn: fetchTeamAgents,
     enabled: !!org,
@@ -295,7 +295,7 @@ export function AppShell({
   // meant the shell asked the same endpoint the same question twice on every
   // page load.
   const agentCount = agents?.length;
-  const { data: llmConfigCount } = useQuery({
+  const { data: llmConfigCount, isPending: llmPending } = useQuery({
     queryKey: ["team-llm-configs-count"],
     queryFn: fetchLlmConfigCount,
     enabled: setupGateOn,
@@ -328,7 +328,13 @@ export function AppShell({
   // Nothing, rather than one frame of a page whose every section would say
   // "nothing here yet" before the redirect above takes effect. Same for the
   // no-active-team case, whose pages would flash a 400.
-  if (needsSetup || needsTeam) return null;
+  //
+  // And nothing while either answer is still out (24 Sep 2026): a brand-new
+  // builder saw the dashboard for a moment before being sent to onboarding.
+  // `isPending` goes false on an error too, so a failed fetch still fails open.
+  const setupUnknown =
+    !!session && (orgPending || (setupGateOn && (agentsPending || llmPending)));
+  if (needsSetup || needsTeam || setupUnknown) return null;
 
   // Attaches this person and their team to the browser events fired from
   // inside the app. Rendered in both branches below rather than above the

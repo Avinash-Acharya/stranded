@@ -44,6 +44,14 @@ function funnel(kind: string) {
   });
 }
 
+function Loading({ text }: { text?: string }) {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-[var(--page-bg)] text-[13px] text-muted-foreground">
+      <span className="motion-safe:animate-pulse">{text ?? "Loading…"}</span>
+    </div>
+  );
+}
+
 export default function OnboardingPage() {
   const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
@@ -56,6 +64,8 @@ export default function OnboardingPage() {
   const [agentName, setAgentName] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Only an agent named on this screen is born; reopening setup is not a birth.
+  const [born, setBorn] = useState(false);
 
   const llmConfigs = useQuery({
     queryKey: LLM_CONFIGS_QUERY_KEY,
@@ -123,6 +133,7 @@ export default function OnboardingPage() {
       });
       const data = (await res.json().catch(() => ({}))) as { name?: string; displayName?: string; error?: string };
       if (!res.ok || !data.name) throw new Error(data.error ?? "Could not create your agent - try again.");
+      setBorn(true);
       setAgent({ name: data.name, title: data.displayName || agentName.trim() || data.name });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong - try again.");
@@ -131,12 +142,18 @@ export default function OnboardingPage() {
     }
   }
 
-  if (isPending) return null;
+  if (isPending) return <Loading />;
   if (!session) {
     router.push("/login");
     return null;
   }
-  if (orgPending || looking || (org && llmConfigs.isPending)) return null;
+  // Never a blank screen (24 Sep 2026): creating the org re-fetches the
+  // session's org and then the team's keys, and that second of nothing read
+  // as broken. A just-named agent gets its own line, since it is about to be
+  // born on this spot (agent-setup-chat.tsx, `birth`).
+  if (orgPending || looking || (org && llmConfigs.isPending)) {
+    return <Loading text={agent ? `Bringing ${agent.title} to life…` : undefined} />;
+  }
 
   // No sidebar and no top bar anywhere in onboarding (owner, 23 Sep 2026):
   // nothing to wander off to until the agent is live. The theme toggle stays,
@@ -150,6 +167,7 @@ export default function OnboardingPage() {
           agentName={agent.name}
           title={agent.title}
           needsBrain={(llmConfigs.data?.length ?? 0) === 0}
+          birth={born}
         />
       </div>
     );
