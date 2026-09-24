@@ -71,7 +71,40 @@ export function withStep(j: SetupJourney, step: SetupStep, status: SetupStepStat
 
 export const CUSTOMER_FEATURES = ["schedules", "webhooks", "editor", "uploads", "approval"] as const;
 
-export const setupJourneyTools: ToolSet = {
+/**
+ * The first step before `step` that is neither done nor skipped, or null when
+ * `step`'s card may be drawn. From "job" on - name and brain happen before the
+ * chat exists. A small model called every card tool in one turn and the
+ * builder got all eight steps at once (24 Sep 2026); prose saying "one at a
+ * time" did not stop it, so the order is enforced here.
+ */
+export function blockingStep(j: SetupJourney | null, step: SetupStep): SetupStep | null {
+  if (!j?.active) return null;
+  for (const s of SETUP_STEPS.slice(SETUP_STEPS.indexOf("job"), SETUP_STEPS.indexOf(step))) {
+    if (!j.progress[s]) return s;
+  }
+  return null;
+}
+
+function gated<T extends object>(journey: () => SetupJourney | null, step: SetupStep, input: T) {
+  const first = blockingStep(journey(), step);
+  if (!first) return { shown: true, ...input };
+  return {
+    shown: false,
+    error: `Not yet: the "${first}" step is not finished. Finish it with the builder (or mark_setup_step "skipped" if they say to skip it), then show this card.`,
+  };
+}
+
+const LATER_STEP: Record<"payment" | "listing" | "test" | "pricing" | "publish", SetupStep> = {
+  payment: "payment",
+  listing: "listing",
+  test: "test",
+  pricing: "pricing",
+  publish: "live",
+};
+
+/** The builder's card tools, each refusing while an earlier step is open. */
+export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet => ({
   request_connection: tool({
     description:
       "Show the builder a card, right here in the chat, that connects one tool this agent " +
@@ -90,7 +123,7 @@ export const setupJourneyTools: ToolSet = {
       label: z.string().describe("The vendor's name, e.g. \"Linear\""),
       reason: z.string().describe("One short sentence: what this agent will use it for"),
     }),
-    execute: async (input) => ({ shown: true, ...input }),
+    execute: async (input) => gated(journey, "tools", input),
   }),
   offer_to_customers: tool({
     description:
@@ -104,7 +137,7 @@ export const setupJourneyTools: ToolSet = {
       feature: z.enum(CUSTOMER_FEATURES),
       reason: z.string().describe("One short sentence on why it fits or not for this job"),
     }),
-    execute: async (input) => ({ shown: true, ...input }),
+    execute: async (input) => gated(journey, "customers", input),
   }),
   show_setup_step: tool({
     description:
@@ -117,9 +150,9 @@ export const setupJourneyTools: ToolSet = {
     inputSchema: z.object({
       step: z.enum(["payment", "listing", "test", "pricing", "publish"]),
     }),
-    execute: async (input) => ({ shown: true, ...input }),
+    execute: async (input) => gated(journey, LATER_STEP[input.step], input),
   }),
-};
+});
 
 /** Built by the caller with the DO's own writer, so this file needs no SQL. */
 export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatus) => void): ToolSet {

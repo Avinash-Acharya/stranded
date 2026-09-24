@@ -450,6 +450,8 @@ export function AgentSetupChat({
     if (part.type === "text") return null;
     const p = part as { type: string; toolCallId?: string; state?: string; input?: unknown; output?: unknown };
     if (p.state !== "output-available") return null;
+    // A card the agent asked for too early (setup-journey.ts, blockingStep).
+    if ((p.output as { shown?: boolean } | undefined)?.shown === false) return null;
     const key = p.toolCallId ?? i;
     const inp = (p.input ?? {}) as Record<string, unknown>;
     switch (p.type) {

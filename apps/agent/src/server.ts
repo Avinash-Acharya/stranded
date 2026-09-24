@@ -8012,7 +8012,7 @@ ${base}
           ? customerConnectTool
           : {}
         : this.inSetupConversation()
-          ? { ...setupJourneyTools, ...markSetupStepTool((step, status) => this.markSetupStep(step, status)) }
+          ? { ...setupJourneyTools(() => this.getSetupJourney()), ...markSetupStepTool((step, status) => this.markSetupStep(step, status)) }
           : {};
     const allTools: ToolSet = { ...baseTools, ...cardTools };
     return withTaskManagementIfRunningATask(
