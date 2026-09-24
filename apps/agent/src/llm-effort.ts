@@ -126,6 +126,13 @@ function parseOpenRouterEntry(model: Record<string, unknown>): ModelEffortInfo {
  * changes shape should cost a team its effort *control*, not its ability to
  * pick a model at all.
  */
+// Groq and OpenAI list every model on the account - speech, embeddings,
+// images and safety classifiers too - with nothing saying which can chat.
+// A builder picked openai/gpt-oss-safeguard-20b as a brain and the first
+// tool call came back "Failed to parse tool call arguments as JSON"
+// (24 Sep 2026). ponytail: a name list, will miss a new family until added.
+const NOT_A_CHAT_MODEL = /whisper|tts|transcribe|guard|embed|moderation|dall-e|image|orpheus|playai|babbage|davinci/i;
+
 export function parseModelList(provider: string, body: unknown): ModelEntry[] {
   const data = (body as { data?: unknown } | null | undefined)?.data;
   if (!Array.isArray(data)) return [];
@@ -134,6 +141,7 @@ export function parseModelList(provider: string, body: unknown): ModelEntry[] {
     if (!raw || typeof raw !== "object") continue;
     const model = raw as Record<string, unknown>;
     if (typeof model.id !== "string" || !model.id) continue;
+    if (NOT_A_CHAT_MODEL.test(model.id)) continue;
     const rest =
       provider === "anthropic"
         ? parseAnthropicEntry(model)

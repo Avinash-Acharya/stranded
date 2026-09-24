@@ -240,3 +240,19 @@ describe("isReasoningEffort", () => {
     },
   );
 });
+
+describe("parseModelList - drops models that cannot chat", () => {
+  it("keeps chat models and hides speech, guard and embedding models", () => {
+    const ids = parseModelList("groq", {
+      data: [
+        { id: "openai/gpt-oss-120b" },
+        { id: "openai/gpt-oss-safeguard-20b" },
+        { id: "meta-llama/llama-guard-4-12b" },
+        { id: "whisper-large-v3" },
+        { id: "text-embedding-3-small" },
+        { id: "qwen/qwen3-32b" },
+      ],
+    }).map((m) => m.id);
+    expect(ids).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
+  });
+});
