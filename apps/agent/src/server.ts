@@ -12280,7 +12280,8 @@ export default {
       if (identity.role === "member") {
         return Response.json({ error: "owner or admin required" }, { status: 403 });
       }
-      const { name, url: rawUrl, token, authHeaderPrefix, clientId, clientSecret, scopes, agentName } = await request.json<{
+      const { name, url: rawUrl, token, authHeaderPrefix, clientId, clientSecret, scopes, agentName, saveOnly } = await request.json<{
+        saveOnly?: boolean;
         name: string;
         url: string;
         token?: string;
@@ -12357,6 +12358,18 @@ export default {
         // constraint, same fix, now exercised by a fresh row instead of a
         // catalog one.
         await team.setOAuthAppCredential(id, clientId!.trim(), clientSecret!.trim(), scopeList);
+        // THE SETUP CHAT SAVES THE APP AND STOPS (owner, 24 Sep 2026). An OAuth
+        // app is how each CUSTOMER signs in with their own account; walking the
+        // builder through a consent screen at setup connected their personal
+        // account to the definition, which no customer ever uses. The vendor is
+        // enabled so customers are offered it, and the builder connects their
+        // own account the same way everyone does - as a customer, on the test
+        // step. The dashboard's Connections page still connects directly.
+        if (saveOnly) {
+          const owner = await getAgentByName(env.StrandedAgent, instanceKeyFor(ownerInstance(identity.teamId, target.agentName)));
+          await (owner as unknown as VendorRpc).setVendorEnabled(id, true);
+          return Response.json({ id, label: name.trim(), state: "saved" });
+        }
       }
       const result = await connectVendorMcpServer(env, identity.teamId, id, env.AGENT_PUBLIC_URL, ownerInstance(identity.teamId, target.agentName), identity.userId);
       return Response.json({ id, label: name.trim(), ...(typeof result.body === "object" && result.body ? result.body : {}) }, { status: result.status });
@@ -12788,6 +12801,7 @@ export default {
             id: v.id,
             label: v.label,
             isCustom: false,
+            customOAuth: false,
             auth: v.auth,
             logoUrlDark: v.logoUrlDark ?? null,
             logoUrlLight: v.logoUrlLight ?? null,
@@ -12796,11 +12810,12 @@ export default {
             id: c.id,
             label: c.label,
             isCustom: true,
+            customOAuth: c.auth_type === "oauth",
             auth: null as VendorAuth | null,
             logoUrlDark: null as string | null,
             logoUrlLight: null as string | null,
           })),
-        ].map(async ({ id, label, isCustom, auth, logoUrlDark, logoUrlLight }) => {
+        ].map(async ({ id, label, isCustom, customOAuth, auth, logoUrlDark, logoUrlLight }) => {
           const server = mcpState.servers[id];
           // Bucket B (KB §8.2): a catalog vendor whose client id/secret has
           // to come from this team's own vault, not our env/PlatformDO - the
@@ -12809,7 +12824,7 @@ export default {
           // already stored. Always false/undefined today since no catalog
           // row uses `secretSource: "team"` yet - see mcp-servers.ts.
           const needsOAuthApp = auth?.type === "oauth-registered" && auth.secretSource === "team";
-          const hasOAuthApp = needsOAuthApp ? Boolean(await team.getOAuthAppCredential(id)) : undefined;
+          const hasOAuthApp = needsOAuthApp || customOAuth ? Boolean(await team.getOAuthAppCredential(id)) : undefined;
           return {
             id,
             label,

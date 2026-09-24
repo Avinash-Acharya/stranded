@@ -476,7 +476,7 @@ rules below — both closed, not up for reinterpretation.
   have one. Customers get `request_connection` too, drawing their own Connect card (their
   accounts only), exempt from approval because it acts on nothing. Steps: name, brain (the Keys form -
   the builder picks model and effort, nothing is preselected), job, tools (URL + a token or
-  the builder's own OAuth app; the one-click catalog is hidden by `offeredVendors`, code kept),
+  the builder's own OAuth app, which setup only SAVES - the builder signs in as a customer on the test step; the one-click catalog is hidden by `offeredVendors`, code kept),
   customers, payment (Dodo mandate for Stranded's own bill), listing (category from the fixed
   `LISTING_CATEGORIES`, mirrored in both apps), test, pricing, live. Onboarding draws no
   sidebar and no top bar.

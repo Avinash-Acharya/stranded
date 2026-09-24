@@ -182,6 +182,7 @@ export function ConnectionCard({
   const [conns, setConns] = useState<Connections | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const [savedApp, setSavedApp] = useState(false);
   const [how, setHow] = useState<"token" | "oauth" | null>(null);
 
   useEffect(() => {
@@ -195,13 +196,21 @@ export function ConnectionCard({
   const vendor = conns?.bucketB?.find(
     (b) => b.id === vendorId || b.label.toLowerCase() === label.toLowerCase(),
   );
-  const isDone = connected || Boolean(imap?.connected) || Boolean(vendor?.connected && !vendor.broken);
+  // An OAuth app is saved, not signed in to: each customer connects their own
+  // account, and so does the builder when they test as one.
+  const isDone =
+    connected || Boolean(imap?.connected) || Boolean(vendor?.connected && !vendor.broken) || Boolean(vendor?.hasOAuthApp);
 
-  async function succeed() {
+  async function succeed(saved = false) {
     setConnected(true);
+    setSavedApp(saved);
     celebrate();
     await markStep("tools", "done");
-    receipt(`✓ ${label} connected.`);
+    receipt(
+      saved
+        ? `✓ ${label} OAuth app saved. Each customer signs in with their own ${label} account - the builder too, when testing as a customer.`
+        : `✓ ${label} connected.`,
+    );
   }
 
   /** POST the server, and follow an OAuth URL in a popup if one comes back. */
@@ -211,10 +220,14 @@ export function ConnectionCard({
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...body, name: label, agentName }),
     });
-    const data = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string; id?: string };
+    const data = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string; id?: string; state?: string };
     if (!res.ok || data.error) {
       popup?.close();
       return data.error ?? "That did not connect.";
+    }
+    if (data.state === "saved") {
+      await succeed(true);
+      return null;
     }
     if (data.authUrl) {
       const id = data.id;
@@ -252,9 +265,9 @@ export function ConnectionCard({
           kind === "token"
             ? { url: v.url, token: v.token }
             : kind === "oauth"
-              ? { url: v.url, clientId: v.clientId, clientSecret: v.clientSecret }
+              ? { url: v.url, clientId: v.clientId, clientSecret: v.clientSecret, saveOnly: true }
               : { url: v.url },
-          kind === "token" ? null : openBlankPopup(),
+          kind === "none" ? openBlankPopup() : null,
         ),
     });
   }
@@ -287,7 +300,7 @@ export function ConnectionCard({
 
   if (isDone) {
     return (
-      <SetupCardFrame icon={<Plug className="h-4 w-4" />} title={`${label} connected`} done>
+      <SetupCardFrame icon={<Plug className="h-4 w-4" />} title={savedApp || (vendor?.hasOAuthApp && !vendor.connected) ? `${label} set up` : `${label} connected`} done>
         <p className="text-[14px] leading-relaxed text-muted-foreground">{reason}</p>
       </SetupCardFrame>
     );

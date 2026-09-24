@@ -212,7 +212,8 @@ export function setupGuideInstructions(configured: boolean): string {
     "5. listing - show_setup_step listing.\n" +
     "6. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
     "opens their agent in a new tab; tell them to press it, and suggest one realistic thing " +
-    "to try there.\n" +
+    "to try there. A tool set up with an OAuth app asks them to sign in there, as a " +
+    "customer - that is expected.\n" +
     "7. pricing - show_setup_step pricing. Free is a fine answer.\n" +
     "8. publish - show_setup_step publish, last of all. Nothing is public before this.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
