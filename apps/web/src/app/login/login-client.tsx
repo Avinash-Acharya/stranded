@@ -12,7 +12,15 @@ import { OrDivider, PasswordAuth } from "@/components/app/password-auth";
 export default function LoginClient() {
   const params = useSearchParams();
   const next = safeNext(params.get("next"));
-  const [error, setError] = useState<string | null>(null);
+  // `?error=` is better-auth's, from a failed Google callback (auth.ts,
+  // onAPIError). Only the code is shown, never echoed free text.
+  const [error, setError] = useState<string | null>(() => {
+    const code = params.get("error");
+    if (!code) return null;
+    if (code.startsWith("state_")) return "That sign-in link expired or was already used. Try again.";
+    if (code === "access_denied") return "Google sign-in was cancelled.";
+    return "Google sign-in failed. Try again.";
+  });
   const [pending, setPending] = useState(false);
 
   async function onGoogleSignIn() {

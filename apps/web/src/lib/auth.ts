@@ -69,6 +69,12 @@ export function createAuth(env: CloudflareEnv) {
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     database: drizzleAdapter(db, { provider: "sqlite", schema }),
+    // A failed Google callback lands on /login, which says what happened and
+    // has the button to try again (24 Sep 2026). Without it the error page
+    // bounced to `/?error=state_mismatch` - the landing page, saying nothing.
+    // The usual cause is a replayed callback: Back into Google's page
+    // re-sends a state that was already used.
+    onAPIError: { errorURL: "/login" },
     // Google, or an email and a password (owner, 23 Sep 2026). A password
     // account cannot sign in until it has clicked the link we mail it, which
     // is what keeps `emailVerified` true for every session, the same promise
