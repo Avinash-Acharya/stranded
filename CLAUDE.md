@@ -467,19 +467,22 @@ rules below — both closed, not up for reinterpretation.
   deletion with nobody able to reach it.
 - **Setup is one chat, and the model only ever draws cards** (23 Sep 2026, `setup-journey.ts`,
   `agent-setup-chat.tsx`). `/onboarding` asks for two names, then the agent walks its builder
-  through brain, job, tools, customer features, listing, test, pricing and publish. Its setup
+  through brain, job, tools, customer features, listing, test and pricing. Its setup
   tools (`request_connection`, `offer_to_customers`, `show_setup_step`) return their input and
   write nothing; the CARD writes through the same human-only route the dashboard uses and then
   posts a receipt into the chat. A secret is typed into the locked composer and goes straight
   to our API - it must never become a chat message. The journey lives in `agent_meta`
-  (`setupJourney`), is started at creation and ended by publishing; agents older than it never
+  (`setupJourney`), is started at creation and ended at the payment wall; agents older than it never
   have one. Customers get `request_connection` too, drawing their own Connect card (their
   accounts only), exempt from approval because it acts on nothing. Steps: name, brain (the Keys form -
   the builder picks model and effort, nothing is preselected), job, tools (URL + a token or
   the builder's own OAuth app, which setup only SAVES - the builder signs in as a customer on the test step; the one-click catalog is hidden by `offeredVendors`, code kept),
-  customers, payment (Dodo mandate for Stranded's own bill), listing (category from the fixed
-  `LISTING_CATEGORIES`, mirrored in both apps), test, pricing, live. Onboarding draws no
-  sidebar and no top bar.
+  customers, listing (category from the fixed `LISTING_CATEGORIES`, mirrored in both apps),
+  test, pricing. Tools and customers take several cards, so only the model marks them done.
+  After pricing (24 Sep 2026): a payment WALL with no skip (Dodo mandate for Stranded's own
+  bill), then the dashboard, where `GoLiveBanner` sits on every page of an unlisted agent
+  until the builder ticks each part and presses Go live. Onboarding draws no sidebar and no
+  top bar.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)
