@@ -9,6 +9,7 @@ import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { TeamSwitcher } from "@/components/app/team-switcher";
 import { AgentPublicAddress, AgentSwitcher } from "@/components/app/agent-switcher";
+import { GoLiveBanner } from "@/components/app/go-live-banner";
 import { NavShell, type NavGroup } from "@/components/app/nav-shell";
 import {
   ACTIVE_AGENT_STORAGE_KEY,
@@ -410,6 +411,16 @@ export function AppShell({
         // already on screen twice (the address line, the address bar).
         contextLabel={agents?.find((a) => a.name === activeAgent)?.displayName ?? activeAgent}
       >
+        {/* Every page about one agent, until it is listed (go-live-banner.tsx).
+            Owner/admin only - publishing is theirs. */}
+        {pathAgent && isAdmin && org && (
+          <GoLiveBanner
+            key={pathAgent}
+            agentName={pathAgent}
+            displayName={agents?.find((a) => a.name === pathAgent)?.displayName || pathAgent}
+            teamSlug={org.slug}
+          />
+        )}
         {children}
       </NavShell>
     </>

@@ -1,0 +1,149 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
+import { agentTabHref } from "@/lib/agent-nav";
+import { customerAgentHref } from "@/lib/customer-nav";
+import { cn } from "@/lib/utils";
+
+// GOING LIVE IS A DASHBOARD DECISION (owner, 24 Sep 2026). Setup ends at the
+// payment wall with the agent unlisted, and this banner sits on top of every
+// page about that agent until the builder has checked each part and pressed
+// Go live. The ticks are the builder's own word, not a check we run - the
+// server's copy gate (listing route) still refuses a listing missing its copy.
+//
+// The query key sits under the Listing tab's ["agent-listing", name], so
+// publishing or taking down there invalidates this too.
+
+const CHECKS = [
+  { segment: "settings", label: "The job and its instructions" },
+  { segment: "connections", label: "The tools it connects to" },
+  { segment: "listing", label: "The listing a stranger reads" },
+  { segment: "pricing", label: "What customers pay" },
+] as const;
+
+export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: string; displayName: string; teamSlug: string }) {
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: ["agent-listing", agentName, "status"],
+    queryFn: async () => {
+      const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/listing?status`);
+      const body = (await res.json()) as { published?: boolean; error?: string };
+      if (!res.ok || body.error) throw new Error(body.error ?? "listing status");
+      return Boolean(body.published);
+    },
+  });
+  const [open, setOpen] = useState(false);
+  // Kept for the session: "Open" leaves this page, and the builder comes back
+  // to the ticks they already gave.
+  const tickKey = `go-live-ticks:${agentName}`;
+  const [ticked, setTickedState] = useState<string[]>(() => {
+    try {
+      return JSON.parse(window.sessionStorage.getItem(tickKey) ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  const setTicked = (f: (t: string[]) => string[]) =>
+    setTickedState((t) => {
+      const next = f(t);
+      try {
+        window.sessionStorage.setItem(tickKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Unknown (loading or failed) draws nothing: a banner that flashes on a
+  // live agent is worse than one that arrives a moment late.
+  if (status.data !== false) return null;
+
+  const items = [
+    ...CHECKS.map((c) => ({ key: c.segment, label: c.label, href: agentTabHref(agentName, c.segment) })),
+    { key: "tried", label: "It works when you use it as a customer", href: customerAgentHref(teamSlug, agentName, "chat") },
+  ];
+  const allTicked = items.every((i) => ticked.includes(i.key));
+
+  async function goLive() {
+    setBusy(true);
+    setError(null);
+    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/listing`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ published: true }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    setBusy(false);
+    if (!res.ok || body.error) {
+      setError(body.error ?? "Could not go live. Try again.");
+      return;
+    }
+    setOpen(false);
+    void queryClient.invalidateQueries({ queryKey: ["agent-listing", agentName] });
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-line bg-warn-soft px-5 py-2.5 md:px-8">
+        <p className="text-[13px] leading-relaxed text-warn">
+          <span className="font-medium">{displayName} is not live.</span> It is not listed, and strangers cannot find it.
+          Check everything, then go live.
+        </p>
+        <Button size="sm" onClick={() => setOpen(true)}>
+          Review and go live
+        </Button>
+      </div>
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title={`Go live with ${displayName}`}
+        description="Open each part, check it, and tick it. Going live lists it in the directory and makes its page public."
+      >
+        <ul className="space-y-2">
+          {items.map((i) => {
+            const on = ticked.includes(i.key);
+            return (
+              <li key={i.key} className="flex items-center gap-3">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={on}
+                  aria-label={i.label}
+                  onClick={() => setTicked((t) => (on ? t.filter((k) => k !== i.key) : [...t, i.key]))}
+                  className={cn(
+                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border",
+                    on ? "border-foreground bg-foreground text-background" : "border-border-strong",
+                  )}
+                >
+                  {on && <Check className="h-3.5 w-3.5" />}
+                </button>
+                <span className="flex-1 text-[14px] text-foreground">{i.label}</span>
+                <Link
+                  href={i.href}
+                  target={i.key === "tried" ? "_blank" : undefined}
+                  onClick={() => i.key !== "tried" && setOpen(false)}
+                  className="text-[13px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  Open
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+        {error && (
+          <p role="alert" className="mt-4 rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+            {error}
+          </p>
+        )}
+        <Button className="mt-5" disabled={!allTicked || busy} onClick={goLive}>
+          {busy ? "Going live…" : "Go live"}
+        </Button>
+      </Modal>
+    </>
+  );
+}

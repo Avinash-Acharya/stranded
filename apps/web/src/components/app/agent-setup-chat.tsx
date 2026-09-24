@@ -15,9 +15,8 @@ import {
   ConnectionCard,
   CustomerFeatureCard,
   ListingCard,
-  PaymentCard,
+  PaymentWall,
   PricingCard,
-  PublishCard,
   SetupContext,
   TestCard,
   type SecureRequest,
@@ -26,7 +25,9 @@ import {
 import { Ripple, SetupRail } from "@/components/app/setup-rail";
 import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import { agentTabHref } from "@/lib/agent-nav";
 import type { SetupJourney, SetupStep } from "@/lib/agent-config";
 import { cn } from "@/lib/utils";
 
@@ -36,8 +37,9 @@ import { cn } from "@/lib/utils";
 // here on the agent's face does the talking. First it asks for a brain (the
 // one scripted step - it cannot think without a key), then the real model
 // walks them through the job, connections, customer features, the listing,
-// a test, pricing and publishing, drawing a card for each
-// (setup-cards.tsx). Any step can be skipped by saying so.
+// a test and pricing, drawing a card for each (setup-cards.tsx). Any step can
+// be skipped by saying so. After pricing comes the payment wall, then the
+// dashboard - going live is its banner's job (go-live-banner.tsx).
 //
 // SECRETS NEVER BECOME MESSAGES. A card that needs a token turns the input
 // box into a locked field (`requestSecure`); what is typed there goes to our
@@ -74,6 +76,7 @@ export function AgentSetupChat({
   birth?: boolean;
 }) {
   const orgSlug = authClient.useActiveOrganization().data?.slug ?? "";
+  const router = useRouter();
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -377,26 +380,26 @@ export function AgentSetupChat({
         flash(big ? love : happy);
         setBurst((b) => b + 1);
       },
-      onPublished: async () => {
-        await armTasks();
-        await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ setupJourneyEnd: true }),
-        }).catch(() => {});
-        void fetch("/api/team/funnel", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ kind: "agent_listed" }),
-        });
-        flash(love, 5000);
-        setBurst((b) => b + 1);
-        await refreshJourney();
-      },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [agentName, orgSlug, journey, markStep, flash, refreshJourney],
   );
+
+  /** Past the payment wall: arm the schedules, end the journey, and hand the
+   *  builder their dashboard. Not public yet - that is the banner there. */
+  async function finishSetup(added: boolean) {
+    await armTasks();
+    await markStep("payment", added ? "done" : "skipped");
+    await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ setupJourneyEnd: true }),
+    }).catch(() => {});
+    router.push(agentTabHref(agentName));
+  }
+  // Pricing is the chat's last step. The wall waits for the agent's reply to
+  // it, so the builder reads "nearly there" before the screen changes.
+  const showWall = journey?.active === true && Boolean(journey.progress.pricing) && !awaitingReply && !pending;
 
   async function secureNext(e: React.FormEvent) {
     e.preventDefault();
@@ -486,16 +489,12 @@ export function AgentSetupChat({
         return <CustomerFeatureCard key={key} feature={String(inp.feature)} reason={String(inp.reason ?? "")} />;
       case "tool-show_setup_step":
         switch (inp.step) {
-          case "payment":
-            return <PaymentCard key={key} />;
           case "listing":
             return <ListingCard key={key} />;
           case "test":
             return <TestCard key={key} />;
           case "pricing":
             return <PricingCard key={key} />;
-          case "publish":
-            return <PublishCard key={key} />;
         }
         return null;
       default:
@@ -516,6 +515,7 @@ export function AgentSetupChat({
           </div>
         </div>
       )}
+      {showWall && <PaymentWall onDone={(added) => void finishSetup(added)} />}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the

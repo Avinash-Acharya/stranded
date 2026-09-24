@@ -2,8 +2,9 @@
 //
 // A builder names the team and the agent, gives it a model key, and from then
 // on everything - the job, connections, which features customers get, the
-// listing, a test, pricing and publishing - happens in the agent's own chat.
-// The dashboard stays for editing by hand afterwards.
+// listing, a test and pricing - happens in the agent's own chat. Then a
+// payment wall, then the dashboard, where a banner holds "Go live" until the
+// builder has checked everything (owner, 24 Sep 2026).
 //
 // The agent never touches a secret or a grant. Every step that writes
 // something is a CARD the browser draws from one of the tools below; the
@@ -14,7 +15,7 @@
 // screen, never the answer into storage.
 //
 // The journey lives in agent_meta (`setupJourney`), is started when an agent
-// is created, and ends when the builder publishes or says they are done.
+// is created, and ends at the payment wall, before the builder reaches the dashboard.
 // Agents created before this never start one and see no change.
 
 import { tool, type ToolSet } from "ai";
@@ -26,10 +27,12 @@ export const SETUP_STEPS = [
   "job",
   "tools",
   "customers",
-  "payment",
   "listing",
   "test",
   "pricing",
+  // Not in the chat (owner, 24 Sep 2026): payment is a wall the builder
+  // meets after pricing, and going live happens from the dashboard banner.
+  "payment",
   "live",
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
@@ -95,12 +98,10 @@ function gated<T extends object>(journey: () => SetupJourney | null, step: Setup
   };
 }
 
-const LATER_STEP: Record<"payment" | "listing" | "test" | "pricing" | "publish", SetupStep> = {
-  payment: "payment",
+const LATER_STEP: Record<"listing" | "test" | "pricing", SetupStep> = {
   listing: "listing",
   test: "test",
   pricing: "pricing",
-  publish: "live",
 };
 
 /** The builder's card tools, each refusing while an earlier step is open. */
@@ -141,14 +142,11 @@ export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet =
   }),
   show_setup_step: tool({
     description:
-      "Put the card for one later setup step in the chat. payment: the builder adds a " +
-      "payment method for Stranded's own bill in a secure Dodo Payments window. listing: a " +
-      "draft of the public " +
+      "Put the card for one later setup step in the chat. listing: a draft of the public " +
       "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
-      "customer would. pricing: the pricing editor (free is a fine answer). publish: the final " +
-      "check and the Publish button - only after the other steps are done or skipped.",
+      "customer would. pricing: the pricing editor (free is a fine answer).",
     inputSchema: z.object({
-      step: z.enum(["payment", "listing", "test", "pricing", "publish"]),
+      step: z.enum(["listing", "test", "pricing"]),
     }),
     execute: async (input) => gated(journey, LATER_STEP[input.step], input),
   }),
@@ -165,7 +163,7 @@ export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatu
         "finish the step: call it with \"done\" once the builder says nothing else is needed there. " +
         "Other cards record \"done\" themselves.",
       inputSchema: z.object({
-        step: z.enum(["job", "tools", "customers", "payment", "listing", "test", "pricing"]),
+        step: z.enum(["job", "tools", "customers", "listing", "test", "pricing"]),
         status: z.enum(["done", "skipped"]),
       }),
       execute: async ({ step, status }) => {
@@ -228,15 +226,15 @@ export function setupGuideInstructions(configured: boolean): string {
     "3. customers - go through EVERY feature that fits the job, calling offer_to_customers " +
     "for each, one at a time. When you have offered all of them, call mark_setup_step " +
     "customers \"done\".\n" +
-    "4. payment - show_setup_step payment. The builder adds a card for Stranded's own " +
-    "bill (they pay per active customer). The card opens Dodo Payments in a window.\n" +
-    "5. listing - show_setup_step listing.\n" +
-    "6. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
+    "4. listing - show_setup_step listing.\n" +
+    "5. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
     "opens their agent in a new tab; tell them to press it, and suggest one realistic thing " +
     "to try there. A tool set up with an OAuth app asks them to sign in there, as a " +
     "customer - that is expected.\n" +
-    "7. pricing - show_setup_step pricing. Free is a fine answer.\n" +
-    "8. publish - show_setup_step publish, last of all. Nothing is public before this.\n" +
+    "6. pricing - show_setup_step pricing. Free is a fine answer. This is the LAST step in " +
+    "this chat. When it is done, tell the builder that next they add a payment method for " +
+    "Stranded's own bill (they pay per active customer), then land on their dashboard. " +
+    "Nothing is public yet: there they check everything and press Go live when ready.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead.\n" +
     "When a card finishes, the builder's side of the chat gets a short receipt (starting " +

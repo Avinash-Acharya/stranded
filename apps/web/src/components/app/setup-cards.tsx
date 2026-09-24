@@ -9,7 +9,7 @@ import { SuccessTick } from "@/components/ui/success-tick";
 import { CopyValue } from "@/components/app/connect-guides";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
 import { PricingEditor } from "@/components/app/pricing-editor";
-import { customerAgentHref, agentListingHref } from "@/lib/customer-nav";
+import { customerAgentHref } from "@/lib/customer-nav";
 import { openBlankPopup, runOAuthPopup } from "@/lib/connect-popup";
 import type { SetupJourney, SetupStep } from "@/lib/agent-config";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,6 @@ export type SetupCtx = {
   receipt: (text: string) => void;
   markStep: (step: SetupStep, status: "done" | "skipped") => Promise<void>;
   celebrate: (big?: boolean) => void;
-  onPublished: () => Promise<void>;
 };
 
 export const SetupContext = createContext<SetupCtx | null>(null);
@@ -444,38 +443,35 @@ export function CustomerFeatureCard({ feature, reason }: { feature: string; reas
 
 // ---------------------------------------------------------------- payment
 
-/** Stranded's own bill (owner, 23 Sep 2026): before the listing, the builder
- *  saves a card with Dodo Payments. It is the auto top-up mandate the Billing
- *  page arms, with its defaults; the card itself only ever reaches Dodo. */
-export function PaymentCard() {
-  const { receipt, markStep, celebrate } = useSetup();
+/** Stranded's own bill, as a WALL between the setup chat and the dashboard
+ *  (owner, 24 Sep 2026): no skip, because a builder who reaches the dashboard
+ *  without one has no reason to come back for it. It is the auto top-up
+ *  mandate the Billing page arms, with its defaults; the card itself only
+ *  ever reaches Dodo. A team that already has one goes straight through, and
+ *  so does a deployment where payments are not switched on. */
+export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
   const [state, setState] = useState<{ armed: boolean; available: boolean; price: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function read() {
-    const res = await fetch("/api/team/billing", { cache: "no-store" });
-    const b = (await res.json().catch(() => ({}))) as {
+    const res = await fetch("/api/team/billing", { cache: "no-store" }).catch(() => null);
+    const b = (await res?.json().catch(() => ({}))) as {
       autoTopup?: { subscriptionId: string | null } | null;
       topupAvailable?: boolean;
       price?: string;
-      error?: string;
-    };
-    const next = { armed: Boolean(b.autoTopup?.subscriptionId), available: Boolean(b.topupAvailable), price: b.price ?? "" };
+    } | undefined;
+    const next = { armed: Boolean(b?.autoTopup?.subscriptionId), available: Boolean(b?.topupAvailable), price: b?.price ?? "" };
     setState(next);
     return next;
   }
 
   useEffect(() => {
-    void read();
+    void read().then((s) => {
+      if (s.armed) onDone(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  async function done() {
-    setState((s) => (s ? { ...s, armed: true } : s));
-    celebrate();
-    await markStep("payment", "done");
-    receipt("✓ Payment method added.");
-  }
 
   async function add() {
     setBusy(true);
@@ -501,34 +497,43 @@ export function PaymentCard() {
       setError("The payment window closed before it finished. Try again.");
       return;
     }
-    await done();
-  }
-
-  if (!state) {
-    return (
-      <SetupCardFrame icon={<CreditCard className="h-4 w-4" />} title="Payment method">
-        <p className="text-[14px] text-muted-foreground">One moment…</p>
-      </SetupCardFrame>
-    );
+    onDone(true);
   }
 
   return (
-    <SetupCardFrame icon={<CreditCard className="h-4 w-4" />} title={state.armed ? "Payment method added" : "Payment method"} done={state.armed}>
-      <p className="text-[14px] leading-relaxed text-muted-foreground">
-        {state.armed
-          ? "Your balance tops up by $20 whenever it drops below $5. Change it any time under Billing."
-          : `${state.price ? `${state.price}. ` : ""}Add a card once and we top up your balance by $20 when it drops below $5.`}
-      </p>
-      {!state.armed &&
-        (state.available ? (
-          <Button className="mt-4" disabled={busy} onClick={add}>
-            <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add payment method"}
-          </Button>
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-bg)]/90 px-4 backdrop-blur-sm motion-safe:animate-[fade-up_300ms_ease-out]">
+      <div role="dialog" aria-modal="true" aria-label="Add a payment method" className="w-full max-w-md rounded-lg bg-card p-6 shadow-pop">
+        <span className="flex h-9 w-9 items-center justify-center rounded-md bg-accent/15 text-accent">
+          <CreditCard className="h-5 w-5" />
+        </span>
+        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">One last thing: a payment method</h2>
+        {!state || state.armed ? (
+          <p className="mt-2 text-[14px] text-muted-foreground">One moment…</p>
+        ) : state.available ? (
+          <>
+            <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
+              Add a card for Stranded&apos;s own bill before you go to your dashboard.{" "}
+              {state.price ? `${state.price}. ` : ""}We top up your balance by $20 whenever it drops below $5.
+              Nothing is public yet - you go live from the dashboard when you are ready.
+            </p>
+            <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
+              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add payment method"}
+            </Button>
+          </>
         ) : (
-          <p className="mt-3 text-[13px] text-muted-foreground">Payments are not switched on here yet, so you can skip this.</p>
-        ))}
-      <ErrorLine text={error} />
-    </SetupCardFrame>
+          <>
+            <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
+              Payments are not switched on here yet, so there is nothing to add.
+            </p>
+            <Button className="mt-5 w-full justify-center" onClick={() => onDone(false)}>
+              Go to my dashboard
+            </Button>
+          </>
+        )}
+        <ErrorLine text={error} />
+      </div>
+      <style>{`@keyframes fade-up{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:none}}`}</style>
+    </div>
   );
 }
 
@@ -598,7 +603,7 @@ export function ListingCard() {
       <p className="mb-4 text-[14px] leading-relaxed text-muted-foreground">
         {drafting
           ? "Writing a first draft from what we agreed…"
-          : "My draft - change anything. Nothing is public until you press Publish at the end."}
+          : "My draft - change anything. Nothing is public until you go live from your dashboard."}
       </p>
       <form onSubmit={save} className="space-y-3">
         <Field label="Category">
@@ -681,8 +686,10 @@ export function PricingCard() {
     setDone(true);
     setOpen(false);
     celebrate();
-    await markStep("pricing", "done");
+    // Receipt first: pricing done raises the payment wall, which waits for
+    // the agent's reply - so the reply has to be pending before the step lands.
     receipt(text);
+    await markStep("pricing", "done");
   }
 
   return (
@@ -707,96 +714,6 @@ export function PricingCard() {
           </Button>
         </div>
       )}
-    </SetupCardFrame>
-  );
-}
-
-// ---------------------------------------------------------------- publish
-
-const CHECKLIST: { step: SetupStep; label: string }[] = [
-  { step: "job", label: "Job" },
-  { step: "tools", label: "Tools" },
-  { step: "customers", label: "Customer features" },
-  { step: "payment", label: "Payment method" },
-  { step: "listing", label: "Listing" },
-  { step: "test", label: "Tested" },
-  { step: "pricing", label: "Pricing" },
-];
-
-export function PublishCard() {
-  const { agentName, orgSlug, journey, onPublished } = useSetup();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState(journey?.progress.live === "done");
-
-  async function publish() {
-    setBusy(true);
-    setError(null);
-    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/listing`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok || body.error) {
-      setBusy(false);
-      setError(body.error ?? "Could not publish. Save the listing first, then try again.");
-      return;
-    }
-    await onPublished();
-    setBusy(false);
-    setLive(true);
-  }
-
-  return (
-    <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title={live ? "You are live" : "Ready to go live?"} done={live}>
-      <ul className="mb-4 grid grid-cols-2 gap-x-4 gap-y-1.5">
-        {CHECKLIST.map(({ step, label }) => {
-          const s = journey?.progress[step];
-          return (
-            <li key={step} className="flex items-center gap-2 text-[14px]">
-              <span
-                className={cn(
-                  "flex h-4 w-4 items-center justify-center rounded-full text-[10px]",
-                  s === "done" ? "bg-ok text-background" : "bg-muted text-muted-foreground",
-                )}
-              >
-                {s === "done" ? "✓" : s === "skipped" ? "–" : ""}
-              </span>
-              <span className={cn(s ? "text-foreground" : "text-muted-foreground")}>{label}</span>
-            </li>
-          );
-        })}
-      </ul>
-      {live ? (
-        <div className="flex flex-wrap gap-2">
-          <a
-            href={agentListingHref(orgSlug, agentName)}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-[12px] text-background hover:opacity-85"
-          >
-            See your listing <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-          <a href="/overview" className="inline-flex items-center rounded-md bg-muted px-3 py-1.5 text-[12px] hover:bg-elevated">
-            Go to your dashboard
-          </a>
-        </div>
-      ) : (
-        <>
-          <p className="mb-4 text-[14px] leading-relaxed text-muted-foreground">
-            Publishing lists your agent in the directory at{" "}
-            <span className="font-mono text-[13px] text-foreground">
-              stranded.page{agentListingHref(orgSlug, agentName)}
-            </span>
-            . You can unlist it any time from its Listing tab.
-          </p>
-          <Button disabled={busy} onClick={publish}>
-            {busy ? "Publishing…" : "Publish"}
-          </Button>
-        </>
-      )}
-      <ErrorLine text={error} />
     </SetupCardFrame>
   );
 }

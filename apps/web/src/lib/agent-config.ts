@@ -107,10 +107,10 @@ export const SETUP_STEPS = [
   "job",
   "tools",
   "customers",
-  "payment",
   "listing",
   "test",
   "pricing",
+  "payment",
   "live",
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];

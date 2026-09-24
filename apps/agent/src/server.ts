@@ -3971,7 +3971,9 @@ ${base}
   endSetupJourney(): void {
     const j = this.getSetupJourney();
     if (!j?.active) return;
-    this.writeSetupJourney({ active: false, progress: { ...j.progress, live: "done" } });
+    // Ends at the payment wall, not at publishing: live is the listing, which
+    // the builder turns on later from the dashboard banner.
+    this.writeSetupJourney({ active: false, progress: j.progress });
   }
 
   /** The builder, in person, in an agent that is still being set up. */

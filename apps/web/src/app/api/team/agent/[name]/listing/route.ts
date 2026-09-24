@@ -138,6 +138,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ name
   if (!minted.ok) return Response.json({ error: minted.error }, { status: minted.status });
 
   const { name } = await params;
+  // `?status`: just "is it live", for the dashboard's go-live banner on every
+  // agent page - without waking the agent for a transcript.
+  if (new URL(request.url).searchParams.has("status")) {
+    const own = await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name });
+    return Response.json({ published: Boolean(own?.publishedAt) });
+  }
   const slug = await resolveTeamSlugById(env.DB, minted.teamId);
   if (!slug) return Response.json({ error: "This team has no public address." }, { status: 400 });
 
