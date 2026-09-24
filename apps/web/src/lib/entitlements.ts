@@ -67,7 +67,9 @@ export type ApplyOutcome =
       /** A refund or chargeback: the remaining runs must be taken away. */
       revoke?: boolean;
     }
-  | { outcome: "duplicate" }
+  /** `grant` is the grant this event already made, handed back so the route
+   *  can push it again: a redelivery is how a push that failed gets retried. */
+  | { outcome: "duplicate"; grant?: GrantPush }
   | { outcome: "unmatched"; reason: string }
   | { outcome: "ignored"; reason: string };
 
@@ -127,6 +129,37 @@ function grantKeyFor(event: NormalizedEvent, provider: string): string {
     return `${provider}:sub:${event.providerSubscriptionId}:${period}`;
   }
   return `${provider}:evt:${event.id}`;
+}
+
+/** A free trial's binding lives under its own prefix, so nothing that matches
+ *  a paying customer can find it: it only says who the customer is, never
+ *  that they paid what the tier costs. */
+const TRIAL_PREFIX = "trial:";
+
+/** The grant a ledger row with this key made, rebuilt for a re-push. */
+async function existingGrant(d1: D1Database, grantKey: string): Promise<GrantPush | undefined> {
+  const db = drizzle(d1, { schema });
+  const [row] = await db
+    .select({
+      endUserId: schema.endUserEntitlementEvent.endUserId,
+      agentName: schema.endUserEntitlementEvent.agentName,
+      grantRuns: schema.endUserEntitlementEvent.grantRuns,
+      expiresAt: schema.endUserEntitlementEvent.expiresAt,
+      planName: schema.agentPlan.name,
+    })
+    .from(schema.endUserEntitlementEvent)
+    .leftJoin(schema.agentPlan, eq(schema.agentPlan.id, schema.endUserEntitlementEvent.planId))
+    .where(eq(schema.endUserEntitlementEvent.grantKey, grantKey))
+    .limit(1);
+  if (!row?.grantRuns) return undefined;
+  return {
+    grantKey,
+    endUserId: row.endUserId,
+    agentName: row.agentName,
+    planName: row.planName ?? null,
+    runs: row.grantRuns,
+    expiresAt: row.expiresAt ? row.expiresAt.getTime() : null,
+  };
 }
 
 function expiryFor(
@@ -217,7 +250,9 @@ export async function applyEvent(
   const { organizationId, provider, event } = params;
   const db = drizzle(d1, { schema });
 
-  if (!(await claimEvent(d1, params))) return { outcome: "duplicate" };
+  if (!(await claimEvent(d1, params))) {
+    return { outcome: "duplicate", grant: await existingGrant(d1, grantKeyFor(event, provider)) };
+  }
 
   const settle = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
     await finishEvent(d1, {
@@ -285,6 +320,26 @@ export async function applyEvent(
     // renewal of the $5 subscription granted them again. Paying less than the
     // tier costs (a discount code, or that edit) parks the payment for a human
     // rather than guessing which of the two was meant.
+    // A FREE TRIAL paid nothing, so there is nothing to check yet. It binds
+    // under the trial prefix and grants nothing; the first real invoice is
+    // checked against the tier below and only then becomes a real binding.
+    if (event.trial) {
+      for (const key of lookupKeys(event, provider)) {
+        await db
+          .insert(schema.payerBinding)
+          .values({
+            id: crypto.randomUUID(),
+            organizationId,
+            provider,
+            lookupKey: `${TRIAL_PREFIX}${key}`,
+            endUserId: customer.id,
+            agentName: plan.agentName,
+            planId: plan.id,
+          })
+          .onConflictDoNothing();
+      }
+      return settle({ outcome: "applied", endUserId: customer.id, agentName: plan.agentName, granted: null });
+    }
     if (!paymentCoversPlan(event, plan)) {
       await park(d1, params);
       return settle({ outcome: "unmatched", reason: "paid less than the tier it names" });
@@ -329,6 +384,53 @@ export async function applyEvent(
       if (row) {
         binding = row;
         break;
+      }
+    }
+    // THE FIRST PAYMENT AFTER A FREE TRIAL. The trial named a tier without
+    // paying for it, and that name is a string the buyer could have edited, so
+    // this payment has to cover the tier before the binding becomes real -
+    // the same check a paid first checkout gets.
+    if (!binding && event.type === "renewed") {
+      let trial: { endUserId: string; agentName: string; planId: string | null } | null = null;
+      for (const key of keys) {
+        const [row] = await db
+          .select({
+            endUserId: schema.payerBinding.endUserId,
+            agentName: schema.payerBinding.agentName,
+            planId: schema.payerBinding.planId,
+          })
+          .from(schema.payerBinding)
+          .where(
+            and(
+              eq(schema.payerBinding.organizationId, organizationId),
+              eq(schema.payerBinding.lookupKey, `${TRIAL_PREFIX}${key}`),
+            ),
+          )
+          .limit(1);
+        if (row) {
+          trial = row;
+          break;
+        }
+      }
+      if (trial) {
+        const [tier] = trial.planId
+          ? await db
+              .select({ priceAmount: schema.agentPlan.priceAmount, currency: schema.agentPlan.currency })
+              .from(schema.agentPlan)
+              .where(eq(schema.agentPlan.id, trial.planId))
+              .limit(1)
+          : [];
+        if (!tier || !paymentCoversPlan(event, tier)) {
+          await park(d1, params);
+          return settle({ outcome: "unmatched", reason: "paid less than the tier its trial named" });
+        }
+        for (const key of keys) {
+          await db
+            .insert(schema.payerBinding)
+            .values({ id: crypto.randomUUID(), organizationId, provider, lookupKey: key, ...trial })
+            .onConflictDoNothing();
+        }
+        binding = trial;
       }
     }
     if (!binding) {
@@ -400,7 +502,9 @@ export async function applyEvent(
     .onConflictDoNothing()
     .returning({ id: schema.endUserEntitlementEvent.id });
 
-  if (inserted.length === 0) return settle({ outcome: "duplicate" });
+  if (inserted.length === 0) {
+    return settle({ outcome: "duplicate", grant: await existingGrant(d1, grantKey) });
+  }
 
   return settle({
     outcome: "applied",

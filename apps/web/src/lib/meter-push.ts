@@ -28,12 +28,11 @@ import type { GrantPush } from "@/lib/entitlements";
  * on the other side derives its Durable Object from the token's `teamId` and
  * from nothing in the body.
  *
- * FAILURE IS SOFT AND DELIBERATE. If the agent Worker is unreachable, the
- * ledger row is already committed and the webhook still answers 200. It has
- * to: a non-2xx makes Stripe retry for three days, and the thing that failed
- * is a mirror, not the record. The customer's runs are recoverable from D1 -
- * the reverse, a retried webhook granting twice, is not recoverable at all,
- * which is why the safe direction to fail is this one.
+ * FAILURE IS RETRIED BY THE PROCESSOR. If the agent Worker is unreachable,
+ * the ledger row is already committed and the webhook answers 503, so Stripe
+ * delivers the event again; the ledger calls the redelivery a duplicate and
+ * hands back the recorded grant, which is pushed again. A retried webhook
+ * cannot grant twice - both stores are idempotent on `grantKey`.
  */
 
 /** Long enough to cover a cold start on the agent Worker, short enough that a

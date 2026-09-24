@@ -175,24 +175,43 @@ describe("normalising events", () => {
     expect(result).toMatchObject({ ok: true, event: null });
   });
 
-  it("treats a cycle invoice as a renewal and keeps its period", async () => {
+  // The period comes off the LINE ITEM. On a renewal the invoice's own
+  // period_start/period_end describe the month that just ended - reading them
+  // expired each renewed month six hours in.
+  it("treats a cycle invoice as a renewal and reads the period it pays for", async () => {
     const body = event("invoice.paid", {
       billing_reason: "subscription_cycle",
       customer: "cus_1",
       subscription: "sub_1",
       amount_paid: 500,
       currency: "usd",
-      period_start: 1756000000,
-      period_end: 1758600000,
+      period_start: 1753400000,
+      period_end: 1756000000,
+      lines: { data: [{ period: { start: 1756000000, end: 1758600000 } }] },
     });
     const result = await verify(body);
     expect(result).toMatchObject({
       ok: true,
       event: { type: "renewed", providerSubscriptionId: "sub_1" },
     });
-    expect((result as { event: { periodEnd: Date } }).event.periodEnd).toEqual(
-      new Date(1758600000 * 1000),
-    );
+    const { periodStart, periodEnd } = (result as { event: { periodStart: Date; periodEnd: Date } }).event;
+    expect(periodStart).toEqual(new Date(1756000000 * 1000));
+    expect(periodEnd).toEqual(new Date(1758600000 * 1000));
+  });
+
+  it("falls back to the invoice boundary when a payload has no lines", async () => {
+    const body = event("invoice.paid", {
+      billing_reason: "subscription_cycle",
+      customer: "cus_1",
+      subscription: "sub_1",
+      amount_paid: 500,
+      currency: "usd",
+      period_start: 1753400000,
+      period_end: 1756000000,
+    });
+    const { periodStart, periodEnd } = (await verify(body) as { event: { periodStart: Date; periodEnd: Date | null } }).event;
+    expect(periodStart).toEqual(new Date(1756000000 * 1000));
+    expect(periodEnd).toBeNull();
   });
 
   // The current Invoice reference has no top-level `subscription` - it moved

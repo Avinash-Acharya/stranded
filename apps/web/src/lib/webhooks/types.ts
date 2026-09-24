@@ -45,6 +45,10 @@ export type NormalizedEvent = {
   periodStart: Date | null;
   periodEnd: Date | null;
   occurredAt: Date;
+  /** A first checkout that started a FREE TRIAL: the subscription exists and
+   *  nothing was charged. It says who the customer is but proves nothing
+   *  about what they will pay, so it binds and grants nothing. */
+  trial?: boolean;
 };
 
 export type VerifyResult =

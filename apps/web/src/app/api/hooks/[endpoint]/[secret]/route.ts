@@ -25,9 +25,10 @@ import { builderRecipients, notify } from "@/lib/notifications";
 //     `request.text()` is read once, verified, and only then parsed.
 //   - RETRY-BAIT. A non-2xx gets retried for three days with backoff. So a
 //     duplicate, an event we ignore, and a payment we cannot match are all
-//     200: they are all final answers. Only a failed signature and a
-//     misconfigured endpoint return an error, because those are the two a
-//     retry could genuinely fix.
+//     200: they are all final answers. Only a failed signature, a
+//     misconfigured endpoint and a grant that could not reach the agent
+//     return an error, because those are the three a retry could genuinely
+//     fix.
 //   - BE SLOW. "Your endpoint must quickly return a successful status code
 //     before any complex logic." The work here is a handful of indexed D1
 //     statements and one HMAC, which is why it is done inline rather than
@@ -117,13 +118,10 @@ export async function POST(
   // THE METER (17 Sep 2026). The ledger row is committed; mirror the runs
   // into the agent Worker so the customer can actually spend them.
   //
-  // AFTER the write, never instead of it, and its failure never fails this
-  // request. A non-2xx here would make Stripe retry a payment that has
-  // already been recorded, and the far side is idempotent on `grantKey`
-  // anyway - so the worst case of a push that never lands is a customer whose
-  // balance is short until their next payment re-pushes, which is recoverable
-  // from a record that already exists. The opposite failure, a retried
-  // webhook granting a second month, is not recoverable at all.
+  // AFTER the write, never instead of it. A retried webhook can never grant a
+  // second month: the ledger's event id and grant key stop it, and the agent
+  // side is idempotent on `grantKey` - which is what makes answering 503 to a
+  // failed push safe (see the grant push below).
   //
   // The error is written onto the endpoint row rather than only logged,
   // because the builder's Billing page is where somebody would go looking
@@ -151,8 +149,15 @@ export async function POST(
     }
   }
 
-  if (result.outcome === "applied" && result.grant) {
-    const pushed = await pushGrant(env, endpoint.organizationId, result.grant);
+  // A DUPLICATE CARRIES ITS GRANT TOO (24 Sep 2026), and that is the retry. A
+  // push that fails answers 503 below, so Stripe delivers the event again;
+  // the ledger calls the redelivery a duplicate and hands back the grant it
+  // already recorded, and this pushes it again. The agent side is idempotent
+  // on `grantKey`, so a push that did land is a no-op. Before this a failed
+  // push answered 200 and the customer's runs were never delivered.
+  const grant = (result.outcome === "applied" || result.outcome === "duplicate") ? result.grant : undefined;
+  if (grant) {
+    const pushed = await pushGrant(env, endpoint.organizationId, grant);
     if (!pushed.ok) {
       await notify(env, await builderRecipients(env.DB, endpoint.organizationId), {
         kind: "meter_push_failed",
@@ -165,7 +170,8 @@ export async function POST(
         id: endpoint.id,
         error: `Recorded the payment but could not reach the agent: ${pushed.error}`,
       });
-      return done("applied", "recorded, meter update pending");
+      // Not a 200: this is the one failure a redelivery fixes. See above.
+      return Response.json({ status: result.outcome, detail: "recorded, meter update pending" }, { status: 503 });
     }
   }
 

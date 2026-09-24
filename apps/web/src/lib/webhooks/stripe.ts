@@ -32,6 +32,9 @@ const TOLERANCE_SECONDS = 300;
 /** Stripe's own event types, mapped to the four that mean something here. */
 const EVENT_MAP: Record<string, NormalizedEvent["type"]> = {
   "checkout.session.completed": "subscribed",
+  // A bank debit (ACH, SEPA, BACS) completes the checkout "unpaid" and sends
+  // this once the money actually clears - same session object, now "paid".
+  "checkout.session.async_payment_succeeded": "subscribed",
   "invoice.paid": "renewed",
   "invoice.payment_succeeded": "renewed",
   "customer.subscription.deleted": "cancelled",
@@ -126,6 +129,42 @@ function invoiceSubscription(invoice: Record<string, unknown>): string | null {
   return asId(parent?.subscription_details?.subscription);
 }
 
+/**
+ * The service period an invoice PAYS FOR, read off its line items (24 Sep 2026).
+ *
+ * NOT `invoice.period_start`/`period_end`. Stripe's Invoice reference says to
+ * "use the line item period to get the service period for each price", and on
+ * a renewal the invoice-level fields describe the period that just ENDED - so
+ * an expiry built from them ended each paid month six hours after it began.
+ * The latest-ending line wins, which is the subscription item on an invoice
+ * that also carries a proration.
+ */
+function invoiceServicePeriod(invoice: Record<string, unknown>): {
+  start: Date | null;
+  end: Date | null;
+} {
+  const lines = (invoice.lines as { data?: unknown } | undefined)?.data;
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const line of Array.isArray(lines) ? lines : []) {
+    const period = (line as { period?: { start?: unknown; end?: unknown } } | null)?.period;
+    const s = asNumber(period?.start);
+    const e = asNumber(period?.end);
+    if (s === null || e === null) continue;
+    if (end === null || e > end) {
+      start = s;
+      end = e;
+    }
+  }
+  if (start !== null && end !== null) {
+    return { start: new Date(start * 1000), end: new Date(end * 1000) };
+  }
+  // No lines in the payload. The invoice's own period_end is the boundary the
+  // new period starts at, so it still names this renewal uniquely for the
+  // grant key; the expiry then counts one period from the payment.
+  return { start: asDate(invoice.period_end), end: null };
+}
+
 export const stripeAdapter: ProviderAdapter = {
   name: "stripe",
 
@@ -171,10 +210,11 @@ export const stripeAdapter: ProviderAdapter = {
     const data = (body.data as { object?: Record<string, unknown> } | undefined)?.object ?? {};
     const occurredAt = asDate(body.created) ?? new Date();
 
-    if (rawType === "checkout.session.completed") {
-      // A checkout for something that is not a payment - a $0 setup session,
-      // an abandoned one - must not grant anything.
-      if (asString(data.payment_status) === "unpaid") {
+    if (rawType === "checkout.session.completed" || rawType === "checkout.session.async_payment_succeeded") {
+      // Nothing paid yet - a bank debit still clearing (the async event
+      // follows), a $0 setup session, an abandoned one - grants nothing.
+      const paymentStatus = asString(data.payment_status);
+      if (paymentStatus === "unpaid") {
         return { ok: true, event: null, ignored: `${rawType} (unpaid)` };
       }
       const details = data.customer_details as { email?: unknown } | undefined;
@@ -193,6 +233,8 @@ export const stripeAdapter: ProviderAdapter = {
           periodStart: null,
           periodEnd: null,
           occurredAt,
+          // A free trial: the subscription exists and nothing was charged.
+          trial: paymentStatus === "no_payment_required" && Boolean(asId(data.subscription)),
         },
       };
     }
@@ -209,6 +251,7 @@ export const stripeAdapter: ProviderAdapter = {
       if (reason === "subscription_create") {
         return { ok: true, event: null, ignored: `${rawType} (subscription_create)` };
       }
+      const period = invoiceServicePeriod(data);
       return {
         ok: true,
         event: {
@@ -221,8 +264,8 @@ export const stripeAdapter: ProviderAdapter = {
           payerEmail: asString(data.customer_email),
           amount: asNumber(data.amount_paid),
           currency: asString(data.currency),
-          periodStart: asDate(data.period_start),
-          periodEnd: asDate(data.period_end),
+          periodStart: period.start,
+          periodEnd: period.end,
           occurredAt,
         },
       };
