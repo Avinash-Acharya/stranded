@@ -56,9 +56,8 @@ type ChatMessage = {
   metadata?: { channel?: string };
 };
 
-/** The just-born face, centred. Onboarding's loading screen draws the same
- *  face at the same size, so the hand-over to the chat has no seam. */
-export const BIRTH_SIZE = 176;
+/** The just-born face, centred. */
+const BIRTH_SIZE = 176;
 
 export function AgentSetupChat({
   agentName,
@@ -104,9 +103,8 @@ export function AgentSetupChat({
   const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // THE BIRTH (24 Sep 2026, owner's ask). Until it lands, the face is drawn
-  // alone in the middle of an opaque overlay - the same spot and size as
-  // onboarding's loading face, so there is no seam - and the chat behind it is
-  // invisible. Then FLIP: measure the centred face, swap to the real one in
+  // alone in the middle of an opaque overlay, popping in, and the chat behind
+  // it is invisible. Then FLIP: measure the centred face, swap to the real one in
   // the stage, start it from the centred rect and let it slide home. The
   // first version translated the in-place face in a layout effect, and the
   // chat (face at the top) showed before it jumped to the middle.
@@ -122,7 +120,7 @@ export function AgentSetupChat({
         if (!reduced) birthFrom.current = birthRef.current?.getBoundingClientRect() ?? null;
         setLanded(true);
       },
-      reduced ? 0 : 900,
+      reduced ? 0 : 1400,
     );
     return () => clearTimeout(t);
   }, [landed]);
@@ -511,7 +509,7 @@ export function AgentSetupChat({
     <SetupContext.Provider value={ctx}>
       {!landed && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--page-bg)]">
-          <div ref={birthRef}>
+          <div ref={birthRef} className="motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
             <LiveBlobatar seed={agentSeed(orgSlug, agentName)} size={BIRTH_SIZE} />
           </div>
         </div>

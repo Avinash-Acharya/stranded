@@ -1,13 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
-import { AgentSetupChat, BIRTH_SIZE } from "@/components/app/agent-setup-chat";
-import { agentSeed } from "@/components/ui/blobatar";
-import { LiveBlobatar } from "@/components/ui/live-blobatar";
+import { AgentSetupChat } from "@/components/app/agent-setup-chat";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
@@ -68,6 +66,11 @@ export default function OnboardingPage() {
   const [error, setError] = useState<string | null>(null);
   // Only an agent named on this screen is born; reopening setup is not a birth.
   const [born, setBorn] = useState(false);
+  // Set for the whole of onSubmit. Creating the org changes `org`, which
+  // re-runs the lookup below - and that lookup finding the agent the POST just
+  // made opened the chat before `born` was set, so there was no birth
+  // (24 Sep 2026). While naming, the submit alone decides the agent.
+  const naming = useRef(false);
 
   const llmConfigs = useQuery({
     queryKey: LLM_CONFIGS_QUERY_KEY,
@@ -89,7 +92,7 @@ export default function OnboardingPage() {
     fetch("/api/team/agents")
       .then((res) => res.json() as Promise<{ agents?: { name: string; displayName?: string; isPrimary: boolean }[] }>)
       .then((data) => {
-        if (cancelled) return;
+        if (cancelled || naming.current) return;
         const found =
           (wanted ? data.agents?.find((a) => a.name === wanted) : undefined) ??
           data.agents?.find((a) => a.isPrimary);
@@ -106,6 +109,7 @@ export default function OnboardingPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    naming.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -140,6 +144,7 @@ export default function OnboardingPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong - try again.");
     } finally {
+      naming.current = false;
       setSubmitting(false);
     }
   }
@@ -154,16 +159,9 @@ export default function OnboardingPage() {
   // as broken. A just-named agent gets its own line, since it is about to be
   // born on this spot (agent-setup-chat.tsx, `birth`).
   if (orgPending || looking || (org && llmConfigs.isPending)) {
-    if (born && agent && org) {
-      return (
-        <div className="flex min-h-dvh items-center justify-center bg-[var(--page-bg)]">
-          <div className="motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
-            <LiveBlobatar seed={agentSeed(org.slug, agent.name)} size={BIRTH_SIZE} />
-          </div>
-          <style>{`@keyframes blob-in{0%{transform:scale(.2);opacity:0}100%{transform:scale(1);opacity:1}}`}</style>
-        </div>
-      );
-    }
+    // The face is born in the chat's own overlay; an empty ground until then,
+    // so nothing is drawn only to be swapped for it.
+    if (born) return <div className="min-h-dvh bg-[var(--page-bg)]" />;
     return <Loading />;
   }
 
