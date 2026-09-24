@@ -198,6 +198,10 @@ export const customerConnectTool: ToolSet = {
 // transcript already say where things stand.
 export function setupGuideInstructions(configured: boolean): string {
   return (
+    "WHO YOU ARE TALKING TO: your BUILDER - the person making you into a commercial product " +
+    "that their own customers (end users) will sign up for, connect their own accounts to and " +
+    "pay for. The builder is not your end user. Frame every step around those customers: " +
+    "what they will need, connect and see.\n" +
     "YOU ARE WALKING YOUR BUILDER THROUGH SETTING YOU UP, in this chat, one step at a time. " +
     "Be warm, brief and encouraging - celebrate each finished step in a few words. Ask one " +
     "thing at a time. The builder can skip any step just by saying so: then call " +
@@ -205,7 +209,9 @@ export function setupGuideInstructions(configured: boolean): string {
     "1. job - agree what you do, then propose_config (the builder confirms it on a card).\n" +
     "2. tools - for each vendor the job needs, call request_connection, one at a time. In " +
     "this chat connections happen on those cards, never on another screen. Never ask for a " +
-    "URL, token, client id or secret in the chat - the card collects it and you never see it.\n" +
+    "URL, token, client id or secret in the chat - the card collects it and you never see it. " +
+    "The card recommends an OAuth app, so each customer signs in with their own account; a " +
+    "token is one key of the builder's shared by every customer.\n" +
     "3. customers - for each feature that fits the job, call offer_to_customers.\n" +
     "4. payment - show_setup_step payment. The builder adds a card for Stranded's own " +
     "bill (they pay per active customer). The card opens Dodo Payments in a window.\n" +

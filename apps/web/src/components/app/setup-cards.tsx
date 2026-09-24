@@ -183,7 +183,9 @@ export function ConnectionCard({
   const [error, setError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [savedApp, setSavedApp] = useState(false);
-  const [how, setHow] = useState<"token" | "oauth" | null>(null);
+  // OAuth app first and preselected (owner, 24 Sep 2026): it is the only way
+  // each customer brings their own account. A token is one key for everyone.
+  const [how, setHow] = useState<"token" | "oauth">("oauth");
 
   useEffect(() => {
     void readConnections(agentName).then(setConns);
@@ -306,16 +308,18 @@ export function ConnectionCard({
     );
   }
 
-  const choice = (value: "token" | "oauth", text: string) => (
+  const choice = (value: "token" | "oauth", title: string, what: string) => (
     <button
       type="button"
       onClick={() => setHow(value)}
+      aria-pressed={how === value}
       className={cn(
-        "rounded-md px-3 py-1.5 text-[13px] transition-colors",
-        how === value ? "bg-foreground text-background" : "bg-muted text-foreground hover:bg-elevated",
+        "rounded-md border px-3 py-2 text-left transition-colors",
+        how === value ? "border-foreground bg-elevated" : "border-border hover:bg-muted",
       )}
     >
-      {text}
+      <span className="block text-[13px] font-medium text-foreground">{title}</span>
+      <span className="mt-0.5 block text-[12px] leading-relaxed text-muted-foreground">{what}</span>
     </button>
   );
 
@@ -335,11 +339,11 @@ export function ConnectionCard({
       ) : (
         <>
           <p className="mb-2 text-[13px] text-muted-foreground">How does it sign in?</p>
-          <div className="flex flex-wrap gap-2">
-            {choice("token", "A token")}
-            {choice("oauth", "OAuth app (each customer connects their own)")}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {choice("oauth", "OAuth app (recommended)", `Each customer signs in with their own ${label} account.`)}
+            {choice("token", "A token", `One key of yours, shared by every customer - they all act as you.`)}
           </div>
-          {how && (
+          {(
             <div className="mt-4 space-y-2 text-[14px] leading-relaxed text-muted-foreground">
               <p>You need {label}&apos;s MCP server URL - its docs list it, usually ending in <code className="font-mono text-[12px]">/mcp</code>.</p>
               {how === "token" ? (
