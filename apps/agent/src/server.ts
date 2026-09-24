@@ -1237,7 +1237,7 @@ const LLM_PROVIDERS: Record<
     validateHeaders: (apiKey) => ({ Authorization: `Bearer ${apiKey}` }),
   },
   google: {
-    defaultModel: "gemini-2.5-flash",
+    defaultModel: "gemini-3.6-flash",
     modelsUrl: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
     validateUrl: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
     validateHeaders: (apiKey) => ({ "x-goog-api-key": apiKey }),

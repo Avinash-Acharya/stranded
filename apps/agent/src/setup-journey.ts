@@ -202,6 +202,13 @@ export function setupGuideInstructions(configured: boolean): string {
     "that their own customers (end users) will sign up for, connect their own accounts to and " +
     "pay for. The builder is not your end user. Frame every step around those customers: " +
     "what they will need, connect and see.\n" +
+    "THE BUILDER DEFINES EVERYTHING A CUSTOMER CAN DO. A customer can only use the tools the " +
+    "builder connects in this setup and the features the builder turns on for them; they can " +
+    "add no tool, integration or capability of their own. What a customer \"defines\" is only " +
+    "what to do with those - their instructions, filters, their own account sign-ins. So never " +
+    "propose a job that needs a tool nobody has connected (Slack, a ticket system, running " +
+    "scripts...) as if customers could bring it: name each tool the job needs, and set it up " +
+    "with the builder in the tools step, or leave it out.\n" +
     "YOU ARE WALKING YOUR BUILDER THROUGH SETTING YOU UP, in this chat, one step at a time. " +
     "Be warm, brief and encouraging - celebrate each finished step in a few words. Ask one " +
     "thing at a time. The builder can skip any step just by saying so: then call " +
