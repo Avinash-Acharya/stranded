@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
-import { AgentSetupChat } from "@/components/app/agent-setup-chat";
+import { AgentSetupChat, BIRTH_SIZE } from "@/components/app/agent-setup-chat";
+import { agentSeed } from "@/components/ui/blobatar";
+import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LLM_CONFIGS_QUERY_KEY, fetchLlmConfigsList } from "@/lib/llm-configs";
@@ -152,7 +154,17 @@ export default function OnboardingPage() {
   // as broken. A just-named agent gets its own line, since it is about to be
   // born on this spot (agent-setup-chat.tsx, `birth`).
   if (orgPending || looking || (org && llmConfigs.isPending)) {
-    return <Loading text={agent ? `Bringing ${agent.title} to life…` : undefined} />;
+    if (born && agent && org) {
+      return (
+        <div className="flex min-h-dvh items-center justify-center bg-[var(--page-bg)]">
+          <div className="motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
+            <LiveBlobatar seed={agentSeed(org.slug, agent.name)} size={BIRTH_SIZE} />
+          </div>
+          <style>{`@keyframes blob-in{0%{transform:scale(.2);opacity:0}100%{transform:scale(1);opacity:1}}`}</style>
+        </div>
+      );
+    }
+    return <Loading />;
   }
 
   // No sidebar and no top bar anywhere in onboarding (owner, 23 Sep 2026):

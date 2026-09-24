@@ -56,6 +56,10 @@ type ChatMessage = {
   metadata?: { channel?: string };
 };
 
+/** The just-born face, centred. Onboarding's loading screen draws the same
+ *  face at the same size, so the hand-over to the chat has no seam. */
+export const BIRTH_SIZE = 176;
+
 export function AgentSetupChat({
   agentName,
   title,
@@ -87,6 +91,7 @@ export function AgentSetupChat({
   // and this chat used to drop it, so a free OpenRouter model answering 429
   // looked like a face that never replied.
   const [turnError, setTurnError] = useState<string | null>(null);
+  const [changingBrain, setChangingBrain] = useState(false);
   const [burst, setBurst] = useState(0);
   const proposedTasksRef = useRef<ProposedTask[] | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -98,28 +103,43 @@ export function AgentSetupChat({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const moodTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // THE BIRTH (24 Sep 2026, owner's ask). The face is laid out where it lives,
-  // then translated to the middle of the viewport before the first paint, so
-  // it pops in there (blob-in) and slides home. Measured, not hardcoded: the
-  // stage's height depends on the title and the rail.
+  // THE BIRTH (24 Sep 2026, owner's ask). Until it lands, the face is drawn
+  // alone in the middle of an opaque overlay - the same spot and size as
+  // onboarding's loading face, so there is no seam - and the chat behind it is
+  // invisible. Then FLIP: measure the centred face, swap to the real one in
+  // the stage, start it from the centred rect and let it slide home. The
+  // first version translated the in-place face in a layout effect, and the
+  // chat (face at the top) showed before it jumped to the middle.
   const faceRef = useRef<HTMLDivElement | null>(null);
+  const birthRef = useRef<HTMLDivElement | null>(null);
+  const birthFrom = useRef<DOMRect | null>(null);
   const [landed, setLanded] = useState(!birth);
-  useLayoutEffect(() => {
-    const el = faceRef.current;
-    if (!birth || !el) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setLanded(true);
-      return;
-    }
-    const r = el.getBoundingClientRect();
-    el.style.transform = `translateY(${window.innerHeight / 2 - (r.top + r.height / 2)}px) scale(1.4)`;
-    const t = setTimeout(() => {
-      el.style.transition = "transform 800ms cubic-bezier(.3,.9,.3,1)";
-      el.style.transform = "";
-      setLanded(true);
-    }, 1200);
+  useEffect(() => {
+    if (landed) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t = setTimeout(
+      () => {
+        if (!reduced) birthFrom.current = birthRef.current?.getBoundingClientRect() ?? null;
+        setLanded(true);
+      },
+      reduced ? 0 : 900,
+    );
     return () => clearTimeout(t);
-  }, [birth]);
+  }, [landed]);
+  useLayoutEffect(() => {
+    const from = birthFrom.current;
+    const el = faceRef.current;
+    if (!landed || !from || !el) return;
+    birthFrom.current = null;
+    const to = el.getBoundingClientRect();
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    el.style.transition = "none";
+    el.style.transform = `translate(${dx}px, ${dy}px) scale(${from.width / to.width})`;
+    void el.offsetWidth; // commit the start frame before transitioning off it
+    el.style.transition = "transform 800ms cubic-bezier(.3,.9,.3,1)";
+    el.style.transform = "";
+  }, [landed]);
   const fadeIn = cn("transition-opacity duration-700", landed ? "opacity-100" : "opacity-0");
 
   // --------------------------------------------------------- the secure box
@@ -489,13 +509,20 @@ export function AgentSetupChat({
 
   return (
     <SetupContext.Provider value={ctx}>
+      {!landed && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--page-bg)]">
+          <div ref={birthRef}>
+            <LiveBlobatar seed={agentSeed(orgSlug, agentName)} size={BIRTH_SIZE} />
+          </div>
+        </div>
+      )}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the
               rail under it. */}
           <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-80% to-transparent px-4 pb-5 pt-4">
-            <div ref={faceRef} className="relative z-10">
-              <div className="relative motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]">
+            <div ref={faceRef} className={cn("relative z-10", !landed && "invisible")}>
+              <div className={cn("relative", !birth && "motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]")}>
                 <Ripple burst={burst} />
                 <LiveBlobatar seed={face} size={displayMessages.length === 0 && brainDone ? 132 : 96} pinned={pinned} />
               </div>
@@ -506,6 +533,15 @@ export function AgentSetupChat({
                 {awaitingReply ? (stage ?? "Thinking…") : status === "error" || status === "closed" ? "Reconnecting…" : ""}
               </p>
               <SetupRail journey={journey} brainDone={brainDone} />
+              {brainDone && !changingBrain && (
+                <button
+                  type="button"
+                  onClick={() => setChangingBrain(true)}
+                  className="mt-2 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  Change model
+                </button>
+              )}
             </div>
           </div>
 
@@ -567,10 +603,32 @@ export function AgentSetupChat({
                 </div>
               );
             })}
-            {turnError && (
-              <p role="alert" className="rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-                {turnError}
-              </p>
+            {turnError && !changingBrain && (
+              <div role="alert" className="rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
+                <p>{turnError}</p>
+                <button
+                  type="button"
+                  onClick={() => setChangingBrain(true)}
+                  className="mt-1.5 font-medium underline underline-offset-2 hover:opacity-80"
+                >
+                  Change model or key
+                </button>
+              </div>
+            )}
+            {/* The way back (24 Sep 2026): once the brain step is done it is
+                gone, and a key that saves fine can still fail every turn (a
+                rate-limited free model) - the rest of setup needs a working
+                model, so this is the only way forward. Saving replaces the
+                same default slot. */}
+            {changingBrain && (
+              <BrainCard
+                onSaved={(model) => {
+                  setChangingBrain(false);
+                  setTurnError(null);
+                  flash(happy, 3000);
+                  setTimeout(() => void sendText(`✓ Brain changed${model ? ` to ${model}` : ""}. Let's carry on!`), 400);
+                }}
+              />
             )}
           </div>
         </div>

@@ -13,7 +13,6 @@ import { PageToc } from "@/components/app/page-toc";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input } from "@/components/ui/input";
-import { SkeletonRows } from "@/components/ui/skeleton";
 
 export default function OrgPage() {
   const router = useRouter();
@@ -110,18 +109,11 @@ export default function OrgPage() {
     }
   }
 
-  // No onboarding term here any more: AppShell holds the render itself while
-  // it decides whether this team still needs the setup flow, so this page
-  // only has to wait for its own data.
-  if (orgPending || (!org && orgsPending)) {
-    return (
-      <AppShell>
-        <PageBody width="narrow">
-          <SkeletonRows count={3} />
-        </PageBody>
-      </AppShell>
-    );
-  }
+  // Nothing while it is unknown whether there is an org (24 Sep 2026): the
+  // skeleton here was wrapped in AppShell, and on /org the shell does not
+  // hold its render for a session with no org - so a brand-new builder saw
+  // the full sidebar and top bar for a moment before "One last step".
+  if (orgPending || (!org && orgsPending)) return null;
 
   if (!org) {
     // Block 10: a returning login with exactly one team already gets it
