@@ -407,6 +407,17 @@ export function AgentChat({
         endTurn();
         return;
       }
+      // A turn that FAILED with nothing said. A provider error (a 503, a rate
+      // limit) arrives inside the stream, so Think sends a plain `done` with no
+      // error flag and, with no assistant parts, no transcript either - this
+      // frame from onChatResponse is the only thing that ends the turn. Without
+      // it the customer watched "Thinking…" forever (24 Sep 2026).
+      if (msg.type === "stranded_turn_error") {
+        setTurnError(typeof msg.error === "string" && msg.error ? msg.error : "That message did not go through. Try sending it again.");
+        setPending(null);
+        endTurn();
+        return;
+      }
       if (msg.type === "cf_agent_use_chat_response") {
         const active = activeStreamRef.current;
         if (!active || msg.id !== active.requestId) return;
