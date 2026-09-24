@@ -33,7 +33,11 @@
   // stranded-web / stranded-web-preview, alongside stranded-agent /
   // stranded-agent-preview. Free to rename - no Durable Objects here.
   "name": "stranded-web",
-  "main": ".open-next/worker.js",
+  // worker.ts wraps .open-next/worker.js to add the cron below.
+  "main": "worker.ts",
+  // Daily abandoned-onboarding sweep (src/lib/abandoned-orgs.ts). Inherited by
+  // env.preview.
+  "triggers": { "crons": ["17 3 * * *"] },
   "compatibility_date": "2026-01-28",
   "compatibility_flags": ["nodejs_compat"],
   "assets": {

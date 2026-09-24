@@ -11841,6 +11841,37 @@ export default {
       return Response.json({ destroyed: true, agents: report.results });
     }
 
+    // ABANDONED ONBOARDING (24 Sep 2026, owner's rule). `web`'s daily cron
+    // picks orgs that are 7 days idle with nothing published (lib/abandoned-
+    // orgs.ts) and asks here; this is the half that can see the agents, and
+    // it refuses unless EVERY registered agent still has an active setup
+    // journey - one finished agent, or one older than the journey (no journey
+    // at all), and the team is somebody's real work. No team archive, unlike
+    // offboarding (destroyRegisteredAgent still snapshots each agent, as it
+    // always does). No ensurePrimaryAgentRegistered either -
+    // that would register an `agent_default` on a team that never named one.
+    if (url.pathname === "/api/team/offboard/abandoned" && request.method === "POST") {
+      if (identity.role !== "owner") {
+        return Response.json({ error: "owner required" }, { status: 403 });
+      }
+      const team = await getAgentByName(env.TeamDO, identity.teamId);
+      for (const row of await team.listAgents()) {
+        if (row.status === "destroying") continue;
+        const agent = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${row.name}`);
+        if (!(await agent.getSetupJourney())?.active) {
+          return Response.json({ destroyed: false, reason: `agent '${row.name}' finished setup` });
+        }
+      }
+      const report = await destroyAllTeamAgents(team, (name) =>
+        destroyAgent(env, identity.teamId, name),
+      );
+      if (report.remaining.length > 0) {
+        return Response.json({ destroyed: false, reason: "some agents could not be destroyed" }, { status: 500 });
+      }
+      await team.destroy();
+      return Response.json({ destroyed: true });
+    }
+
     // Lets the onboarding UI populate a real model dropdown instead of a
     // single hardcoded id - takes the pasted (not-yet-stored) key via a
     // header, never the query string, since it's a secret in flight.
