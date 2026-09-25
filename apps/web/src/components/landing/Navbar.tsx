@@ -56,7 +56,7 @@ export function Navbar() {
   return (
     <>
       {/* Desktop logo — outside mix-blend-difference so it stays visible */}
-      <div className="pointer-events-auto fixed left-6 top-6 z-50 hidden items-center gap-3 md:left-10 md:top-10 md:flex">
+      <div className="pointer-events-auto fixed left-6 top-6 z-50 hidden items-center gap-3 lg:left-10 lg:top-10 lg:flex">
         <Link href="/" className="flex cursor-pointer items-center gap-3">
           <div className="relative flex h-8 w-8 items-center justify-center">
             <Image
@@ -85,23 +85,23 @@ export function Navbar() {
           The literal white/black below is not a missed token: mix-blend-difference
           paints the inverse of whatever scrolls behind it, so this layer is
           theme-correct by construction and a token would break it. */}
-      <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white md:flex md:p-10">
+      <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white lg:flex lg:p-10">
         <div className="flex items-start justify-between">
           <div className="invisible flex items-center gap-3" aria-hidden="true">
             <div className="h-8 w-8" />
             <span className="font-mono text-lg font-bold uppercase tracking-[0.2em]">Stranded</span>
           </div>
 
-          {/* gap-5 until there is room for gap-8: this row carries eight
-              destinations now, and at the narrow end of "desktop" the old
-              spacing ran them into the logo on one side and the sign-up
-              button on the other. */}
-          <div className="pointer-events-auto flex items-center gap-5 lg:gap-8">
+          {/* gap-5 until there is room for gap-8: this row carries nine
+              destinations now (Earn, 25 Sep 2026), and below lg they ran into
+              the logo and pushed Sign up off the edge - so under lg the
+              hamburger menu takes over. */}
+          <div className="pointer-events-auto flex items-center gap-5 xl:gap-8">
             {SECTION_LINKS.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
-                className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+                className="whitespace-nowrap font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
               >
                 {link.label}
               </Link>
@@ -122,7 +122,7 @@ export function Navbar() {
                 <>
                   <Link
                     href="/login"
-                    className="font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
+                    className="whitespace-nowrap font-mono text-xs uppercase tracking-[0.15em] transition-opacity duration-200 hover:opacity-60"
                   >
                     Log in
                   </Link>
@@ -140,7 +140,7 @@ export function Navbar() {
 
       {/* Mobile nav */}
       <nav
-        className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 md:hidden ${
+        className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 lg:hidden ${
           mobileMenuOpen ? "bg-[var(--page-bg)]" : ""
         }`}
       >
