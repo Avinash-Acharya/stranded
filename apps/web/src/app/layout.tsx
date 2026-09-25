@@ -67,7 +67,7 @@ const inter = Inter({
 // scripts/generate-og.mjs for why, and run `npm run og` after editing it.
 export const metadata: Metadata = {
   metadataBase: new URL(LEGAL_CONFIG.siteUrl),
-  title: "Stranded",
+  title: "Stranded — the harness for vertical AI agents",
   description:
     "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
     "Bring your own model, your own tools.",
@@ -86,7 +86,7 @@ export const metadata: Metadata = {
         height: 630,
         // Read aloud by a screen reader on X and in Slack's image alt, so it
         // describes the card rather than repeating the title beside it.
-        alt: "Stranded — your agents never sleep. Bring your own model, your own MCP servers, no per-seat, no per-run.",
+        alt: "Stranded — build and list vertical AI agents with no code, and keep 100% of the revenue.",
       },
     ],
   },

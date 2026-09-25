@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "FAQ — Stranded",
   description:
     "The questions builders and their customers actually ask: who pays for what, who can see what, what a run is, and what happens when something runs out.",
+  alternates: { canonical: "/faq" },
 };
 
 // TWO AUDIENCES, SPLIT AT THE TOP (21 Sep 2026), because they are two

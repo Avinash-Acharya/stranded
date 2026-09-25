@@ -181,8 +181,7 @@ export default function NewAgentPage() {
           <Card className="mb-6 border-warn-line bg-warn-soft p-4">
             <p className="text-[13px] leading-relaxed text-foreground">
               This org is using all {maxAgents} of its agents. Delete one on the Agents page
-              to free a slot. What that agent wrote to team memory stays with the team, and its
-              rows stay in Activity — its own instructions, tasks and chat history do not.
+              to free a slot. Its rows stay in Activity — its own instructions, tasks and chat history do not.
             </p>
           </Card>
         )}

@@ -7,6 +7,7 @@ import { LEGAL_CONFIG } from "@/lib/legal-config";
 export const metadata: Metadata = {
   title: "Terms of Service — Stranded",
   description: "The terms that govern your use of Stranded.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsOfServicePage() {

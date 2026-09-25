@@ -6,13 +6,14 @@ import { LEGAL_CONFIG } from "@/lib/legal-config";
 export const metadata: Metadata = {
   title: "Privacy Policy — Stranded",
   description: "How Stranded collects, uses, and protects your data.",
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 23, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 25, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel
@@ -260,8 +261,8 @@ export default function PrivacyPolicyPage() {
         {productName} does not resell model usage and holds no model API key of its own. You
         connect your own account with one of the providers below, and from that point{" "}
         <strong>
-          your prompts, your agent&rsquo;s instructions, the parts of your team memory it
-          recalls, and the content of anything it reads are sent to that provider
+          your prompts, your agent&rsquo;s instructions, the knowledge-base passages it
+          retrieves, and the content of anything it reads are sent to that provider
         </strong>{" "}
         every time an agent runs. That is the single largest flow of your data anywhere in this
         product. It is governed by your agreement with them, including whatever they say about

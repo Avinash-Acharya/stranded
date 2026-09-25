@@ -8,6 +8,7 @@ import { LEGAL_CONFIG } from "@/lib/legal-config";
 export const metadata: Metadata = {
   title: "Contact — Stranded",
   description: "How to reach the Stranded team.",
+  alternates: { canonical: "/contact" },
 };
 
 export default function ContactPage() {

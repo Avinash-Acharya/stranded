@@ -142,15 +142,14 @@ const card = h(
     glyphs(),
     h(
       "div",
-      { style: { display: "flex", flexDirection: "column", alignItems: "center", marginTop: 30, fontSize: 100, fontWeight: 200, lineHeight: 0.9, letterSpacing: "-0.03em", textTransform: "uppercase" } },
-      h("div", { style: { display: "flex" } }, "Your agents"),
-      h("div", { style: { display: "flex" } }, "never"),
-      h("div", { style: { display: "flex", fontWeight: 300, fontStyle: "italic" } }, "sleep."),
+      { style: { display: "flex", flexDirection: "column", alignItems: "center", marginTop: 30, fontSize: 84, fontWeight: 200, lineHeight: 0.9, letterSpacing: "-0.03em", textTransform: "uppercase" } },
+      h("div", { style: { display: "flex" } }, "Sell your agent,"),
+      h("div", { style: { display: "flex", fontWeight: 300, fontStyle: "italic" } }, "not your weekend."),
     ),
     h(
       "div",
-      { style: { display: "flex", marginTop: 32, maxWidth: 800, fontSize: 23, fontWeight: 400, lineHeight: 1.45, color: "rgba(0,0,0,0.7)" } },
-      "A fleet of background agents for your team and their coding agent, sharing one memory.",
+      { style: { display: "flex", marginTop: 32, maxWidth: 900, fontSize: 23, fontWeight: 400, lineHeight: 1.45, color: "rgba(0,0,0,0.7)" } },
+      "Build and list your vertical AI agents with no code, and keep 100% of the revenue.",
     ),
   ),
 
@@ -158,7 +157,7 @@ const card = h(
   h(
     "div",
     { style: { position: "absolute", bottom: 44, left: 0, right: 0, display: "flex", justifyContent: "center", fontFamily: "JetBrains Mono", fontSize: 13, letterSpacing: "0.24em", textTransform: "uppercase", color: "rgba(0,0,0,0.55)" } },
-    "Bring your own model  ·  Your own MCP servers  ·  No per-seat, no per-run",
+    "Your model key  ·  Your tools  ·  Your payment gateway  ·  No cut",
   ),
 );
 

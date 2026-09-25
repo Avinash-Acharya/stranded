@@ -10,7 +10,8 @@ import {
 export const metadata: Metadata = {
   title: "Docs — Stranded",
   description:
-    "Everything a builder needs to take an agent from a Google sign-in to a listed, paid, public agent: your model key, the name, the brief, tools, the listing, pricing tiers and the seven ways to wake it.",
+    "Everything a builder needs to take an agent from sign-up to a listed, paid, public agent: your model key, the name, the brief, tools, the listing, pricing tiers and the seven ways to wake it.",
+  alternates: { canonical: "/docs" },
 };
 
 // THE BUILDER'S WALKTHROUGH, START TO FINISH (21 Sep 2026).

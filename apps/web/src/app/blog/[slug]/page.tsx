@@ -43,6 +43,8 @@ export async function generateMetadata({
   return {
     title: `${post.title} — Stranded`,
     description: post.excerpt ?? previewOf(post.body),
+    alternates: { canonical: `/blog/${encodeURIComponent(post.slug)}` },
+    openGraph: { type: "article", url: `/blog/${encodeURIComponent(post.slug)}`, title: post.title },
   };
 }
 

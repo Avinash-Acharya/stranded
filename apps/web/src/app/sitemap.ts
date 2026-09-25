@@ -41,7 +41,6 @@ const STATIC_ROUTES: { path: string; changeFrequency: "daily" | "weekly" | "mont
   { path: "/faq", changeFrequency: "monthly" },
   { path: "/blog", changeFrequency: "weekly" },
   { path: "/signup", changeFrequency: "monthly" },
-  { path: "/feedback", changeFrequency: "weekly" },
   { path: "/contact", changeFrequency: "monthly" },
   { path: "/privacy", changeFrequency: "monthly" },
   { path: "/terms", changeFrequency: "monthly" },
@@ -51,9 +50,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = LEGAL_CONFIG.siteUrl;
   const now = new Date();
 
+  // No lastModified on these: stamping "now" on every crawl told crawlers
+  // every page changed every time, which teaches them to ignore the field
+  // for the listings and posts, where it is true.
   const entries: MetadataRoute.Sitemap = STATIC_ROUTES.map((route) => ({
     url: `${base}${route.path}`,
-    lastModified: now,
     changeFrequency: route.changeFrequency,
   }));
 

@@ -9,11 +9,13 @@ import { TriggersSection } from "@/components/landing/TriggersSection";
 import { ConnectSection } from "@/components/landing/ConnectSection";
 import { CtaSection } from "@/components/landing/CtaSection";
 import { Footer } from "@/components/landing/Footer";
+import { SiteJsonLd } from "@/components/landing/site-jsonld";
 
 export const metadata = {
   title: "Stranded — sell your AI agent, not your weekend",
   description:
     "Host your AI agent and get sign-in, a paywall, a per-customer dashboard and a credential vault with it. Bring your own model key, your own MCP servers and your own payment gateway — we take no cut.",
+  alternates: { canonical: "/" },
 };
 
 // TWO ACTS, IN THIS ORDER, AND THE ORDER IS THE WHOLE ARGUMENT (21 Sep 2026).
@@ -65,6 +67,7 @@ export const metadata = {
 export default function Home() {
   return (
     <div className="relative isolate flex min-h-screen flex-col bg-background font-sans text-foreground">
+      <SiteJsonLd />
       <Navbar />
       <HeroSection />
 

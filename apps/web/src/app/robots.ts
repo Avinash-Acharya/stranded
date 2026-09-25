@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
 
 // WHAT A CRAWLER MAY FETCH (17 Sep 2026), and the sitemap that tells it where
@@ -22,7 +23,19 @@ import { LEGAL_CONFIG } from "@/lib/legal-config";
 // slug starts the same way. Every entry below therefore names a first segment
 // that is already taken by a real route and so cannot be a team slug.
 
-export default function robots(): MetadataRoute.Robots {
+// PREVIEW IS NEVER CRAWLED (25 Sep 2026). preview.stranded.page served the
+// same Allow-all file as production, so a crawler could index a second copy
+// of every public page on a host full of test data. Anything that is not
+// ENVIRONMENT=production refuses everything; unset counts as not production.
+export const dynamic = "force-dynamic";
+
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  const environment = await getCloudflareContext({ async: true })
+    .then(({ env }) => env.ENVIRONMENT)
+    .catch(() => undefined);
+  if (environment !== "production") {
+    return { rules: [{ userAgent: "*", disallow: "/" }] };
+  }
   return {
     rules: [
       {

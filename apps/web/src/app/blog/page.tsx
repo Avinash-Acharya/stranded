@@ -8,6 +8,7 @@ import { listPublishedPosts, type BlogSummary } from "@/lib/blog";
 export const metadata: Metadata = {
   title: "Blog — Stranded",
   description: "Notes on building, selling and running vertical AI agents.",
+  alternates: { canonical: "/blog" },
 };
 
 // DYNAMIC, NOT BUILT, for the reason the sitemap gives for its own version of

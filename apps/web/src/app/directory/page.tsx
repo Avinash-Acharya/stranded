@@ -89,7 +89,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Directory — Stranded",
   description:
-    "A directory of agents that run on a schedule, work for days, and pause for approval. Not open yet — here is what it will be, and how an agent gets into it.",
+    "Vertical AI agents you can use from your own dashboard: agents that run on a schedule, work for days, and pause for your approval.",
   // Absolute via the root layout's `metadataBase`, same as a listing's. This
   // page is reachable at one address only, but the canonical is what stops a
   // crawler treating `?utm_source=...` on a shared link as a second copy of
