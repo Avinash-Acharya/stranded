@@ -473,16 +473,30 @@ export function PaymentWall({ agentName, onDone }: { agentName: string; onDone: 
   useEffect(() => {
     const url = new URL(window.location.href);
     const status = url.searchParams.get("status");
+    const subscriptionId = url.searchParams.get("subscription_id");
     for (const k of ["status", "subscription_id", "payment_id", "email"]) url.searchParams.delete(k);
     window.history.replaceState(null, "", url);
     const paid = status !== null && !PAYMENT_FAILED.has(status);
     if (status && !paid) setError("The payment didn't go through. Try again.");
+    // Ask Dodo directly instead of waiting for its webhook, which could take
+    // half a minute to arrive (25 Sep 2026).
+    const confirm = () =>
+      subscriptionId
+        ? fetch("/api/team/billing/auto-topup", {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ subscriptionId }),
+          }).catch(() => null)
+        : Promise.resolve(null);
     void (async () => {
+      if (paid) {
+        setConfirming(true);
+        await confirm();
+      }
       let s = await read();
-      // The webhook that arms the wallet can trail the redirect by seconds.
-      if (paid) setConfirming(true);
-      for (let i = 0; paid && !s.armed && i < 12; i++) {
-        await new Promise((r) => setTimeout(r, 2500));
+      for (let i = 0; paid && !s.armed && i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        await confirm();
         s = await read();
       }
       setConfirming(false);

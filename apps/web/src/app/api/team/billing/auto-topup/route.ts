@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
-import { armAutoTopup, disarmAutoTopup, readAutoTopup } from "@/lib/auto-topup";
-import { createMandateCheckout } from "@/lib/dodo";
+import { armAutoTopup, attachMandate, disarmAutoTopup, readAutoTopup } from "@/lib/auto-topup";
+import { createMandateCheckout, readMandate } from "@/lib/dodo";
 
 // ARM OR DISARM AUTOMATIC RECHARGE (21 Sep 2026). Layer 1.
 //
@@ -111,6 +111,27 @@ export async function POST(request: Request) {
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   return Response.json({ ok: true, checkoutUrl: result.checkoutUrl });
+}
+
+/**
+ * Confirm a mandate the builder was just sent back from, by asking Dodo
+ * directly rather than waiting for the webhook. Arms only a subscription
+ * Dodo says is active AND whose metadata names this team - the id arrives
+ * on a URL, so it is a claim until Dodo backs it.
+ */
+export async function PATCH(request: Request) {
+  const { env } = await getCloudflareContext({ async: true });
+  const minted = await mintAgentToken(env, request.headers);
+  if (!minted.ok) return Response.json({ error: minted.error }, { status: minted.status });
+  if (minted.role === "member") {
+    return Response.json({ error: "owner or admin required" }, { status: 403 });
+  }
+  const body = await request.json<{ subscriptionId?: unknown }>().catch(() => ({}) as { subscriptionId?: unknown });
+  if (typeof body.subscriptionId !== "string" || !body.subscriptionId) return bad("subscriptionId required");
+  const sub = await readMandate(env, body.subscriptionId);
+  const armed = sub?.status === "active" && sub.organizationId === minted.teamId;
+  if (armed) await attachMandate(env.DB, { organizationId: minted.teamId, subscriptionId: body.subscriptionId });
+  return Response.json({ armed, status: sub?.status ?? null });
 }
 
 /**

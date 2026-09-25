@@ -178,6 +178,34 @@ export async function createMandateCheckout(
 }
 
 /**
+ * Read a mandate straight from Dodo (`GET /subscriptions/{id}`), so the setup
+ * wall can confirm the moment the builder is sent back rather than waiting on
+ * the `subscription.active` webhook, which trailed the redirect by long
+ * enough to read as broken (25 Sep 2026). The webhook still arms it too;
+ * `attachMandate` is idempotent.
+ */
+export async function readMandate(
+  env: CloudflareEnv,
+  subscriptionId: string,
+): Promise<{ status: string; organizationId: string | null } | null> {
+  if (!env.DODO_API_KEY) return null;
+  try {
+    const res = await fetch(`${apiBase(env)}/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      headers: { Authorization: `Bearer ${env.DODO_API_KEY}` },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { status?: unknown; metadata?: { organizationId?: unknown } };
+    return {
+      status: typeof body.status === "string" ? body.status : "",
+      organizationId: typeof body.metadata?.organizationId === "string" ? body.metadata.organizationId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Charge an authorized mandate. The only call in this product that moves
  * money with nobody watching.
  *
