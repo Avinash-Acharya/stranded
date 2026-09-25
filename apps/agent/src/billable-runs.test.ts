@@ -44,7 +44,8 @@ function freshDb(): { sql: SqlTaggedTemplate } {
       first_at    INTEGER NOT NULL,
       last_at     INTEGER NOT NULL,
       PRIMARY KEY (month, end_user_id)
-    )
+    );
+    CREATE TABLE member_end_user (end_user_id TEXT PRIMARY KEY);
   `);
   return { sql: fakeSql(db) };
 }
@@ -62,6 +63,19 @@ describe("billingMonth", () => {
     // 23:30 on 31 Jan UTC is already February for anyone an hour ahead. The
     // bill must not depend on which edge answered the request.
     expect(billingMonth(Date.UTC(2026, 0, 31, 23, 30))).toBe("2026-01");
+  });
+});
+
+describe("org members as customers", () => {
+  it("bills a member's runs as the builder's own, including runs from before they were marked", () => {
+    const { sql } = freshDb();
+    recordBillableRun(sql, "eu_owner", JAN);
+    recordBillableRun(sql, "eu_owner", JAN);
+    recordBillableRun(sql, "eu_stranger", JAN);
+    recordBillableRun(sql, null, JAN);
+    sql`INSERT INTO member_end_user (end_user_id) VALUES (${"eu_owner"})`;
+    const usage = getBillableUsage(sql, "2026-01");
+    expect(usage).toEqual({ month: "2026-01", runs: 4, builderRuns: 3, activeEndUsers: 1 });
   });
 });
 

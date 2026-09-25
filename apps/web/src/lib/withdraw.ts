@@ -58,10 +58,6 @@ export type WithdrawResult =
   | { ok: false; error: string };
 
 export async function withdraw(env: CloudflareEnv, organizationId: string, now = new Date()): Promise<WithdrawResult> {
-  // Auto top-up goes off first: withdrawing and then being recharged $20 the
-  // next time the page loads is the one outcome worse than not withdrawing.
-  await disarmAutoTopup(env.DB, organizationId);
-
   // Settles last month and reads this one. What this month has used is owed
   // even though it is not charged until the month closes, so it stays.
   const overview = await getBillingOverview(env, organizationId, now);
@@ -82,8 +78,15 @@ export async function withdraw(env: CloudflareEnv, organizationId: string, now =
     payments.push({ paymentId, amountCents: r.amountCents, occurredAt: r.occurredAt });
   }
 
+  const picks = pickRefunds(payments, available, now);
+  // Auto top-up goes off before any refund: withdrawing and then being
+  // recharged $20 the next time the page loads is the one outcome worse than
+  // not withdrawing. Only when something IS refunded - it used to go off on
+  // every click, including the ones that refunded nothing (25 Sep 2026).
+  if (picks.length > 0) await disarmAutoTopup(env.DB, organizationId);
+
   let refunded = 0;
-  for (const p of pickRefunds(payments, available, now)) {
+  for (const p of picks) {
     const res = await refundPayment(env, p.paymentId);
     // Dodo refuses a payment that is already refunded or disputed; skip it
     // rather than fail the rest.

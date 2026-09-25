@@ -1257,8 +1257,15 @@ export class TeamDO extends Agent<Env> {
    * UTC; omitting it means the month in progress, which is what a builder
    * looking at their own billing page is asking about.
    */
-  async getBillableUsage(month?: string): Promise<BillableUsage> {
+  async getBillableUsage(month?: string, members?: string[]): Promise<BillableUsage> {
     this.ensureReady();
+    // `web` sends the org's member end-user ids from D1, the truth on who is
+    // a member; this copy is replaced with it, which also un-marks anyone
+    // who has left the org.
+    if (members) {
+      this.sql`DELETE FROM member_end_user`;
+      for (const id of members) this.sql`INSERT OR IGNORE INTO member_end_user (end_user_id) VALUES (${id})`;
+    }
     return getBillableUsage(this.sql.bind(this), month ?? billingMonth(Date.now()));
   }
 

@@ -3,6 +3,21 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { isLowBalance, listPlans } from "./plans";
 
+/** The org's own people as customers of its agents - a builder trying their
+ *  agent the way a customer does. D1 is the truth on who is a member, so
+ *  every place that counts or lists customers excludes these (25 Sep 2026). */
+export async function memberEndUserIds(d1: D1Database, organizationId: string): Promise<string[]> {
+  const rows = await drizzle(d1, { schema })
+    .select({ id: schema.endUser.id })
+    .from(schema.endUser)
+    .innerJoin(
+      schema.member,
+      and(eq(schema.member.organizationId, schema.endUser.organizationId), eq(schema.member.userId, schema.endUser.userId)),
+    )
+    .where(eq(schema.endUser.organizationId, organizationId));
+  return rows.map((r) => r.id);
+}
+
 // WHO IS PAYING FOR THIS AGENT (17 Sep 2026, slice 5).
 //
 // Until now a builder could take money and had no screen telling them it had
@@ -306,12 +321,13 @@ export async function listAgentCustomers(
     includeArchived: true,
   });
 
+  const members = new Set(await memberEndUserIds(d1, params.organizationId));
   const rows = buildCustomerRows({
     ledger,
     meter: params.meter,
     planNames: new Map(plans.map((plan) => [plan.id, plan.name])),
     now,
-  });
+  }).filter((row) => !members.has(row.endUserId));
 
   // Bindings last, and only for the people actually on this list, so an agent
   // with one customer does not read a team's whole payment history.

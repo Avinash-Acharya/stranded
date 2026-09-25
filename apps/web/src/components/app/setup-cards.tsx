@@ -548,7 +548,7 @@ export function PaymentWall({ agentName, onDone }: { agentName: string; onDone: 
               Nothing is spent until your customers turn up. Then it&apos;s $2 per active customer a month.
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              Withdraw what&apos;s unused within 30 days. Tops up $20 when it drops below $5.
+              Not needed? Withdraw it within 30 days, before a customer uses it. Tops up $20 when it drops below $5.
             </p>
             <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
               <CreditCard className="h-4 w-4" /> {busy ? "Opening Dodo Payments…" : "Add $20"}

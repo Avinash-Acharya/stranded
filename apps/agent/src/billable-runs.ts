@@ -132,8 +132,14 @@ export function getBillableUsage(
   sql: SqlTaggedTemplate,
   month: string,
 ): BillableUsage {
+  // An org member's runs as a customer are the builder's own (25 Sep 2026),
+  // read at query time so a member marked late is excluded for the whole
+  // month, not only from their next run.
   const rows = sql<UsageRow>`
-    SELECT end_user_id, runs FROM billable_run WHERE month = ${month}
+    SELECT CASE WHEN m.end_user_id IS NULL THEN b.end_user_id ELSE ${BUILDER_SENTINEL} END AS end_user_id,
+           b.runs AS runs
+    FROM billable_run b LEFT JOIN member_end_user m ON m.end_user_id = b.end_user_id
+    WHERE b.month = ${month}
   `;
   return summariseBillableRuns(rows, month);
 }

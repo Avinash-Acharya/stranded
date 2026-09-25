@@ -10301,7 +10301,10 @@ export default {
       // fact. Omitted means the month in progress, which is what a builder
       // looking at their own page is asking about.
       const month = url.searchParams.get("month") ?? undefined;
-      return Response.json(await team.getBillableUsage(month));
+      const members = url.searchParams.get("members");
+      return Response.json(
+        await team.getBillableUsage(month, members === null ? undefined : members.split(",").filter(Boolean)),
+      );
     }
 
     // THE SPEND GATE's one input (21 Sep 2026). `web` pushing the wallet

@@ -1,4 +1,5 @@
 import { signAgentToken } from "@/lib/agent-token";
+import { memberEndUserIds } from "@/lib/customers";
 import { type MonthCharge, priceMonth } from "@/lib/pricing";
 import { capture as captureAnalytics } from "@/lib/analytics";
 import { findWalletEntry, readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
@@ -69,6 +70,9 @@ export async function readMonthUsage(
     );
     const url = new URL("https://agent/api/team/billable-usage");
     if (month) url.searchParams.set("month", month);
+    // The org's members, so their runs as a customer are billed as the
+    // builder's own. Sent on every read: TeamDO replaces its copy with this.
+    url.searchParams.set("members", (await memberEndUserIds(env.DB, organizationId)).join(","));
     const res = await env.AGENT.fetch(url.toString(), {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(USAGE_TIMEOUT_MS),
