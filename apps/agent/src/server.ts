@@ -8778,6 +8778,26 @@ ${base}
         }),
       );
     }
+    // A CUSTOMER'S MESSAGE FAILED, and the customer can do nothing about it:
+    // it is the operator's model key that refused (quota, a revoked key, the
+    // provider down). The customer is shown one plain line and the builder's
+    // Activity only says "error", so a builder whose free tier ran out had
+    // every customer failing and no way to find out (25 Sep 2026). The
+    // provider's own text goes to the builder - it is about their key, and it
+    // is theirs to act on - once per agent per day.
+    if (result.status === "error" && scheduledKind === undefined && this.instanceRef.endUserId !== null) {
+      const agentName = this.instanceRef.definitionName;
+      this.ctx.waitUntil(
+        notifyWeb(this.env, teamId, {
+          audience: "builder",
+          kind: "run_failed",
+          title: `A customer's message to ${agentName} failed`,
+          body: `Your model provider said: ${turnErrorText(result.error).slice(0, 240)}`,
+          href: "/activity",
+          dedupeKey: `customer_run_failed:${agentName}:${utcDay()}`,
+        }),
+      );
+    }
     const currentUserId = this.getCurrentUserId();
     const turnUsage = this._turnUsage;
     this._turnUsage = undefined;
