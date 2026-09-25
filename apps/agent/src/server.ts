@@ -6522,6 +6522,12 @@ ${base}
           ? [...policy.stopWhen, drewCard]
           : policy.stopWhen,
       maxSteps: MAX_STEPS,
+      // The SDK's default is 2 retries, about six seconds of backoff, which a
+      // provider's "high demand" spike outlasts: on 25 Sep 2026 Gemini 503'd
+      // three times inside 20 s and every customer message in that minute
+      // failed. Four retries is ~30 s (2+4+8+16), still far inside the stall
+      // watchdog, and a 429 with a retry-after header is honoured either way.
+      maxRetries: 4,
       activeTools,
       ...(gatedTools ? { tools: gatedTools } : {}),
       // Present only when the upload grant actually removed something.
