@@ -8,6 +8,7 @@ import { SectionHeader } from "@/components/app/app-shell";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button, LinkButton } from "@/components/ui/button";
+import { ShareButton } from "@/components/app/share-agent";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { LISTING_CATEGORIES, listedCategory } from "@/lib/listing-categories";
@@ -506,6 +507,13 @@ function ListingTab({
                   <ExternalLink className="h-3.5 w-3.5" />
                   View it
                 </LinkButton>
+              )}
+              {publicHref && (
+                <ShareButton
+                  url={`${typeof window === "undefined" ? "" : window.location.origin}${publicHref}`}
+                  text={`I built ${listing?.displayName ?? name} - try it here:`}
+                  imageSrc={`${publicHref}/opengraph-image/card`}
+                />
               )}
               <Button
                 type="button"

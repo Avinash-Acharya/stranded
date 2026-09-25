@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { ShareModal } from "@/components/app/share-agent";
 import { agentTabHref } from "@/lib/agent-nav";
 import { customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
@@ -77,6 +78,25 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
     });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // THE MOMENT TO SHARE IT (25 Sep 2026). Customers come from the builder's
+  // own audience, so the first thing after going live is the link and the
+  // card it unfurls into - not a quiet banner that disappears.
+  const [justLive, setJustLive] = useState(false);
+  const pagePath = `/${encodeURIComponent(teamSlug)}/${encodeURIComponent(agentName)}`;
+
+  if (justLive) {
+    return (
+      <ShareModal
+        open
+        onClose={() => setJustLive(false)}
+        title={`${displayName} is live. Now share it.`}
+        description="Your customers come from you - your newsletter, your community, your clients. Post the link where they already are. This is the card they will see."
+        url={`${window.location.origin}${pagePath}`}
+        text={`I built ${displayName} - try it here:`}
+        imageSrc={`${pagePath}/opengraph-image/card`}
+      />
+    );
+  }
 
   // Unknown (loading or failed) draws nothing: a banner that flashes on a
   // live agent is worse than one that arrives a moment late.
@@ -103,6 +123,7 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
       return;
     }
     setOpen(false);
+    setJustLive(true);
     void queryClient.invalidateQueries({ queryKey: ["agent-listing", agentName] });
   }
 

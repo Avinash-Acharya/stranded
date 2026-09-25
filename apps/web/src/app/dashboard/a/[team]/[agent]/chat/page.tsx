@@ -3,10 +3,12 @@
 import { useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PlanTierGrid } from "@/components/app/customer-billing";
 import { CustomerAgentShell } from "@/components/app/customer-agent-shell";
 import { AgentChat, type BalanceFrame } from "@/components/app/agent-chat";
-import { LowBalanceStrip, useTopUp } from "@/components/app/top-up";
+import { LowBalanceStrip, usePlans, useTopUp } from "@/components/app/top-up";
 import {
   AgentChangeStrip,
   agentChangesKey,
@@ -75,6 +77,7 @@ export default function CustomerAgentChatPage() {
         metered?: boolean;
         remaining?: number;
         granted?: number;
+        everGranted?: boolean;
         error?: string;
       };
       if (!res.ok || body.error) throw new Error(body.error ?? "Could not read your balance.");
@@ -107,6 +110,20 @@ export default function CustomerAgentChatPage() {
 
   // Only fetched for somebody who is actually running low - see useTopUp.
   const topUp = useTopUp(team, agentName, low);
+
+  // THE PAYWALL (25 Sep 2026). A customer who has never held a plan on a
+  // charging agent is shown the plans INSTEAD of the conversation. Until now
+  // they got the composer, typed "hi", and learned from the agent's refusal
+  // that it costs money - which read as "it let me in without paying". The
+  // agent still refuses on its own (`admitTurn`); this is the first
+  // impression, not the gate.
+  const noPlan =
+    metered &&
+    !agent?.suspended &&
+    balanceQuery.data?.everGranted === false &&
+    (live?.remaining ?? balanceQuery.data?.remaining) === 0;
+  const plans = usePlans(team, agentName, noPlan).data?.plans;
+  const operator = teams?.find((t) => t.slug === team)?.name ?? "its operator";
 
   return (
     <CustomerAgentShell team={team} agent={agentName} pendingConnections={pending}>
@@ -167,6 +184,34 @@ export default function CustomerAgentChatPage() {
         {/* `min-h-0` is what lets this shrink below its content and hand the
             overflow to the transcript's own scroll pane, instead of growing
             the column past the height set above. */}
+        {noPlan ? (
+          <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-10">
+            <h2 className="text-lg font-semibold tracking-tight">
+              Pick a plan to start using {agent?.displayName ?? agentName}
+            </h2>
+            <p className="text-[13px] leading-relaxed text-muted-foreground">
+              {operator} charges for this agent. You pay them on their own checkout; Stranded
+              never sees your card. Your runs appear here as soon as the payment arrives.
+            </p>
+            {plans && plans.length > 0 ? (
+              <PlanTierGrid plans={plans} operator={operator} />
+            ) : (
+              <p className="text-sm text-foreground/80">
+                {agent?.pricingNote || "Its operator has not listed their plans yet."}
+              </p>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={balanceQuery.isFetching}
+              onClick={() => void balanceQuery.refetch()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              I have paid - check again
+            </Button>
+          </div>
+        ) : (
         <div className="min-h-0 flex-1">
           <AgentChat
             teamSlug={team}
@@ -200,6 +245,7 @@ export default function CustomerAgentChatPage() {
             pendingConnections={pending}
           />
         </div>
+        )}
       </div>
     </CustomerAgentShell>
   );

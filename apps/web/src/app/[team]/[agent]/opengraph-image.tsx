@@ -3,6 +3,8 @@ import { blobatar } from "blobatar/blob";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getPublishedListing } from "@/lib/listings";
 import { listPlansBySlug, planFromLabel } from "@/lib/plans";
+import { listReviewsBySlug, summariseReviews } from "@/lib/reviews";
+import { connectionLabels } from "@/lib/share-copy";
 import { agentSeed } from "@/components/ui/blobatar";
 import { loadListing, requestOrigin } from "./load-listing";
 
@@ -173,6 +175,20 @@ export default async function Image({
       })()
     : null;
 
+  // Stars only when somebody has actually left one - "no reviews" is not a
+  // detail worth a slot on a card.
+  const reviews = listing
+    ? await (async () => {
+        try {
+          const { env } = await getCloudflareContext({ async: true });
+          const rows = await listReviewsBySlug(env.DB, { teamSlug: team, agentName: agent });
+          return summariseReviews(rows.map((row) => row.rating));
+        } catch {
+          return null;
+        }
+      })()
+    : null;
+
   const base = await requestOrigin();
   const [sans, mono] = await Promise.all([
     loadFont(base, "inter-400.woff"),
@@ -210,6 +226,19 @@ export default async function Image({
     listing?.purpose ??
     (listing ? null : "A directory of agents that run on a schedule, work for days, and pause for your approval.");
   const footer = [listing?.category, priceLabel].filter((x): x is string => Boolean(x));
+  // THE DETAILS ROW (25 Sep 2026): what it works with, how it is rated and
+  // whether it runs on its own - the questions somebody scrolling past a link
+  // asks before they click. Every one is read off the published listing.
+  const labels = listing ? connectionLabels(listing).slice(0, 3) : [];
+  const facts = [
+    labels.length > 0 ? `Works with ${labels.join(", ")}` : null,
+    reviews && reviews.count > 0 && reviews.average !== null
+      ? `★ ${reviews.average.toFixed(1)} · ${reviews.count} ${reviews.count === 1 ? "review" : "reviews"}`
+      : null,
+    listing?.disclosure?.schedules.length ? "Runs on a schedule" : null,
+    listing ? "Your own dashboard" : null,
+  ].filter((x): x is string => Boolean(x));
+  const address = listing ? `${new URL(base).host}/${team}/${agent}` : null;
 
   return new ImageResponse(
     (
@@ -243,7 +272,7 @@ export default async function Image({
           }}
         >
           <div style={{ display: "flex" }}>STRANDED</div>
-          <div style={{ display: "flex" }}>DIRECTORY</div>
+          <div style={{ display: "flex" }}>{listing ? "AI AGENT" : "DIRECTORY"}</div>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 56 }}>
@@ -274,13 +303,32 @@ export default async function Image({
                 color: "#3d3d3d",
               }}
             >
-              {clamp(blurb, 150)}
+              {clamp(blurb, 120)}
+            </div>
+          )}
+          {facts.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 30 }}>
+              {facts.map((fact) => (
+                <div
+                  key={fact}
+                  style={{
+                    display: "flex",
+                    padding: "8px 16px",
+                    border: "1.5px solid #c7c7c7",
+                    borderRadius: 8,
+                    fontSize: 22,
+                    color: "#262626",
+                  }}
+                >
+                  {fact}
+                </div>
+              ))}
             </div>
           )}
         </div>
           {listing && (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={faceUri(team, agent)} width={300} height={300} alt="" />
+            <img src={faceUri(team, agent)} width={260} height={260} alt="" />
           )}
         </div>
 
@@ -305,6 +353,11 @@ export default async function Image({
             ))
           ) : (
             <div style={{ display: "flex" }}>STRANDED.PAGE</div>
+          )}
+          {address && (
+            <div style={{ display: "flex", marginLeft: "auto", fontSize: 18, letterSpacing: 0, color: "#737373" }}>
+              {clamp(address, 52)}
+            </div>
           )}
         </div>
       </div>

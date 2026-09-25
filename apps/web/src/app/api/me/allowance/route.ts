@@ -3,6 +3,7 @@ import { createAuth } from "@/lib/auth";
 import { proxyToEndUserApi } from "@/lib/end-user-proxy";
 import { claimFreeTier, resyncGrants } from "@/lib/free-tier";
 import { findEndUserTeamBySlug } from "@/lib/my-agents";
+import { memberOrgIdBySlug } from "@/lib/team-lookup";
 
 // WHAT THIS CUSTOMER HAS LEFT (17 Sep 2026) - the read behind "43 of 100 runs
 // used" on their own dashboard.
@@ -46,6 +47,12 @@ export async function GET(request: Request) {
     slug: team,
   });
   if (!relationship) return Response.json({ error: "not a customer of this team" }, { status: 404 });
+
+  // The org's own members are not metered (TeamDO.admitTurn), so they have
+  // no balance to show and no plan to be asked to buy.
+  if (await memberOrgIdBySlug(env.DB, { userId: session.user.id, slug: team })) {
+    return Response.json({ name: agent, metered: false, member: true });
+  }
 
   await claimFreeTier(env, {
     organizationId: relationship.organizationId,

@@ -25,7 +25,9 @@ import { AgentCard, type AgentCardData } from "@/components/directory/agent-card
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans, loadReviews, requestOrigin } from "./load-listing";
 import { readReviewSummaries } from "@/lib/reviews";
+import { shareDescription, shareTitle } from "@/lib/share-copy";
 import { AgentReviewForm } from "@/components/app/agent-review-form";
+import { ShareButton } from "@/components/app/share-agent";
 import { ReviewReply } from "@/components/app/review-reply";
 import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
@@ -210,16 +212,16 @@ export async function generateMetadata({
     };
   }
 
-  const title = `${listing.displayName} — by ${listing.operatorName}`;
-  const description =
-    listing.summary ??
-    listing.purpose ??
-    `${listing.displayName}, an agent run by ${listing.operatorName} and hosted on Stranded.`;
+  // Padded to X's card lengths with facts the listing already holds - see
+  // lib/share-copy.ts.
+  const plans = await loadPlans(listing.teamSlug, listing.agentName);
+  const title = shareTitle(listing);
+  const description = shareDescription(listing, planFromLabel(plans));
   const canonical = `/${listing.teamSlug}/${listing.agentName}`;
 
   return {
     metadataBase,
-    title: `${title}, on Stranded`,
+    title: `${title} | Stranded`,
     description,
     // Absolute via `metadataBase` - a relative canonical is silently ignored
     // by every crawler that matters.
@@ -296,6 +298,8 @@ export default async function AgentListingPage({
   // row of other people's agents on it is an advert inside a preview.
   const related = published ? await loadRelated(team, agent) : [];
   const chatHref = `/dashboard/a/${encodeURIComponent(team)}/${encodeURIComponent(agent)}/chat`;
+  const pagePath = `/${encodeURIComponent(team)}/${encodeURIComponent(agent)}`;
+  const shareUrl = `${await requestOrigin()}${pagePath}`;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--page-bg)] text-foreground">
@@ -356,6 +360,9 @@ export default async function AgentListingPage({
             plans={plans}
             related={related}
             chatHref={chatHref}
+            // A draft preview has no share button: it is a page one person
+            // can see.
+            share={published ? { url: shareUrl, imagePath: `${pagePath}/opengraph-image/card` } : null}
           />
         )}
       </main>
@@ -381,11 +388,13 @@ function Listing({
   plans,
   related,
   chatHref,
+  share,
 }: {
   listing: PublicListing;
   plans: AgentPlan[];
   related: AgentCardData[];
   chatHref: string;
+  share: { url: string; imagePath: string } | null;
 }) {
   // "From $5/mo" beside the button, because the one thing somebody wants next
   // to a call to action is the smallest number they could pay. The free tier
@@ -425,6 +434,13 @@ function Listing({
                 Start using it
                 <ArrowRight className="h-3.5 w-3.5" />
               </LinkButton>
+              {share && (
+                <ShareButton
+                  url={share.url}
+                  text={`${listing.displayName} by ${listing.operatorName}${listing.summary ? ` - ${listing.summary}` : ""}`}
+                  imageSrc={share.imagePath}
+                />
+              )}
               <span className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground">
                 {priceLabel ?? listing.pricingNote ?? "Pricing not stated"}
               </span>

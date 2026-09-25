@@ -103,7 +103,13 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
         label="Your payment processor"
         action={
           <Badge tone={live ? "ok" : endpoint ? "wait" : "neutral"} dot={live}>
-            {live ? "Receiving" : endpoint ? "Waiting for events" : "Not connected"}
+            {live
+              ? "Receiving"
+              : endpoint?.hasSigningSecret
+                ? "Ready - no payment yet"
+                : endpoint
+                  ? "Needs the signing secret"
+                  : "Not connected"}
           </Badge>
         }
       />

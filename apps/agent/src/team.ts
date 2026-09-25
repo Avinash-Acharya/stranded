@@ -1115,14 +1115,17 @@ export class TeamDO extends Agent<Env> {
     ) {
       return { ok: false, reason: "out_of_credit" };
     }
-    let consumed: ConsumeResult | null = null;
-    if (input.endUserId !== null && teamAgents.isAgentMetered(sql, input.definitionName)) {
-      consumed = consumeRunRow(sql, { endUserId: input.endUserId, agentName: input.definitionName });
-      if (!consumed.allowed) return { ok: false, reason: "out_of_runs", consumed };
-    }
     const member =
       input.endUserId !== null &&
       sql`SELECT 1 FROM member_end_user WHERE end_user_id = ${input.endUserId}`.length > 0;
+    // A member is the operator, not a customer: their own pricing does not
+    // apply to them (25 Sep 2026). Metering them locked the builder out of
+    // "try it as a customer" the moment they saved a tier.
+    let consumed: ConsumeResult | null = null;
+    if (input.endUserId !== null && !member && teamAgents.isAgentMetered(sql, input.definitionName)) {
+      consumed = consumeRunRow(sql, { endUserId: input.endUserId, agentName: input.definitionName });
+      if (!consumed.allowed) return { ok: false, reason: "out_of_runs", consumed };
+    }
     recordBillableRun(sql, member ? null : input.endUserId);
     return { ok: true, consumed };
   }
