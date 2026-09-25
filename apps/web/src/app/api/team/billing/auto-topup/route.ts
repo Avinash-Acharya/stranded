@@ -129,9 +129,12 @@ export async function PATCH(request: Request) {
   const body = await request.json<{ subscriptionId?: unknown }>().catch(() => ({}) as { subscriptionId?: unknown });
   if (typeof body.subscriptionId !== "string" || !body.subscriptionId) return bad("subscriptionId required");
   const sub = await readMandate(env, body.subscriptionId);
-  const armed = sub?.status === "active" && sub.organizationId === minted.teamId;
+  const ours = sub?.organizationId === minted.teamId;
+  const armed = ours && sub?.status === "active";
   if (armed) await attachMandate(env.DB, { organizationId: minted.teamId, subscriptionId: body.subscriptionId });
-  return Response.json({ armed, status: sub?.status ?? null });
+  // `paid` lets the setup wall through while Dodo is still activating the
+  // mandate; the `subscription.active` webhook arms it when it lands.
+  return Response.json({ armed, paid: ours && (armed || sub?.paid === true), status: sub?.status ?? null });
 }
 
 /**

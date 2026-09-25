@@ -187,18 +187,25 @@ export async function createMandateCheckout(
 export async function readMandate(
   env: CloudflareEnv,
   subscriptionId: string,
-): Promise<{ status: string; organizationId: string | null } | null> {
+): Promise<{ status: string; organizationId: string | null; paid: boolean } | null> {
   if (!env.DODO_API_KEY) return null;
+  const init = { headers: { Authorization: `Bearer ${env.DODO_API_KEY}` }, signal: AbortSignal.timeout(10_000) };
+  const id = encodeURIComponent(subscriptionId);
   try {
-    const res = await fetch(`${apiBase(env)}/subscriptions/${encodeURIComponent(subscriptionId)}`, {
-      headers: { Authorization: `Bearer ${env.DODO_API_KEY}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { status?: unknown; metadata?: { organizationId?: unknown } };
+    // The subscription sits at `pending` for a while after its first payment
+    // has already succeeded (measured 25 Sep 2026, test mode: 17 checks over
+    // ~30s, all pending, payment long done), so the payment is read too.
+    const [subRes, payRes] = await Promise.all([
+      fetch(`${apiBase(env)}/subscriptions/${id}`, init),
+      fetch(`${apiBase(env)}/payments?subscription_id=${id}`, init),
+    ]);
+    if (!subRes.ok) return null;
+    const body = (await subRes.json()) as { status?: unknown; metadata?: { organizationId?: unknown } };
+    const payments = payRes.ok ? ((await payRes.json()) as { items?: { status?: unknown }[] }).items ?? [] : [];
     return {
       status: typeof body.status === "string" ? body.status : "",
       organizationId: typeof body.metadata?.organizationId === "string" ? body.metadata.organizationId : null,
+      paid: payments.some((p) => p.status === "succeeded"),
     };
   } catch {
     return null;

@@ -474,31 +474,34 @@ export function PaymentWall({ agentName, onDone }: { agentName: string; onDone: 
     const url = new URL(window.location.href);
     const status = url.searchParams.get("status");
     const subscriptionId = url.searchParams.get("subscription_id");
-    for (const k of ["status", "subscription_id", "payment_id", "email"]) url.searchParams.delete(k);
-    window.history.replaceState(null, "", url);
     const paid = status !== null && !PAYMENT_FAILED.has(status);
-    if (status && !paid) setError("The payment didn't go through. Try again.");
-    // Ask Dodo directly instead of waiting for its webhook, which could take
-    // half a minute to arrive (25 Sep 2026).
-    const confirm = () =>
-      subscriptionId
-        ? fetch("/api/team/billing/auto-topup", {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ subscriptionId }),
-          }).catch(() => null)
-        : Promise.resolve(null);
+    if (status && !paid) {
+      setError("The payment didn't go through. Try again.");
+      for (const k of ["status", "subscription_id", "payment_id", "email"]) url.searchParams.delete(k);
+      window.history.replaceState(null, "", url);
+    }
+    // A successful return keeps its query string until the wall is passed, so
+    // a reload mid-confirm resumes confirming instead of asking to pay again.
+    // Dodo is asked directly (the webhook trails), and the wall opens on the
+    // PAYMENT succeeding - the mandate itself can sit at `pending` for a
+    // while after that, and the webhook arms it when it activates.
+    const confirm = async () => {
+      if (!subscriptionId) return false;
+      const res = await fetch("/api/team/billing/auto-topup", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ subscriptionId }),
+      }).catch(() => null);
+      const b = (await res?.json().catch(() => null)) as { paid?: boolean } | null;
+      return b?.paid === true;
+    };
     void (async () => {
-      if (paid) {
-        setConfirming(true);
-        await confirm();
-      }
-      let s = await read();
-      for (let i = 0; paid && !s.armed && i < 20; i++) {
+      if (paid) setConfirming(true);
+      for (let i = 0; paid && subscriptionId && i < 20; i++) {
+        if (await confirm()) return onDone();
         await new Promise((r) => setTimeout(r, 1500));
-        await confirm();
-        s = await read();
       }
+      const s = await read();
       setConfirming(false);
       if (s.armed) onDone();
       else if (paid) setError("Dodo hasn't confirmed the payment yet. Refresh in a minute.");
