@@ -46,6 +46,9 @@ describe("setup journey", () => {
   it("gives the model the real menu, with coming-soon items marked unavailable", () => {
     const text = setupGuideInstructions(false);
     expect(text).toMatch(/knowledge base/);
+    expect(text).toMatch(/THE BUILDER'S SIDE/);
+    expect(text).toMatch(/THE CUSTOMER'S SIDE/);
+    expect(text).toMatch(/SOME FEATURES EXIST ON BOTH SIDES/);
     expect(text).toMatch(/NOT available yet: opening or browsing web pages, and running code/);
   });
 });

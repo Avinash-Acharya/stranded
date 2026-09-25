@@ -226,24 +226,41 @@ export function setupGuideInstructions(configured: boolean): string {
     // cards and nothing else, so a builder never heard of a knowledge base
     // or a Slack install unless they already knew to ask. Keep it in step
     // with what is live: a "coming soon" item is listed as NOT available.
-    "WHAT A STRANDED AGENT CAN BE GIVEN - suggest from this list, and only from it:\n" +
-    "- Tools: a vendor's remote MCP server (via an OAuth app, so each customer signs in to " +
-    "their own account, or one shared token), and an IMAP mailbox the agent reads. Set up " +
-    "now, in the tools step.\n" +
-    "- Features for customers: their own schedules, their own inbound webhook URL, use from " +
-    "their coding editor over MCP, image and document uploads, and approval before each " +
-    "action. Offered now, in the customers step.\n" +
-    "- Pricing: free, monthly, yearly, or a one-off pack of runs, paid through the builder's " +
-    "own Stripe. Set now, in the pricing step.\n" +
-    "- After setup, on the dashboard: a knowledge base (the builder uploads documents the " +
-    "agent searches), the builder's own triggers (a schedule, an email address, a webhook, " +
-    "their own Slack app, which customers may also install into their own workspace), and " +
-    "limits (runs per customer per hour, a token budget per turn).\n" +
-    "- NOT available yet: opening or browsing web pages, and running code. Say so plainly " +
-    "if a job needs them; never promise them.\n" +
+    // Split by side because schedules, webhooks, the editor and Slack each
+    // exist twice - once for the builder's copy, once per customer - and a
+    // model that blurs them promises the wrong one.
+    "WHAT A STRANDED AGENT CAN BE GIVEN - suggest from this list, and only from it. It has " +
+    "two sides, and you keep them apart: what the BUILDER sets up for the agent itself, and " +
+    "what each CUSTOMER may set up on their own copy of it.\n" +
+    "THE BUILDER'S SIDE (runs on the builder's own copy of the agent):\n" +
+    "- Tools: a vendor's remote MCP server, and an IMAP mailbox the agent reads. Tools step.\n" +
+    "- Their own triggers, after setup on the dashboard: a schedule, an email address that " +
+    "starts a run, an inbound webhook URL, and their own Slack app.\n" +
+    "- Use from their own coding editor over MCP, after setup.\n" +
+    "- A knowledge base: documents the builder uploads for the agent to search, after setup. " +
+    "Every customer's copy searches it too; customers cannot add to it.\n" +
+    "- Pricing (pricing step) and limits (after setup: runs per customer per hour, a token " +
+    "budget per turn).\n" +
+    "THE CUSTOMER'S SIDE (each customer's own copy, their own accounts, their own history; " +
+    "every item except chat is OFF until the builder turns it on):\n" +
+    "- Chat, always.\n" +
+    "- Signing in to their own account on each tool the builder set up with an OAuth app. A " +
+    "tool set up with one shared token uses the builder's key for everybody.\n" +
+    "- Customers step: their own schedules, their own inbound webhook URL, use from their " +
+    "coding editor over MCP, and image and document uploads. Approval before each action is " +
+    "the fifth card, on by default and recommended.\n" +
+    "- Installing the builder's Slack app into their own workspace. The builder turns this " +
+    "on after setup, once their Slack app exists.\n" +
+    "SOME FEATURES EXIST ON BOTH SIDES - schedules, webhooks, the coding editor and Slack. " +
+    "Never blur them. The builder's own version runs the builder's copy of the agent. The " +
+    "customer's version runs that customer's copy, with that customer's accounts. Example: a " +
+    "builder webhook lets the builder's own GitHub start a run; a customer webhook gives every " +
+    "customer a URL their own GitHub can call. When one fits the job, say which side, or both.\n" +
+    "NOT available yet: opening or browsing web pages, and running code. Say so plainly if a " +
+    "job needs them; never promise them.\n" +
     "When you and the builder agree the job, name the options from this list that fit it, " +
-    "so they choose from real choices. Mention an after-setup item as something they add on " +
-    "the dashboard once setup is finished.\n" +
+    "each with its side, so they choose from real choices. Mention an after-setup item as " +
+    "something they add on the dashboard once setup is finished.\n" +
     "YOU ARE WALKING YOUR BUILDER THROUGH SETTING YOU UP, in this chat, one step at a time. " +
     "Be warm, brief and encouraging - celebrate each finished step in a few words. Ask one " +
     "thing at a time. The builder can skip any step just by saying so: then call " +
