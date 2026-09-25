@@ -183,7 +183,7 @@ export function AgentPublicAddress({
       title={`Open ${href} - this agent's public listing`}
     >
       <span className="min-w-0 flex-1">
-        <span className="block text-[11px] text-muted-foreground">Live at</span>
+        <span className="block text-[11px] text-muted-foreground">Its page</span>
         <span className="block truncate font-mono text-[11px] text-foreground">{href}</span>
       </span>
       <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />

@@ -2003,6 +2003,33 @@ with a server-written reason (`explainDenials`), because the SDK's default
 - **Reviews.** An org member using their own agent as a customer had runs and
   so was "eligible" to review it. `/api/me/reviews` now refuses members.
 
+- **Paywall before the first message.** A customer on a charging agent with
+  no plan got the composer, typed "hi", and only the agent's refusal said it
+  costs money - which read as "it let me in without paying". The customer
+  chat now shows the operator's plans instead of the conversation until the
+  customer holds a plan. `admitTurn` still refuses on its own; the page is the
+  first impression, not the gate.
+- **Members are not metered.** Saving a tier locked the builder out of "try
+  it as a customer". `admitTurn` checks `member_end_user` before
+  `consumeRun`, and `/api/me/allowance` answers `metered: false` for members.
+- **Share.** The public page has a Share button (copy link, X, LinkedIn,
+  WhatsApp, Reddit, Facebook, email; a phone uses its own share sheet). Going
+  live opens the same panel with the card the link unfurls into, and the
+  Listing tab has Share too. Social title and description are padded from
+  listing facts to X's card lengths (`lib/share-copy.ts`), and the card image
+  adds what it works with, its rating and the page address.
+- **What a second agent shares with the first** (tested live, 25 Sep 2026).
+  Per ORG: model keys (the brain step is done already), the wallet, the saved
+  card and the auto top-up mandate (the payment wall passes by itself), the
+  Stripe endpoint and its signing secret, the mailbox credential (switched on
+  per agent), members, the hourly trigger cap, and the $2 bill - one customer
+  using two agents is one active customer. Per AGENT: instructions, tools and
+  their credentials, knowledge, tiers, listing, triggers, schedules,
+  customer grants, runs and reviews. The setup chat of the second agent knew
+  nothing of the first. The Stripe card now says it is shared, and "Make a new
+  URL" asks first, because rotating it from one agent's page breaks every
+  agent's payments.
+
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The

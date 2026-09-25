@@ -52,6 +52,7 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
   const [secret, setSecret] = useState("");
   const [portal, setPortal] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmRotate, setConfirmRotate] = useState(false);
 
   const query = useQuery({
     queryKey: QUERY_KEY,
@@ -137,6 +138,13 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
         Stripe is the one processor Stranded reads. It tells us when somebody pays you, so we
         can give them the runs they bought. We never call Stripe back, hold no key to your
         account, and cannot move your money — this is a one-way message from them to us.
+      </p>
+      {/* One endpoint per ORG, drawn on every agent's Pricing tab (25 Sep
+          2026). Said, because a second agent's builder otherwise reads it as
+          this agent's and may make a new URL, breaking the first agent's. */}
+      <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+        One endpoint for every agent in this org. Each tier&apos;s own checkout link says
+        which agent it pays for.
       </p>
 
       {!endpoint && (
@@ -269,21 +277,43 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
             </p>
           )}
 
-          {canManage && (
+          {canManage && !confirmRotate && (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={act.isPending}
-              onClick={() => {
-                setFreshUrl(null);
-                setCopied(false);
-                act.mutate({ action: "create" });
-              }}
+              onClick={() => setConfirmRotate(true)}
             >
               <RefreshCw className="h-3.5 w-3.5" />
               Make a new URL
             </Button>
+          )}
+          {canManage && confirmRotate && (
+            <div className="rounded-md border border-warn-line bg-warn-soft p-3">
+              <p className="text-[13px] leading-relaxed text-warn">
+                The current URL stops working at once, for every agent in this org. Payments
+                are not matched until you paste the new URL into Stripe.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={act.isPending}
+                  onClick={() => {
+                    setConfirmRotate(false);
+                    setFreshUrl(null);
+                    setCopied(false);
+                    act.mutate({ action: "create" });
+                  }}
+                >
+                  Make a new URL
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmRotate(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
           )}
         </div>
       )}

@@ -385,8 +385,9 @@ export function setupGuideInstructions(configured: boolean): string {
     "for each, one at a time. Then name, in one line, any of the five you did not offer, so " +
     "the builder can ask for one. When that is done, call mark_setup_step customers \"done\". " +
     "This is the LAST step in this chat. In the same reply, tell the builder in two short " +
-    "sentences that chat setup is finished: next they add $20 to their Stranded wallet " +
-    "(nothing is charged until their customers turn up, and it can be withdrawn), then their " +
+    "sentences that chat setup is finished: next, if their org has not funded its Stranded " +
+    "wallet yet, they add $20 once for all their agents (nothing is charged until their " +
+    "customers turn up, and it can be withdrawn), then their " +
     "dashboard walks them through the listing, pricing and a test as a customer before they " +
     "go live.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
