@@ -303,6 +303,7 @@ import {
   parseSetupJourney,
   setupGuideInstructions,
   SETUP_TURN_TOOLS,
+  drewCard,
   setupJourneyTools,
   SETUP_STEPS,
   withStep,
@@ -6479,7 +6480,8 @@ ${base}
     return {
       model: resolvedLlm.model,
       providerOptions: resolvedLlm.providerOptions,
-      stopWhen: policy.stopWhen,
+      // A setup turn also ends on the card it drew (setup-journey.ts, drewCard).
+      stopWhen: this.inSetupConversation() ? [...policy.stopWhen, drewCard] : policy.stopWhen,
       maxSteps: MAX_STEPS,
       activeTools,
       ...(gatedTools ? { tools: gatedTools } : {}),

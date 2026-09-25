@@ -120,53 +120,143 @@ export const SETUP_TURN_TOOLS: ReadonlySet<string> = new Set([
   "propose_config",
 ]);
 
-/** The builder's card tools, each refusing while an earlier step is open. */
-export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet => ({
-  request_connection: tool({
-    description:
-      "Show the builder a card, right here in the chat, that connects one tool this agent " +
-      "needs: a vendor's MCP server or the built-in IMAP inbox. The card takes the URL, " +
-      "lets the builder choose a token or their own OAuth app, and takes the secret itself - you never see it and must " +
-      "never ask for it in the chat. One card per call, one vendor at a time; wait for the " +
-      "receipt message before asking for the next.",
-    inputSchema: z.object({
-      vendorId: z
-        .string()
-        .nullable()
-        .describe(
-          "\"imap\" for the inbox tool, or null for any vendor (the builder pastes its MCP " +
-            "server URL and picks a token or their own OAuth app on the card).",
-        ),
-      label: z.string().describe("The vendor's name, e.g. \"Linear\""),
-      reason: z.string().describe("One short sentence: what this agent will use it for"),
+/** Which setup step a card tool call belongs to, or null for any other call. */
+function cardStep(toolName: string, input: unknown): SetupStep | null {
+  if (toolName === "propose_config") return "job";
+  if (toolName === "request_connection") return "tools";
+  if (toolName === "offer_to_customers") return "customers";
+  if (toolName === "show_setup_step") {
+    const step = (input as { step?: unknown } | null)?.step;
+    return step === "listing" || step === "test" || step === "pricing" ? step : null;
+  }
+  return null;
+}
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((p) => ((p as { type?: string }).type === "text" ? String((p as { text?: unknown }).text ?? "") : ""))
+    .join("");
+}
+
+/**
+ * WHERE EACH STEP'S CARDS STAND, read off the transcript the model is about to
+ * answer (25 Sep 2026). A step is OPEN when its latest card has no receipt
+ * after it, and ANSWERED once any of its cards got one. A receipt is a user
+ * message starting with ✓ that the cards post; it answers the card drawn most
+ * recently. "✓ Brain ..." is the model switch, not an answer to a card.
+ *
+ * What this stops, seen on preview: a GitHub Connect card drawn, the builder
+ * asking "whats to be done now?", and the model marking tools done and
+ * drawing three customer cards while GitHub was never connected.
+ */
+export function cardState(messages: ReadonlyArray<{ role: string; content: unknown }>): {
+  open: Set<SetupStep>;
+  answered: Set<SetupStep>;
+} {
+  const open = new Set<SetupStep>();
+  const answered = new Set<SetupStep>();
+  let last: SetupStep | null = null;
+  for (const m of messages) {
+    if (m.role === "assistant" && Array.isArray(m.content)) {
+      for (const part of m.content as Array<{ type?: string; toolName?: string; input?: unknown }>) {
+        if (part.type !== "tool-call" || !part.toolName) continue;
+        const step = cardStep(part.toolName, part.input);
+        if (step) {
+          open.add(step);
+          last = step;
+        }
+      }
+    } else if (m.role === "user") {
+      const text = messageText(m.content).trimStart();
+      if (last && text.startsWith("✓") && !text.startsWith("✓ Brain")) {
+        open.delete(last);
+        answered.add(last);
+        last = null;
+      }
+    }
+  }
+  return { open, answered };
+}
+
+/** Did the step that just finished draw a card? Then the turn ends there: the
+ *  card is the question, and the next word is the builder's. Also one model
+ *  call per card instead of two, which is what a free tier runs out of. */
+export function drewCard({
+  steps,
+}: {
+  steps: ReadonlyArray<{ toolResults?: ReadonlyArray<{ toolName: string; input?: unknown; output?: unknown }> }>;
+}): boolean {
+  return Boolean(
+    steps.at(-1)?.toolResults?.some((r) => {
+      const out = r.output as { shown?: boolean; incomplete?: boolean } | null | undefined;
+      return cardStep(r.toolName, r.input) !== null && out?.shown !== false && !out?.incomplete;
     }),
-    execute: async (input) => gated(journey, "tools", input),
-  }),
-  offer_to_customers: tool({
-    description:
-      "Ask the builder whether this agent's CUSTOMERS should get one feature, as a yes/no " +
-      "card. Only offer what fits the job. schedules: customers set their own recurring runs. " +
-      "webhooks: customers get their own inbound webhook URL. editor: customers can use the " +
-      "agent from their coding editor over MCP (spends the builder's model key unattended). " +
-      "uploads: customers can attach images and documents. approval: customers must approve " +
-      "each action the agent takes for them (on by default, recommended).",
-    inputSchema: z.object({
-      feature: z.enum(CUSTOMER_FEATURES),
-      reason: z.string().describe("One short sentence on why it fits or not for this job"),
+  );
+}
+
+const ONE_CARD =
+  "Not shown: one card at a time. A card is already on screen this turn - wait for the builder to answer it.";
+
+/** The builder's card tools, each refusing while an earlier step is open. The
+ *  set is built once per turn (Think calls getTools per turn), so `drawn` is
+ *  this turn's: a model calling three cards in one step gets the first. */
+export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet => {
+  let drawn = false;
+  const card = <T extends object>(step: SetupStep, input: T) => {
+    if (drawn) return { shown: false, error: ONE_CARD };
+    const result = gated(journey, step, input);
+    if (result.shown) drawn = true;
+    return result;
+  };
+  return {
+    request_connection: tool({
+      description:
+        "Show the builder a card, right here in the chat, that connects one tool this agent " +
+        "needs: a vendor's MCP server or the built-in IMAP inbox. The card takes the URL, " +
+        "lets the builder choose a token or their own OAuth app, and takes the secret itself - you never see it and must " +
+        "never ask for it in the chat. One card per call, one vendor at a time; wait for the " +
+        "receipt message before asking for the next.",
+      inputSchema: z.object({
+        vendorId: z
+          .string()
+          .nullable()
+          .describe(
+            "\"imap\" for the inbox tool, or null for any vendor (the builder pastes its MCP " +
+              "server URL and picks a token or their own OAuth app on the card).",
+          ),
+        label: z.string().describe("The vendor's name, e.g. \"Linear\""),
+        reason: z.string().describe("One short sentence: what this agent will use it for"),
+      }),
+      execute: async (input) => card("tools", input),
     }),
-    execute: async (input) => gated(journey, "customers", input),
-  }),
-  show_setup_step: tool({
-    description:
-      "Put the card for one later setup step in the chat. listing: a draft of the public " +
-      "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
-      "customer would. pricing: the pricing editor (free is a fine answer).",
-    inputSchema: z.object({
-      step: z.enum(["listing", "test", "pricing"]),
+    offer_to_customers: tool({
+      description:
+        "Ask the builder whether this agent's CUSTOMERS should get one feature, as a yes/no " +
+        "card. Only offer what fits the job. schedules: customers set their own recurring runs. " +
+        "webhooks: customers get their own inbound webhook URL. editor: customers can use the " +
+        "agent from their coding editor over MCP (spends the builder's model key unattended). " +
+        "uploads: customers can attach images and documents. approval: customers must approve " +
+        "each action the agent takes for them (on by default, recommended).",
+      inputSchema: z.object({
+        feature: z.enum(CUSTOMER_FEATURES),
+        reason: z.string().describe("One short sentence on why it fits or not for this job"),
+      }),
+      execute: async (input) => card("customers", input),
     }),
-    execute: async (input) => gated(journey, LATER_STEP[input.step], input),
-  }),
-});
+    show_setup_step: tool({
+      description:
+        "Put the card for one later setup step in the chat. listing: a draft of the public " +
+        "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
+        "customer would. pricing: the pricing editor (free is a fine answer).",
+      inputSchema: z.object({
+        step: z.enum(["listing", "test", "pricing"]),
+      }),
+      execute: async (input) => card(LATER_STEP[input.step], input),
+    }),
+  };
+};
 
 /** Built by the caller with the DO's own writer, so this file needs no SQL. */
 export function markSetupStepTool(
@@ -185,7 +275,19 @@ export function markSetupStepTool(
         step: z.enum(["job", "tools", "customers", "listing", "test", "pricing"]),
         status: z.enum(["done", "skipped"]),
       }),
-      execute: async ({ step, status }) => {
+      execute: async ({ step, status }, options) => {
+        const cards = cardState(options?.messages ?? []);
+        if (status === "done" && cards.open.has(step)) {
+          return {
+            recorded: false,
+            error:
+              `Not yet: the ${step} card above is still waiting for the builder. Wait for its ✓ ` +
+              `receipt. If they say they do not want it, call this with "skipped".`,
+          };
+        }
+        // Skipping the rest of a step whose cards were partly answered (GitHub
+        // connected, Linear declined) finished it - it is not a skipped step.
+        if (status === "skipped" && cards.answered.has(step)) status = "done";
         // In order, like the cards (25 Sep 2026): a model that marked
         // "pricing" first put the payment wall up before setup had begun.
         const first = blockingStep(journey(), step);

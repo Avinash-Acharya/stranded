@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   blockingStep,
+  cardState,
+  drewCard,
   markSetupStepTool,
   parseSetupJourney,
   SETUP_TURN_TOOLS,
@@ -64,5 +66,57 @@ describe("setup journey", () => {
     const names = [...Object.keys(setupJourneyTools(() => null)), ...Object.keys(markSetupStepTool(() => {}, () => null))];
     for (const name of [...names, "propose_config"]) expect(SETUP_TURN_TOOLS.has(name)).toBe(true);
     expect(SETUP_TURN_TOOLS.size).toBe(names.length + 1);
+  });
+
+  const card = (toolName: string, input: unknown = {}) => ({
+    role: "assistant",
+    content: [{ type: "tool-call", toolName, input }],
+  });
+  const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+
+  it("keeps a step open until its card gets a receipt", () => {
+    const github = [card("request_connection"), user("whats to be done now?")];
+    expect(cardState(github).open.has("tools")).toBe(true);
+    expect(cardState([...github, user("✓ Brain changed to x.")]).open.has("tools")).toBe(true);
+    const done = cardState([...github, user("✓ GitHub connected.")]);
+    expect(done.open.has("tools")).toBe(false);
+    expect(done.answered.has("tools")).toBe(true);
+  });
+
+  it("refuses to mark a step done while its card waits, and turns a partial skip into done", async () => {
+    const marked: string[] = [];
+    const j = {
+      active: true,
+      progress: { name: "done" as const, brain: "done" as const, job: "done" as const },
+    };
+    const t = markSetupStepTool((step, status) => marked.push(`${step}:${status}`), () => j).mark_setup_step!;
+    const run = (status: string, messages: unknown[]) =>
+      t.execute!({ step: "tools", status }, { toolCallId: "x", messages } as never) as Promise<{ recorded: boolean }>;
+    expect((await run("done", [card("request_connection")])).recorded).toBe(false);
+    const partial = [card("request_connection"), user("✓ GitHub connected."), card("request_connection")];
+    expect((await run("skipped", partial)).recorded).toBe(true);
+    expect(marked).toEqual(["tools:done"]);
+  });
+
+  it("draws one card per turn", async () => {
+    const j = {
+      active: true,
+      progress: { name: "done" as const, brain: "done" as const, job: "done" as const, tools: "done" as const },
+    };
+    const tools = setupJourneyTools(() => j);
+    const offer = (feature: string) =>
+      tools.offer_to_customers!.execute!({ feature, reason: "r" }, { toolCallId: feature, messages: [] } as never) as Promise<{
+        shown: boolean;
+      }>;
+    expect((await offer("webhooks")).shown).toBe(true);
+    expect((await offer("schedules")).shown).toBe(false);
+  });
+
+  it("ends a setup turn on a drawn card, not on a refused one", () => {
+    const step = (toolName: string, output: unknown) => ({ toolResults: [{ toolName, input: {}, output }] });
+    expect(drewCard({ steps: [step("offer_to_customers", { shown: true })] })).toBe(true);
+    expect(drewCard({ steps: [step("offer_to_customers", { shown: false })] })).toBe(false);
+    expect(drewCard({ steps: [step("propose_config", { incomplete: true })] })).toBe(false);
+    expect(drewCard({ steps: [step("mark_setup_step", { recorded: true })] })).toBe(false);
   });
 });
