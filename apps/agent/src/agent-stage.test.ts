@@ -8,7 +8,9 @@ describe("stageLabelForTool", () => {
 
   it("labels the other framework-provided context tools", () => {
     expect(stageLabelForTool("load_context")).toBe("Loading a skill…");
-    expect(stageLabelForTool("search_context")).toBe("Searching team knowledge…");
+    expect(stageLabelForTool("search_context")).toBe("Searching memory…");
+    expect(stageLabelForTool("search_knowledge")).toBe("Searching knowledge…");
+    expect(stageLabelForTool("tool_github_get_me")).toBe("Calling github_get_me…");
   });
 
   it("labels the app's own propose_config tool", () => {

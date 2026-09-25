@@ -25,10 +25,16 @@ export function stageLabelForTool(toolName: string): string {
     case "load_context":
       return "Loading a skill…";
     case "search_context":
-      return "Searching team knowledge…";
+      // Not "team knowledge": team memory is gone (23 Sep 2026); this is the
+      // conversation's own memory block.
+      return "Searching memory…";
+    case "search_knowledge":
+      return "Searching knowledge…";
     case "propose_config":
       return "Proposing a configuration change…";
     default:
-      return `Calling ${toolName}…`;
+      // MCP tools arrive as `tool_<vendor>_<name>`; the prefix is ours, not
+      // the tool's, and read "Calling tool_github_get_me…" (25 Sep 2026).
+      return `Calling ${toolName.replace(/^tool_/, "")}…`;
   }
 }
