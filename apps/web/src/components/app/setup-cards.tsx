@@ -457,11 +457,14 @@ export function PaymentWall({ agentName, onDone }: { agentName: string; onDone: 
   async function read() {
     const res = await fetch("/api/team/billing", { cache: "no-store" }).catch(() => null);
     const b = (await res?.json().catch(() => ({}))) as {
-      autoTopup?: { subscriptionId: string | null } | null;
+      autoTopup?: { active: boolean } | null;
       topupAvailable?: boolean;
       price?: string;
     } | undefined;
-    const next = { armed: Boolean(b?.autoTopup?.subscriptionId), available: Boolean(b?.topupAvailable), price: b?.price ?? "" };
+    // `active`, which is what /api/team/billing sends. This read
+    // `subscriptionId`, a field that route never had, so the wall could not
+    // see a mandate and asked a team that had paid to pay again (25 Sep 2026).
+    const next = { armed: b?.autoTopup?.active === true, available: Boolean(b?.topupAvailable), price: b?.price ?? "" };
     setState(next);
     return next;
   }
