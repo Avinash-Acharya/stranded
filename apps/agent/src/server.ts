@@ -3419,6 +3419,14 @@ export class StrandedAgent extends Think<Env> {
   // previously-connected vendor MCP server's tools are back.
   waitForMcpConnections = true;
 
+  // Think's stream-stall watchdog, which is OFF by default: a model call that
+  // never answers (a hung provider, a rate-limited retry that never came back)
+  // parked the turn with no error and no end, so the chat said "Thinking..."
+  // until something else woke the agent - seen on preview, 25 Sep 2026, for
+  // over six minutes after two Groq 429s. The gap it measures includes tool
+  // execution, so it sits a minute above the longest a tool call may take.
+  override chatStreamStallTimeoutMs = TOOL_CALL_TIMEOUT_MS + 60_000;
+
   // Block 8: set by getScheduledTasks()'s handler right before it submits a
   // scheduled turn, read and cleared by onChatResponse whenever it next
   // fires. Avoids inferring the run's origin from Think's internal
