@@ -3,8 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowUpRight, Check } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { agentTabHref } from "@/lib/agent-nav";
 import { customerAgentHref } from "@/lib/customer-nav";
@@ -123,11 +123,11 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
         title={`Before ${displayName} goes live`}
         description="Open each one, do it, and tick it. Going live lists it in the directory and makes its page public."
       >
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border rounded-lg border border-border">
           {items.map((i) => {
             const on = ticked.includes(i.key);
             return (
-              <li key={i.key} className="flex items-center gap-3">
+              <li key={i.key} className="flex items-center gap-3 px-4 py-3">
                 <button
                   type="button"
                   role="checkbox"
@@ -135,20 +135,23 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
                   aria-label={i.label}
                   onClick={() => setTicked((t) => (on ? t.filter((k) => k !== i.key) : [...t, i.key]))}
                   className={cn(
-                    "flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border",
-                    on ? "border-foreground bg-foreground text-background" : "border-border-strong",
+                    "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                    on ? "border-primary bg-primary text-primary-foreground" : "border-border-strong hover:border-foreground",
                   )}
                 >
-                  {on && <Check className="h-3.5 w-3.5" />}
+                  {on && <Check className="h-3 w-3" strokeWidth={3} />}
                 </button>
-                <span className="flex-1 text-[14px] text-foreground">{i.label}</span>
+                <span className={cn("flex-1 text-[14px]", on ? "text-muted-foreground" : "text-foreground")}>
+                  {i.label}
+                </span>
                 <Link
                   href={i.href}
                   target={i.key === "tried" ? "_blank" : undefined}
                   onClick={() => i.key !== "tried" && setOpen(false)}
-                  className="text-[13px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "shrink-0")}
                 >
                   Open
+                  {i.key === "tried" && <ArrowUpRight className="h-3.5 w-3.5" />}
                 </Link>
               </li>
             );
@@ -159,9 +162,14 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
             {error}
           </p>
         )}
-        <Button className="mt-5" disabled={!allTicked || busy} onClick={goLive}>
-          {busy ? "Going live…" : "Go live"}
-        </Button>
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <p className="text-[13px] text-muted-foreground">
+            {ticked.filter((k) => items.some((i) => i.key === k)).length} of {items.length} checked
+          </p>
+          <Button disabled={!allTicked || busy} onClick={goLive}>
+            {busy ? "Going live…" : "Go live"}
+          </Button>
+        </div>
       </Modal>
     </>
   );

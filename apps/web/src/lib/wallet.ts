@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 
@@ -69,6 +69,28 @@ export async function readWallet(
     .from(schema.walletEntry)
     .where(eq(schema.walletEntry.organizationId, organizationId));
   return summariseWallet(rows);
+}
+
+/** Whether a top-up has been credited since `since` - how the billing page
+ *  tells a recharge still being debited from one that already landed. */
+export async function toppedUpSince(
+  d1: D1Database,
+  organizationId: string,
+  since: Date,
+): Promise<boolean> {
+  const db = drizzle(d1, { schema });
+  const rows = await db
+    .select({ id: schema.walletEntry.id })
+    .from(schema.walletEntry)
+    .where(
+      and(
+        eq(schema.walletEntry.organizationId, organizationId),
+        eq(schema.walletEntry.kind, "topup"),
+        gte(schema.walletEntry.occurredAt, since),
+      ),
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** The movements behind the number, newest first - what a builder opens when

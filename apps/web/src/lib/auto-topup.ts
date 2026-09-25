@@ -91,13 +91,22 @@ export async function readAutoTopup(
  *  already theirs and only needs the handle filling in. */
 export async function armAutoTopup(
   d1: D1Database,
-  params: { organizationId: string; thresholdCents: number; amountCents: number },
+  params: {
+    organizationId: string;
+    thresholdCents: number;
+    amountCents: number;
+    /** Set when the checkout this arming leads to charges the first recharge
+     *  itself. Starts the cooldown, so the mandate going active before that
+     *  payment's credit lands cannot trigger a second, unattended charge. */
+    chargedAt?: Date;
+  },
 ): Promise<void> {
   const db = drizzle(d1, { schema });
   const values = {
     organizationId: params.organizationId,
     thresholdCents: params.thresholdCents,
     amountCents: params.amountCents,
+    ...(params.chargedAt ? { lastChargedAt: params.chargedAt, lastError: null } : {}),
   };
   await db
     .insert(schema.autoTopup)
@@ -107,7 +116,11 @@ export async function armAutoTopup(
       // The subscription is deliberately NOT cleared on a re-arm: a builder
       // changing their threshold has not revoked their mandate, and wiping
       // the handle would silently switch recharging off.
-      set: { thresholdCents: params.thresholdCents, amountCents: params.amountCents },
+      set: {
+        thresholdCents: params.thresholdCents,
+        amountCents: params.amountCents,
+        ...(params.chargedAt ? { lastChargedAt: params.chargedAt, lastError: null } : {}),
+      },
     });
 }
 
@@ -135,6 +148,26 @@ export async function attachMandate(
 export async function disarmAutoTopup(d1: D1Database, organizationId: string): Promise<void> {
   const db = drizzle(d1, { schema });
   await db.delete(schema.autoTopup).where(eq(schema.autoTopup.organizationId, organizationId));
+}
+
+/**
+ * Whether the wallet is already under `thresholdCents`, asked when arming so
+ * the first recharge can be taken in the checkout with the builder present.
+ * Unlike `maybeAutoTopUp` this does not need the usage read: the accrual only
+ * lowers what is left, so a balance under the trigger is under it regardless,
+ * and the builder is on Dodo's page choosing to pay.
+ */
+export async function underThreshold(
+  env: CloudflareEnv,
+  organizationId: string,
+  thresholdCents: number,
+): Promise<boolean> {
+  const [wallet, usage] = await Promise.all([
+    readWallet(env.DB, organizationId),
+    readMonthUsage(env, organizationId),
+  ]);
+  const accrued = usage.ok ? priceMonth(usage.usage).totalCents : 0;
+  return wallet.balanceCents - accrued < thresholdCents;
 }
 
 /** Record an attempt, successful or not, which also starts the cooldown. */

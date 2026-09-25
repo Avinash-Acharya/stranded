@@ -1932,6 +1932,19 @@ an LLM bill, only infra and margin. What is still open:
    withdraws before month end: the accrual is subtracted, but a race with
    turns in flight could slip a few cents.
 
+## A mandate charge on an Indian card lands two days later (25 Sep 2026)
+
+Dodo's India docs: a charge on an RBI e-mandate (Indian cards, UPI) is debited
+48 hours after it starts, plus up to 3 hours, and `payment.succeeded` fires
+only then. Observed on preview: auto top-up fired 82 s after "Turn on" and the
+payment sat in `processing`. A checkout with the builder present is instant.
+So: "Turn on" under the trigger takes the first recharge in the checkout
+(`underThreshold`, which also starts the cooldown so the mandate going active
+cannot fire a second charge); a manual top-up is always a checkout, never the
+mandate; the billing page shows a recharge still being debited
+(`autoTopup.pendingSince`). Unattended recharges still wait two days, so on an
+Indian card the threshold has to cover two days of spend.
+
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The

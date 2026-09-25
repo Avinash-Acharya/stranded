@@ -2,7 +2,7 @@ import { signAgentToken } from "@/lib/agent-token";
 import { memberEndUserIds } from "@/lib/customers";
 import { type MonthCharge, priceMonth } from "@/lib/pricing";
 import { capture as captureAnalytics } from "@/lib/analytics";
-import { findWalletEntry, readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
+import { findWalletEntry, readWallet, recordWalletEntry, toppedUpSince, type WalletSummary } from "@/lib/wallet";
 
 /**
  * LAYER 1's SETTLEMENT (21 Sep 2026) - the bridge between what the agent
@@ -255,11 +255,24 @@ export async function settleEveryWallet(
   return { teams: results.length, settled };
 }
 
+/** Longest a mandate charge can take to land: 48 hours plus Dodo's "up to
+ *  2-3 additional hours", with a margin. */
+const PENDING_RECHARGE_MS = 3 * 24 * 60 * 60 * 1000;
+
 export interface BillingOverview {
   wallet: WalletSummary;
   /** The team's automatic-recharge setting, or null when they have not armed
    *  one. Never carries the Dodo handle - that is ours, not the browser's. */
-  autoTopup: { thresholdCents: number; amountCents: number; active: boolean; lastError: string | null } | null;
+  autoTopup: {
+    thresholdCents: number;
+    amountCents: number;
+    active: boolean;
+    lastError: string | null;
+    /** When a recharge started that has not been credited yet. On an Indian
+     *  card that is up to ~51 hours (RBI pre-debit rule), so the page has to
+     *  say so or an empty wallet reads as a recharge that never fired. */
+    pendingSince: string | null;
+  } | null;
   /** The month in progress, so a builder can see the bill forming. Never
    *  charged - see `settleMonth`'s guard. */
   currentMonth: MonthUsageResult | null;
@@ -309,6 +322,14 @@ export async function getBillingOverview(
 
   const { readAutoTopup } = await import("@/lib/auto-topup");
   const arming = await readAutoTopup(env.DB, organizationId).catch(() => null);
+  // Only a live mandate can be mid-debit, and only for so long: past three
+  // days a charge that never credited has failed, and the webhook's
+  // `subscription.on_hold` is what reports that.
+  const since = arming?.subscriptionId && !arming.lastError ? arming.lastChargedAt : null;
+  const pending =
+    since !== null &&
+    now.getTime() - since.getTime() < PENDING_RECHARGE_MS &&
+    !(await toppedUpSince(env.DB, organizationId, since).catch(() => true));
 
   return {
     wallet,
@@ -321,6 +342,7 @@ export async function getBillingOverview(
           // page has to be able to say so rather than claim it is on.
           active: Boolean(arming.subscriptionId),
           lastError: arming.lastError,
+          pendingSince: pending && since ? since.toISOString() : null,
         }
       : null,
     currentMonth: usage.ok ? usage.usage : null,

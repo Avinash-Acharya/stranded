@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
@@ -37,6 +37,8 @@ type AutoTopup = {
   /** False while the mandate is still unapproved - see the route. */
   active: boolean;
   lastError: string | null;
+  /** A recharge started and not credited yet - see lib/billing.ts. */
+  pendingSince: string | null;
 };
 
 type BillingResponse = {
@@ -88,7 +90,6 @@ function BillingInner() {
   const [arming, setArming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
-  const [charged, setCharged] = useState<number | null>(null);
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawn, setWithdrawn] = useState<string | null>(null);
 
@@ -110,13 +111,7 @@ function BillingInner() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ amountCents }),
       });
-      const body = await res.json<{ checkoutUrl?: string | null; charged?: boolean; error?: string }>();
-      if (res.ok && body.charged) {
-        // Charged to the card already on file - no checkout to fill in.
-        setCharged(amountCents);
-        setTimeout(() => void refetch(), 4000);
-        return;
-      }
+      const body = await res.json<{ checkoutUrl?: string | null; error?: string }>();
       if (!res.ok || !body.checkoutUrl) {
         setError(body.error ?? "Could not start checkout.");
         return;
@@ -199,6 +194,15 @@ function BillingInner() {
 
   const balance = data?.wallet.balanceCents ?? 0;
   const auto = data?.autoTopup ?? null;
+
+  // A failed arming checkout leaves a row with no mandate behind, which would
+  // draw "Waiting" and "Turn off" under a banner saying "try again below".
+  // Only an unconfirmed row: a live mandate is never removed by a URL.
+  const deadArming = justArmed && payFailed && auto !== null && !auto.active;
+  useEffect(() => {
+    if (deadArming) void disarmAuto();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deadArming]);
   // THE GATE, SHOWN. The agent Worker makes this same comparison on every
   // turn against a mirrored copy of the balance, so a builder whose agents
   // have stopped answering can see why here rather than guessing. Computed
@@ -225,18 +229,6 @@ function BillingInner() {
           <p className="text-[13px]">
             Automatic recharge is being switched on. It shows as active here once the payment
             provider confirms your authorization.{" "}
-            <button type="button" className="underline" onClick={() => refetch()}>
-              Check again
-            </button>
-          </p>
-        </Card>
-      )}
-
-      {charged !== null && (
-        <Card className="mb-5 p-4">
-          <p className="text-[13px]">
-            Charging {money(charged)} to your card on file. Your balance updates as soon as the
-            payment provider confirms it, usually within a few seconds.{" "}
             <button type="button" className="underline" onClick={() => refetch()}>
               Check again
             </button>
@@ -387,6 +379,14 @@ function BillingInner() {
                       </>
                     )}
                   </p>
+                  {auto?.pendingSince && (
+                    <p className="mt-2 text-[13px] text-muted-foreground">
+                      A {money(auto.amountCents)} recharge started{" "}
+                      <LocalTime value={auto.pendingSince} />. Banks in India hold a
+                      card mandate charge for 48 hours before taking it, so it can take up to
+                      two days to reach your balance.
+                    </p>
+                  )}
                   {auto?.lastError && (
                     <p className="mt-2 text-[13px] text-err">
                       The last recharge did not go through. Check the card with your payment

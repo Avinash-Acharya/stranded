@@ -5,8 +5,10 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * A plain overlay dialog in the app's own idiom - a hard-bordered panel on
- * a hard offset shadow, no animation library.
+ * A plain overlay dialog in the app's own idiom - a hairline card on the
+ * `shadow-pop` lift, sentence-case title, no animation library. It wore the
+ * landing page's hard border, offset slab and uppercase title until
+ * 25 Sep 2026, six days after the rest of the app took them off.
  *
  * Deliberately not a `<dialog>` element and not a headless-ui dependency:
  * this app has no dialog anywhere else, and the two things a dialog has to
@@ -66,7 +68,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:p-8"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:p-8"
       // Only a click that both starts and ends on the backdrop closes it -
       // otherwise a text selection begun inside the panel and released
       // outside it would dismiss the dialog mid-drag.
@@ -81,16 +83,15 @@ export function Modal({
         aria-label={title}
         tabIndex={-1}
         className={cn(
-          "relative my-auto w-full max-w-2xl rounded-lg border-2 border-foreground bg-card outline-none",
-          "shadow-[6px_6px_0px_0px_var(--color-foreground)]",
+          "relative my-auto w-full max-w-2xl rounded-lg border border-border bg-card shadow-pop outline-none",
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-4 border-b-2 border-foreground bg-elevated px-5 py-4">
+        <div className="flex items-start justify-between gap-4 px-5 pb-1 pt-5">
           <div>
-            <h2 className="font-sans text-lg font-bold uppercase tracking-tight">{title}</h2>
+            <h2 className="text-[18px] font-semibold tracking-tight">{title}</h2>
             {description && (
-              <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
+              <p className="mt-1.5 text-[14px] leading-relaxed text-muted-foreground">
                 {description}
               </p>
             )}
@@ -99,7 +100,7 @@ export function Modal({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="-mr-1 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border-2 border-transparent text-muted-foreground transition-colors hover:border-foreground hover:text-foreground"
+            className="-mr-1.5 -mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </button>

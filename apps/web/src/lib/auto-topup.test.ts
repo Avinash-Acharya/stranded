@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { maybeAutoTopUp } from "./auto-topup";
+import { maybeAutoTopUp, underThreshold } from "./auto-topup";
 import * as billing from "./billing";
 import * as dodo from "./dodo";
 import * as wallet from "./wallet";
@@ -157,5 +157,23 @@ describe("maybeAutoTopUp", () => {
     );
     expect(result).toEqual({ acted: false, reason: "above threshold" });
     expect(charge).not.toHaveBeenCalled();
+  });
+});
+
+describe("underThreshold", () => {
+  // Decides whether "Turn on" takes the first recharge in the checkout. A
+  // wrong "no" leaves an empty wallet to an unattended mandate charge, which
+  // an Indian card debits two days later (25 Sep 2026).
+  it("is true for an empty wallet, even when the usage cannot be read", async () => {
+    vi.spyOn(wallet, "readWallet").mockResolvedValue({ balanceCents: 0, toppedUpCents: 0, spentCents: 0 });
+    vi.spyOn(billing, "readMonthUsage").mockResolvedValue({ ok: false, error: "unreachable" });
+    expect(await underThreshold(envWith(null), ORG, 1000)).toBe(true);
+  });
+
+  it("counts the month's accrual against the balance", async () => {
+    stub(5_000, 0, 20); // $50 less $40 accrued
+    expect(await underThreshold(envWith(null), ORG, 1500)).toBe(true);
+    stub(5_000, 0, 1);
+    expect(await underThreshold(envWith(null), ORG, 1500)).toBe(false);
   });
 });

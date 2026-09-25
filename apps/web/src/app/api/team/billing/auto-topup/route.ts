@@ -1,6 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
-import { armAutoTopup, attachMandate, disarmAutoTopup, readAutoTopup } from "@/lib/auto-topup";
+import { armAutoTopup, attachMandate, disarmAutoTopup, readAutoTopup, underThreshold } from "@/lib/auto-topup";
 import { createMandateCheckout, readMandate } from "@/lib/dodo";
 
 // ARM OR DISARM AUTOMATIC RECHARGE (21 Sep 2026). Layer 1.
@@ -77,20 +77,29 @@ export async function POST(request: Request) {
     return bad("The recharge has to be larger than the level that triggers it.");
   }
 
-  await armAutoTopup(env.DB, {
-    organizationId: minted.teamId,
-    thresholdCents,
-    amountCents,
-  });
-
   // ALREADY HOLDS A MANDATE? Then this was a change of threshold or amount,
   // not a new authorization, and sending the builder back through a hosted
   // checkout to re-approve something they already approved would be a worse
   // experience for no extra safety - the mandate they gave is the same one.
   const existing = await readAutoTopup(env.DB, minted.teamId);
   if (existing?.subscriptionId) {
+    await armAutoTopup(env.DB, { organizationId: minted.teamId, thresholdCents, amountCents });
     return Response.json({ ok: true, checkoutUrl: null });
   }
+
+  // ALREADY UNDER THE TRIGGER? Then take the first recharge in the checkout,
+  // with the builder present. Left to the mandate it is an unattended charge,
+  // and on an Indian card that is debited 48 hours after it starts (RBI
+  // pre-debit rule, Dodo's India docs) - so an empty wallet stayed empty for
+  // two days after "Turn on" (25 Sep 2026).
+  const chargeNow =
+    body.chargeNow === true || (await underThreshold(env, minted.teamId, thresholdCents));
+  await armAutoTopup(env.DB, {
+    organizationId: minted.teamId,
+    thresholdCents,
+    amountCents,
+    chargedAt: chargeNow ? new Date() : undefined,
+  });
 
   // Built from OUR origin, never from the body - an open redirect with a
   // payment page in front of it is still an open redirect. The setup wall
@@ -105,9 +114,9 @@ export async function POST(request: Request) {
   const result = await createMandateCheckout(env, {
     organizationId: minted.teamId,
     returnUrl,
-    // The setup wall charges the first recharge with the mandate, so the
-    // wallet is not empty when setup ends. Same amount, same band.
-    initialCents: body.chargeNow === true ? amountCents : undefined,
+    // The first recharge rides the mandate's checkout when the setup wall
+    // asks or the wallet is already under the trigger. Same amount, same band.
+    initialCents: chargeNow ? amountCents : undefined,
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   return Response.json({ ok: true, checkoutUrl: result.checkoutUrl });

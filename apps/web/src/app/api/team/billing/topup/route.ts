@@ -1,7 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
-import { readAutoTopup } from "@/lib/auto-topup";
-import { chargeOnDemand, createTopupCheckout } from "@/lib/dodo";
+import { createTopupCheckout } from "@/lib/dodo";
 
 // PUT MONEY IN THE WALLET (21 Sep 2026). Layer 1.
 //
@@ -51,23 +50,12 @@ export async function POST(request: Request) {
     );
   }
 
-  // CARD ALREADY ON FILE? Charge it (24 Sep 2026). A builder who approved a
-  // mandate at the setup wall was sent through a fresh hosted checkout and
-  // typed the card in again. The credit still arrives by the webhook, keyed
-  // on the payment id, exactly as below.
-  const mandate = await readAutoTopup(env.DB, minted.teamId).catch(() => null);
-  if (mandate?.subscriptionId) {
-    const charged = await chargeOnDemand(env, {
-      subscriptionId: mandate.subscriptionId,
-      amountCents,
-      organizationId: minted.teamId,
-    });
-    if (charged.ok) return Response.json({ charged: true, checkoutUrl: null });
-    // A declined saved card falls through to a checkout, where they can use another.
-  }
-
-  // Built from OUR origin, never from anything in the request. A return URL
-  // taken from a body is an open redirect with a payment page in front of it.
+  // ALWAYS A HOSTED CHECKOUT, never the mandate (25 Sep 2026). From 24 Sep a
+  // builder holding a mandate was charged on it to spare them typing the
+  // card again - but a mandate charge on an Indian card is debited 48 hours
+  // after it starts (RBI pre-debit rule, Dodo's India docs), so "Add $20" to
+  // unpause an agent took two days. With the builder present, the checkout
+  // is instant on every card.
   const returnUrl = new URL("/org/billing?topup=done", env.BETTER_AUTH_URL).toString();
 
   const result = await createTopupCheckout(env, {
