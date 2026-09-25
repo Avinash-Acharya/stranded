@@ -1776,9 +1776,11 @@ async function handleEndUserChatRequest(
     definitionName: identity.agentName,
     endUserId: identity.endUserId,
   };
+  // Marked before the claim, so a member's first visit is not announced as a
+  // new customer (`registerEndUserInstance` reads it).
+  await team.setMemberEndUser(identity.endUserId, identity.member);
   const capped = await claimEndUserInstance(team, instance);
   if (!capped.ok) return Response.json({ error: capped.error }, { status: capped.status });
-  await team.setMemberEndUser(identity.endUserId, identity.member);
 
   // No config to seed onto this instance: it reads the definition's own
   // profile at turn time instead of holding a copy (server.ts's

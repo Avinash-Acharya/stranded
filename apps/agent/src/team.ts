@@ -1930,7 +1930,9 @@ export class TeamDO extends Agent<Env> {
     this.ensureReady();
     agentInstances.registerInstance(this.sql.bind(this), instanceKey, definitionName, endUserId);
     // A customer's first time on an agent: "how many end users did we get,
-    // and on which agents" is a count of these.
+    // and on which agents" is a count of these. The team's own people trying
+    // their agent are not customers.
+    if (this.sql`SELECT 1 FROM member_end_user WHERE end_user_id = ${endUserId}`.length > 0) return;
     this.ctx.waitUntil(
       captureAnalytics(this.env, "stranded-agent", {
         event: "customer_joined",
