@@ -535,7 +535,7 @@ function Listing({
       <Band className="bg-sunken">
         <BandTitle>Getting started</BandTitle>
         <p className="mb-6 max-w-2xl text-[15px] leading-relaxed text-foreground/80">
-          Sign in with Google and you get your own copy of {listing.displayName} — its own
+          Sign in and you get your own copy of {listing.displayName} — its own
           memory of your work, your own connected accounts, and your own history. Nothing is
           shared with anyone else who uses it.
         </p>
@@ -925,11 +925,11 @@ function Pricing({
         ))}
       </div>
       {/* What the unit on those tiers actually means, before anybody buys
-          one (21 Sep 2026). A price per "run" reads as a price per message
-          until it is said otherwise. */}
+          one. Words-only answers stopped being free on 23 Sep 2026 (a
+          one-run pack was unlimited chat); this said they were until 25 Sep. */}
       <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-        A run is counted when the agent does something — reads an account, searches, writes,
-        fetches. Answering you in words is free, and so is a turn that fails.
+        A run is one message the agent answers, whether it replies in words or uses its
+        tools. A message that fails is not counted.
       </p>
       <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Billed by {listing.operatorName} through their own payment provider — Stranded never

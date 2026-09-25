@@ -12815,16 +12815,26 @@ export default {
       const summaryRpc = agent as unknown as {
         getConnectionSummary(): Promise<AgentConnectionSummary>;
       };
-      const [summary, config] = await Promise.all([
+      const [summary, config, offered] = await Promise.all([
         summaryRpc.getConnectionSummary(),
         agent.getAgentEditConfig(),
+        agent.listEnabledVendorIds(),
       ]);
       return Response.json({
         instructions: config.instructions,
         disclosure: buildDisclosure({
-          connectedVendorIds: summary.vendors
-            .filter((v) => v.state === "connected" || v.state === "ready")
-            .map((v) => v.id),
+          // What the builder connected AND what customers are asked to
+          // connect (25 Sep 2026). Only the first was listed, so an agent
+          // whose whole job is the customer's own GitHub told strangers it
+          // "reaches no other service".
+          connectedVendorIds: [
+            ...new Set([
+              ...summary.vendors
+                .filter((v) => v.state === "connected" || v.state === "ready")
+                .map((v) => v.id),
+              ...offered,
+            ]),
+          ],
           knownServers,
           tools: summary.tools,
           tasks: config.tasks,
