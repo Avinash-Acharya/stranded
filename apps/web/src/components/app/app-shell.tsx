@@ -205,7 +205,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { data: session } = authClient.useSession();
+  const { data: session, isPending: sessionPending } = authClient.useSession();
   const { data: org, isPending: orgPending } = authClient.useActiveOrganization();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -284,6 +284,15 @@ export function AppShell({
   // normal session too, and redirecting on that would bounce everyone to /org
   // on every navigation.
   const needsTeam = !!session && !orgPending && !org && !pathname.startsWith("/org");
+
+  // SIGNED OUT goes to /login, from here for the same reason: it was a
+  // per-page check, and Billing and every agent tab missed it - a signed-out
+  // visitor got the shell and a skeleton retrying 401s forever (25 Sep 2026).
+  // The path rides along so signing in lands back where they were.
+  const signedOut = !sessionPending && !session;
+  useEffect(() => {
+    if (signedOut) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+  }, [signedOut, pathname, router]);
 
   useEffect(() => {
     if (needsTeam) router.replace("/org");
