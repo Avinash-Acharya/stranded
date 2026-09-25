@@ -1,6 +1,7 @@
 import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
 import { CustomerDemoSection } from "@/components/landing/CustomerDemoSection";
+import { EarnSection } from "@/components/landing/EarnSection";
 import { ValueSection } from "@/components/landing/ValueSection";
 import { ThreeLinesSection } from "@/components/landing/ThreeLinesSection";
 import { PricingSection } from "@/components/landing/PricingSection";
@@ -32,6 +33,10 @@ export const metadata = {
 //   demo      the customer's own dashboard, playing itself. The claim above
 //             is about a SCREEN, and a sentence is the worst way to make a
 //             claim about a screen. Nobody has to touch it.
+//   earn      how the builder makes money: print-on-demand. They know the
+//             niche and bring the customers, we run the factory. Not a
+//             marketplace (owner, 25 Sep 2026) - we are filling the supply
+//             side, so this is told to builders before the machinery.
 //   skip      the two months that screen would have cost, priced in weeks,
 //             and the first "Start free" - with its companion link pointing
 //             DOWN into act two rather than out of the page.
@@ -76,6 +81,7 @@ export default function Home() {
           owns its own gutter. */}
       <main className="flex-grow bg-[var(--page-bg)]">
         <CustomerDemoSection />
+        <EarnSection />
         <ValueSection />
         <ThreeLinesSection />
         <PricingSection />

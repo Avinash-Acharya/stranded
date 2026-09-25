@@ -1983,6 +1983,26 @@ the vendor's error text carried the customer's GitHub login and query
 with a server-written reason (`explainDenials`), because the SDK's default
 "Tool call execution denied." was read as "not connected".
 
+## Go-live pass on preview (25 Sep 2026, evening)
+
+- **Saved card at top-up.** Dodo had the builder's card saved all along; a
+  checkout only shows saved methods when it names the customer. Both the
+  top-up and the mandate checkout now pass `customer_id`,
+  `show_saved_payment_methods` and the last billing address, read from the
+  org's latest Dodo payment (`returningPayer`), and only when the signed-in
+  builder made that payment - another admin must not see the owner's card and
+  address. On an Indian card the CVC is still asked; that is RBI, not us.
+- **Listing disclosure.** "What it can reach" listed only vendors the builder
+  had connected, so an agent built on the customer's own GitHub said it
+  reaches no other service. It now adds the vendors offered to customers
+  (`listEnabledVendorIds`). Setup saves every tool as a pasted URL, so every
+  server is `operator` by origin; the page says "added by", not "operated by",
+  because we know who added the address, not who runs it.
+- **Stale public copy.** The listing's pricing band still said words-only
+  answers were free (untrue since 23 Sep) and sign-in was Google only.
+- **Reviews.** An org member using their own agent as a customer had runs and
+  so was "eligible" to review it. `/api/me/reviews` now refuses members.
+
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The
@@ -2895,7 +2915,7 @@ section uses it rather than a fourth variant.
 ## 1. Navbar
 `components/landing/Navbar.tsx`
 
-Links: `See it` (#demo) · `Why` (#skip) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Pricing` (#pricing) · `Directory` (/directory) · `Docs` (/docs)
+Links: `See it` (#demo) · `Earn` (#earn) · `Why` (#skip) · `Build` (#build) · `Triggers` (#triggers) · `Connect` (#connect) · `Pricing` (#pricing) · `Directory` (/directory) · `Docs` (/docs)
 
 Signed out: `Log in` · button `Sign up`
 Signed in: button `Open app`
@@ -3007,6 +3027,41 @@ of it can drift alone. No projection, no benchmark, no customer count.
 | `0` | lines of code you write |
 
 Disclaimer under the window: `Illustration - a real screen, an invented conversation`
+
+---
+
+## 3b. How you make money
+`components/landing/EarnSection.tsx` · anchor `#earn`
+
+Added 25 Sep 2026 at the owner's request. **We are not a marketplace**: the
+builder built an agent for a niche they know, and their own audience trusts
+them more than a directory. The model is print-on-demand, and we are filling
+the supply side first, so builders are told this in act one, straight after
+the screen their customer gets. This block owns DISTRIBUTION; it carries no
+number, because the price is §5b's.
+
+Eyebrow: `How you make money`
+Headline: `Print on demand,` / _`for agents.`_
+Lead: `A print shop does not design the shirt or find the buyer. It prints, packs and ships, and is paid per shirt. You design the agent and bring the buyers; we do the rest.`
+
+Three cells (the third in the accent):
+
+1. **You know the niche.** — You built an agent for work you understand. The people who do that work already trust you more than any directory.
+2. **You bring the customers.** — Share your agent's own link - in your newsletter, your community, your client calls. They sign in, pay you on your own gateway, and get their own dashboard.
+3. **We run the factory.** — Hosting, sign-in, the paywall, the vault, every run. We earn only when one of your customers actually uses it, and never take a cut of what they pay you.
+
+Spanning cell, label `Not a marketplace`:
+
+> Your agent is listed, but a listing is not your sales team. Your audience is.
+
+Link: `What Stranded costs ↓` (#pricing)
+
+`landing-copy.test.ts` refuses any line promising that we find, bring or send
+a builder customers.
+
+The public agent page (`/<team>/<agent>`) points its logo at `/`, not the
+directory, and carries a `Make your own agent` link: a shared agent link is
+how most builders will first meet Stranded.
 
 ---
 

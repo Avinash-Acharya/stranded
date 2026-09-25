@@ -305,16 +305,24 @@ export default async function AgentListingPage({
       {published && <ListingJsonLd listing={published} plans={plans} />}
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-5 py-4">
-          <Link href="/directory" className="flex items-center gap-2 text-muted-foreground">
+          <Link href="/" className="flex items-center gap-2 text-muted-foreground">
             {/* Small, and on the left where a publisher's mark goes - not the
                 page's title. The name at the top of this page is the agent's;
-                ours is the one under it saying who is holding the coats. */}
+                ours is the one under it saying who is holding the coats. It
+                goes to the landing page, not the directory (owner, 25 Sep
+                2026): a shared agent link is how a builder meets Stranded, and
+                we are filling the supply side, not running a marketplace. */}
             <Image src="/logo.svg" alt="" width={18} height={18} className="dark:invert" />
             <span className="font-mono text-[11px] uppercase tracking-[0.2em] hover:text-foreground">
               Stranded
             </span>
           </Link>
-          <ThemeToggleIcon />
+          <div className="flex items-center gap-4">
+            <Link href="/" className="text-[13px] text-muted-foreground hover:text-foreground">
+              Make your own agent
+            </Link>
+            <ThemeToggleIcon />
+          </div>
         </div>
       </header>
 

@@ -47,6 +47,15 @@ describe("the landing page after the pivot", () => {
     expect(findingsFor(/team'?s? memory|shared with the team|shared memory/i)).toEqual([]);
   });
 
+  it("never promises the builder customers - they bring their own", () => {
+    // Not a marketplace (owner, 25 Sep 2026): the pitch is print-on-demand,
+    // where the builder's own audience is the distribution. A line saying we
+    // find or send them customers is a promise the product does not keep.
+    expect(
+      findingsFor(/we (?:find|bring|send) (?:you )?(?:customers|users|buyers)|get discovered|built-in audience/i),
+    ).toEqual([]);
+  });
+
   it("never links to a section that is no longer on the page", () => {
     // The capability grid was removed with its `#features` anchor. A nav row
     // pointing at a missing id scrolls nowhere and reports nothing.

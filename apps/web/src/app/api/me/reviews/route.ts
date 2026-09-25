@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createAuth } from "@/lib/auth";
 import { findEndUserTeamBySlug } from "@/lib/my-agents";
+import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { proxyToEndUserApi } from "@/lib/end-user-proxy";
 import { builderRecipients, notify } from "@/lib/notifications";
 import {
@@ -49,7 +50,11 @@ async function resolveCustomer(request: Request, teamSlug: string) {
     // is a customer of whom is not a fact this endpoint hands out.
     return { ok: false as const, status: 404, error: "not found" };
   }
-  return { ok: true as const, env, team, accountName: session.user.name ?? null };
+  // The org's own people use their agent as customers to test it, and those
+  // runs made them "eligible" - a builder could rate their own agent five
+  // stars (25 Sep 2026). A member is never a reviewer.
+  const member = (await memberOrgIdBySlug(env.DB, { userId: session.user.id, slug: teamSlug })) !== null;
+  return { ok: true as const, env, team, member, accountName: session.user.name ?? null };
 }
 
 /** How many runs this person has against this agent, from the operator's own
@@ -78,6 +83,9 @@ export async function GET(request: Request) {
     return Response.json({ error: resolved.error }, { status: resolved.status });
   }
   const { env, team } = resolved;
+  if (resolved.member) {
+    return Response.json({ eligible: false, runCount: 0, own: null, suggestedName: null, member: true });
+  }
   const [own, runs] = await Promise.all([
     readOwnReview(env.DB, {
       organizationId: team.organizationId,
@@ -119,6 +127,9 @@ export async function POST(request: Request) {
     return Response.json({ error: resolved.error }, { status: resolved.status });
   }
   const { env, team } = resolved;
+  if (resolved.member) {
+    return Response.json({ error: "You cannot review an agent your own org runs." }, { status: 403 });
+  }
   const existing = await readOwnReview(env.DB, {
     organizationId: team.organizationId,
     agentName: body.agent,
