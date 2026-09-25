@@ -445,9 +445,13 @@ export function CustomerFeatureCard({ feature, reason }: { feature: string; reas
  *  mandate the Billing page arms, with its defaults; the card itself only
  *  ever reaches Dodo. A team that already has one goes straight through, and
  *  so does a deployment where payments are not switched on. */
-export function PaymentWall({ onDone }: { onDone: () => void }) {
+/** Dodo's `status` on the return URL for a payment that did not happen. */
+const PAYMENT_FAILED = new Set(["failed", "cancelled", "expired"]);
+
+export function PaymentWall({ agentName, onDone }: { agentName: string; onDone: () => void }) {
   const [state, setState] = useState<{ armed: boolean; available: boolean; price: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function read() {
@@ -462,38 +466,48 @@ export function PaymentWall({ onDone }: { onDone: () => void }) {
     return next;
   }
 
+  // Payment happens in this tab, not a popup (owner, 25 Sep 2026): a popup
+  // that failed landed on the Billing page and the wall waited forever. Dodo
+  // sends the builder back here with `status` on the URL, and a failure shows
+  // this same card again with one line saying so.
   useEffect(() => {
-    void read().then((s) => {
+    const url = new URL(window.location.href);
+    const status = url.searchParams.get("status");
+    for (const k of ["status", "subscription_id", "payment_id", "email"]) url.searchParams.delete(k);
+    window.history.replaceState(null, "", url);
+    const paid = status !== null && !PAYMENT_FAILED.has(status);
+    if (status && !paid) setError("The payment didn't go through. Try again.");
+    void (async () => {
+      let s = await read();
+      // The webhook that arms the wallet can trail the redirect by seconds.
+      if (paid) setConfirming(true);
+      for (let i = 0; paid && !s.armed && i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 2500));
+        s = await read();
+      }
+      setConfirming(false);
       if (s.armed) onDone();
-    });
+      else if (paid) setError("Dodo hasn't confirmed the payment yet. Refresh in a minute.");
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function add() {
     setBusy(true);
     setError(null);
-    const popup = openBlankPopup();
     const res = await fetch("/api/team/billing/auto-topup", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ thresholdCents: 500, amountCents: 2000, chargeNow: true }),
+      body: JSON.stringify({ thresholdCents: 500, amountCents: 2000, chargeNow: true, setupAgent: agentName }),
     });
     const body = (await res.json().catch(() => ({}))) as { checkoutUrl?: string | null; error?: string };
     if (!res.ok || body.error) {
-      popup?.close();
       setBusy(false);
       setError(body.error ?? "Could not open Dodo Payments. Try again.");
       return;
     }
-    const ok = body.checkoutUrl
-      ? await runOAuthPopup(popup, body.checkoutUrl, async () => (await read()).armed)
-      : (popup?.close(), true);
-    setBusy(false);
-    if (!ok) {
-      setError("The payment window closed before it finished. Try again.");
-      return;
-    }
-    onDone();
+    if (body.checkoutUrl) window.location.href = body.checkoutUrl;
+    else onDone();
   }
 
   return (
@@ -503,8 +517,8 @@ export function PaymentWall({ onDone }: { onDone: () => void }) {
           <CreditCard className="h-5 w-5" />
         </span>
         <h2 className="mt-4 text-[18px] font-semibold tracking-tight">Add $20 to your wallet</h2>
-        {!state || state.armed ? (
-          <p className="mt-2 text-[14px] text-muted-foreground">One moment…</p>
+        {!state || state.armed || confirming ? (
+          <p className="mt-2 text-[14px] text-muted-foreground">{confirming ? "Confirming your payment…" : "One moment…"}</p>
         ) : state.available ? (
           <>
             {/* As few words as will do (owner, 25 Sep 2026): nothing is charged
@@ -517,7 +531,7 @@ export function PaymentWall({ onDone }: { onDone: () => void }) {
               Withdraw what&apos;s unused within 30 days. Tops up $20 when it drops below $5.
             </p>
             <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
-              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add $20"}
+              <CreditCard className="h-4 w-4" /> {busy ? "Opening Dodo Payments…" : "Add $20"}
             </Button>
           </>
         ) : (

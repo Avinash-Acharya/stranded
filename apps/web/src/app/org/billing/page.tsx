@@ -80,6 +80,9 @@ const KIND_LABEL: Record<string, string> = {
 function BillingInner() {
   const params = useSearchParams();
   const justPaid = params.get("topup") === "done";
+  // Dodo appends `status` to the return URL; a failed checkout came back here
+  // saying "being switched on" until 25 Sep 2026.
+  const payFailed = ["failed", "cancelled", "expired"].includes(params.get("status") ?? "");
   const justArmed = params.get("auto") === "armed";
   const [starting, setStarting] = useState<number | null>(null);
   const [arming, setArming] = useState(false);
@@ -211,7 +214,13 @@ function BillingInner() {
         description={data?.price ?? "What Stranded charges this team."}
       />
 
-      {justArmed && (
+      {(justArmed || justPaid) && payFailed && (
+        <Card className="mb-5 p-4">
+          <p className="text-[13px] text-err">The payment didn&apos;t go through. Nothing changed - try again below.</p>
+        </Card>
+      )}
+
+      {justArmed && !payFailed && (
         <Card className="mb-5 p-4">
           <p className="text-[13px]">
             Automatic recharge is being switched on. It shows as active here once the payment
@@ -235,7 +244,7 @@ function BillingInner() {
         </Card>
       )}
 
-      {justPaid && (
+      {justPaid && !payFailed && (
         <Card className="mb-5 p-4">
           <p className="text-[13px]">
             Thanks — your payment is on its way. The balance updates as soon as the payment

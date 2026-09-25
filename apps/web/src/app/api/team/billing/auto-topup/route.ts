@@ -44,9 +44,8 @@ export async function POST(request: Request) {
     return Response.json({ error: "owner or admin required" }, { status: 403 });
   }
 
-  const body = await request
-    .json<{ thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown }>()
-    .catch(() => ({}) as { thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown });
+  type Body = { thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown; setupAgent?: unknown };
+  const body = await request.json<Body>().catch(() => ({}) as Body);
   const thresholdCents = body.thresholdCents;
   const amountCents = body.amountCents;
 
@@ -94,8 +93,15 @@ export async function POST(request: Request) {
   }
 
   // Built from OUR origin, never from the body - an open redirect with a
-  // payment page in front of it is still an open redirect.
-  const returnUrl = new URL("/org/billing?auto=armed", env.BETTER_AUTH_URL).toString();
+  // payment page in front of it is still an open redirect. The setup wall
+  // pays in the same tab and comes back to its own chat (25 Sep 2026): the
+  // body names an agent, never a path, and it only ever lands in a query
+  // parameter on our own /onboarding.
+  const back =
+    typeof body.setupAgent === "string" && body.setupAgent
+      ? `/onboarding?agent=${encodeURIComponent(body.setupAgent)}`
+      : "/org/billing?auto=armed";
+  const returnUrl = new URL(back, env.BETTER_AUTH_URL).toString();
   const result = await createMandateCheckout(env, {
     organizationId: minted.teamId,
     returnUrl,

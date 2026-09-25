@@ -529,7 +529,7 @@ export function AgentSetupChat({
           </div>
         </div>
       )}
-      {showWall && <PaymentWall onDone={() => void finishSetup()} />}
+      {showWall && <PaymentWall agentName={agentName} onDone={() => void finishSetup()} />}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the
