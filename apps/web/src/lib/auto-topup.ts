@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { chargeOnDemand } from "./dodo";
 import { priceMonth } from "./pricing";
-import { readWallet } from "./wallet";
+import { readWallet, toppedUpSince } from "./wallet";
 import { readMonthUsage } from "./billing";
 
 /**
@@ -168,6 +168,29 @@ export async function underThreshold(
   ]);
   const accrued = usage.ok ? priceMonth(usage.usage).totalCents : 0;
   return wallet.balanceCents - accrued < thresholdCents;
+}
+
+/**
+ * Whether an automatic recharge that just landed is no longer wanted, and is
+ * refunded rather than kept (owner, 25 Sep 2026). On an Indian card it lands
+ * two days after it started, and in between the builder may have topped up
+ * by hand or switched recharging off. Dodo documents no way to stop a charge
+ * in flight, so the refund is the cancel.
+ *
+ * Kept when recharging is still on AND either nothing was topped up since it
+ * started or the wallet is still under the trigger without it. Ask BEFORE
+ * this payment is credited, or it counts as its own top-up.
+ */
+export async function autoChargeUnwanted(
+  env: CloudflareEnv,
+  organizationId: string,
+  startedAt: Date | null,
+): Promise<boolean> {
+  const row = await readAutoTopup(env.DB, organizationId);
+  if (!row) return true;
+  const since = startedAt ?? row.lastChargedAt;
+  if (!since || !(await toppedUpSince(env.DB, organizationId, since))) return false;
+  return !(await underThreshold(env, organizationId, row.thresholdCents));
 }
 
 /** Record an attempt, successful or not, which also starts the cooldown. */

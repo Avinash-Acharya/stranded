@@ -384,7 +384,8 @@ function BillingInner() {
                       A {money(auto.amountCents)} recharge started{" "}
                       <LocalTime value={auto.pendingSince} />. Banks in India hold a
                       card mandate charge for 48 hours before taking it, so it can take up to
-                      two days to reach your balance.
+                      two days to reach your balance. Top up by hand or turn this off before
+                      then and it is refunded when it lands.
                     </p>
                   )}
                   {auto?.lastError && (

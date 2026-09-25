@@ -224,6 +224,9 @@ export async function readMandate(
  * against double-CHARGING is the caller's cooldown, which is a different
  * problem and solved in a different place on purpose.
  */
+/** `metadata.source` on an unattended recharge - see `autoChargeUnwanted`. */
+export const AUTO_TOPUP_SOURCE = "auto-topup";
+
 export async function chargeOnDemand(
   env: CloudflareEnv,
   params: { subscriptionId: string; amountCents: number; organizationId: string },
@@ -241,7 +244,8 @@ export async function chargeOnDemand(
           product_description: "Stranded credit (automatic top-up)",
           // Same binding as the manual path - the webhook has no session and
           // this is the only reason it can tell whose wallet to credit.
-          metadata: { organizationId: params.organizationId },
+          // `source` lets it refund a charge a manual top-up overtook.
+          metadata: { organizationId: params.organizationId, source: AUTO_TOPUP_SOURCE },
         }),
         signal: AbortSignal.timeout(10_000),
       },
@@ -383,6 +387,11 @@ export interface DodoEvent {
   reversalId: string | null;
   /** Refund or dispute events: the amount going back, in `currency`. */
   reversalAmountCents: number | null;
+  /** A payment `chargeOnDemand` started with nobody present. */
+  autoTopup: boolean;
+  /** When Dodo created the payment - for a mandate charge on an Indian card,
+   *  two days before it succeeds. */
+  createdAt: Date | null;
 }
 
 /**
@@ -476,6 +485,11 @@ export async function verifyDodoWebhook(params: {
             ? data.dispute_id
             : null,
       reversalAmountCents: typeof data.amount === "number" ? data.amount : null,
+      autoTopup: metadata.source === AUTO_TOPUP_SOURCE,
+      createdAt:
+        typeof data.created_at === "string" && !Number.isNaN(Date.parse(data.created_at))
+          ? new Date(data.created_at)
+          : null,
     },
   };
 }

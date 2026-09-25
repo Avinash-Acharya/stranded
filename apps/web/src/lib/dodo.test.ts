@@ -102,6 +102,8 @@ describe("verifyDodoWebhook", () => {
       subscriptionId: null,
       reversalId: null,
       reversalAmountCents: null,
+      autoTopup: false,
+      createdAt: null,
     });
   });
 
@@ -257,6 +259,8 @@ describe("creditableCents", () => {
     subscriptionId: null,
     reversalId: null,
     reversalAmountCents: null,
+    autoTopup: false,
+    createdAt: null,
     ...over,
   });
 
@@ -298,7 +302,7 @@ describe("reversalCents", () => {
   const base = {
     id: "m", type: "refund.succeeded", organizationId: null, amountCents: null, taxCents: null,
     settlementAmountCents: null, settlementTaxCents: null, settlementCurrency: null,
-    paymentId: "pay_1", subscriptionId: null, reversalId: "ref_1",
+    paymentId: "pay_1", subscriptionId: null, reversalId: "ref_1", autoTopup: false, createdAt: null,
   };
   it("takes back a partial USD refund, capped at what was credited", () => {
     expect(reversalCents({ ...base, currency: "USD", reversalAmountCents: 500 }, 1500)).toBe(500);

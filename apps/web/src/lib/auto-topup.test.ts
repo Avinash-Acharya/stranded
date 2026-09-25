@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { maybeAutoTopUp, underThreshold } from "./auto-topup";
+import { autoChargeUnwanted, maybeAutoTopUp, underThreshold } from "./auto-topup";
 import * as billing from "./billing";
 import * as dodo from "./dodo";
 import * as wallet from "./wallet";
@@ -175,5 +175,42 @@ describe("underThreshold", () => {
     expect(await underThreshold(envWith(null), ORG, 1500)).toBe(true);
     stub(5_000, 0, 1);
     expect(await underThreshold(envWith(null), ORG, 1500)).toBe(false);
+  });
+});
+
+describe("autoChargeUnwanted", () => {
+  // Decides whether a recharge that landed two days after it started is
+  // refunded. A wrong "yes" takes back money a builder needs; a wrong "no"
+  // keeps a charge they overtook by hand.
+  const armed = {
+    organizationId: ORG,
+    subscriptionId: "sub_1",
+    thresholdCents: 1000,
+    amountCents: 2500,
+    lastChargedAt: new Date("2026-09-25T14:22:38Z"),
+    lastError: null,
+  };
+  const started = new Date("2026-09-25T14:22:39Z");
+
+  it("refunds when recharging was switched off in the meantime", async () => {
+    expect(await autoChargeUnwanted(envWith(null), ORG, started)).toBe(true);
+  });
+
+  it("keeps it when nothing was topped up by hand", async () => {
+    vi.spyOn(wallet, "toppedUpSince").mockResolvedValue(false);
+    stub(0, 0, 0);
+    expect(await autoChargeUnwanted(envWith(armed), ORG, started)).toBe(false);
+  });
+
+  it("refunds when a manual top-up already lifted the wallet over the trigger", async () => {
+    vi.spyOn(wallet, "toppedUpSince").mockResolvedValue(true);
+    stub(2_000, 0, 0);
+    expect(await autoChargeUnwanted(envWith(armed), ORG, started)).toBe(true);
+  });
+
+  it("keeps it when the manual top-up was too small to lift it", async () => {
+    vi.spyOn(wallet, "toppedUpSince").mockResolvedValue(true);
+    stub(500, 0, 0);
+    expect(await autoChargeUnwanted(envWith(armed), ORG, started)).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import {
   PROVIDER_ERROR_BODY_LIMIT,
   describeProviderError,
   extractProviderMessage,
+  isToolCallRejection,
   providerErrorLog,
   redactUrl,
   turnErrorText,
@@ -201,5 +202,22 @@ describe("turnErrorText", () => {
     expect(turnErrorText("You exceeded your current quota.")).toBe(
       "You exceeded your current quota.",
     );
+  });
+});
+
+describe("isToolCallRejection", () => {
+  it("matches Groq refusing a tool the model invented, and nothing else", () => {
+    // The exact message logged on preview, 25 Sep 2026.
+    const groq = blankApiCallError({
+      statusCode: 400,
+      message:
+        "Tool call validation failed: tool call validation failed: attempted to call tool 'ask_question' which was not in request.tools",
+    });
+    expect(isToolCallRejection(groq)).toBe(true);
+    expect(isToolCallRejection(blankApiCallError({ statusCode: 400, responseBody: '{"error":{"code":"tool_use_failed"}}' }))).toBe(true);
+    // A bad request for any other reason is not retried.
+    expect(isToolCallRejection(blankApiCallError({ statusCode: 400, message: "context length exceeded" }))).toBe(false);
+    expect(isToolCallRejection(blankApiCallError({ statusCode: 429, message: "tool call validation failed" }))).toBe(false);
+    expect(isToolCallRejection(new Error("tool call validation failed"))).toBe(false);
   });
 });

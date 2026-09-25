@@ -209,6 +209,28 @@ export function describeProviderError(error: unknown): string | null {
   return parts.join(" ");
 }
 
+/**
+ * The provider refused the MODEL'S OWN tool call: it named a tool it was
+ * never given. Groq validates tool calls server-side and answers 400
+ * `tool_use_failed` (25 Sep 2026: openai/gpt-oss-20b inventing
+ * `ask_question` in a setup chat). The request was fine, so sending it again
+ * usually works - sampling takes a different path.
+ */
+export function isToolCallRejection(error: unknown): boolean {
+  const facts = factsOf(error);
+  if (!facts || facts.statusCode !== 400) return false;
+  return /tool_use_failed|tool call validation failed/i.test(`${facts.message ?? ""} ${facts.responseBody ?? ""}`);
+}
+
+/** What the builder reads when the retry did not help either. */
+export function toolCallRejectionText(modelId: string): string {
+  return (
+    `Your model (${modelId}) tried to use a tool this agent does not have, so the provider ` +
+    "refused its reply. Smaller models do this now and then. Send your message again, or pick " +
+    "a stronger model for this agent."
+  );
+}
+
 /** An error that keeps every field the SDK put on the original (so anything
  *  downstream reading `statusCode` still can) while carrying a message a
  *  person can read. */

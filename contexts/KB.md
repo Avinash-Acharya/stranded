@@ -1943,7 +1943,11 @@ So: "Turn on" under the trigger takes the first recharge in the checkout
 cannot fire a second charge); a manual top-up is always a checkout, never the
 mandate; the billing page shows a recharge still being debited
 (`autoTopup.pendingSince`). Unattended recharges still wait two days, so on an
-Indian card the threshold has to cover two days of spend.
+Indian card the threshold has to cover two days of spend. Dodo documents no
+way to stop a charge in flight, so one that lands after the builder topped up
+by hand (and no longer needs it) or switched recharging off is credited and
+refunded straight back (`autoChargeUnwanted`, owner's call). Only charges
+tagged `metadata.source = "auto-topup"`, which started 25 Sep 2026.
 
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche

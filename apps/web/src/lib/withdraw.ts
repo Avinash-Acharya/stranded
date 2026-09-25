@@ -53,6 +53,29 @@ export function pickRefunds(payments: TopupPayment[], availableCents: number, no
   return picked;
 }
 
+/**
+ * Refund one credited top-up in full and debit it under `withdraw:<id>`, so
+ * `refund.failed` gives it back and a later Withdraw skips it. Shared with
+ * the webhook refunding an automatic recharge nobody wants any more.
+ */
+export async function refundTopup(
+  env: CloudflareEnv,
+  organizationId: string,
+  payment: { paymentId: string; amountCents: number },
+  note: string,
+): Promise<boolean> {
+  const res = await refundPayment(env, payment.paymentId);
+  if (!res.ok) return false;
+  await recordWalletEntry(env.DB, {
+    organizationId,
+    amountCents: -payment.amountCents,
+    kind: "refund",
+    note,
+    entryKey: `withdraw:${payment.paymentId}`,
+  });
+  return true;
+}
+
 export type WithdrawResult =
   | { ok: true; refundedCents: number; keptCents: number }
   | { ok: false; error: string };
@@ -87,18 +110,11 @@ export async function withdraw(env: CloudflareEnv, organizationId: string, now =
 
   let refunded = 0;
   for (const p of picks) {
-    const res = await refundPayment(env, p.paymentId);
     // Dodo refuses a payment that is already refunded or disputed; skip it
     // rather than fail the rest.
-    if (!res.ok) continue;
-    await recordWalletEntry(env.DB, {
-      organizationId,
-      amountCents: -p.amountCents,
-      kind: "refund",
-      note: `Withdrawn: refund of Dodo payment ${p.paymentId}`,
-      entryKey: `withdraw:${p.paymentId}`,
-    });
-    refunded += p.amountCents;
+    if (await refundTopup(env, organizationId, p, `Withdrawn: refund of Dodo payment ${p.paymentId}`)) {
+      refunded += p.amountCents;
+    }
   }
   const balance = await syncBillingCredit(env, organizationId).catch(() => overview.wallet.balanceCents - refunded);
   return { ok: true, refundedCents: refunded, keptCents: Math.max(0, balance) };

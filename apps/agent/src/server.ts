@@ -24,6 +24,8 @@ import {
 } from "./llm-effort";
 import {
   describeProviderError,
+  isToolCallRejection,
+  toolCallRejectionText,
   providerErrorLog,
   turnErrorText,
   withReadableMessage,
@@ -828,6 +830,12 @@ function builderModeInstructions(
   "call it on a greeting or before you know the job - a call with nothing real to propose " +
   "(no instructions, no tools, no tasks) wastes a turn and produces nothing useful; ask what " +
   "the agent should do first. " +
+  // Live-caught 25 Sep 2026: "check my github" was answered with "what
+  // specifically?" twice, then "everything" - the builder had said the job
+  // and was asked for it again.
+  "Once the user has named the job, a broad answer (\"everything\", \"all of it\") is " +
+  "an answer: propose a sensible default that covers the usual cases and let them trim it " +
+  "in the review. Never ask the same question twice in different words. " +
   "propose_config never saves anything by itself; the user reviews and confirms the " +
   "proposal in the UI before anything is written.\n\n" +
   "Ask ONE question at a time. Never bundle two or more distinct questions (e.g. \"which " +
@@ -1293,26 +1301,30 @@ function withProviderErrorDetail(
     // and neither the chat bubble nor the runtime's stack trace carries.
     const log = providerErrorLog(error, { provider, modelId });
     if (log) console.error("[byok] provider call failed", log);
+    if (isToolCallRejection(error)) return withReadableMessage(error, toolCallRejectionText(modelId));
     const described = describeProviderError(error);
     return described ? withReadableMessage(error, described) : error;
+  };
+  // One retry when the provider refused the model's own tool call - see
+  // isToolCallRejection. Only one: a builder on a free tier (Groq's is 8,000
+  // tokens a minute) pays a whole prompt for every attempt.
+  const attempt = async <T>(call: () => PromiseLike<T>): Promise<T> => {
+    try {
+      return await call();
+    } catch (error) {
+      if (!isToolCallRejection(error)) throw explain(error);
+      try {
+        return await call();
+      } catch (again) {
+        throw explain(again);
+      }
+    }
   };
   return wrapLanguageModel({
     model,
     middleware: {
-      wrapGenerate: async ({ doGenerate }) => {
-        try {
-          return await doGenerate();
-        } catch (error) {
-          throw explain(error);
-        }
-      },
-      wrapStream: async ({ doStream }) => {
-        try {
-          return await doStream();
-        } catch (error) {
-          throw explain(error);
-        }
-      },
+      wrapGenerate: ({ doGenerate }) => attempt(doGenerate),
+      wrapStream: ({ doStream }) => attempt(doStream),
     },
   });
 }

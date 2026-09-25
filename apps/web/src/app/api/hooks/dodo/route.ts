@@ -1,9 +1,10 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { capture as captureAnalytics } from "@/lib/analytics";
-import { attachMandate, disarmAutoTopup } from "@/lib/auto-topup";
+import { attachMandate, autoChargeUnwanted, disarmAutoTopup } from "@/lib/auto-topup";
 import { syncBillingCredit } from "@/lib/billing";
 import { creditableCents, reversalCents, verifyDodoWebhook } from "@/lib/dodo";
 import { findWalletEntry, recordWalletEntry } from "@/lib/wallet";
+import { refundTopup } from "@/lib/withdraw";
 
 // LAYER 1's WEBHOOK (21 Sep 2026) - Dodo telling us a builder paid US.
 //
@@ -171,6 +172,14 @@ export async function POST(request: Request) {
   // session - and comes back over a signature only Dodo can produce. A bad id
   // would credit a wallet nobody can spend, which the foreign key refuses
   // anyway, and the insert failing is the right outcome for that.
+  // An automatic recharge overtaken while it was in flight - see
+  // `autoChargeUnwanted`. Asked before the credit below, which would
+  // otherwise count as the top-up that overtook it.
+  const unwanted =
+    event.type === "payment.succeeded" && event.autoTopup && event.paymentId
+      ? await autoChargeUnwanted(env, event.organizationId, event.createdAt).catch(() => false)
+      : false;
+
   const credited = await recordWalletEntry(env.DB, {
     organizationId: event.organizationId,
     amountCents: creditCents,
@@ -180,6 +189,18 @@ export async function POST(request: Request) {
     // webhook id so an event without a payment id still cannot double.
     entryKey: `dodo:${event.paymentId ?? event.id}`,
   });
+
+  // Credited, then withdrawn, so the history shows both and `refund.failed`
+  // restores it like any withdrawal. Only on the first delivery: a
+  // redelivery finds the credit already there and leaves it to Withdraw.
+  if (credited && unwanted && event.paymentId) {
+    await refundTopup(
+      env,
+      event.organizationId,
+      { paymentId: event.paymentId, amountCents: creditCents },
+      `Automatic top-up refunded: overtaken by a manual top-up, or switched off, while Dodo payment ${event.paymentId} was in flight`,
+    ).catch(() => false);
+  }
 
   // MIRROR THE NEW BALANCE INTO THE GATE. Done here rather than left to the
   // next page view because this is the one moment a builder is watching: they
