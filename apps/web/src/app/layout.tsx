@@ -4,6 +4,7 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import { AnalyticsProvider } from "@/components/app/analytics-provider";
 import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
+import { POPUP_CLOSE_SCRIPT } from "@/lib/connect-popup";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
 import "./globals.css";
 
@@ -110,6 +111,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     >
       <head>
         <ThemeScript />
+        <script dangerouslySetInnerHTML={{ __html: POPUP_CLOSE_SCRIPT }} />
       </head>
       <body className="antialiased">
         <AnalyticsProvider />
