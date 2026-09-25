@@ -655,6 +655,14 @@ export class TeamDO extends Agent<Env> {
         PRIMARY KEY (month, end_user_id)
       )
     `;
+    // THE TEAM'S OWN PEOPLE, SEEN AS CUSTOMERS (25 Sep 2026). A builder or a
+    // teammate opening their agent as a customer to test it was billed as one
+    // active end user - $2 on their own invoice, and on an unfunded team a
+    // paused org. `web` knows membership (D1) and says so on the chat token;
+    // the connection records it here, and their runs bill as builder runs.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS member_end_user (end_user_id TEXT PRIMARY KEY)
+    `;
     // Is this agent metered at all? Off for every agent that exists today,
     // and it has to be: the check in beforeTurn refuses a customer with no
     // grant, so flipping this on for an agent whose builder never declared a
@@ -1112,8 +1120,20 @@ export class TeamDO extends Agent<Env> {
       consumed = consumeRunRow(sql, { endUserId: input.endUserId, agentName: input.definitionName });
       if (!consumed.allowed) return { ok: false, reason: "out_of_runs", consumed };
     }
-    recordBillableRun(sql, input.endUserId);
+    const member =
+      input.endUserId !== null &&
+      sql`SELECT 1 FROM member_end_user WHERE end_user_id = ${input.endUserId}`.length > 0;
+    recordBillableRun(sql, member ? null : input.endUserId);
     return { ok: true, consumed };
+  }
+
+  /** Whether this customer is one of the team's own members - see the table.
+   *  ponytail: rewritten on every chat connection, so someone removed from the
+   *  org is billed again from their next connection, not before. */
+  async setMemberEndUser(endUserId: string, member: boolean): Promise<void> {
+    this.ensureReady();
+    if (member) this.sql`INSERT OR IGNORE INTO member_end_user (end_user_id) VALUES (${endUserId})`;
+    else this.sql`DELETE FROM member_end_user WHERE end_user_id = ${endUserId}`;
   }
 
   /** The original name, kept so the webhook path reads the way it always did. */

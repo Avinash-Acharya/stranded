@@ -165,6 +165,9 @@ export interface EndUserIdentity {
   teamId: string;
   agentName: string;
   teamSlug: string | null;
+  /** A member of the team that runs the agent, testing it as a customer.
+   *  Checked by `web` against D1 at mint time; billed as a builder run. */
+  member: boolean;
 }
 
 export async function resolveEndUserIdentity(
@@ -202,6 +205,7 @@ export async function resolveEndUserIdentity(
       teamId: payload.teamId,
       agentName: payload.agentName,
       teamSlug: typeof payload.teamSlug === "string" ? payload.teamSlug : null,
+      member: payload.member === true,
     };
   } catch {
     return null;

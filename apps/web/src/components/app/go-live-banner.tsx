@@ -13,18 +13,29 @@ import { cn } from "@/lib/utils";
 // GOING LIVE IS A DASHBOARD DECISION (owner, 24 Sep 2026). Setup ends at the
 // payment wall with the agent unlisted, and this banner sits on top of every
 // page about that agent until the builder has checked each part and pressed
-// Go live. The ticks are the builder's own word, not a check we run - the
+// Go live. Since 25 Sep 2026 the listing, pricing and the test as a customer
+// happen HERE, not in the setup chat, and the checklist opens by itself the
+// first time the builder lands after the wallet popup. The ticks are the builder's own word, not a check we run - the
 // server's copy gate (listing route) still refuses a listing missing its copy.
 //
 // The query key sits under the Listing tab's ["agent-listing", name], so
 // publishing or taking down there invalidates this too.
 
 const CHECKS = [
-  { segment: "settings", label: "The job and its instructions" },
-  { segment: "connections", label: "The tools it connects to" },
-  { segment: "listing", label: "The listing a stranger reads" },
-  { segment: "pricing", label: "What customers pay" },
+  { segment: "listing", label: "Write the listing a stranger reads" },
+  { segment: "pricing", label: "Set what customers pay (free is fine)" },
+  { segment: "settings", label: "Check the job and its instructions" },
+  { segment: "connections", label: "Check the tools it connects to" },
 ] as const;
+
+const arrivalKey = (agentName: string) => `go-live-open:${agentName}`;
+
+/** Setup just ended: open the checklist on the page the builder lands on. */
+export function openGoLiveOnArrival(agentName: string) {
+  try {
+    window.sessionStorage.setItem(arrivalKey(agentName), "1");
+  } catch {}
+}
 
 export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: string; displayName: string; teamSlug: string }) {
   const queryClient = useQueryClient();
@@ -37,7 +48,15 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
       return Boolean(body.published);
     },
   });
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => {
+    try {
+      const arrived = window.sessionStorage.getItem(arrivalKey(agentName)) === "1";
+      window.sessionStorage.removeItem(arrivalKey(agentName));
+      return arrived;
+    } catch {
+      return false;
+    }
+  });
   // Kept for the session: "Open" leaves this page, and the builder comes back
   // to the ticks they already gave.
   const tickKey = `go-live-ticks:${agentName}`;
@@ -65,7 +84,7 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
 
   const items = [
     ...CHECKS.map((c) => ({ key: c.segment, label: c.label, href: agentTabHref(agentName, c.segment) })),
-    { key: "tried", label: "It works when you use it as a customer", href: customerAgentHref(teamSlug, agentName, "chat") },
+    { key: "tried", label: "Try it as a customer - it works", href: customerAgentHref(teamSlug, agentName, "chat") },
   ];
   const allTicked = items.every((i) => ticked.includes(i.key));
 
@@ -101,8 +120,8 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title={`Go live with ${displayName}`}
-        description="Open each part, check it, and tick it. Going live lists it in the directory and makes its page public."
+        title={`Before ${displayName} goes live`}
+        description="Open each one, do it, and tick it. Going live lists it in the directory and makes its page public."
       >
         <ul className="space-y-2">
           {items.map((i) => {

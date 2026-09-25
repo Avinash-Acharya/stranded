@@ -19,7 +19,7 @@ describe("setup journey", () => {
     const t = markSetupStepTool((step) => marked.push(step), () => j).mark_setup_step!;
     const run = (step: string) =>
       (t.execute as (i: unknown, o: unknown) => Promise<{ recorded: boolean }>)({ step, status: "skipped" }, {});
-    expect((await run("pricing")).recorded).toBe(false);
+    expect((await run("customers")).recorded).toBe(false);
     expect((await run("job")).recorded).toBe(true);
     expect(marked).toEqual(["job"]);
   });
@@ -30,14 +30,13 @@ describe("setup journey", () => {
     expect(blockingStep(j, "job")).toBeNull();
     const later = { active: true, progress: { name: "done" as const, job: "done" as const, tools: "skipped" as const } };
     expect(blockingStep(later, "customers")).toBeNull();
-    expect(blockingStep(later, "live")).toBe("customers");
-    expect(blockingStep(null, "live")).toBeNull();
+    expect(blockingStep(null, "customers")).toBeNull();
   });
 
   it("reads nothing, garbage and unknown steps as no journey or dropped", () => {
     expect(parseSetupJourney(undefined)).toBeNull();
     expect(parseSetupJourney("{not json")).toBeNull();
-    expect(parseSetupJourney(JSON.stringify({ active: true, progress: { job: "done", bogus: "done", tools: "meh" } }))).toEqual({
+    expect(parseSetupJourney(JSON.stringify({ active: true, progress: { job: "done", pricing: "done", tools: "meh" } }))).toEqual({
       active: true,
       progress: { job: "done" },
     });
@@ -46,7 +45,7 @@ describe("setup journey", () => {
   it("never downgrades a done step to skipped", () => {
     const j = { active: true, progress: { tools: "done" as const } };
     expect(withStep(j, "tools", "skipped").progress.tools).toBe("done");
-    expect(withStep(j, "listing", "skipped").progress.listing).toBe("skipped");
+    expect(withStep(j, "customers", "skipped").progress.customers).toBe("skipped");
   });
 
   it("tells the model never to collect secrets in the chat", () => {

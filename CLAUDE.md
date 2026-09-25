@@ -471,22 +471,25 @@ rules below — both closed, not up for reinterpretation.
   deletion with nobody able to reach it.
 - **Setup is one chat, and the model only ever draws cards** (23 Sep 2026, `setup-journey.ts`,
   `agent-setup-chat.tsx`). `/onboarding` asks for two names, then the agent walks its builder
-  through brain, job, tools, customer features, listing, test and pricing. Its setup
-  tools (`request_connection`, `offer_to_customers`, `show_setup_step`) return their input and
-  write nothing; the CARD writes through the same human-only route the dashboard uses and then
-  posts a receipt into the chat. A secret is typed into the locked composer and goes straight
-  to our API - it must never become a chat message. The journey lives in `agent_meta`
-  (`setupJourney`), is started at creation and ended at the payment wall; agents older than it never
-  have one. Customers get `request_connection` too, drawing their own Connect card (their
-  accounts only), exempt from approval because it acts on nothing. Steps: name, brain (the Keys form -
-  the builder picks model and effort, nothing is preselected), job, tools (URL + a token or
-  the builder's own OAuth app, which setup only SAVES - the builder signs in as a customer on the test step; the one-click catalog is hidden by `offeredVendors`, code kept),
-  customers, listing (category from the fixed `LISTING_CATEGORIES`, mirrored in both apps),
-  test, pricing. Tools and customers take several cards, so only the model marks them done.
-  After pricing (24 Sep 2026): a payment WALL with no skip (Dodo mandate for Stranded's own
-  bill), then the dashboard, where `GoLiveBanner` sits on every page of an unlisted agent
-  until the builder ticks each part and presses Go live. Onboarding draws no sidebar and no
-  top bar.
+  through brain, job, tools and customer features - **and nothing else** (owner, 25 Sep 2026:
+  listing, test and pricing left the chat). Its setup tools (`request_connection`,
+  `offer_to_customers`) return their input and write nothing; the CARD writes through the same
+  human-only route the dashboard uses and then posts a receipt into the chat. A secret is typed
+  into the locked composer and goes straight to our API - it must never become a chat message.
+  The journey lives in `agent_meta` (`setupJourney`), is started at creation and ended at the
+  payment wall; agents older than it never have one. Customers get `request_connection` too,
+  drawing their own Connect card (their accounts only), exempt from approval because it acts on
+  nothing. Steps: name, brain (the Keys form - the builder picks model and effort, nothing is
+  preselected), job, tools (URL + a token or the builder's own OAuth app, which setup only
+  SAVES - the builder signs in as a customer when they test; the one-click catalog is hidden by
+  `offeredVendors`, code kept), customers. Tools and customers take several cards, so only the
+  model marks them done. Then the chat closes behind the wallet popup (`PaymentWall`, no skip,
+  Dodo mandate for Stranded's own bill), and the dashboard opens on `GoLiveBanner`'s checklist -
+  write the listing (the Listing tab drafts it), set pricing, check the job and tools, try it
+  as a customer - which sits on every page of an unlisted agent until each is ticked and Go
+  live is pressed. **An org member using their own agent as a customer is not billed as a
+  customer**: `web` puts `member` on the chat token from D1 and TeamDO's `member_end_user`
+  bills their runs as builder runs. Onboarding draws no sidebar and no top bar.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)

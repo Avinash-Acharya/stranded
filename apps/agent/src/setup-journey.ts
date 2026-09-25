@@ -1,10 +1,10 @@
 // SETUP IS ONE CONVERSATION (23 Sep 2026, owner's spec).
 //
 // A builder names the team and the agent, gives it a model key, and from then
-// on everything - the job, connections, which features customers get, the
-// listing, a test and pricing - happens in the agent's own chat. Then a
-// payment wall, then the dashboard, where a banner holds "Go live" until the
-// builder has checked everything (owner, 24 Sep 2026).
+// on the job, connections and which features customers get happen in the
+// agent's own chat. Then a wallet popup, then the dashboard, where a banner
+// holds "Go live" until the builder has written the listing, set pricing and
+// tried it as a customer (owner, 25 Sep 2026 - those three left the chat).
 //
 // The agent never touches a secret or a grant. Every step that writes
 // something is a CARD the browser draws from one of the tools below; the
@@ -27,13 +27,8 @@ export const SETUP_STEPS = [
   "job",
   "tools",
   "customers",
-  "listing",
-  "test",
-  "pricing",
-  // Not in the chat (owner, 24 Sep 2026): payment is a wall the builder
-  // meets after pricing, and going live happens from the dashboard banner.
-  "payment",
-  "live",
+  // The chat ends here (owner, 25 Sep 2026). Listing, pricing and a test as a
+  // customer are the dashboard's go-live checklist; the wallet is a popup.
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupStepStatus = "done" | "skipped";
@@ -98,12 +93,6 @@ function gated<T extends object>(journey: () => SetupJourney | null, step: Setup
   };
 }
 
-const LATER_STEP: Record<"listing" | "test" | "pricing", SetupStep> = {
-  listing: "listing",
-  test: "test",
-  pricing: "pricing",
-};
-
 /**
  * THE ONLY TOOLS A SETUP TURN SENDS (25 Sep 2026). Everything else the agent
  * holds - Think's workspace tools (read/write/edit/list/find/grep/delete/bash,
@@ -115,20 +104,15 @@ const LATER_STEP: Record<"listing" | "test" | "pricing", SetupStep> = {
 export const SETUP_TURN_TOOLS: ReadonlySet<string> = new Set([
   "request_connection",
   "offer_to_customers",
-  "show_setup_step",
   "mark_setup_step",
   "propose_config",
 ]);
 
 /** Which setup step a card tool call belongs to, or null for any other call. */
-function cardStep(toolName: string, input: unknown): SetupStep | null {
+function cardStep(toolName: string): SetupStep | null {
   if (toolName === "propose_config") return "job";
   if (toolName === "request_connection") return "tools";
   if (toolName === "offer_to_customers") return "customers";
-  if (toolName === "show_setup_step") {
-    const step = (input as { step?: unknown } | null)?.step;
-    return step === "listing" || step === "test" || step === "pricing" ? step : null;
-  }
   return null;
 }
 
@@ -162,7 +146,7 @@ export function cardState(messages: ReadonlyArray<{ role: string; content: unkno
     if (m.role === "assistant" && Array.isArray(m.content)) {
       for (const part of m.content as Array<{ type?: string; toolName?: string; input?: unknown }>) {
         if (part.type !== "tool-call" || !part.toolName) continue;
-        const step = cardStep(part.toolName, part.input);
+        const step = cardStep(part.toolName);
         if (step) {
           open.add(step);
           last = step;
@@ -191,7 +175,7 @@ export function drewCard({
   return Boolean(
     steps.at(-1)?.toolResults?.some((r) => {
       const out = r.output as { shown?: boolean; incomplete?: boolean } | null | undefined;
-      return cardStep(r.toolName, r.input) !== null && out?.shown !== false && !out?.incomplete;
+      return cardStep(r.toolName) !== null && out?.shown !== false && !out?.incomplete;
     }),
   );
 }
@@ -245,16 +229,6 @@ export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet =
       }),
       execute: async (input) => card("customers", input),
     }),
-    show_setup_step: tool({
-      description:
-        "Put the card for one later setup step in the chat. listing: a draft of the public " +
-        "listing for the builder to edit and save. test: a link to try the agent exactly as a " +
-        "customer would. pricing: the pricing editor (free is a fine answer).",
-      inputSchema: z.object({
-        step: z.enum(["listing", "test", "pricing"]),
-      }),
-      execute: async (input) => card(LATER_STEP[input.step], input),
-    }),
   };
 };
 
@@ -272,7 +246,7 @@ export function markSetupStepTool(
         "finish the step: call it with \"done\" once the builder says nothing else is needed there. " +
         "Other cards record \"done\" themselves.",
       inputSchema: z.object({
-        step: z.enum(["job", "tools", "customers", "listing", "test", "pricing"]),
+        step: z.enum(["job", "tools", "customers"]),
         status: z.enum(["done", "skipped"]),
       }),
       execute: async ({ step, status }, options) => {
@@ -289,7 +263,7 @@ export function markSetupStepTool(
         // connected, Linear declined) finished it - it is not a skipped step.
         if (status === "skipped" && cards.answered.has(step)) status = "done";
         // In order, like the cards (25 Sep 2026): a model that marked
-        // "pricing" first put the payment wall up before setup had begun.
+        // its last step first put the payment wall up before setup had begun.
         const first = blockingStep(journey(), step);
         if (first) {
           return {
@@ -357,7 +331,7 @@ export function setupGuideInstructions(configured: boolean): string {
     "- Use from their own coding editor over MCP, after setup.\n" +
     "- A knowledge base: documents the builder uploads for the agent to search, after setup. " +
     "Every customer's copy searches it too; customers cannot add to it.\n" +
-    "- Pricing (pricing step) and limits (after setup: runs per customer per hour, a token " +
+    "- Pricing (after setup, on the dashboard) and limits (after setup: runs per customer per hour, a token " +
     "budget per turn).\n" +
     "THE CUSTOMER'S SIDE (each customer's own copy, their own accounts, their own history; " +
     "every item except chat is OFF until the builder turns it on):\n" +
@@ -395,16 +369,12 @@ export function setupGuideInstructions(configured: boolean): string {
     "token is one key of the builder's shared by every customer.\n" +
     "3. customers - go through EVERY feature that fits the job, calling offer_to_customers " +
     "for each, one at a time. Then name, in one line, any of the five you did not offer, so " +
-    "the builder can ask for one. When that is done, call mark_setup_step customers \"done\".\n" +
-    "4. listing - show_setup_step listing.\n" +
-    "5. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
-    "opens their agent in a new tab; tell them to press it, and suggest one realistic thing " +
-    "to try there. A tool set up with an OAuth app asks them to sign in there, as a " +
-    "customer - that is expected.\n" +
-    "6. pricing - show_setup_step pricing. Free is a fine answer. This is the LAST step in " +
-    "this chat. When it is done, tell the builder that next they add $20 to their Stranded " +
-    "wallet - only spent once their customers turn up, and withdrawable - then land on their dashboard. " +
-    "Nothing is public yet: there they check everything and press Go live when ready.\n" +
+    "the builder can ask for one. When that is done, call mark_setup_step customers \"done\". " +
+    "This is the LAST step in this chat. In the same reply, tell the builder in two short " +
+    "sentences that chat setup is finished: next they add $20 to their Stranded wallet " +
+    "(nothing is charged until their customers turn up, and it can be withdrawn), then their " +
+    "dashboard walks them through the listing, pricing and a test as a customer before they " +
+    "go live.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead. The one exception " +
     "is an after-setup item from the list above, which you describe as coming later.\n" +

@@ -42,7 +42,7 @@ function mint(
 
 // Mirrors apps/web/src/lib/end-user-token.ts's actual mint logic.
 function mintEndUser(
-  claims: { teamId?: unknown; sub?: string; agentName?: unknown; teamSlug?: unknown; typ?: unknown },
+  claims: { teamId?: unknown; sub?: string; agentName?: unknown; teamSlug?: unknown; typ?: unknown; member?: unknown },
   opts: { secret?: string } = {},
 ) {
   const secret = new TextEncoder().encode(opts.secret ?? SECRET);
@@ -51,6 +51,7 @@ function mintEndUser(
     teamId: claims.teamId,
     agentName: claims.agentName,
     ...("teamSlug" in claims ? { teamSlug: claims.teamSlug } : {}),
+    ...("member" in claims ? { member: claims.member } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuer("stranded-web")
@@ -334,6 +335,7 @@ describe("resolveEndUserIdentity", () => {
       teamId: "team_a",
       agentName: "support_bot",
       teamSlug: null,
+      member: false,
     });
   });
 
@@ -346,6 +348,14 @@ describe("resolveEndUserIdentity", () => {
     });
     const identity = await resolveEndUserIdentity(requestWithToken(token), env);
     expect(identity?.teamSlug).toBe("acme");
+  });
+
+  it("reads member only when the claim is literally true", async () => {
+    const base = { teamId: "team_a", sub: "eu_1", agentName: "support_bot" };
+    const yes = await mintEndUser({ ...base, member: true });
+    const junk = await mintEndUser({ ...base, member: "true" });
+    expect((await resolveEndUserIdentity(requestWithToken(yes), env))?.member).toBe(true);
+    expect((await resolveEndUserIdentity(requestWithToken(junk), env))?.member).toBe(false);
   });
 
   it("rejects a builder token - no typ at all is not accepted here, unlike resolveIdentity", async () => {

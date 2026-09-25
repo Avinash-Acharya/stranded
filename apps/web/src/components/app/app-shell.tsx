@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, KeyRound, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
+import { Activity, ExternalLink, KeyRound, LayoutDashboard, Users, type LucideIcon } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import { AnalyticsIdentity } from "@/components/app/analytics-provider";
 import { TeamSwitcher } from "@/components/app/team-switcher";
@@ -22,6 +22,7 @@ import {
 } from "@/lib/agent-nav";
 import { TEAM_AGENTS_QUERY_KEY, fetchTeamAgents } from "@/lib/team-agents";
 import { feedbackUrl } from "@/lib/feedback";
+import { customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
 
 // Each destination owns an icon. The sidebar was eight identical lines of
@@ -118,7 +119,7 @@ async function fetchLlmConfigCount(): Promise<number> {
 }
 
 /** The builder nav: the selected agent's own pages, then the org's. */
-function builderNavGroups(activeAgent: string | null): NavGroup[] {
+function builderNavGroups(activeAgent: string | null, teamSlug: string | null): NavGroup[] {
   // The selected agent's own pages, first, because they are what a builder
   // came here to do. Present on org-wide pages too, because the selection
   // outlives them (see `resolveActiveAgent`) - what it cannot survive is
@@ -129,6 +130,12 @@ function builderNavGroups(activeAgent: string | null): NavGroup[] {
           label: null,
           items: [
             { href: agentChatHref(activeAgent), label: "Chat", icon: AGENT_CHAT_ICON },
+            // The builder's chat runs with THEIR accounts and no customer
+            // rules; this is the agent as a customer meets it, in the
+            // builder's own customer copy (not billed - TeamDO member_end_user).
+            ...(teamSlug
+              ? [{ href: customerAgentHref(teamSlug, activeAgent, "chat"), label: "Try as a customer", icon: ExternalLink, newTab: true }]
+              : []),
             ...AGENT_TABS.map((tab) => ({
               href: agentTabHref(activeAgent, tab.segment),
               label: tab.label,
@@ -377,7 +384,7 @@ export function AppShell({
       {identity}
       <NavShell
         bleed={bleed}
-        groups={builderNavGroups(activeAgent)}
+        groups={builderNavGroups(activeAgent, org?.slug ?? null)}
         pathname={pathname}
         homeHref="/overview"
         email={session?.user?.email}

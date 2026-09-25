@@ -1,15 +1,11 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { CreditCard, ExternalLink, KeyRound, Plug, Sparkles } from "lucide-react";
+import { CreditCard, KeyRound, Plug, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select, Textarea } from "@/components/ui/input";
-import { LISTING_CATEGORIES, listedCategory } from "@/lib/listing-categories";
 import { SuccessTick } from "@/components/ui/success-tick";
 import { CopyValue } from "@/components/app/connect-guides";
 import { LlmKeyForm } from "@/components/app/llm-key-form";
-import { PricingEditor } from "@/components/app/pricing-editor";
-import { customerAgentHref } from "@/lib/customer-nav";
 import { openBlankPopup, runOAuthPopup } from "@/lib/connect-popup";
 import type { SetupJourney, SetupStep } from "@/lib/agent-config";
 import { cn } from "@/lib/utils";
@@ -449,7 +445,7 @@ export function CustomerFeatureCard({ feature, reason }: { feature: string; reas
  *  mandate the Billing page arms, with its defaults; the card itself only
  *  ever reaches Dodo. A team that already has one goes straight through, and
  *  so does a deployment where payments are not switched on. */
-export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
+export function PaymentWall({ onDone }: { onDone: () => void }) {
   const [state, setState] = useState<{ armed: boolean; available: boolean; price: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -468,7 +464,7 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
 
   useEffect(() => {
     void read().then((s) => {
-      if (s.armed) onDone(true);
+      if (s.armed) onDone();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -497,38 +493,31 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
       setError("The payment window closed before it finished. Try again.");
       return;
     }
-    onDone(true);
+    onDone();
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-bg)]/90 px-4 backdrop-blur-sm motion-safe:animate-[fade-up_300ms_ease-out]">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-bg)] px-4 motion-safe:animate-[fade-up_300ms_ease-out]">
       <div role="dialog" aria-modal="true" aria-label="Add a payment method" className="w-full max-w-md rounded-lg bg-card p-6 shadow-pop">
         <span className="flex h-9 w-9 items-center justify-center rounded-md bg-accent/15 text-accent">
           <CreditCard className="h-5 w-5" />
         </span>
-        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">Fund your wallet</h2>
+        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">Add $20 to your wallet</h2>
         {!state || state.armed ? (
           <p className="mt-2 text-[14px] text-muted-foreground">One moment…</p>
         ) : state.available ? (
           <>
-            {/* Brief on purpose (owner, 25 Sep 2026): the minimum, when it is
-                spent, and that it comes back. The print-on-demand line is the
-                positioning - we are not a marketplace, the builder brings the
-                audience. */}
+            {/* As few words as will do (owner, 25 Sep 2026): nothing is charged
+                before customers, it can come back, and the one thing that
+                happens on its own - the top-up - is said out loud. */}
             <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
-              Add $20 to start. Nothing is spent until your customers turn up - then it&apos;s $2 per
-              active customer a month.
-            </p>
-            <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
-              Think print-on-demand: you know your niche, so you bring the customers. We only earn
-              when one shows up.
+              Nothing is spent until your customers turn up. Then it&apos;s $2 per active customer a month.
             </p>
             <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-              It tops up $20 when it drops below $5. Withdraw the unused balance from Billing any time
-              within 30 days - that turns top-ups off.
+              Withdraw what&apos;s unused within 30 days. Tops up $20 when it drops below $5.
             </p>
             <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
-              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add $20 and save card"}
+              <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add $20"}
             </Button>
           </>
         ) : (
@@ -536,7 +525,7 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
             <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
               Payments are not switched on here yet, so there is nothing to add.
             </p>
-            <Button className="mt-5 w-full justify-center" onClick={() => onDone(false)}>
+            <Button className="mt-5 w-full justify-center" onClick={onDone}>
               Go to my dashboard
             </Button>
           </>
@@ -545,186 +534,5 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
       </div>
       <style>{`@keyframes fade-up{0%{opacity:0;transform:translateY(8px)}100%{opacity:1;transform:none}}`}</style>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------- listing
-
-export function ListingCard() {
-  const { agentName, journey, receipt, markStep, celebrate } = useSetup();
-  const [category, setCategory] = useState("");
-  const [description, setDescription] = useState("");
-  const [pricingNote, setPricingNote] = useState("");
-  const [drafting, setDrafting] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(journey?.progress.listing === "done");
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      // What is already saved first, then a fresh draft for any empty box.
-      const cfg = (await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`)
-        .then((r) => r.json())
-        .catch(() => ({}))) as { category?: string | null; description?: string | null; pricingNote?: string | null };
-      if (cancelled) return;
-      setCategory((v) => v || listedCategory(cfg.category));
-      setDescription((v) => v || cfg.description || "");
-      setPricingNote((v) => v || cfg.pricingNote || "");
-      if (!cfg.description) {
-        const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/listing-draft`, { method: "POST" });
-        const body = (await res.json().catch(() => ({}))) as {
-          draft?: { category: string; description: string; pricingNote: string };
-        };
-        if (!cancelled && body.draft) {
-          setCategory((v) => v || listedCategory(body.draft!.category));
-          setDescription((v) => v || body.draft!.description);
-          setPricingNote((v) => v || body.draft!.pricingNote);
-        }
-      }
-      if (!cancelled) setDrafting(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [agentName]);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    const err = await patchConfig(agentName, {
-      category: category.trim(),
-      description: description.trim(),
-      pricingNote: pricingNote.trim(),
-    });
-    setSaving(false);
-    if (err) {
-      setError(err);
-      return;
-    }
-    setSaved(true);
-    celebrate();
-    await markStep("listing", "done");
-    receipt("✓ Listing saved.");
-  }
-
-  return (
-    <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title="Your public listing" done={saved}>
-      <p className="mb-4 text-[14px] leading-relaxed text-muted-foreground">
-        {drafting
-          ? "Writing a first draft from what we agreed…"
-          : "My draft - change anything. Nothing is public until you go live from your dashboard."}
-      </p>
-      <form onSubmit={save} className="space-y-3">
-        <Field label="Category">
-          <Select value={category} onChange={(e) => { setCategory(e.target.value); setSaved(false); }}>
-              <option value="">Choose a category</option>
-              {LISTING_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </Select>
-        </Field>
-        <Field label="What it does">
-          <Textarea
-            value={description}
-            maxLength={280}
-            rows={3}
-            onChange={(e) => { setDescription(e.target.value); setSaved(false); }}
-            placeholder="One or two sentences a customer reads before trying it."
-          />
-        </Field>
-        <Field label="Pricing in a few words">
-          <Input value={pricingNote} maxLength={80} onChange={(e) => { setPricingNote(e.target.value); setSaved(false); }} placeholder="Free while in beta" />
-        </Field>
-        <Button type="submit" size="sm" disabled={saving || !description.trim()}>
-          {saving ? "Saving…" : saved ? "Saved" : "Save listing"}
-        </Button>
-      </form>
-      <ErrorLine text={error} />
-    </SetupCardFrame>
-  );
-}
-
-// ------------------------------------------------------------------- test
-
-export function TestCard() {
-  const { agentName, orgSlug, journey, receipt, markStep, celebrate } = useSetup();
-  const [done, setDone] = useState(journey?.progress.test === "done");
-  return (
-    <SetupCardFrame icon={<ExternalLink className="h-4 w-4" />} title="Try it as a customer" done={done}>
-      <p className="text-[14px] leading-relaxed text-muted-foreground">
-        This opens your agent exactly the way a customer meets it, in a new tab. You are signed in as
-        yourself, so connect your own accounts there if it asks.
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <a
-          href={customerAgentHref(orgSlug, agentName, "chat")}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-[12px] text-background hover:opacity-85"
-        >
-          Open as a customer <ExternalLink className="h-3.5 w-3.5" />
-        </a>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={done}
-          onClick={async () => {
-            setDone(true);
-            celebrate();
-            await markStep("test", "done");
-            receipt("✓ Tested it as a customer - it works.");
-          }}
-        >
-          It works
-        </Button>
-      </div>
-    </SetupCardFrame>
-  );
-}
-
-// ---------------------------------------------------------------- pricing
-
-export function PricingCard() {
-  const { agentName, journey, receipt, markStep, celebrate } = useSetup();
-  const [open, setOpen] = useState(false);
-  const [done, setDone] = useState(journey?.progress.pricing === "done");
-
-  async function finish(text: string) {
-    setDone(true);
-    setOpen(false);
-    celebrate();
-    // Receipt first: pricing done raises the payment wall, which waits for
-    // the agent's reply - so the reply has to be pending before the step lands.
-    receipt(text);
-    await markStep("pricing", "done");
-  }
-
-  return (
-    <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title="Pricing" done={done}>
-      <p className="text-[14px] leading-relaxed text-muted-foreground">
-        Free is a fine start. To charge, add a tier - your own payment processor takes the money, and we
-        count the runs.
-      </p>
-      <div className="mt-4 flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" onClick={() => finish("✓ Free for now.")}>
-          Keep it free
-        </Button>
-        <Button size="sm" variant={open ? "subtle" : "default"} onClick={() => setOpen((v) => !v)}>
-          {open ? "Hide pricing" : "Set prices"}
-        </Button>
-      </div>
-      {open && (
-        <div className="mt-5 border-t border-border pt-5">
-          <PricingEditor name={agentName} canManage />
-          <Button className="mt-4" size="sm" onClick={() => finish("✓ Pricing saved.")}>
-            Done with pricing
-          </Button>
-        </div>
-      )}
-    </SetupCardFrame>
   );
 }

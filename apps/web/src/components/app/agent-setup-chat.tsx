@@ -14,11 +14,8 @@ import {
   BrainCard,
   ConnectionCard,
   CustomerFeatureCard,
-  ListingCard,
   PaymentWall,
-  PricingCard,
   SetupContext,
-  TestCard,
   type SecureRequest,
   type SetupCtx,
 } from "@/components/app/setup-cards";
@@ -28,21 +25,23 @@ import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { agentTabHref } from "@/lib/agent-nav";
-import type { SetupJourney, SetupStep } from "@/lib/agent-config";
+import { SETUP_STEPS, type SetupJourney, type SetupStep } from "@/lib/agent-config";
+import { openGoLiveOnArrival } from "@/components/app/go-live-banner";
+import { cn } from "@/lib/utils";
 
 /** The steps that happen in this chat; the payment wall waits for all of them. */
-const CHAT_STEPS: SetupStep[] = ["job", "tools", "customers", "listing", "test", "pricing"];
-import { cn } from "@/lib/utils";
+const CHAT_STEPS = SETUP_STEPS.slice(SETUP_STEPS.indexOf("job"));
 
 // THE WHOLE SETUP, IN ONE CHAT (23 Sep 2026, owner's spec).
 //
 // The builder names the team and the agent on the page before this; from
 // here on the agent's face does the talking. First it asks for a brain (the
 // one scripted step - it cannot think without a key), then the real model
-// walks them through the job, connections, customer features, the listing,
-// a test and pricing, drawing a card for each (setup-cards.tsx). Any step can
-// be skipped by saying so. After pricing comes the payment wall, then the
-// dashboard - going live is its banner's job (go-live-banner.tsx).
+// walks them through the job, connections and customer features, drawing a
+// card for each (setup-cards.tsx). Any step can be skipped by saying so. Then
+// the chat closes behind the wallet popup, and the dashboard opens on the
+// go-live checklist: listing, pricing, a test as a customer (owner,
+// 25 Sep 2026 - those three left the chat; go-live-banner.tsx).
 //
 // SECRETS NEVER BECOME MESSAGES. A card that needs a token turns the input
 // box into a locked field (`requestSecure`); what is typed there goes to our
@@ -405,21 +404,21 @@ export function AgentSetupChat({
   );
 
   /** Past the payment wall: arm the schedules, end the journey, and hand the
-   *  builder their dashboard. Not public yet - that is the banner there. */
-  async function finishSetup(added: boolean) {
+   *  builder their dashboard, opened on the go-live checklist. */
+  async function finishSetup() {
     await armTasks();
-    await markStep("payment", added ? "done" : "skipped");
     await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ setupJourneyEnd: true }),
     }).catch(() => {});
+    openGoLiveOnArrival(agentName);
     router.push(agentTabHref(agentName));
   }
-  // Pricing is the chat's last step. The wall waits for the agent's reply to
-  // it, so the builder reads "nearly there" before the screen changes.
-  // Every chat step, not only pricing (25 Sep 2026): a pricing mark that
-  // arrived out of order put the wall up at the very start of setup.
+  // The wall waits for the agent's reply to the last step, so the builder
+  // reads "that's the chat done" before the screen changes. Every chat step,
+  // not only the last (25 Sep 2026): a mark that arrived out of order put the
+  // wall up at the very start of setup.
   const showWall =
     journey?.active === true &&
     CHAT_STEPS.every((s) => Boolean(journey.progress[s])) &&
@@ -512,16 +511,6 @@ export function AgentSetupChat({
         );
       case "tool-offer_to_customers":
         return <CustomerFeatureCard key={key} feature={String(inp.feature)} reason={String(inp.reason ?? "")} />;
-      case "tool-show_setup_step":
-        switch (inp.step) {
-          case "listing":
-            return <ListingCard key={key} />;
-          case "test":
-            return <TestCard key={key} />;
-          case "pricing":
-            return <PricingCard key={key} />;
-        }
-        return null;
       default:
         return null;
     }
@@ -540,7 +529,7 @@ export function AgentSetupChat({
           </div>
         </div>
       )}
-      {showWall && <PaymentWall onDone={(added) => void finishSetup(added)} />}
+      {showWall && <PaymentWall onDone={() => void finishSetup()} />}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the

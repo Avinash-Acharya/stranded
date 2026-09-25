@@ -14,11 +14,6 @@ const LABEL: Record<SetupStep, string> = {
   job: "Job",
   tools: "Tools",
   customers: "Customers",
-  payment: "Payment",
-  listing: "Listing",
-  test: "Test",
-  pricing: "Pricing",
-  live: "Live",
 };
 
 /**

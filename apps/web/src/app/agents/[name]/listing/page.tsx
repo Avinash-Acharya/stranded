@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ExternalLink, Minus } from "lucide-react";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
@@ -88,6 +88,28 @@ function ListingTab({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
+
+  // The agent drafts its own listing the first time this tab opens empty
+  // (25 Sep 2026: the draft used to be a setup-chat card; the listing is now
+  // part of the go-live checklist). Fills only boxes still empty.
+  useEffect(() => {
+    if (!canManage || config.description) return;
+    let cancelled = false;
+    void (async () => {
+      const res = await fetch(`/api/team/agent/${encodeURIComponent(name)}/listing-draft`, { method: "POST" }).catch(() => null);
+      const body = (await res?.json().catch(() => ({}))) as
+        | { draft?: { category: string; description: string; pricingNote: string } }
+        | undefined;
+      const d = body?.draft;
+      if (cancelled || !d) return;
+      setCategory((v) => v || listedCategory(d.category));
+      setDescription((v) => v || d.description);
+      setPricingNote((v) => v || d.pricingNote);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [name, canManage, config.description]);
 
   const listingQuery = useQuery({
     queryKey: listingQueryKey(name),

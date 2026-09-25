@@ -1,4 +1,7 @@
 import { SignJWT } from "jose";
+import { and, eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "@/lib/db/schema";
 import { createAuth } from "@/lib/auth";
 import { AGENT_TOKEN_AUDIENCE, AGENT_TOKEN_ISSUER, AGENT_TOKEN_TTL_SECONDS } from "@/lib/agent-token";
 import { grantInitialEntitlement, upsertEndUser } from "@/lib/end-user";
@@ -16,7 +19,7 @@ import { resolveTeamIdBySlug } from "@/lib/team-lookup";
  */
 
 export async function signEndUserToken(
-  identity: { endUserId: string; teamId: string; agentName: string; teamSlug?: string },
+  identity: { endUserId: string; teamId: string; agentName: string; teamSlug?: string; member?: boolean },
   env: CloudflareEnv,
 ): Promise<string> {
   const secret = new TextEncoder().encode(env.AGENT_TOKEN_SECRET);
@@ -30,6 +33,7 @@ export async function signEndUserToken(
     // simply don't exist on this shape.
     agentName: identity.agentName,
     ...(identity.teamSlug ? { teamSlug: identity.teamSlug } : {}),
+    ...(identity.member ? { member: true } : {}),
   })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(identity.endUserId)
@@ -133,8 +137,16 @@ export async function mintEndUserToken(
     await grantInitialEntitlement(env.DB, { endUserId, agentName: params.agentName });
   }
 
+  // The team's own people testing their agent as a customer are not
+  // customers, and are not billed as one (25 Sep 2026, TeamDO member_end_user).
+  const [membership] = await drizzle(env.DB, { schema })
+    .select({ id: schema.member.id })
+    .from(schema.member)
+    .where(and(eq(schema.member.organizationId, team.teamId), eq(schema.member.userId, session.user.id)))
+    .limit(1);
+
   const token = await signEndUserToken(
-    { endUserId, teamId: team.teamId, agentName: params.agentName, teamSlug: params.teamSlug },
+    { endUserId, teamId: team.teamId, agentName: params.agentName, teamSlug: params.teamSlug, member: Boolean(membership) },
     env,
   );
   return { ok: true, token, teamId: team.teamId, endUserId };

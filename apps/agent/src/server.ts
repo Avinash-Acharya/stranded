@@ -1665,7 +1665,7 @@ const END_USER_MCP_PATH = "/mcp/u";
 async function handleEndUserChatRequest(
   request: Request,
   env: Env,
-  identity: { endUserId: string; teamId: string; agentName: string },
+  identity: { endUserId: string; teamId: string; agentName: string; member: boolean },
 ): Promise<Response> {
   // Layer 1 (edge, best-effort, sheds noise - never the real ceiling, same
   // caveat as every other limiter in this file): checked before anything
@@ -1766,6 +1766,7 @@ async function handleEndUserChatRequest(
   };
   const capped = await claimEndUserInstance(team, instance);
   if (!capped.ok) return Response.json({ error: capped.error }, { status: capped.status });
+  await team.setMemberEndUser(identity.endUserId, identity.member);
 
   // No config to seed onto this instance: it reads the definition's own
   // profile at turn time instead of holding a copy (server.ts's
@@ -2600,7 +2601,7 @@ async function handleEndUserMcpRequest(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  identity: { endUserId: string; teamId: string; agentName: string; teamSlug: string | null },
+  identity: { endUserId: string; teamId: string; agentName: string; teamSlug: string | null; member: boolean },
 ): Promise<Response> {
   // Best-effort throughout, and read from a CLONE: reading `request.json()`
   // here would consume the stream the handler needs, and an analytics read

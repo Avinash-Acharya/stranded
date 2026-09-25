@@ -53,6 +53,8 @@ export type NavItem = {
   /** A count that means "something is waiting on you". Rendered in the
    *  product's only accent, which is what that colour is reserved for. */
   badge?: number | null;
+  /** Opens in a new tab - the customer view of the builder's own agent. */
+  newTab?: boolean;
 };
 
 export type NavGroup = { label: string | null; items: NavItem[] };
@@ -92,6 +94,7 @@ export function NavLinks({
                 key={item.href}
                 href={item.href}
                 onClick={onNavigate}
+                {...(item.newTab ? { target: "_blank", rel: "noreferrer" } : {})}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "group mx-2.5 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5",

@@ -10,10 +10,10 @@ describe("railState", () => {
   });
 
   it("does not stall on a step the model forgot to mark", () => {
-    const { status } = railState({ active: true, progress: { job: "done", listing: "done" } }, true);
+    const { status } = railState({ active: true, progress: { customers: "done" } }, true);
+    expect(status.job).toBe("done");
     expect(status.tools).toBe("done");
     expect(status.customers).toBe("done");
-    expect(status.test).toBe("current");
   });
 
   it("shows a skipped step as skipped, not done", () => {
