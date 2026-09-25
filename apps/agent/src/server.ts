@@ -8795,7 +8795,11 @@ ${base}
           audience: "builder",
           kind: "run_failed",
           title: `A customer's message to ${agentName} failed`,
-          body: `Your model provider said: ${turnErrorText(result.error).slice(0, 240)}`,
+          // The SDK wraps retried failures as "Failed after 5 attempts. Last
+          // error: AI_APICallError: ..."; the builder wants the provider's part.
+          body: `Your model provider said: ${turnErrorText(result.error)
+            .replace(/^Failed after \d+ attempts\. Last error: (?:AI_\w+: )?/, "")
+            .slice(0, 240)}`,
           href: "/activity",
           dedupeKey: `customer_run_failed:${agentName}:${utcDay()}`,
         }),
