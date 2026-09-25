@@ -283,6 +283,16 @@ export function AgentChat({
   /** Closes out a turn, wherever it ended. One function so the three exits -
    *  a finished transcript, a stream error, a give-up - cannot leave the
    *  timer running under a finished answer. */
+  /** A failed turn still SAVED the message - only the answer is missing -
+   *  and no transcript follows a turn that said nothing. Dropping it made a
+   *  failed send look like it was never sent (25 Sep 2026). */
+  function keepPending() {
+    setPending((p) => {
+      if (p) setMessages((m) => (m.some((x) => x.id === p.id) ? m : [...m, p]));
+      return null;
+    });
+  }
+
   function endTurn() {
     setAwaitingReply(false);
     setStreamingMessage(null);
@@ -414,7 +424,7 @@ export function AgentChat({
       // it the customer watched "Thinking…" forever (24 Sep 2026).
       if (msg.type === "stranded_turn_error") {
         setTurnError(typeof msg.error === "string" && msg.error ? msg.error : "That message did not go through. Try sending it again.");
-        setPending(null);
+        keepPending();
         endTurn();
         return;
       }
@@ -422,15 +432,16 @@ export function AgentChat({
         const active = activeStreamRef.current;
         if (!active || msg.id !== active.requestId) return;
         if (msg.error) {
-          const text = typeof msg.body === "string" && msg.body.trim() ? msg.body : null;
           try {
-            active.controller.error(new Error(text ?? "Stream error"));
+            active.controller.error(new Error("Stream error"));
           } catch {}
           // Surfaced in the transcript rather than swallowed: a turn that
           // failed silently reads as one the agent ignored, and the person
-          // retypes it.
-          setTurnError(text ?? "That message did not go through. Try sending it again.");
-          setPending(null);
+          // retypes it. Never the body itself - that is the model provider's
+          // own text about the OPERATOR's account (see the agent's
+          // CUSTOMER_TURN_ERROR).
+          setTurnError("This agent could not answer just now. Try sending your message again in a minute.");
+          keepPending();
           endTurn();
           return;
         }

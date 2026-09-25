@@ -28,6 +28,7 @@ import {
   toolCallRejectionText,
   providerErrorLog,
   turnErrorText,
+  CUSTOMER_TURN_ERROR,
   withReadableMessage,
 } from "./llm-error";
 import { createWorkersAI } from "workers-ai-provider";
@@ -8657,7 +8658,8 @@ ${base}
           // empty body produces the EMPTY STRING here, which is not nullish,
           // so the fallback never fired and this bubble rendered blank - the
           // same silent failure it was added to fix. See llm-error.ts.
-          error: turnErrorText(result.error),
+          error:
+            this.instanceRef.endUserId === null ? turnErrorText(result.error) : CUSTOMER_TURN_ERROR,
         }),
       );
     }

@@ -257,3 +257,12 @@ export function turnErrorText(raw: unknown): string {
   if (typeof raw === "string" && raw.trim() !== "") return raw;
   return "The agent could not complete that turn.";
 }
+
+/**
+ * What a CUSTOMER sees when a turn failed. Never the provider's own text: it
+ * is the operator's account talking to the operator - on preview it named
+ * their Groq org id and offered a link to upgrade their plan, in a
+ * stranger's chat (25 Sep 2026). The operator still sees the real error.
+ */
+export const CUSTOMER_TURN_ERROR =
+  "This agent could not answer just now. Try sending your message again in a minute.";
