@@ -6494,8 +6494,14 @@ ${base}
     return {
       model: resolvedLlm.model,
       providerOptions: resolvedLlm.providerOptions,
-      // A setup turn also ends on the card it drew (setup-journey.ts, drewCard).
-      stopWhen: this.inSetupConversation() ? [...policy.stopWhen, drewCard] : policy.stopWhen,
+      // A builder's turn also ends on the card it drew (setup-journey.ts,
+      // drewCard) - in setup, and in their own chat since 25 Sep 2026: after
+      // a propose_config card the model took one more step, which on a free
+      // tier was the request that hit the rate limit and failed the run.
+      stopWhen:
+        this.inSetupConversation() || this.instanceRef.endUserId === null
+          ? [...policy.stopWhen, drewCard]
+          : policy.stopWhen,
       maxSteps: MAX_STEPS,
       activeTools,
       ...(gatedTools ? { tools: gatedTools } : {}),

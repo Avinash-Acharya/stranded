@@ -250,11 +250,9 @@ export function ProposeConfigCard({
   }
 
   return (
-    <Card className="my-2 border-2 p-4">
+    <Card className="my-2 p-4">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
-          Proposed configuration
-        </span>
+        <span className="text-[14px] font-medium">Proposed setup</span>
         {state === "saved" && <Badge tone="ok">Saved</Badge>}
         {state === "error" && <Badge tone="err">Failed</Badge>}
       </div>
@@ -266,7 +264,7 @@ export function ProposeConfigCard({
       </ul>
 
       {unconnected.length > 0 && (
-        <p className="mb-3 border border-warn-line bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
+        <p className="mb-3 rounded-md bg-warn-soft px-3 py-2 text-[13px] leading-relaxed text-warn">
           Needs {unconnected.map((p) => p.label).join(", ")} connected before this will work —{" "}
           {/* The agent's OWN Triggers tab, not the org-wide page. Pasted
               credentials are connected where they are used now; `/connections`
@@ -282,7 +280,7 @@ export function ProposeConfigCard({
       )}
 
       {(input.connections ?? []).length > 0 && (
-        <ul className="mb-3 space-y-1 border-l-2 border-border pl-3 font-mono text-[11px] text-foreground/70">
+        <ul className="mb-3 space-y-1 border-l border-border pl-3 text-[13px] leading-relaxed text-muted-foreground">
           {(input.connections ?? []).map((c) => (
             <li key={c.label}>
               {c.label}
@@ -294,10 +292,11 @@ export function ProposeConfigCard({
       )}
 
       {input.tasks.length > 0 && (
-        <ul className="mb-3 space-y-1 border-l-2 border-border pl-3 font-mono text-[11px] text-foreground/70">
+        <ul className="mb-3 space-y-1 border-l border-border pl-3 text-[13px] leading-relaxed text-muted-foreground">
           {input.tasks.map((t, i) => (
             <li key={t.id ?? i}>
-              {t.name} — {t.schedule} ({t.timezone}){t.enabled ? "" : " — disabled"}
+              {t.name} — <span className="font-mono text-[12px]">{t.schedule}</span> ({t.timezone})
+              {t.enabled ? "" : " — disabled"}
             </li>
           ))}
         </ul>

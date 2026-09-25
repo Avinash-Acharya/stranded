@@ -6,7 +6,7 @@ import { SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LinkButton } from "@/components/ui/button";
-import { TopUpButton, type TopUpView } from "@/components/app/top-up";
+import { TopUpButton, usePlans, type PurchasablePlan, type TopUpView } from "@/components/app/top-up";
 import { isLowBalance, planAllowanceLabel, planPriceLabel, type AgentPlan } from "@/lib/plans";
 import { LocalTime } from "@/components/app/local-time";
 
@@ -30,9 +30,7 @@ import { LocalTime } from "@/components/app/local-time";
 // processor and initiates no charge - the last thing this product does in a
 // payment is hand over a link.
 
-/** A tier as this customer sees it: the operator's declaration, plus the link
- *  that buys it, already carrying the reference identifying the payer. */
-export type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
+export type { PurchasablePlan };
 
 /** What the meter says this customer has left. `metered: false` is a complete
  *  answer and means this agent does not charge - every other field is absent
@@ -49,38 +47,15 @@ export type AllowanceView = {
   planNames?: string[];
 };
 
-export function agentPlansKey(team: string, agent: string) {
-  return ["my-agent-plans", team, agent] as const;
-}
-
 export function agentAllowanceKey(team: string, agent: string) {
   return ["my-agent-allowance", team, agent] as const;
 }
 
 /** The operator's tiers, read live. See the listing page for the rule: the
  *  price is the one field never snapshotted, because a stale description is a
- *  drift warning and a stale number is something somebody acts on. */
-export function useAgentPlans(team: string, agent: string) {
-  return useQuery({
-    queryKey: agentPlansKey(team, agent),
-    queryFn: async () => {
-      const res = await fetch(
-        `/api/me/plans?team=${encodeURIComponent(team)}&agent=${encodeURIComponent(agent)}`,
-      );
-      const body = (await res.json().catch(() => ({}))) as {
-        plans?: PurchasablePlan[];
-        portalUrl?: string | null;
-        error?: string;
-      };
-      if (!res.ok || body.error) throw new Error(body.error ?? "Could not read the pricing.");
-      return { plans: body.plans ?? [], portalUrl: body.portalUrl ?? null };
-    },
-    // A pricing read failing must not take the rest of the page with it: what
-    // the caller falls back to is the operator's own sentence about cost,
-    // which is what was shown before tiers existed at all.
-    retry: false,
-  });
-}
+ *  drift warning and a stale number is something somebody acts on. One
+ *  reader for the cache key, shared with the chat's top-up - see `usePlans`. */
+export const useAgentPlans = usePlans;
 
 /**
  * This person's balance, from the agent Worker (which owns the counter)

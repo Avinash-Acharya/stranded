@@ -44,7 +44,9 @@ export type TopUpView = {
   kind: "pack" | "subscription";
 };
 
-type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
+/** A tier as this customer sees it: the operator's declaration, plus the link
+ *  that buys it, already carrying the reference identifying the payer. */
+export type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
 
 /**
  * The offer for this agent, or null if there is nothing to offer.
@@ -54,8 +56,15 @@ type PurchasablePlan = AgentPlan & { checkoutHref: string | null };
  * extra request per conversation and one extra request per conversation that
  * is nearly out - and the second number is very close to zero.
  */
-export function useTopUp(team: string, agent: string, enabled: boolean): TopUpView | null {
-  const { data } = useQuery({
+/**
+ * The operator's tiers, read live, as `{ plans, portalUrl }`. The ONE reader
+ * of this cache key: a second one here cached the bare array under the same
+ * key, and whichever page loaded second read the other's shape - the
+ * customer's Billing page crashed on `e.filter is not a function`
+ * (25 Sep 2026). customer-billing.tsx re-exports it as `useAgentPlans`.
+ */
+export function usePlans(team: string, agent: string, enabled = true) {
+  return useQuery({
     queryKey: ["my-agent-plans", team, agent],
     queryFn: async () => {
       const res = await fetch(
@@ -63,18 +72,20 @@ export function useTopUp(team: string, agent: string, enabled: boolean): TopUpVi
       );
       const body = (await res.json().catch(() => ({}))) as {
         plans?: PurchasablePlan[];
+        portalUrl?: string | null;
         error?: string;
       };
       if (!res.ok || body.error) throw new Error(body.error ?? "Could not read the pricing.");
-      return body.plans ?? [];
+      return { plans: body.plans ?? [], portalUrl: body.portalUrl ?? null };
     },
     enabled,
-    // Shares its cache key with the About tab's pricing read on purpose:
-    // somebody who has just looked at the plans and come back to the chat
-    // should not cause a second identical request.
+    // A pricing read failing must not take the rest of the page with it.
     retry: false,
   });
+}
 
+export function useTopUp(team: string, agent: string, enabled: boolean): TopUpView | null {
+  const data = usePlans(team, agent, enabled).data?.plans;
   if (!data) return null;
   const offer = topUpOffer(data);
   if (!offer) return null;
