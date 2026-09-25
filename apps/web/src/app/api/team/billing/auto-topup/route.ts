@@ -1,7 +1,8 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
 import { armAutoTopup, attachMandate, disarmAutoTopup, readAutoTopup, underThreshold } from "@/lib/auto-topup";
-import { createMandateCheckout, readMandate } from "@/lib/dodo";
+import { createMandateCheckout, readMandate, returningPayer } from "@/lib/dodo";
+import { lastDodoPaymentId } from "@/lib/wallet";
 
 // ARM OR DISARM AUTOMATIC RECHARGE (21 Sep 2026). Layer 1.
 //
@@ -117,6 +118,7 @@ export async function POST(request: Request) {
     // The first recharge rides the mandate's checkout when the setup wall
     // asks or the wallet is already under the trigger. Same amount, same band.
     initialCents: chargeNow ? amountCents : undefined,
+    payer: await returningPayer(env, await lastDodoPaymentId(env.DB, minted.teamId), minted.email),
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   return Response.json({ ok: true, checkoutUrl: result.checkoutUrl });

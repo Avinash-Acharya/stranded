@@ -57,6 +57,64 @@ export type CheckoutResult =
   | { ok: true; checkoutUrl: string; sessionId: string }
   | { ok: false; error: string };
 
+/** A builder who has paid before (25 Sep 2026). Without it every top-up
+ *  checkout asked for the card, name and address again, although Dodo had the
+ *  card saved all along: a checkout only shows saved methods when it names
+ *  the customer. */
+export interface ReturningPayer {
+  customerId: string;
+  billing: { country: string; state?: string; city?: string; street?: string; zipcode?: string } | null;
+}
+
+/**
+ * The payer behind one earlier payment of this org, read from Dodo - but only
+ * when it is the signed-in builder. An org's other admin must not be shown
+ * the owner's card, phone and address, so a payment made from another email
+ * gives the plain checkout. Never throws: a failed read is a blank checkout.
+ */
+export async function returningPayer(
+  env: CloudflareEnv,
+  paymentId: string | null,
+  email: string,
+): Promise<ReturningPayer | null> {
+  if (!env.DODO_API_KEY || !paymentId) return null;
+  try {
+    const res = await fetch(`${apiBase(env)}/payments/${encodeURIComponent(paymentId)}`, {
+      headers: { Authorization: `Bearer ${env.DODO_API_KEY}` },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      customer?: { customer_id?: unknown; email?: unknown };
+      billing?: Record<string, unknown> | null;
+    };
+    const id = body.customer?.customer_id;
+    const payerEmail = body.customer?.email;
+    if (typeof id !== "string" || typeof payerEmail !== "string") return null;
+    if (payerEmail.toLowerCase() !== email.toLowerCase()) return null;
+    const b = body.billing;
+    const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+    return {
+      customerId: id,
+      billing: b && str(b.country)
+        ? { country: str(b.country)!, state: str(b.state), city: str(b.city), street: str(b.street), zipcode: str(b.zipcode) }
+        : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Checkout fields for a returning payer: their saved card, details filled in. */
+function payerFields(payer: ReturningPayer | null | undefined) {
+  if (!payer) return {};
+  return {
+    customer: { customer_id: payer.customerId },
+    show_saved_payment_methods: true,
+    ...(payer.billing ? { billing_address: payer.billing } : {}),
+  };
+}
+
 /**
  * Start a hosted checkout for one wallet top-up.
  *
@@ -76,7 +134,7 @@ export type CheckoutResult =
  */
 export async function createTopupCheckout(
   env: CloudflareEnv,
-  params: { organizationId: string; amountCents: number; returnUrl: string },
+  params: { organizationId: string; amountCents: number; returnUrl: string; payer?: ReturningPayer | null },
 ): Promise<CheckoutResult> {
   const apiKey = env.DODO_API_KEY;
   const productId = env.DODO_TOPUP_PRODUCT_ID;
@@ -94,6 +152,7 @@ export async function createTopupCheckout(
         product_cart: [{ product_id: productId, quantity: 1, amount: params.amountCents }],
         return_url: params.returnUrl,
         metadata: { organizationId: params.organizationId },
+        ...payerFields(params.payer),
       }),
       signal: AbortSignal.timeout(10_000),
     });
@@ -133,7 +192,7 @@ export async function createTopupCheckout(
  */
 export async function createMandateCheckout(
   env: CloudflareEnv,
-  params: { organizationId: string; returnUrl: string; initialCents?: number },
+  params: { organizationId: string; returnUrl: string; initialCents?: number; payer?: ReturningPayer | null },
 ): Promise<CheckoutResult> {
   const apiKey = env.DODO_API_KEY;
   const productId = env.DODO_MANDATE_PRODUCT_ID;
@@ -148,6 +207,7 @@ export async function createMandateCheckout(
         product_cart: [{ product_id: productId, quantity: 1 }],
         return_url: params.returnUrl,
         metadata: { organizationId: params.organizationId },
+        ...payerFields(params.payer),
         // Mandate only, unless the caller asks for a first top-up with it
         // (the setup payment wall, 24 Sep 2026): a $0 checkout read as
         // "paying nothing" and left the wallet empty, so the agent was paused

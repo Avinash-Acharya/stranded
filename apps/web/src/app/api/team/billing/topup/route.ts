@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
-import { createTopupCheckout } from "@/lib/dodo";
+import { createTopupCheckout, returningPayer } from "@/lib/dodo";
+import { lastDodoPaymentId } from "@/lib/wallet";
 
 // PUT MONEY IN THE WALLET (21 Sep 2026). Layer 1.
 //
@@ -62,6 +63,7 @@ export async function POST(request: Request) {
     organizationId: minted.teamId,
     amountCents,
     returnUrl,
+    payer: await returningPayer(env, await lastDodoPaymentId(env.DB, minted.teamId), minted.email),
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
 

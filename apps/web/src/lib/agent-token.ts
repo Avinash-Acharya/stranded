@@ -37,7 +37,7 @@ async function resolveMaxAgents(env: CloudflareEnv, teamId: string): Promise<num
 }
 
 export type MintedAgentToken =
-  | { ok: true; token: string; teamId: string; role: string }
+  | { ok: true; token: string; teamId: string; role: string; email: string }
   | { ok: false; status: number; error: string };
 
 // The mint pattern originally written in api/agent-token/route.ts (Block 7),
@@ -69,7 +69,7 @@ export async function mintAgentToken(
     { userId: session.user.id, teamId, role: memberRole.role, agentName },
     env,
   );
-  return { ok: true, token, teamId, role: memberRole.role };
+  return { ok: true, token, teamId, role: memberRole.role, email: session.user.email };
 }
 
 // KB §14 item 6: pulled out of mintAgentToken() so the inbound-MCP path

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { creditableCents, keyMaterial, parseWebhookSignature, reversalCents, verifyDodoWebhook } from "./dodo";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { creditableCents, keyMaterial, parseWebhookSignature, returningPayer, reversalCents, verifyDodoWebhook } from "./dodo";
 import type { DodoEvent } from "./dodo";
 
 // THE SIGNATURE IS THE ENTIRE AUTHENTICATION on Layer 1's webhook - there is
@@ -310,5 +310,35 @@ describe("reversalCents", () => {
   });
   it("takes back the whole credit when the refund is in another currency", () => {
     expect(reversalCents({ ...base, currency: "INR", reversalAmountCents: 50000 }, 1500)).toBe(1500);
+  });
+});
+
+describe("returningPayer", () => {
+  const env = { DODO_API_KEY: "k", DODO_ENVIRONMENT: "test_mode" } as unknown as CloudflareEnv;
+  const payment = {
+    customer: { customer_id: "cus_1", email: "Owner@Example.com" },
+    billing: { country: "IN", state: "KA", city: "Bengaluru", street: "1 Road", zipcode: "560001" },
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("names the customer and fills the address when the signed-in builder paid", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(payment)));
+    expect(await returningPayer(env, "pay_1", "owner@example.com")).toEqual({
+      customerId: "cus_1",
+      billing: payment.billing,
+    });
+  });
+
+  it("gives a plain checkout when another admin of the org paid", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(payment)));
+    expect(await returningPayer(env, "pay_1", "admin@example.com")).toBeNull();
+  });
+
+  it("gives a plain checkout when there is no earlier payment or Dodo fails", async () => {
+    const fetch = vi.fn(async () => new Response("no", { status: 404 }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await returningPayer(env, null, "owner@example.com")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await returningPayer(env, "pay_1", "owner@example.com")).toBeNull();
   });
 });

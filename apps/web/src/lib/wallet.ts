@@ -1,4 +1,4 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, like } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 
@@ -168,4 +168,24 @@ export async function findWalletEntry(
     .where(eq(schema.walletEntry.entryKey, entryKey))
     .limit(1);
   return row ?? null;
+}
+
+/** The Dodo payment id of this org's latest top-up, for `returningPayer`. */
+export async function lastDodoPaymentId(
+  d1: D1Database,
+  organizationId: string,
+): Promise<string | null> {
+  const [row] = await drizzle(d1, { schema })
+    .select({ entryKey: schema.walletEntry.entryKey })
+    .from(schema.walletEntry)
+    .where(
+      and(
+        eq(schema.walletEntry.organizationId, organizationId),
+        eq(schema.walletEntry.kind, "topup"),
+        like(schema.walletEntry.entryKey, "dodo:pay_%"),
+      ),
+    )
+    .orderBy(desc(schema.walletEntry.occurredAt))
+    .limit(1);
+  return row?.entryKey?.slice("dodo:".length) ?? null;
 }
