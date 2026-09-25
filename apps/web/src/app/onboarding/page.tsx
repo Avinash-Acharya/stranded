@@ -25,7 +25,7 @@ import { slugCandidates } from "@/lib/team-slug";
 //
 // NAMING STILL COMES FIRST, and it has to: an agent's name is its Durable
 // Object id (`${teamId}:${name}`) from the moment it is registered, so a
-// rename is a move. See the history in engineering-reference.md.
+// rename is a move. See the history in contexts/KB.md, Part 2.
 
 function slugPreview(displayName: string): string {
   const slug = displayName

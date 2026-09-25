@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this
 repository. **It is an index, kept short on purpose (trimmed 15 Sep 2026).** Full reasoning,
 history and everything not essential to avoid breaking something lives in
-`contexts/engineering-reference.md` — read it before any non-trivial change; do not assume
+`contexts/KB.md` — read it before any non-trivial change; do not assume
 this file's silence on a topic means there's nothing to know about it.
 
 ## What this repository is
@@ -36,8 +36,8 @@ capability grid (which opened on "Durable memory"), the workflow-comparison tabl
 every remaining promise of team memory are gone, and every section now opens with one
 shared `SectionHead`. Every other customer-facing surface was already correct
 (checked 15 Sep 2026, not assumed: `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP
-tool descriptions). Full detail: `contexts/landing-copy.md`, which is the page word for
-word, and `contexts/engineering-reference.md` → "What the pivot does to this codebase".
+tool descriptions). Full detail: `contexts/KB.md` Part 3, which is the page word for
+word, and Part 2 → "What the pivot does to this codebase".
 
 ## Commands (run from an app directory)
 
@@ -54,24 +54,28 @@ not assumed: zero builds ever, for all four Workers). From the **repo root**, al
 per-app script and never a bare `wrangler deploy` — production is wrangler's top-level env,
 so a bare deploy run from `preview` ships to production. Full mechanics, the Workers Builds
 config to use if it's ever connected, and why `apps/admin` is excluded by default:
-`contexts/engineering-reference.md` → "Two branches, and the Workers Builds config that is
+`contexts/KB.md` → "Two branches, and the Workers Builds config that is
 NOT wired up".
 
-## Reference material, in precedence order
+## Reference material
 
-- `contexts/stranded-research-and-pivot.md` — the current strategy; outranks everything else
-  on what the product is *for*. Says nothing about what's deployed.
-- `contexts/engineering-reference.md` — **most of what used to be in this file.** Full
-  architecture, the reasoning behind every closed decision, the design system spec, deploy/
-  branch mechanics, the pivot's effect on the code, rate limits, retention, the landing page
-  copy rules, and the build order. This is the first place to look for "why," not the KB.
-- `contexts/Stranded-KB-v7.8.md` — product/architecture KB. Still authoritative for
-  engineering reasoning and its §15 "do not build" list; positioning/pricing/build-order are
-  superseded by the pivot doc.
-- `contexts/llms.txt` — index into Cloudflare Agents SDK docs. Always verify against the live
-  docs before trusting it.
-- `contexts/engineering-history.md` — full dated incident write-ups; a historical record, not
-  a decision source. Follow a pointer here for the forensic trail; otherwise skip it.
+**`contexts/KB.md` is the one knowledge base** (consolidated 25 Sep 2026). Never start a second
+KB file; add a section to the right part. Its parts, in precedence order where they disagree:
+
+1. Strategy (the "pivot doc") - what the product is *for*; outranks everything else on that.
+   Says nothing about what's deployed.
+2. Engineering reference - **most of what used to be in this file.** Architecture, the
+   reasoning behind every closed decision, design system, deploy/branch mechanics, the pivot's
+   effect on the code, rate limits, retention, landing copy rules, build order. First place
+   to look for "why".
+3. Landing page copy, word for word.
+4. KB v7.8 - "KB §N" in code means this part. Engineering sections still the spec, §15 "do not
+   build" still catches mistakes; positioning/pricing/build order superseded by Part 1.
+5. Incident history - forensic trail, not a decision source.
+6. blobatar package docs.
+
+Cloudflare Agents SDK docs index: https://developers.cloudflare.com/agents/llms.txt - always
+verify against the live docs before trusting it.
 
 **Starting a build:** feed the agent KB §9a.4/§9c/§14a + pivot doc §8. Not §14b — that's the
 48-hour sprint and it shipped. **Styling any UI:** feed it KB §14d plus the design-system
@@ -512,11 +516,11 @@ rules below — both closed, not up for reinterpretation.
 
 ## Working with the knowledge base
 
-The KB is versioned and self-describing (top of file lists the changelog). Its §17 tracks
+KB v7.8 (Part 4) §17 tracks
 open vs. closed (`~~struck~~ **CLOSED**`) decisions — don't silently resolve one flagged as
-open; surface it. `llms.txt` is a link index, not embedded content — fetch the linked pages
+open; surface it. The SDK `llms.txt` is a link index, not embedded content — fetch the linked pages
 for real documentation on Durable Objects, Think, MCP, sessions, hibernation, scheduling.
 
-**The KB predates the 14 Sep 2026 pivot and nothing in it has been rewritten.** Read its
+**KB v7.8 (Part 4) predates the 14 Sep 2026 pivot and nothing in it has been rewritten.** Read its
 §11a (pricing), §15 (do not build) and §14/§14b (build order) against the pivot doc before
 acting on them; its engineering sections (§9a–§9d, §14a, §16) are untouched and still the spec.

@@ -1,5 +1,5 @@
-// Definition vs instance addressing (pivot doc, contexts/stranded-research-
-// and-pivot.md §8, 14 Sep 2026): "Agent definition - prompt, skills, tools,
+// Definition vs instance addressing (pivot doc, contexts/KB.md Part 1
+// §8, 14 Sep 2026): "Agent definition - prompt, skills, tools,
 // knowledge base... Agent instance - memory, schedules, triggers, connected
 // accounts. One per end-user, many per definition. The Durable Object is
 // keyed to the instance, not the definition."
