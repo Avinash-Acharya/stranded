@@ -302,6 +302,7 @@ import {
   markSetupStepTool,
   parseSetupJourney,
   setupGuideInstructions,
+  SETUP_TURN_TOOLS,
   setupJourneyTools,
   SETUP_STEPS,
   withStep,
@@ -6443,6 +6444,11 @@ ${base}
         for (const toolName of toolNames) disabledKeys.add(mcpToolKey(vendorId, toolName));
       }
       activeTools = Object.keys(ctx.tools).filter((key) => !disabledKeys.has(key));
+    }
+    // A setup turn sends setup's own tools and nothing else - see
+    // SETUP_TURN_TOOLS for the measurement behind it.
+    if (this.inSetupConversation()) {
+      activeTools = (activeTools ?? Object.keys(ctx.tools)).filter((key) => SETUP_TURN_TOOLS.has(key));
     }
     const activeKeySet = activeTools ? new Set(activeTools) : undefined;
     const allTools = Object.entries(ctx.tools).map(([key, t]) => ({

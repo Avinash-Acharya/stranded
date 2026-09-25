@@ -100,6 +100,7 @@ export function AgentSetupChat({
   const [burst, setBurst] = useState(0);
   const proposedTasksRef = useRef<ProposedTask[] | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const connectingRef = useRef<Promise<WebSocket> | null>(null);
   const activeStreamRef = useRef<{
     requestId: string;
@@ -181,7 +182,15 @@ export function AgentSetupChat({
   // ------------------------------------------------------------ the socket
   function wireSocket(ws: WebSocket) {
     ws.addEventListener("open", () => setStatus("open"));
-    ws.addEventListener("close", () => setStatus("closed"));
+    ws.addEventListener("close", () => {
+      setStatus("closed");
+      // The footer says "Reconnecting…", so reconnect - before this, nothing
+      // did until the next send. Unmount clears wsRef first, so a socket we
+      // closed on purpose never comes back.
+      if (wsRef.current !== ws) return;
+      wsRef.current = null;
+      reconnectTimer.current = setTimeout(() => connect().catch(() => {}), 3000);
+    });
     ws.addEventListener("error", () => setStatus("error"));
     ws.addEventListener("message", (event) => {
       const msg = JSON.parse(event.data);
@@ -271,23 +280,32 @@ export function AgentSetupChat({
     if (!brainDone) return;
     connect().catch(() => {});
     return () => {
-      wsRef.current?.close();
+      if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
+      const ws = wsRef.current;
       wsRef.current = null;
+      ws?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentName, brainDone]);
 
   async function sendText(text: string) {
     if (!text) return;
+    const messageId = crypto.randomUUID();
+    // Shown before the socket is awaited (25 Sep 2026): after an idle drop the
+    // reconnect took seconds, and a message that only appeared once it came
+    // back got typed again - "sure", three times.
+    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
+    setTurnError(null);
     let ws = wsRef.current;
     if (ws?.readyState !== WebSocket.OPEN) {
       try {
         ws = await connect();
       } catch {
+        setPending(null);
+        setTurnError("Could not reach your agent - check your connection and send that again.");
         return;
       }
     }
-    const messageId = crypto.randomUUID();
     const requestId = crypto.randomUUID();
     let controller: ReadableStreamDefaultController<UIMessageChunk>;
     const chunkStream = new ReadableStream<UIMessageChunk>({
@@ -320,8 +338,6 @@ export function AgentSetupChat({
         },
       }),
     );
-    setPending({ id: messageId, role: "user", parts: [{ type: "text", text }] });
-    setTurnError(null);
     setAwaitingReply(true);
     setStage(null);
   }

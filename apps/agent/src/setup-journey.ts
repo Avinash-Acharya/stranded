@@ -104,6 +104,22 @@ const LATER_STEP: Record<"listing" | "test" | "pricing", SetupStep> = {
   pricing: "pricing",
 };
 
+/**
+ * THE ONLY TOOLS A SETUP TURN SENDS (25 Sep 2026). Everything else the agent
+ * holds - Think's workspace tools (read/write/edit/list/find/grep/delete/bash,
+ * ~1,260 tokens on their own), knowledge, history, context and vendor tools -
+ * rode along on every setup request, unused. On Groq's free tier (8,000
+ * tokens per minute) one setup request measured 8,543 and was refused
+ * outright. Setup only ever draws cards and confirms the job.
+ */
+export const SETUP_TURN_TOOLS: ReadonlySet<string> = new Set([
+  "request_connection",
+  "offer_to_customers",
+  "show_setup_step",
+  "mark_setup_step",
+  "propose_config",
+]);
+
 /** The builder's card tools, each refusing while an earlier step is open. */
 export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet => ({
   request_connection: tool({

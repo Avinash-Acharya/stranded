@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { blockingStep, markSetupStepTool, parseSetupJourney, setupGuideInstructions, withStep } from "./setup-journey";
+import {
+  blockingStep,
+  markSetupStepTool,
+  parseSetupJourney,
+  SETUP_TURN_TOOLS,
+  setupGuideInstructions,
+  setupJourneyTools,
+  withStep,
+} from "./setup-journey";
 
 describe("setup journey", () => {
   // Marking pricing out of order put the payment wall up at the start.
@@ -50,5 +58,11 @@ describe("setup journey", () => {
     expect(text).toMatch(/THE CUSTOMER'S SIDE/);
     expect(text).toMatch(/SOME FEATURES EXIST ON BOTH SIDES/);
     expect(text).toMatch(/NOT available yet: opening or browsing web pages, and running code/);
+  });
+
+  it("sends every setup card tool on a setup turn, and propose_config", () => {
+    const names = [...Object.keys(setupJourneyTools(() => null)), ...Object.keys(markSetupStepTool(() => {}, () => null))];
+    for (const name of [...names, "propose_config"]) expect(SETUP_TURN_TOOLS.has(name)).toBe(true);
+    expect(SETUP_TURN_TOOLS.size).toBe(names.length + 1);
   });
 });
