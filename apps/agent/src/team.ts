@@ -452,6 +452,19 @@ export class TeamDO extends Agent<Env> {
     } catch {
       // Column already exists.
     }
+    // THE FIRST SETUP RUNS BEFORE THE WALLET EXISTS (25 Sep 2026). The wallet
+    // is funded at the payment wall, after pricing - but the builder testing
+    // their agent as a customer, two steps earlier, is one active end user,
+    // $2 against $0, and the credit gate paused the whole team, their own
+    // setup chat included. 0 = never opened, 1 = open (no credit gate),
+    // 2 = closed for good. Opened only when a team's FIRST agent is created,
+    // so a later agent never reopens it; closed at the wall. An onboarding
+    // abandoned before the wall is deleted by the 7-day sweep.
+    try {
+      this.sql`ALTER TABLE team_settings ADD COLUMN setup_window INTEGER NOT NULL DEFAULT 0`;
+    } catch {
+      // Column already exists.
+    }
     // Task 2 of the onboarding redesign: the registry of which agents exist
     // for this team - a pointer/index only (name, display name, status, two
     // display-hint columns), never the agent's actual config, which stays on
@@ -1081,7 +1094,11 @@ export class TeamDO extends Agent<Env> {
       return { ok: false, reason: "suspended" };
     }
     const usage = getBillableUsage(sql, billingMonth(Date.now()));
-    if (!withinCredit(usage, this.readBillingCredit()) && !(await this.refreshedCreditCovers(usage))) {
+    if (
+      !this.inSetupWindow() &&
+      !withinCredit(usage, this.readBillingCredit()) &&
+      !(await this.refreshedCreditCovers(usage))
+    ) {
       return { ok: false, reason: "out_of_credit" };
     }
     let consumed: ConsumeResult | null = null;
@@ -1182,6 +1199,31 @@ export class TeamDO extends Agent<Env> {
       INSERT INTO team_settings (id, credit_cents, credit_known) VALUES (1, ${value}, 1)
       ON CONFLICT(id) DO UPDATE SET credit_cents = ${value}, credit_known = 1
     `;
+    // Money arriving is the wall being passed, whatever the browser does next.
+    if (value > 0) this.setSetupWindow(2);
+  }
+
+  private inSetupWindow(): boolean {
+    return this.sql<{ setup_window: number }>`SELECT setup_window FROM team_settings WHERE id = 1`[0]?.setup_window === 1;
+  }
+
+  private setSetupWindow(state: 1 | 2): void {
+    // 1 only from "never opened": a closed window never reopens.
+    this.sql`INSERT INTO team_settings (id, setup_window) VALUES (1, ${state}) ON CONFLICT(id) DO NOTHING`;
+    if (state === 1) this.sql`UPDATE team_settings SET setup_window = 1 WHERE id = 1 AND setup_window = 0`;
+    else this.sql`UPDATE team_settings SET setup_window = 2 WHERE id = 1`;
+  }
+
+  /** The team's first agent was just created - see the column's comment. */
+  async openSetupWindow(): Promise<void> {
+    this.ensureReady();
+    this.setSetupWindow(1);
+  }
+
+  /** The builder reached the payment wall. */
+  async closeSetupWindow(): Promise<void> {
+    this.ensureReady();
+    this.setSetupWindow(2);
   }
 
   /**

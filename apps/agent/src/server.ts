@@ -10866,7 +10866,10 @@ export default {
       ) {
         await agent.markSetupStep(body.setupStep.step, body.setupStep.status);
       }
-      if (body.setupJourneyEnd === true) await agent.endSetupJourney();
+      if (body.setupJourneyEnd === true) {
+        await agent.endSetupJourney();
+        await (await getAgentByName(env.TeamDO, identity.teamId)).closeSetupWindow();
+      }
       if (typeof body.endUserApproval === "boolean") {
         await agent.setEndUserApproval(body.endUserApproval);
         changeParts.push(
@@ -11482,6 +11485,7 @@ export default {
       const primary = await getAgentByName(env.StrandedAgent, `${identity.teamId}:${primaryName}`);
       await primary.markTranscriptAsOnboarding();
       await primary.startSetupJourney();
+      await team.openSetupWindow();
       return Response.json({ name: primaryName, displayName, created: true });
     }
 
