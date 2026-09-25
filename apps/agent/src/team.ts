@@ -1,4 +1,5 @@
 import { Agent } from "agents";
+import { capture as captureAnalytics } from "./analytics";
 import {
   evaluateRateWindow,
   EXPORTS_PER_HOUR,
@@ -1853,6 +1854,16 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     agentInstances.registerInstance(this.sql.bind(this), instanceKey, definitionName, endUserId);
+    // A customer's first time on an agent: "how many end users did we get,
+    // and on which agents" is a count of these.
+    this.ctx.waitUntil(
+      captureAnalytics(this.env, "stranded-agent", {
+        event: "customer_joined",
+        distinctId: `eu_${endUserId}`,
+        teamId: this.name,
+        agentName: definitionName,
+      }),
+    );
   }
 
   // Written once per turn from the agent DO's own onChatResponse, right

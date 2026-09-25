@@ -9,14 +9,17 @@ import { default as handler } from "./.open-next/worker.js";
 export default {
   fetch: handler.fetch,
   async scheduled(_controller: ScheduledController, env: CloudflareEnv, ctx: ExecutionContext) {
-    const request = new Request("https://cron.internal/api/cron/abandoned-orgs", {
-      method: "POST",
-      headers: { authorization: `Bearer ${env.AGENT_TOKEN_SECRET}` },
-    });
-    ctx.waitUntil(
-      handler
-        .fetch(request, env, ctx)
-        .then(async (res: Response) => console.log("[cron] abandoned-orgs", res.status, await res.text())),
-    );
+    // abandoned-orgs: the sweep. settle: last month's fee out of every wallet.
+    for (const job of ["abandoned-orgs", "settle"]) {
+      const request = new Request(`https://cron.internal/api/cron/${job}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.AGENT_TOKEN_SECRET}` },
+      });
+      ctx.waitUntil(
+        handler
+          .fetch(request, env, ctx)
+          .then(async (res: Response) => console.log(`[cron] ${job}`, res.status, await res.text())),
+      );
+    }
   },
 } satisfies ExportedHandler<CloudflareEnv>;

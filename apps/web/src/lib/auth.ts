@@ -8,7 +8,7 @@ import * as schema from "./db/schema";
 import { userAlreadyOwnsATeam } from "./team-creation";
 import { isReservedSlug } from "./team-slug";
 import { DEFAULT_PLAN, seatsInUse, teamPlanSnapshot } from "./plan";
-import { capture as captureAnalytics, captureGroup } from "./analytics";
+import { capture as captureAnalytics, captureGroup, emailErrorCode } from "./analytics";
 
 /**
  * KB §14a.3 trap 2: a module-level `export const auth = betterAuth({...})`
@@ -84,7 +84,7 @@ export function createAuth(env: CloudflareEnv) {
       requireEmailVerification: true,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
-        await sendAuthMail(env, user.email, "Reset your Stranded password", "Someone asked to reset your password. If it was you, open this link within the hour:", url);
+        await sendAuthMail(env, user.id, "reset_password", user.email, "Reset your Stranded password", "Someone asked to reset your password. If it was you, open this link within the hour:", url);
       },
     },
     emailVerification: {
@@ -92,7 +92,7 @@ export function createAuth(env: CloudflareEnv) {
       sendOnSignIn: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
-        await sendAuthMail(env, user.email, "Confirm your email for Stranded", "Open this link to confirm your email and finish signing up:", url);
+        await sendAuthMail(env, user.id, "verify_email", user.email, "Confirm your email for Stranded", "Open this link to confirm your email and finish signing up:", url);
       },
     },
     socialProviders: {
@@ -196,6 +196,9 @@ export function createAuth(env: CloudflareEnv) {
             await captureAnalytics(env, "stranded-web", {
               event: "user_signed_up",
               distinctId: user.id,
+              // Google hands us a verified address; a password account starts
+              // unverified and waits on the mailed link.
+              properties: { method: user.emailVerified ? "google" : "password" },
             });
           },
         },
@@ -267,8 +270,10 @@ export function createAuth(env: CloudflareEnv) {
           // as "which people stopped", which is a different and less useful
           // question when one team is several people.
           afterCreateOrganization: async ({ organization, user }) => {
-            await captureGroup(env, "stranded-web", user.id, organization.id, {
+            await captureGroup(env, "stranded-web", user.id, { type: "team", key: organization.id }, {
               createdAt: organization.createdAt?.toISOString?.() ?? undefined,
+              // The public URL prefix, so a team row in PostHog names itself.
+              slug: organization.slug,
             });
             await captureAnalytics(env, "stranded-web", {
               event: "team_created",
@@ -398,16 +403,36 @@ export function createAuth(env: CloudflareEnv) {
 
 /** The two account emails (verify, reset). Awaited: a link that never
  *  arrives is a person who cannot get in, so a failure surfaces as an error. */
-async function sendAuthMail(env: CloudflareEnv, to: string, subject: string, line: string, url: string) {
-  if (!env.EMAIL || !env.NOTIFY_FROM) throw new Error("Email is not configured on this deployment.");
+async function sendAuthMail(
+  env: CloudflareEnv,
+  userId: string,
+  kind: string,
+  to: string,
+  subject: string,
+  line: string,
+  url: string,
+) {
+  // `email_sent` answers "did the mail go, and if not why" in PostHog.
+  const track = (props: Record<string, unknown>) =>
+    captureAnalytics(env, "stranded-web", { event: "email_sent", distinctId: userId, properties: { kind, ...props } });
+  if (!env.EMAIL || !env.NOTIFY_FROM) {
+    await track({ ok: false, error: "not_configured" });
+    throw new Error("Email is not configured on this deployment.");
+  }
   const safe = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  await env.EMAIL.send({
-    from: { email: env.NOTIFY_FROM, name: "Stranded" },
-    to,
-    subject,
-    text: `${line}\n\n${url}\n\nIf this was not you, ignore this email.\n\n- Stranded`,
-    html: `<p>${line}</p><p><a href="${safe}">${safe}</a></p><p>If this was not you, ignore this email.</p>`,
-  });
+  try {
+    await env.EMAIL.send({
+      from: { email: env.NOTIFY_FROM, name: "Stranded" },
+      to,
+      subject,
+      text: `${line}\n\n${url}\n\nIf this was not you, ignore this email.\n\n- Stranded`,
+      html: `<p>${line}</p><p><a href="${safe}">${safe}</a></p><p>If this was not you, ignore this email.</p>`,
+    });
+  } catch (error) {
+    await track({ ok: false, error: emailErrorCode(error) });
+    throw error;
+  }
+  await track({ ok: true });
 }
 
 async function refuseTakenOrgName(env: CloudflareEnv, name: string, ownId: string | null) {

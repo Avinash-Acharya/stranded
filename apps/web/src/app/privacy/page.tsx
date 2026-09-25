@@ -219,7 +219,10 @@ export default function PrivacyPolicyPage() {
               <td>
                 Product analytics — page views, feature usage, device and browser information.
                 Page addresses are stripped before they are sent: invitation links, sign-in
-                redirects and agent names never leave your browser.{" "}
+                redirects and agent names never leave your browser. Our servers do tell PostHog
+                which org and agent an event concerns, by its public address (the{" "}
+                <code>/org/agent</code> part of a listing URL), and identify a customer only by
+                an opaque id - never by email or name.{" "}
                 <strong>Session recording runs only on our public pages</strong> (the home page
                 and these legal pages) and is switched off on every screen inside the product,
                 so no recording of your chats, memory or agent configuration is ever made. We

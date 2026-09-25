@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
+import { capture as captureAnalytics, emailErrorCode } from "./analytics";
 
 // NOTIFICATIONS (23 Sep 2026): in-app for everything, email for the little
 // that cannot wait.
@@ -102,7 +103,7 @@ export async function notify(
 
   if (!critical || inserted.length === 0 || !env.EMAIL || !env.NOTIFY_FROM) return;
   const people = await db
-    .select({ email: schema.user.email })
+    .select({ id: schema.user.id, email: schema.user.email })
     .from(schema.user)
     .where(inArray(schema.user.id, inserted.map((r) => r.userId)));
   const link = href ? `${env.BETTER_AUTH_URL}${href}` : env.BETTER_AUTH_URL;
@@ -117,9 +118,17 @@ export async function notify(
       subject: input.title,
       text,
       html: `<p><strong>${escapeHtml(input.title)}</strong></p><p>${escapeHtml(input.body ?? "")}</p><p><a href="${escapeHtml(link)}">Open Stranded</a></p>`,
-    }).catch((error: unknown) => {
-      console.error("[notify] email failed", { kind: input.kind, error: String(error) });
-    });
+    }).then(
+      () => captureAnalytics(env, "stranded-web", { event: "email_sent", distinctId: person.id, properties: { kind: input.kind, ok: true } }),
+      (error: unknown) => {
+        console.error("[notify] email failed", { kind: input.kind, error: String(error) });
+        return captureAnalytics(env, "stranded-web", {
+          event: "email_sent",
+          distinctId: person.id,
+          properties: { kind: input.kind, ok: false, error: emailErrorCode(error) },
+        });
+      },
+    );
   }
 }
 

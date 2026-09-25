@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { capture as captureAnalytics } from "@/lib/analytics";
 import { attachMandate, disarmAutoTopup } from "@/lib/auto-topup";
 import { syncBillingCredit } from "@/lib/billing";
 import { creditableCents, reversalCents, verifyDodoWebhook } from "@/lib/dodo";
@@ -108,6 +109,17 @@ export async function POST(request: Request) {
       entryKey: `dodo-reversal:${event.reversalId ?? event.id}`,
     });
     if (event.type.startsWith("dispute.")) await disarmAutoTopup(env.DB, original.organizationId);
+    if (reversed) {
+      await captureAnalytics(env, "stranded-web", {
+        event: "wallet_reversed",
+        distinctId: `org_${original.organizationId}`,
+        teamId: original.organizationId,
+        properties: {
+          kind: event.type === "refund.succeeded" ? "refund" : "chargeback",
+          amountCents: reversalCents(event, original.amountCents),
+        },
+      });
+    }
     await syncBillingCredit(env, original.organizationId).catch(() => null);
     return done(reversed ? "applied" : "duplicate", "credit reversed");
   }
@@ -176,6 +188,17 @@ export async function POST(request: Request) {
   // the grant push is - the wallet row is already committed, and the number
   // is recoverable from D1 on any later read.
   await syncBillingCredit(env, event.organizationId).catch(() => null);
+
+  // Money reaching STRANDED (not a builder): every wallet top-up, first one
+  // at the setup wall included.
+  if (credited) {
+    await captureAnalytics(env, "stranded-web", {
+      event: "wallet_topped_up",
+      distinctId: `org_${event.organizationId}`,
+      teamId: event.organizationId,
+      properties: { amountCents: creditCents },
+    });
+  }
 
   return done(credited ? "applied" : "duplicate");
 }

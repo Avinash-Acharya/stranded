@@ -1,6 +1,7 @@
 import { signAgentToken } from "@/lib/agent-token";
 import { type MonthCharge, priceMonth } from "@/lib/pricing";
-import { readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
+import { capture as captureAnalytics } from "@/lib/analytics";
+import { findWalletEntry, readWallet, recordWalletEntry, type WalletSummary } from "@/lib/wallet";
 
 /**
  * LAYER 1's SETTLEMENT (21 Sep 2026) - the bridge between what the agent
@@ -141,6 +142,24 @@ export async function settleMonth(
     entryKey: monthlyChargeKeyFor(organizationId, key),
   });
 
+  // Stranded's own revenue: the $2-per-active-customer (and per-run) fee
+  // actually taken out of a builder's wallet. Only when newly written.
+  if (written) {
+    await captureAnalytics(env, "stranded-web", {
+      event: "platform_fee_charged",
+      distinctId: `org_${organizationId}`,
+      teamId: organizationId,
+      properties: {
+        month: key,
+        amountCents: charge.totalCents,
+        endUserCents: charge.endUserCents,
+        runCents: charge.runCents,
+        activeEndUsers: usage.usage.activeEndUsers,
+        runs: usage.usage.runs,
+      },
+    });
+  }
+
   return { ok: true, result: { month: key, charge, written } };
 }
 
@@ -200,6 +219,36 @@ export async function syncBillingCredit(
   const wallet = await readWallet(env.DB, organizationId);
   await pushBillingCredit(env, organizationId, wallet.balanceCents);
   return wallet.balanceCents;
+}
+
+/**
+ * The daily cron's half of billing (25 Sep 2026): settle last month for every
+ * team that has ever held money.
+ *
+ * Before this a month was only charged when its builder opened the billing
+ * page, and the spend gate only counts the month in progress - so a builder
+ * who never opened that page after a month ended kept that month's fee.
+ * A team with no wallet rows cannot have accrued anything (the gate refuses
+ * past a zero balance), so those are skipped.
+ */
+export async function settleEveryWallet(
+  env: CloudflareEnv,
+  now = new Date(),
+): Promise<{ teams: number; settled: number }> {
+  const month = previousMonth(now);
+  const { results } = await env.DB.prepare("SELECT DISTINCT organization_id AS id FROM wallet_entry").all<{ id: string }>();
+  let settled = 0;
+  for (const { id } of results) {
+    // One indexed read skips a month already settled without asking the
+    // agent Worker for usage again every day of the month.
+    if (await findWalletEntry(env.DB, monthlyChargeKeyFor(id, billingMonth(month)))) continue;
+    const result = await settleMonth(env, id, month, now).catch(() => null);
+    if (result?.ok && result.result.written) {
+      settled++;
+      await syncBillingCredit(env, id).catch(() => null);
+    }
+  }
+  return { teams: results.length, settled };
 }
 
 export interface BillingOverview {

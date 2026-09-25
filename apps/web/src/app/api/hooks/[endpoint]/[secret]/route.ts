@@ -1,4 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { capture as captureAnalytics } from "@/lib/analytics";
 import { applyEvent } from "@/lib/entitlements";
 import { pushGrant, pushRevoke } from "@/lib/meter-push";
 import { recordDelivery, resolveEndpoint } from "@/lib/processor";
@@ -114,6 +115,29 @@ export async function POST(
     provider: endpoint.provider,
     event: verified.event,
   });
+
+  // A customer paying a BUILDER, as PostHog sees it: per agent, per team, and
+  // whether it actually reached the customer's runs. `amount` is in the
+  // processor's minor units of `currency`. Duplicates are redeliveries, not
+  // money, so they are not counted.
+  if (result.outcome !== "duplicate") {
+    await captureAnalytics(env, "stranded-web", {
+      event: "customer_payment",
+      distinctId: result.outcome === "applied" ? `eu_${result.endUserId}` : `org_${endpoint.organizationId}`,
+      teamId: endpoint.organizationId,
+      agentName: result.outcome === "applied" ? result.agentName : undefined,
+      properties: {
+        outcome: result.outcome,
+        reason: "reason" in result ? result.reason : undefined,
+        type: verified.event.type,
+        provider: endpoint.provider,
+        amount: verified.event.amount ?? undefined,
+        currency: verified.event.currency ?? undefined,
+        runs: result.outcome === "applied" ? result.grant?.runs : undefined,
+        trial: verified.event.trial === true,
+      },
+    });
+  }
 
   // THE METER (17 Sep 2026). The ledger row is committed; mirror the runs
   // into the agent Worker so the customer can actually spend them.

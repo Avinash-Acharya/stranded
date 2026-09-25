@@ -16,7 +16,8 @@
 //
 // WHAT MAY NEVER GO IN AN EVENT. No message text, no tool arguments, no tool
 // results, no memory contents, no email addresses, no team or agent *display*
-// names. The KB's rule that `storeMessages`/`storeTools` default off
+// names. An agent's SLUG is allowed (25 Sep 2026): it is the public URL of a
+// listed agent, and without it no chart can say which agent is doing well. The KB's rule that `storeMessages`/`storeTools` default off
 // ("third-party PII in traces") is not a setting on one library - it is the
 // standing position, and PostHog is another third party. Everything here is a
 // dimension (a count, a duration, an enum, an opaque id), never a payload.
@@ -53,8 +54,29 @@ export type CaptureInput = {
    *  and churns for a product sold to teams, so retention has to be readable
    *  per team and not only per person. */
   teamId?: string;
+  /** The agent's slug. With `teamId`, puts the event in the `agent` group
+   *  too, so every agent is its own row in PostHog (keyed by agentGroupKey). */
+  agentName?: string;
   properties?: AnalyticsProperties;
 };
+
+/**
+ * Why a send failed, as a code safe to send: the error's `code` when it looks
+ * like one, else its class name. Never the message - a mail error's message
+ * can quote the address it was sent to.
+ */
+export function emailErrorCode(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(code)) return code;
+  return error instanceof Error ? error.name : "unknown";
+}
+
+export type GroupRef = { type: "team" | "agent"; key: string };
+
+/** One agent across the whole platform: two teams may both run a `triage`. */
+export function agentGroupKey(teamId: string, agentName: string): string {
+  return `${teamId}:${agentName}`;
+}
 
 type SanitizedValue = string | number | boolean | string[];
 
@@ -121,7 +143,12 @@ export function buildCaptureBody(
     // Stamped last so a caller cannot overwrite it from `properties`.
     environment,
   };
-  if (input.teamId) properties.$groups = { team: input.teamId };
+  if (input.teamId) {
+    properties.$groups = input.agentName
+      ? { team: input.teamId, agent: agentGroupKey(input.teamId, input.agentName) }
+      : { team: input.teamId };
+  }
+  if (input.agentName && input.agentName.length <= MAX_PROPERTY_LENGTH) properties.agent = input.agentName;
   return JSON.stringify({
     api_key: apiKey,
     event: input.event,
@@ -132,8 +159,8 @@ export function buildCaptureBody(
 }
 
 /**
- * Set properties on a team (PostHog group) without attaching them to a
- * person. Used at the few moments a team's shape actually changes - created,
+ * Set properties on a team or an agent (PostHog group) without attaching
+ * them to a person. Used at the few moments a team's shape actually changes - created,
  * a member added, an agent created - so cohorts like "teams with more than
  * one agent" are answerable without a join across every event.
  */
@@ -142,7 +169,7 @@ export function buildGroupIdentifyBody(
   lib: string,
   environment: string,
   distinctId: string,
-  teamId: string,
+  group: GroupRef,
   groupProperties: AnalyticsProperties,
   timestampIso: string,
 ): string {
@@ -151,8 +178,8 @@ export function buildGroupIdentifyBody(
     event: "$groupidentify",
     distinct_id: distinctId,
     properties: {
-      $group_type: "team",
-      $group_key: teamId,
+      $group_type: group.type,
+      $group_key: group.key,
       // Set ON the group, so a team created in preview can be excluded from
       // a team-level cohort without needing to join back to its events.
       $group_set: { ...sanitizeProperties(groupProperties), environment },
@@ -227,7 +254,7 @@ export async function captureGroup(
   env: AnalyticsEnv,
   lib: string,
   distinctId: string,
-  teamId: string,
+  group: GroupRef,
   groupProperties: AnalyticsProperties,
 ): Promise<void> {
   if (!analyticsEnabled(env)) return;
@@ -241,7 +268,7 @@ export async function captureGroup(
         lib,
         environmentOf(env),
         distinctId,
-        teamId,
+        group,
         groupProperties,
         new Date().toISOString(),
       ),

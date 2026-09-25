@@ -202,7 +202,7 @@ import {
 } from "./agent-instance";
 import { stageLabelForTool } from "./agent-stage";
 import { stripEndUserMedia } from "./end-user-uploads";
-import { capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
+import { agentGroupKey, capture as captureAnalytics, captureGroup as captureGroupAnalytics } from "./analytics";
 import { envelopeEvent } from "./mcp-analytics";
 import { describeToolFailure } from "./agent-tool-failure";
 import {
@@ -303,6 +303,7 @@ import {
   parseSetupJourney,
   setupGuideInstructions,
   setupJourneyTools,
+  SETUP_STEPS,
   withStep,
   type SetupJourney,
   type SetupStep,
@@ -2748,11 +2749,17 @@ async function registerAndTouchAgent(
   // `displayName` is never sent: it is a name a human typed, and this file
   // sends dimensions, not their words (analytics.ts).
   const agentCount = (await team.listAgents()).length;
-  await captureGroupAnalytics(env, "stranded-agent", createdBy, teamId, { agentCount });
+  await captureGroupAnalytics(env, "stranded-agent", createdBy, { type: "team", key: teamId }, { agentCount });
+  await captureGroupAnalytics(env, "stranded-agent", createdBy, { type: "agent", key: agentGroupKey(teamId, name) }, {
+    name,
+    isPrimary,
+    createdAt: new Date().toISOString(),
+  });
   await captureAnalytics(env, "stranded-agent", {
     event: "agent_created",
     distinctId: createdBy,
     teamId,
+    agentName: name,
     properties: { isPrimary, agentCount },
   });
 }
@@ -3965,7 +3972,21 @@ ${base}
   markSetupStep(step: SetupStep, status: SetupStepStatus): void {
     const j = this.getSetupJourney();
     if (!j?.active) return;
-    this.writeSetupJourney(withStep(j, step, status));
+    const next = withStep(j, step, status);
+    if (next.progress[step] === j.progress[step]) return;
+    this.writeSetupJourney(next);
+    // The onboarding funnel in PostHog is these rows, one per step, in
+    // SETUP_STEPS order. Only a CHANGE is sent, so a re-marked step is not a
+    // second conversion.
+    this.ctx.waitUntil(
+      captureAnalytics(this.env, "stranded-agent", {
+        event: "setup_step_completed",
+        distinctId: this.getCurrentUserId() ?? SCHEDULER_ATTRIBUTION,
+        teamId: this.instanceRef.teamId,
+        agentName: this.instanceRef.definitionName,
+        properties: { step, status, stepIndex: SETUP_STEPS.indexOf(step) },
+      }),
+    );
   }
 
   endSetupJourney(): void {
@@ -6262,6 +6283,15 @@ ${base}
     // instance at all, and for an end-user instance it is what stops one
     // visitor eating the whole team's shared budget on their own.
     if (!this.recordRunFire()) {
+      this.ctx.waitUntil(
+        captureAnalytics(this.env, "stranded-agent", {
+          event: "turn_refused",
+          distinctId: this.instanceRef.endUserId !== null ? `eu_${this.instanceRef.endUserId}` : SCHEDULER_ATTRIBUTION,
+          teamId: this.instanceRef.teamId,
+          agentName: this.instanceRef.definitionName,
+          properties: { reason: "hourly_cap", audience: this.instanceRef.endUserId !== null ? "customer" : "builder" },
+        }),
+      );
       return { model: instanceRunLimitedModel(), stopWhen: loopPolicyStopWhen() };
     }
 
@@ -6312,6 +6342,24 @@ ${base}
       );
     }
     if (!admission.ok) {
+      // Somebody came to use an agent and was turned away - the loudest
+      // "where are we going wrong" signal there is. `reason` says whose fix
+      // it is: out_of_runs is the builder's pricing, out_of_credit their
+      // wallet, suspended ours.
+      const refusedCustomer = this.instanceRef.endUserId;
+      this.ctx.waitUntil(
+        captureAnalytics(this.env, "stranded-agent", {
+          event: "turn_refused",
+          distinctId: refusedCustomer !== null ? `eu_${refusedCustomer}` : (this.getCurrentUserId() ?? SCHEDULER_ATTRIBUTION),
+          teamId,
+          agentName: this.instanceRef.definitionName,
+          properties: {
+            reason: admission.reason,
+            audience: refusedCustomer !== null ? "customer" : "builder",
+            everGranted: consumed?.everGranted,
+          },
+        }),
+      );
       const model =
         admission.reason === "suspended"
           ? suspendedModel()
@@ -8741,19 +8789,26 @@ ${base}
     // error looks identical to a healthy one if only successes are counted,
     // and that is exactly the team about to churn.
     //
-    // No text of any kind - see analytics.ts's header. `agentName` is
-    // deliberately absent too: the registry slug is derived from a display
-    // name a human typed, so it is their words, not our dimension.
-    // `isPrimaryAgent` answers the question that actually matters (is the
-    // team using more than the one agent onboarding gave them) without it.
+    // No text of any kind - see analytics.ts's header. The agent's slug IS
+    // sent (25 Sep 2026): it is the listed agent's public URL, and "which
+    // agent is doing well" cannot be answered without it. A customer's turn
+    // is attributed to that customer (their per-team endUserId): before this
+    // every customer turn landed on the scheduler's id, so "how many
+    // customers are active" read as one.
+    const customerId = this.instanceRef.endUserId;
     this.ctx.waitUntil(
       captureAnalytics(this.env, "stranded-agent", {
         event: "agent_turn_completed",
-        distinctId: currentUserId ?? SCHEDULER_ATTRIBUTION,
+        distinctId: customerId !== null ? `eu_${customerId}` : (currentUserId ?? SCHEDULER_ATTRIBUTION),
         teamId,
+        agentName,
         properties: {
           kind,
+          audience: customerId !== null ? "customer" : "builder",
+          inSetup: customerId === null && this.getSetupJourney()?.active === true,
           status: result.status,
+          inputTokens: turnUsage?.inputTokens,
+          outputTokens: turnUsage?.outputTokens,
           isPrimaryAgent: await this.resolveIsPrimaryAgent(team),
           durationMs: liveTurn ? Date.now() - liveTurn.startedAt : undefined,
           toolCallCount:

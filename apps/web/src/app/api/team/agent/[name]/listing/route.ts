@@ -1,5 +1,6 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintAgentToken } from "@/lib/agent-token";
+import { agentGroupKey, capture as captureAnalytics, captureGroup } from "@/lib/analytics";
 import { mintEndUserTeamToken } from "@/lib/end-user-token";
 import { resolveTeamSlugById } from "@/lib/team-lookup";
 import { selectDemoTurns, type TranscriptTurn } from "@/lib/listing-demo";
@@ -187,6 +188,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
 
   if (body.published === false) {
     await unpublishListing(env.DB, { organizationId: minted.teamId, agentName: name });
+    await captureAnalytics(env, "stranded-web", {
+      event: "agent_unpublished",
+      distinctId: `org_${minted.teamId}`,
+      teamId: minted.teamId,
+      agentName: name,
+    });
     return Response.json({ ok: true, published: false });
   }
 
@@ -256,6 +263,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
 
   const disclosed = await readDisclosure(env, minted.token, name);
 
+  const wasLive = Boolean((await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name }))?.publishedAt);
   await upsertListing(env.DB, {
     organizationId: minted.teamId,
     agentName: name,
@@ -270,5 +278,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     publishedAt: body.draft ? null : new Date(),
   });
 
+  // The last step of onboarding: the agent is in the directory and a
+  // customer can find it. `agent_went_live` is the bottom of the funnel.
+  if (!body.draft) {
+    await captureAnalytics(env, "stranded-web", {
+      event: "agent_went_live",
+      distinctId: `org_${minted.teamId}`,
+      teamId: minted.teamId,
+      agentName: name,
+      properties: { category: copy.category, demoTurns: demo.length, firstTime: !wasLive },
+    });
+    await captureGroup(env, "stranded-web", `org_${minted.teamId}`, { type: "agent", key: agentGroupKey(minted.teamId, name) }, {
+      teamSlug: slug,
+      category: copy.category,
+      listed: true,
+    });
+  }
   return Response.json({ ok: true, published: !body.draft, teamSlug: slug });
 }

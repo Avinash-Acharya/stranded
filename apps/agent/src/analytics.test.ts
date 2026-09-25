@@ -9,6 +9,7 @@ import {
   environmentOf,
   buildCaptureBody,
   buildGroupIdentifyBody,
+  emailErrorCode,
   sanitizeProperties,
 } from "./analytics";
 
@@ -119,12 +120,29 @@ describe("buildCaptureBody", () => {
 describe("buildGroupIdentifyBody", () => {
   it("sets properties on the team group, not on the person", () => {
     const body = JSON.parse(
-      buildGroupIdentifyBody("phc_test", "stranded-web", "preview", "u_1", "org_1", { agentCount: 2 }, TS),
+      buildGroupIdentifyBody("phc_test", "stranded-web", "preview", "u_1", { type: "team", key: "org_1" }, { agentCount: 2 }, TS),
     );
     expect(body.event).toBe("$groupidentify");
     expect(body.properties.$group_type).toBe("team");
     expect(body.properties.$group_key).toBe("org_1");
     expect(body.properties.$group_set).toEqual({ agentCount: 2, environment: "preview" });
+  });
+});
+
+describe("emailErrorCode", () => {
+  it("keeps a code and never the message", () => {
+    expect(emailErrorCode(Object.assign(new Error("bad to: a@b.c"), { code: "E_RECIPIENT_NOT_ALLOWED" }))).toBe("E_RECIPIENT_NOT_ALLOWED");
+    expect(emailErrorCode(new TypeError("a@b.c"))).toBe("TypeError");
+  });
+});
+
+describe("agent group", () => {
+  it("puts an event in both the team and the agent group", () => {
+    const body = JSON.parse(
+      buildCaptureBody("phc_test", "stranded-agent", "preview", { event: "agent_turn_completed", distinctId: "u_1", teamId: "org_1", agentName: "triage" }, TS),
+    );
+    expect(body.properties.$groups).toEqual({ team: "org_1", agent: "org_1:triage" });
+    expect(body.properties.agent).toBe("triage");
   });
 });
 
