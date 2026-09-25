@@ -56,7 +56,7 @@ export function Navbar() {
   return (
     <>
       {/* Desktop logo — outside mix-blend-difference so it stays visible */}
-      <div className="pointer-events-auto fixed left-6 top-6 z-50 hidden items-center gap-3 lg:left-10 lg:top-10 lg:flex">
+      <div className="pointer-events-auto fixed left-6 top-6 z-50 hidden items-center gap-3 xl:left-10 xl:top-10 xl:flex">
         <Link href="/" className="flex cursor-pointer items-center gap-3">
           <div className="relative flex h-8 w-8 items-center justify-center">
             <Image
@@ -85,7 +85,7 @@ export function Navbar() {
           The literal white/black below is not a missed token: mix-blend-difference
           paints the inverse of whatever scrolls behind it, so this layer is
           theme-correct by construction and a token would break it. */}
-      <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white lg:flex lg:p-10">
+      <nav className="pointer-events-none fixed inset-0 z-40 hidden flex-col justify-between p-6 mix-blend-difference text-white xl:flex xl:p-10">
         <div className="flex items-start justify-between">
           <div className="invisible flex items-center gap-3" aria-hidden="true">
             <div className="h-8 w-8" />
@@ -93,8 +93,8 @@ export function Navbar() {
           </div>
 
           {/* gap-5 until there is room for gap-8: this row carries nine
-              destinations now (Earn, 25 Sep 2026), and below lg they ran into
-              the logo and pushed Sign up off the edge - so under lg the
+              destinations now (Earn, 25 Sep 2026), and below xl they ran into
+              the logo and pushed Sign up off the edge - so under xl the
               hamburger menu takes over. */}
           <div className="pointer-events-auto flex items-center gap-5 xl:gap-8">
             {SECTION_LINKS.map((link) => (
@@ -140,7 +140,7 @@ export function Navbar() {
 
       {/* Mobile nav */}
       <nav
-        className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 lg:hidden ${
+        className={`fixed left-0 right-0 top-0 z-40 transition-colors duration-200 xl:hidden ${
           mobileMenuOpen ? "bg-[var(--page-bg)]" : ""
         }`}
       >
