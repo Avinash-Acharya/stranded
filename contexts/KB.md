@@ -1959,6 +1959,22 @@ customer turns each call it and a read-then-write let two of them charge. A
 switching off never cancels the mandate at Dodo, so an old mandate can still
 be cancelled after a new one is armed.
 
+## A failed or hung turn, and what a customer sees (25 Sep 2026)
+
+Think's stream-stall watchdog (`chatStreamStallTimeoutMs`) is off by default.
+With it off, a model call that never answered parked the turn with no error
+and no end: on preview, after two Groq 429s, the chat said "Thinking..." for
+over six minutes and no run was recorded until a webhook woke the agent.
+`StrandedAgent` sets it to the tool-call timeout plus a minute (the gap it
+measures includes tool execution); a stall then goes to Think's bounded
+recovery. A customer instance never shows the provider's error text: it is
+the operator's account talking (it named their Groq org id and offered an
+upgrade link), so `onChatResponse` sends `CUSTOMER_TURN_ERROR` and the
+customer chat ignores the stream error body. The customer chat also keeps
+the message it sent when the turn fails - Think saved it, but no transcript
+follows a turn that said nothing. Sizing note: GitHub's MCP tool list alone
+pushes a customer turn to ~12k tokens, past Groq's free 8k tokens a minute.
+
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The
