@@ -153,7 +153,10 @@ export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet =
 });
 
 /** Built by the caller with the DO's own writer, so this file needs no SQL. */
-export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatus) => void): ToolSet {
+export function markSetupStepTool(
+  mark: (step: SetupStep, status: SetupStepStatus) => void,
+  journey: () => SetupJourney | null,
+): ToolSet {
   return {
     mark_setup_step: tool({
       description:
@@ -167,6 +170,15 @@ export function markSetupStepTool(mark: (step: SetupStep, status: SetupStepStatu
         status: z.enum(["done", "skipped"]),
       }),
       execute: async ({ step, status }) => {
+        // In order, like the cards (25 Sep 2026): a model that marked
+        // "pricing" first put the payment wall up before setup had begun.
+        const first = blockingStep(journey(), step);
+        if (first) {
+          return {
+            recorded: false,
+            error: `Not yet: the "${first}" step comes first. Finish or skip it with the builder before this one.`,
+          };
+        }
         mark(step, status);
         return { recorded: true, step, status };
       },
@@ -232,9 +244,8 @@ export function setupGuideInstructions(configured: boolean): string {
     "to try there. A tool set up with an OAuth app asks them to sign in there, as a " +
     "customer - that is expected.\n" +
     "6. pricing - show_setup_step pricing. Free is a fine answer. This is the LAST step in " +
-    "this chat. When it is done, tell the builder that next they fund their Stranded wallet " +
-    "- a prepaid balance for Stranded's own bill, never paid to anyone else: $20 now, and their " +
-    "card is saved so it tops up automatically - then land on their dashboard. " +
+    "this chat. When it is done, tell the builder that next they add $20 to their Stranded " +
+    "wallet - only spent once their customers turn up, and withdrawable - then land on their dashboard. " +
     "Nothing is public yet: there they check everything and press Go live when ready.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead.\n" +

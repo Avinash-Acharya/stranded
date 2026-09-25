@@ -459,7 +459,9 @@ export function LlmKeyForm({
           person's own answer and never a hardcoded guess. Custom only
           (24 Sep 2026): for a named provider a failed list means a bad key,
           and a model picker under "that key didn't work" reads as if it
-          half-worked. */}
+          half-worked. No effort picker here either (25 Sep 2026): under a
+          key that failed it read the same way, and Provider default is the
+          safe answer when nothing is known. */}
       {!models && modelsError && provider === "custom" && (
         <div className="space-y-3">
           <Field label="Model">
@@ -470,15 +472,6 @@ export function LlmKeyForm({
               required
             />
           </Field>
-          {/* The same "we were told nothing" case the null branch of
-              EffortField exists for, arrived at from the other direction:
-              here there is no list at all, so there is certainly no
-              capability information in it. */}
-          <EffortField
-            entry={{ id: selectedModel, efforts: null, defaultEffort: null, effortMandatory: false }}
-            value={effort}
-            onChange={setEffort}
-          />
         </div>
       )}
 

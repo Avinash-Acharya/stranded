@@ -76,6 +76,26 @@ export async function POST(request: Request) {
   // event names the PAYMENT, not the team - refunds do not carry our
   // checkout metadata - so the team and the amount come from the wallet row
   // that payment wrote. A payment we never credited reverses nothing.
+  // A WITHDRAWAL debited the wallet when it asked for the refund
+  // (`withdraw.ts`), so its `refund.succeeded` has nothing left to take, and
+  // its `refund.failed` gives the money back.
+  if (event.type === "refund.succeeded" || event.type === "refund.failed") {
+    const withdrawn = event.paymentId ? await findWalletEntry(env.DB, `withdraw:${event.paymentId}`) : null;
+    if (event.type === "refund.failed") {
+      if (!withdrawn) return done("ignored", "refund we did not ask for");
+      const restored = await recordWalletEntry(env.DB, {
+        organizationId: withdrawn.organizationId,
+        amountCents: -withdrawn.amountCents,
+        kind: "adjustment",
+        note: `Withdrawal of Dodo payment ${event.paymentId} failed; credit restored`,
+        entryKey: `withdraw-failed:${event.paymentId}`,
+      });
+      await syncBillingCredit(env, withdrawn.organizationId).catch(() => null);
+      return done(restored ? "applied" : "duplicate", "withdrawal restored");
+    }
+    if (withdrawn) return done("duplicate", "withdrawal already debited");
+  }
+
   if (event.type === "refund.succeeded" || event.type.startsWith("dispute.")) {
     if (!event.paymentId) return done("ignored", "reversal carried no payment_id");
     const original = await findWalletEntry(env.DB, `dodo:${event.paymentId}`);

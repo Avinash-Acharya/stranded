@@ -29,6 +29,9 @@ import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { agentTabHref } from "@/lib/agent-nav";
 import type { SetupJourney, SetupStep } from "@/lib/agent-config";
+
+/** The steps that happen in this chat; the payment wall waits for all of them. */
+const CHAT_STEPS: SetupStep[] = ["job", "tools", "customers", "listing", "test", "pricing"];
 import { cn } from "@/lib/utils";
 
 // THE WHOLE SETUP, IN ONE CHAT (23 Sep 2026, owner's spec).
@@ -399,7 +402,13 @@ export function AgentSetupChat({
   }
   // Pricing is the chat's last step. The wall waits for the agent's reply to
   // it, so the builder reads "nearly there" before the screen changes.
-  const showWall = journey?.active === true && Boolean(journey.progress.pricing) && !awaitingReply && !pending;
+  // Every chat step, not only pricing (25 Sep 2026): a pricing mark that
+  // arrived out of order put the wall up at the very start of setup.
+  const showWall =
+    journey?.active === true &&
+    CHAT_STEPS.every((s) => Boolean(journey.progress[s])) &&
+    !awaitingReply &&
+    !pending;
 
   async function secureNext(e: React.FormEvent) {
     e.preventDefault();
@@ -555,6 +564,10 @@ export function AgentSetupChat({
                     me up - one step at a time, right here.
                   </p>
                   <p className="mt-2">First, I need a brain: a model key from an AI provider.</p>
+                  <p className="mt-2 text-muted-foreground">
+                    It&apos;s your key, not ours, so you pick the model and tune it to your niche. Your
+                    customers&apos; runs use it too.
+                  </p>
                 </div>
                 <BrainCard
                   onSaved={() => {

@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { blockingStep, parseSetupJourney, setupGuideInstructions, withStep } from "./setup-journey";
+import { blockingStep, markSetupStepTool, parseSetupJourney, setupGuideInstructions, withStep } from "./setup-journey";
 
 describe("setup journey", () => {
+  // Marking pricing out of order put the payment wall up at the start.
+  it("refuses to mark a step while an earlier one is open", async () => {
+    const marked: string[] = [];
+    const j = { active: true, progress: { name: "done" as const, brain: "done" as const } };
+    const t = markSetupStepTool((step) => marked.push(step), () => j).mark_setup_step!;
+    const run = (step: string) =>
+      (t.execute as (i: unknown, o: unknown) => Promise<{ recorded: boolean }>)({ step, status: "skipped" }, {});
+    expect((await run("pricing")).recorded).toBe(false);
+    expect((await run("job")).recorded).toBe(true);
+    expect(marked).toEqual(["job"]);
+  });
+
   it("refuses a card while an earlier step is open", () => {
     const j = { active: true, progress: { name: "done" as const } };
     expect(blockingStep(j, "tools")).toBe("job");

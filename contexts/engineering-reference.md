@@ -1577,6 +1577,44 @@ again, and was asked how often. Three turns, one answer, no progress. A schedule
 triggers; it is now explicitly optional, asked at most once, and "no" is a complete answer that
 proposes an empty task list.
 
+## Can a builder avoid paying Stranded? Open, look at later (25 Sep 2026)
+
+Asked by the owner while checking Layer 2. **Stranded's $2 does not depend on
+the builder's Stripe webhook**, and that is deliberate: a price gated on a
+webhook the builder configures can be zeroed by declaring no tiers, pasting a
+test-mode secret, or never connecting the webhook (`billable-runs.ts` header).
+We bill what WE observe - distinct customers and runs on our Durable Objects -
+out of a prepaid Dodo wallet, and `TeamDO.admitTurn` refuses a turn the wallet
+cannot cover. The model runs on the builder's key, so no leak below costs us
+an LLM bill, only infra and margin. What is still open:
+
+1. **Chargeback.** Top up by card, spend it, dispute it. The webhook reverses
+   the credit and disarms auto top-up, but delivered service is lost. Ordinary
+   card-merchant risk; no code removes it.
+2. **One-turn overshoot.** `admitTurn` checks the month SO FAR, so the turn
+   that crosses zero is admitted. Bounded at about one new customer ($2) plus
+   cents per team.
+3. **Sharing one identity.** Many people behind one customer login bill as one
+   active customer. Or a builder fronts the agent with their own app and sends
+   everything through their OWN identity (MCP `ask_agent`, webhooks): that is
+   builder runs, free to 10,000 a month, then $0.01. A pricing leak, not a
+   loss. Levers if it matters: raise the per-run price, lower the included
+   runs, or count distinct callers on builder-identity paths.
+4. **Withdrawal (added 25 Sep 2026, `lib/withdraw.ts`).** Refunds whole unspent
+   top-ups from the last 29 days and keeps this month's accrual. Debits the
+   wallet at request time under `withdraw:<paymentId>`, so a double click
+   cannot refund past the balance; `refund.failed` restores it. Not tested
+   against live Dodo. Watch for a builder who tops up, runs customers, and
+   withdraws before month end: the accrual is subtracted, but a race with
+   turns in flight could slip a few cents.
+
+**Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
+Builders bring their own customers - they built a vertical agent for a niche
+they know, and their own audience trusts them more than a directory. The
+pitch is print-on-demand: they bring the buyers, we only earn when one turns
+up. That is why the wallet is only drawn on per active customer, and why the
+payment wall says so in one line.
+
 ## Key constraints and closed decisions (do not re-litigate)
 
 The KB's §15 "Do not build" table is long and specific — read it before proposing an

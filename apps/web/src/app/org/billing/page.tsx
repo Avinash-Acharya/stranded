@@ -86,6 +86,8 @@ function BillingInner() {
   const [error, setError] = useState<string | null>(null);
   const [custom, setCustom] = useState("");
   const [charged, setCharged] = useState<number | null>(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawn, setWithdrawn] = useState<string | null>(null);
 
   const { data, isPending, isError, error: loadError, refetch } = useQuery<BillingResponse>({
     queryKey: ["team-billing"],
@@ -150,6 +152,32 @@ function BillingInner() {
       setError("Could not reach the payment provider.");
     } finally {
       setArming(false);
+    }
+  }
+
+  // Refunds unspent top-ups to the card and switches auto top-up off first,
+  // so the wallet is not refilled behind the builder's back. See lib/withdraw.ts.
+  async function withdrawAll() {
+    setWithdrawing(true);
+    setError(null);
+    setWithdrawn(null);
+    try {
+      const res = await fetch("/api/team/billing/withdraw", { method: "POST" });
+      const body = await res.json<{ refundedCents?: number; keptCents?: number; error?: string }>();
+      if (!res.ok) {
+        setError(body.error ?? "Could not withdraw.");
+        return;
+      }
+      setWithdrawn(
+        body.refundedCents
+          ? `${money(body.refundedCents)} is on its way back to your card. Auto top-up is off.`
+          : "Nothing to withdraw: only whole top-ups from the last 30 days that this month has not used can go back to the card.",
+      );
+      await refetch();
+    } catch {
+      setError("Could not reach the payment provider.");
+    } finally {
+      setWithdrawing(false);
     }
   }
 
@@ -304,6 +332,17 @@ function BillingInner() {
                 Top-ups aren&apos;t switched on yet. Nothing is being charged in the meantime.
               </p>
             )}
+            {data?.topupAvailable && balance > 0 && (
+              <button
+                type="button"
+                className="mt-4 text-[13px] text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                disabled={withdrawing}
+                onClick={() => void withdrawAll()}
+              >
+                {withdrawing ? "Withdrawing…" : "Withdraw unused balance"}
+              </button>
+            )}
+            {withdrawn && <p className="mt-2 text-[13px] text-muted-foreground">{withdrawn}</p>}
             {paused && (
               <p className="mt-3 text-[13px] text-err">
                 This month has used more than the balance covers, so runs are paused. Topping

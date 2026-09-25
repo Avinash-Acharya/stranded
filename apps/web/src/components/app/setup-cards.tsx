@@ -506,22 +506,26 @@ export function PaymentWall({ onDone }: { onDone: (added: boolean) => void }) {
         <span className="flex h-9 w-9 items-center justify-center rounded-md bg-accent/15 text-accent">
           <CreditCard className="h-5 w-5" />
         </span>
-        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">One last thing: fund your Stranded wallet</h2>
+        <h2 className="mt-4 text-[18px] font-semibold tracking-tight">Fund your wallet</h2>
         {!state || state.armed ? (
           <p className="mt-2 text-[14px] text-muted-foreground">One moment…</p>
         ) : state.available ? (
           <>
+            {/* Brief on purpose (owner, 25 Sep 2026): the minimum, when it is
+                spent, and that it comes back. The print-on-demand line is the
+                positioning - we are not a marketplace, the builder brings the
+                audience. */}
             <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
-              Your agents run on a prepaid Stranded wallet. This money pays Stranded&apos;s own bill, not
-              anyone else.{state.price ? ` Pricing: ${state.price}` : ""}
+              Add $20 to start. Nothing is spent until your customers turn up - then it&apos;s $2 per
+              active customer a month.
             </p>
-            <ul className="mt-3 space-y-1.5 text-[14px] leading-relaxed text-muted-foreground">
-              <li>We charge $20 now, straight into your wallet.</li>
-              <li>Your card is saved. Whenever the wallet drops below $5, we add $20 automatically.</li>
-              <li>You can turn this off or change it on the Billing page.</li>
-            </ul>
-            <p className="mt-3 text-[13px] text-muted-foreground">
-              Payment is handled by Dodo Payments. Nothing is public yet - you go live from the dashboard.
+            <p className="mt-2 text-[14px] leading-relaxed text-muted-foreground">
+              Think print-on-demand: you know your niche, so you bring the customers. We only earn
+              when one shows up.
+            </p>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+              It tops up $20 when it drops below $5. Withdraw the unused balance from Billing any time
+              within 30 days - that turns top-ups off.
             </p>
             <Button className="mt-5 w-full justify-center" disabled={busy} onClick={add}>
               <CreditCard className="h-4 w-4" /> {busy ? "Waiting for Dodo Payments…" : "Add $20 and save card"}

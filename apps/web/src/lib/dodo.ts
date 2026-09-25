@@ -219,6 +219,34 @@ export async function chargeOnDemand(
   }
 }
 
+/**
+ * Refund one payment in full (`POST /refunds`, `items` omitted = whole
+ * payment, per Dodo's API reference). Used only by a builder withdrawing
+ * their own unspent balance - see `withdraw.ts`. The wallet side is written
+ * by the caller; `refund.succeeded` then finds it already done.
+ */
+export async function refundPayment(
+  env: CloudflareEnv,
+  paymentId: string,
+): Promise<{ ok: true; refundId: string | null } | { ok: false; error: string }> {
+  const apiKey = env.DODO_API_KEY;
+  if (!apiKey) return { ok: false, error: "Payments are not configured yet." };
+  try {
+    const res = await fetch(`${apiBase(env)}/refunds`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
+      body: JSON.stringify({ payment_id: paymentId, reason: "Builder withdrew unspent Stranded wallet balance" }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return { ok: false, error: `Dodo responded ${res.status}` };
+    const body = (await res.json()) as { refund_id?: string; status?: string };
+    if (body.status === "failed") return { ok: false, error: "Dodo refused the refund" };
+    return { ok: true, refundId: body.refund_id ?? null };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "refund failed" };
+  }
+}
+
 /** Five minutes, the Standard Webhooks recommendation and the same tolerance
  *  the Stripe adapter uses. Wide enough for clock skew, narrow enough that a
  *  captured delivery is not replayable tomorrow. */
@@ -282,6 +310,8 @@ const HANDLED_EVENTS = new Set([
   // outcome is not known yet, and most disputes are resolved one way or the
   // other before a builder could spend the difference.
   "refund.succeeded",
+  // Only matters for a withdrawal, which debits before the refund settles.
+  "refund.failed",
   "dispute.lost",
   "dispute.accepted",
 ]);
