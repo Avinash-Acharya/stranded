@@ -12,12 +12,14 @@ import * as wallet from "./wallet";
 
 const ORG = "org_abc";
 
-function envWith(row: Record<string, unknown> | null) {
+function envWith(row: Record<string, unknown> | null, changes = 1) {
   // Enough of drizzle's fluent chain for `readAutoTopup` and the two writes.
+  // `changes` is what the compare-and-swap claim sees: 0 means another
+  // request stamped the row first.
   const select = () => ({
     from: () => ({ where: () => ({ limit: async () => (row ? [row] : []) }) }),
   });
-  const update = () => ({ set: () => ({ where: async () => undefined }) });
+  const update = () => ({ set: () => ({ where: async () => ({ meta: { changes } }) }) });
   return { DB: { select, update, __row: row } } as unknown as CloudflareEnv;
 }
 
@@ -131,6 +133,68 @@ describe("maybeAutoTopUp", () => {
       ORG,
     );
     expect(result).toEqual({ acted: false, reason: "above threshold" });
+    expect(charge).not.toHaveBeenCalled();
+  });
+
+  it("does not start a second charge while the first is still being debited", async () => {
+    // An Indian mandate charge lands ~48h after it starts; the cooldown is
+    // 24h. Past the cooldown the wallet still looks empty, and this is what
+    // stops a second charge landing on top of the first.
+    const charge = vi.spyOn(dodo, "chargeOnDemand");
+    vi.spyOn(wallet, "toppedUpSince").mockResolvedValue(false);
+    stub(0, 0, 0);
+    const result = await maybeAutoTopUp(
+      envWith({
+        organizationId: ORG,
+        subscriptionId: "sub_1",
+        thresholdCents: 1000,
+        amountCents: 2500,
+        lastChargedAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
+        lastError: null,
+      }),
+      ORG,
+    );
+    expect(result).toEqual({ acted: false, reason: "in flight" });
+    expect(charge).not.toHaveBeenCalled();
+  });
+
+  it("charges again once the last charge has landed", async () => {
+    const charge = vi.spyOn(dodo, "chargeOnDemand").mockResolvedValue({ ok: true, paymentId: "pay_2" });
+    vi.spyOn(wallet, "toppedUpSince").mockResolvedValue(true);
+    stub(0, 0, 0);
+    const result = await maybeAutoTopUp(
+      envWith({
+        organizationId: ORG,
+        subscriptionId: "sub_1",
+        thresholdCents: 1000,
+        amountCents: 2500,
+        lastChargedAt: new Date(Date.now() - 30 * 60 * 60 * 1000),
+        lastError: null,
+      }),
+      ORG,
+    );
+    expect(result).toEqual({ acted: true, amountCents: 2500, paymentId: "pay_2" });
+    expect(charge).toHaveBeenCalledOnce();
+  });
+
+  it("does not charge when a concurrent request claimed the attempt first", async () => {
+    const charge = vi.spyOn(dodo, "chargeOnDemand");
+    stub(0, 0, 0);
+    const result = await maybeAutoTopUp(
+      envWith(
+        {
+          organizationId: ORG,
+          subscriptionId: "sub_1",
+          thresholdCents: 1000,
+          amountCents: 2500,
+          lastChargedAt: null,
+          lastError: null,
+        },
+        0,
+      ),
+      ORG,
+    );
+    expect(result).toEqual({ acted: false, reason: "cooling off" });
     expect(charge).not.toHaveBeenCalled();
   });
 

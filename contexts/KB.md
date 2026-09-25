@@ -1949,6 +1949,16 @@ by hand (and no longer needs it) or switched recharging off is credited and
 refunded straight back (`autoChargeUnwanted`, owner's call). Only charges
 tagged `metadata.source = "auto-topup"`, which started 25 Sep 2026.
 
+The cooldown (24 h) is shorter than the debit (48 h), so `maybeAutoTopUp` also
+refuses while a charge is in flight (`rechargePendingSince`: live mandate, no
+`lastError`, under three days, nothing credited since) - without it a second
+charge started on day two and both landed. The attempt is claimed with a
+compare-and-swap on `lastChargedAt` (`claimAttempt`), because concurrent
+customer turns each call it and a read-then-write let two of them charge. A
+`subscription.*` event disarms only the row holding that same subscription:
+switching off never cancels the mandate at Dodo, so an old mandate can still
+be cancelled after a new one is armed.
+
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The

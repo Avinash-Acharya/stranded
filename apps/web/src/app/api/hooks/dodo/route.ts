@@ -150,7 +150,7 @@ export async function POST(request: Request) {
     return done("applied", "mandate armed");
   }
   if (event.type.startsWith("subscription.")) {
-    await disarmAutoTopup(env.DB, event.organizationId);
+    await disarmAutoTopup(env.DB, event.organizationId, event.subscriptionId);
     return done("applied", "auto top-up disarmed");
   }
 

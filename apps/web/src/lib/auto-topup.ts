@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { chargeOnDemand } from "./dodo";
@@ -51,6 +51,11 @@ import { readMonthUsage } from "./billing";
  *  rather than a minute - long enough to have noticed, short enough that a
  *  fixed card works again tomorrow. */
 const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** Longest a mandate charge can take to land: 48 hours plus Dodo's "up to
+ *  2-3 additional hours", with a margin. Longer than the cooldown, which is
+ *  why a charge still in flight has to be asked about separately. */
+const PENDING_RECHARGE_MS = 3 * 24 * 60 * 60 * 1000;
 
 export interface AutoTopupRow {
   organizationId: string;
@@ -145,9 +150,20 @@ export async function attachMandate(
  * a live mandate handle. Called by the builder, and by the webhook when Dodo
  * says the mandate is cancelled, expired or on hold.
  */
-export async function disarmAutoTopup(d1: D1Database, organizationId: string): Promise<void> {
+export async function disarmAutoTopup(
+  d1: D1Database,
+  organizationId: string,
+  /** Only disarm if the row still holds this mandate. Turning it off here
+   *  does not cancel the mandate at Dodo, so after an off and on an OLD
+   *  mandate can still be cancelled or put on hold - and that must not switch
+   *  off the new one. */
+  subscriptionId?: string | null,
+): Promise<void> {
   const db = drizzle(d1, { schema });
-  await db.delete(schema.autoTopup).where(eq(schema.autoTopup.organizationId, organizationId));
+  const org = eq(schema.autoTopup.organizationId, organizationId);
+  await db
+    .delete(schema.autoTopup)
+    .where(subscriptionId ? and(org, eq(schema.autoTopup.subscriptionId, subscriptionId)) : org);
 }
 
 /**
@@ -193,6 +209,46 @@ export async function autoChargeUnwanted(
   return !(await underThreshold(env, organizationId, row.thresholdCents));
 }
 
+/**
+ * When the last recharge started, if it is still being debited. On an Indian
+ * card a mandate charge lands ~48 hours after it starts (RBI pre-debit rule),
+ * so past the 24-hour cooldown the wallet still looks empty - and without
+ * this, a second charge started on day two and both landed (25 Sep 2026).
+ * Only a live mandate's successful start counts: a declined attempt carries
+ * `lastError` and is retried after the cooldown as before.
+ */
+export async function rechargePendingSince(
+  d1: D1Database,
+  row: AutoTopupRow,
+  now = new Date(),
+): Promise<Date | null> {
+  const since = row.subscriptionId && !row.lastError ? row.lastChargedAt : null;
+  if (!since || now.getTime() - since.getTime() >= PENDING_RECHARGE_MS) return null;
+  return (await toppedUpSince(d1, row.organizationId, since)) ? null : since;
+}
+
+/**
+ * Take the right to charge, as one compare-and-swap on `lastChargedAt`.
+ * Customer turns call `maybeAutoTopUp` concurrently, and a read followed by a
+ * write let two of them both see the stale stamp and both charge. Only the
+ * request whose write still matches what it read goes on.
+ */
+async function claimAttempt(d1: D1Database, row: AutoTopupRow, at: Date): Promise<boolean> {
+  const db = drizzle(d1, { schema });
+  const result = await db
+    .update(schema.autoTopup)
+    .set({ lastChargedAt: at, lastError: null })
+    .where(
+      and(
+        eq(schema.autoTopup.organizationId, row.organizationId),
+        row.lastChargedAt
+          ? eq(schema.autoTopup.lastChargedAt, row.lastChargedAt)
+          : isNull(schema.autoTopup.lastChargedAt),
+      ),
+    );
+  return result.meta.changes > 0;
+}
+
 /** Record an attempt, successful or not, which also starts the cooldown. */
 async function noteAttempt(
   d1: D1Database,
@@ -208,7 +264,7 @@ async function noteAttempt(
 }
 
 export type AutoTopupOutcome =
-  | { acted: false; reason: "not armed" | "no mandate" | "cooling off" | "above threshold" }
+  | { acted: false; reason: "not armed" | "no mandate" | "cooling off" | "in flight" | "above threshold" }
   | { acted: true; amountCents: number; paymentId: string | null }
   | { acted: false; reason: "charge failed"; error: string };
 
@@ -221,11 +277,11 @@ export type AutoTopupOutcome =
  * accrual, and a threshold measured against anything else would fire either
  * far too late or never - so this computes the same number the gate does.
  *
- * THE COOLDOWN IS STAMPED BEFORE THE CHARGE, not after. Two concurrent
- * requests reaching here would otherwise both see a stale `lastChargedAt` and
- * both charge; writing first means the loser of that race is cooling off by
- * the time it looks. It costs a wasted cooldown window on a failed attempt,
- * which is the cheap direction to be wrong in.
+ * THE COOLDOWN IS CLAIMED BEFORE THE CHARGE, not after, and claimed as a
+ * compare-and-swap (`claimAttempt`): two concurrent requests both reading a
+ * stale `lastChargedAt` both charged when it was a plain write. It costs a
+ * wasted cooldown window on a failed attempt, which is the cheap direction to
+ * be wrong in.
  */
 export async function maybeAutoTopUp(
   env: CloudflareEnv,
@@ -238,6 +294,7 @@ export async function maybeAutoTopUp(
   if (row.lastChargedAt && now.getTime() - row.lastChargedAt.getTime() < COOLDOWN_MS) {
     return { acted: false, reason: "cooling off" };
   }
+  if (await rechargePendingSince(env.DB, row, now)) return { acted: false, reason: "in flight" };
 
   const [wallet, usage] = await Promise.all([
     readWallet(env.DB, organizationId),
@@ -251,7 +308,7 @@ export async function maybeAutoTopUp(
   const remainingCents = wallet.balanceCents - priceMonth(usage.usage).totalCents;
   if (remainingCents >= row.thresholdCents) return { acted: false, reason: "above threshold" };
 
-  await noteAttempt(env.DB, organizationId, null, now);
+  if (!(await claimAttempt(env.DB, row, now))) return { acted: false, reason: "cooling off" };
   const charged = await chargeOnDemand(env, {
     subscriptionId: row.subscriptionId,
     amountCents: row.amountCents,
