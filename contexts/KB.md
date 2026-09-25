@@ -1974,6 +1974,14 @@ customer chat ignores the stream error body. The customer chat also keeps
 the message it sent when the turn fails - Think saved it, but no transcript
 follows a turn that said nothing. Sizing note: GitHub's MCP tool list alone
 pushes a customer turn to ~12k tokens, past Groq's free 8k tokens a minute.
+A customer turn that errors also notifies the BUILDER (in-app, once per
+agent per day) with the provider's text: it is their key that refused, and
+their Activity otherwise only says "error". A failed tool call on a
+customer's instance is logged to the builder's Activity by tool name only -
+the vendor's error text carried the customer's GitHub login and query
+(`describeToolFailure(..., customer)`). A customer's Deny reaches the model
+with a server-written reason (`explainDenials`), because the SDK's default
+"Tool call execution denied." was read as "not connected".
 
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche

@@ -140,3 +140,17 @@ describe("describeToolFailure", () => {
     expect(n.text).toContain("line one line two");
   });
 });
+
+describe("describeToolFailure on a customer's instance", () => {
+  it("names the tool and never the vendor's text", () => {
+    const n = describeToolFailure(
+      "tool_github_search_repositories",
+      new Error("failed to search repositories with query 'user:strandedagent': Validation Failed"),
+      ["github"],
+      true,
+    );
+    expect(n.text).not.toContain("strandedagent");
+    expect(n.text).toContain("search_repositories");
+    expect(n.text).toContain("a customer's account");
+  });
+});

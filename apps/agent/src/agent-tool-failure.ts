@@ -116,11 +116,17 @@ export function describeToolFailure(
   toolKey: string,
   error: unknown,
   serverIds: Iterable<string>,
+  /** The failure was on a CUSTOMER's instance. The row lands in the
+   *  builder's Activity, and a vendor's error text carries the customer's
+   *  own data: on preview it named their GitHub login and what they searched
+   *  (25 Sep 2026), against /privacy's "never which person did what". Which
+   *  tool failed is the builder's to know; what the vendor said is not. */
+  customer = false,
 ): ToolFailureNotice {
   const vendorId = vendorIdForToolKey(toolKey, serverIds);
   const isAuth = vendorId !== null && isAuthFailure(error);
-  const detail = truncate(errorText(error), MAX_TOOL_ERROR_CHARS);
-  const label = vendorId ? `${vendorId}'s ${toolKey}` : toolKey;
+  const detail = customer ? "" : truncate(errorText(error), MAX_TOOL_ERROR_CHARS);
+  const label = (vendorId ? `${vendorId}'s ${toolKey}` : toolKey) + (customer ? " (a customer's account)" : "");
   const text = isAuth
     ? `${label} was refused: the ${vendorId} connection is no longer authorized and needs reconnecting.` +
       (detail ? ` (${detail})` : "")

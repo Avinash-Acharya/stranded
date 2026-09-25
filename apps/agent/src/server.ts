@@ -6647,7 +6647,8 @@ ${base}
   // replaces.
   private async recordToolFailure(toolName: string, error: unknown): Promise<void> {
     try {
-      const notice = describeToolFailure(toolName, error, Object.keys(this.getMcpServers().servers));
+      const customer = this.instanceRef.endUserId !== null;
+      const notice = describeToolFailure(toolName, error, Object.keys(this.getMcpServers().servers), customer);
       const teamId = this.instanceRef.teamId;
       const agentName = this.instanceRef.definitionName;
       const team = await getAgentByName(this.env.TeamDO, teamId);
@@ -6656,7 +6657,9 @@ ${base}
         taskName: notice.vendorId ? `mcp:${notice.vendorId}` : "tool",
         agentName,
         runId: crypto.randomUUID(),
-        triggeredBy: "scheduler",
+        // Not "scheduler" for a customer's failure: it read "triggered by
+        // Scheduled run" under a customer's chat.
+        triggeredBy: customer ? "end_user" : "scheduler",
         userText: "",
         assistantText: notice.text,
         status: "error",
