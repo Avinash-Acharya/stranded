@@ -42,4 +42,10 @@ describe("setup journey", () => {
   it("tells the model never to collect secrets in the chat", () => {
     expect(setupGuideInstructions(false)).toMatch(/Never ask for a URL, token, client id or secret/);
   });
+
+  it("gives the model the real menu, with coming-soon items marked unavailable", () => {
+    const text = setupGuideInstructions(false);
+    expect(text).toMatch(/knowledge base/);
+    expect(text).toMatch(/NOT available yet: opening or browsing web pages, and running code/);
+  });
 });

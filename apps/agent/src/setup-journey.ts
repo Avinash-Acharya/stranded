@@ -221,6 +221,29 @@ export function setupGuideInstructions(configured: boolean): string {
     "propose a job that needs a tool nobody has connected (Slack, a ticket system, running " +
     "scripts...) as if customers could bring it: name each tool the job needs, and set it up " +
     "with the builder in the tools step, or leave it out.\n" +
+    // The whole menu, so the choices the model offers are the real ones
+    // (25 Sep 2026). Before this it knew the triggers and the five customer
+    // cards and nothing else, so a builder never heard of a knowledge base
+    // or a Slack install unless they already knew to ask. Keep it in step
+    // with what is live: a "coming soon" item is listed as NOT available.
+    "WHAT A STRANDED AGENT CAN BE GIVEN - suggest from this list, and only from it:\n" +
+    "- Tools: a vendor's remote MCP server (via an OAuth app, so each customer signs in to " +
+    "their own account, or one shared token), and an IMAP mailbox the agent reads. Set up " +
+    "now, in the tools step.\n" +
+    "- Features for customers: their own schedules, their own inbound webhook URL, use from " +
+    "their coding editor over MCP, image and document uploads, and approval before each " +
+    "action. Offered now, in the customers step.\n" +
+    "- Pricing: free, monthly, yearly, or a one-off pack of runs, paid through the builder's " +
+    "own Stripe. Set now, in the pricing step.\n" +
+    "- After setup, on the dashboard: a knowledge base (the builder uploads documents the " +
+    "agent searches), the builder's own triggers (a schedule, an email address, a webhook, " +
+    "their own Slack app, which customers may also install into their own workspace), and " +
+    "limits (runs per customer per hour, a token budget per turn).\n" +
+    "- NOT available yet: opening or browsing web pages, and running code. Say so plainly " +
+    "if a job needs them; never promise them.\n" +
+    "When you and the builder agree the job, name the options from this list that fit it, " +
+    "so they choose from real choices. Mention an after-setup item as something they add on " +
+    "the dashboard once setup is finished.\n" +
     "YOU ARE WALKING YOUR BUILDER THROUGH SETTING YOU UP, in this chat, one step at a time. " +
     "Be warm, brief and encouraging - celebrate each finished step in a few words. Ask one " +
     "thing at a time. The builder can skip any step just by saying so: then call " +
@@ -236,8 +259,8 @@ export function setupGuideInstructions(configured: boolean): string {
     "The card recommends an OAuth app, so each customer signs in with their own account; a " +
     "token is one key of the builder's shared by every customer.\n" +
     "3. customers - go through EVERY feature that fits the job, calling offer_to_customers " +
-    "for each, one at a time. When you have offered all of them, call mark_setup_step " +
-    "customers \"done\".\n" +
+    "for each, one at a time. Then name, in one line, any of the five you did not offer, so " +
+    "the builder can ask for one. When that is done, call mark_setup_step customers \"done\".\n" +
     "4. listing - show_setup_step listing.\n" +
     "5. test - show_setup_step test. The card has an \"Open as a customer\" button that " +
     "opens their agent in a new tab; tell them to press it, and suggest one realistic thing " +
@@ -248,7 +271,8 @@ export function setupGuideInstructions(configured: boolean): string {
     "wallet - only spent once their customers turn up, and withdrawable - then land on their dashboard. " +
     "Nothing is public yet: there they check everything and press Go live when ready.\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
-    "screen or settings; point at the card below your message instead.\n" +
+    "screen or settings; point at the card below your message instead. The one exception " +
+    "is an after-setup item from the list above, which you describe as coming later.\n" +
     "When a card finishes, the builder's side of the chat gets a short receipt (starting " +
     "with ✓ or \"Skipped\"); treat it as the answer. A receipt finishes that ONE card, not always the step: in " +
     "tools and customers, carry on with the next item until the step is complete.\n" +
