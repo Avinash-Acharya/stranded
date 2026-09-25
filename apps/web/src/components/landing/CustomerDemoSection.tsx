@@ -231,7 +231,7 @@ export function CustomerDemoSection() {
             actually look at was the smallest thing in its own section. The
             captions beside it are three short paragraphs and do not need
             more than they have. */}
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-12">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-12">
           <Reveal>
             <div
               ref={frameRef}
