@@ -98,7 +98,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
       if (fileRef.current) fileRef.current.value = "";
       setMessage({
         kind: "ok",
-        text: `Added "${doc.title}" — ${doc.chunk_count} passages. Indexing runs in the background and can take a minute before searches find it.`,
+        text: `Added "${doc.title}" — ${doc.chunk_count} ${doc.chunk_count === 1 ? "passage" : "passages"}. Indexing runs in the background and can take a minute before searches find it.`,
       });
       void queryClient.invalidateQueries({ queryKey });
     },
@@ -188,7 +188,7 @@ export function AgentKnowledge({ agentName, canManage }: { agentName: string; ca
                 <p className="truncate text-[13px] font-medium text-foreground">{doc.title}</p>
                 <p className="mt-0.5 text-[12px] text-muted-foreground">
                   {SOURCE_LABEL[doc.source_kind] ?? doc.source_kind} · {formatChars(doc.char_count)}{" "}
-                  · {doc.chunk_count} passages
+                  · {doc.chunk_count} {doc.chunk_count === 1 ? "passage" : "passages"}
                 </p>
                 {doc.source_ref && (
                   <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
