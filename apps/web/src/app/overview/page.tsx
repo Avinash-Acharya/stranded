@@ -105,7 +105,9 @@ export default function OverviewPage() {
         {/* Above the graph and outside the loading gate: this is the first
             screen after login and the checklist is the whole point of it
             until there is a fleet to look at. */}
-        {sorted && (
+        {/* Waits for the keys too: drawn before they load, "Add a model key"
+            showed as not done for a team that has one. */}
+        {sorted && llmConfigs && (
           <GettingStarted
             state={{ hasKeys, hasAgents: sorted.length > 0, hasTasks: taskCount > 0 }}
             agentName={sorted[0]?.name ?? null}

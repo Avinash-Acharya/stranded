@@ -88,6 +88,10 @@ export function agentChatHref(agentName: string): string {
 export function agentFromPathname(pathname: string): string | null {
   const match = /^\/agents\/([^/]+)/.exec(pathname);
   if (!match?.[1]) return null;
+  // `/agents/new` is the create page, not an agent called "new" - read as one,
+  // it drew "new is not live" over the form (25 Sep 2026). An agent that IS
+  // named new still has its tabs, `/agents/new/<tab>`.
+  if (/^\/agents\/new\/?$/.test(pathname)) return null;
   try {
     return decodeURIComponent(match[1]);
   } catch {

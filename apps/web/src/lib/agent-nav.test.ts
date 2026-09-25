@@ -51,6 +51,8 @@ describe("agentFromPathname", () => {
 
   it("is null for /agents itself, which no longer exists as a page", () => {
     expect(agentFromPathname("/agents")).toBeNull();
+    expect(agentFromPathname("/agents/new")).toBeNull();
+    expect(agentFromPathname("/agents/new/settings")).toBe("new");
     expect(agentFromPathname("/agents/")).toBeNull();
   });
 

@@ -221,7 +221,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   // The note stays useful for the things a tier cannot say ("first month on
   // us"), which is why it is an alternative rather than a replacement.
   const plans = await listPlans(env.DB, { organizationId: minted.teamId, agentName: name });
+  const disclosed = await readDisclosure(env, minted.token, name);
   const missing: string[] = [];
+  // A JOB, too (25 Sep 2026): setup could end with none, and a listed agent
+  // with empty instructions is a blank assistant on the builder's key. Only a
+  // read that came back empty counts - an unreachable agent is not evidence.
+  if (disclosed.instructions !== null && !disclosed.instructions.trim()) {
+    missing.push("a job - instructions on the Settings tab");
+  }
   if (!copy.category?.trim()) missing.push("a category");
   if (!copy.description?.trim()) missing.push("a description");
   if (!copy.pricingNote?.trim() && plans.length === 0) {
@@ -260,8 +267,6 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     return Response.json({ error: selection.error }, { status: 400 });
   }
   const demo = selection.ok ? selection.turns : [];
-
-  const disclosed = await readDisclosure(env, minted.token, name);
 
   const wasLive = Boolean((await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name }))?.publishedAt);
   await upsertListing(env.DB, {

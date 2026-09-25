@@ -16,12 +16,29 @@ describe("setup journey", () => {
   it("refuses to mark a step while an earlier one is open", async () => {
     const marked: string[] = [];
     const j = { active: true, progress: { name: "done" as const, brain: "done" as const } };
-    const t = markSetupStepTool((step) => marked.push(step), () => j).mark_setup_step!;
+    const t = markSetupStepTool((step) => marked.push(step), () => j, () => false).mark_setup_step!;
     const run = (step: string) =>
       (t.execute as (i: unknown, o: unknown) => Promise<{ recorded: boolean }>)({ step, status: "skipped" }, {});
     expect((await run("customers")).recorded).toBe(false);
     expect((await run("job")).recorded).toBe(true);
     expect(marked).toEqual(["job"]);
+  });
+
+  // gpt-oss-20b marked the job done without drawing the card, and setup
+  // ended with empty instructions (25 Sep 2026).
+  it("refuses to mark the job done until a job is saved; skipping stays allowed", async () => {
+    const marked: string[] = [];
+    let saved = false;
+    const j = { active: true, progress: { name: "done" as const, brain: "done" as const } };
+    const t = markSetupStepTool((step, status) => marked.push(`${step}:${status}`), () => j, () => saved).mark_setup_step!;
+    const run = (status: string) =>
+      (t.execute as (i: unknown, o: unknown) => Promise<{ recorded: boolean }>)({ step: "job", status }, {});
+    expect((await run("done")).recorded).toBe(false);
+    saved = true;
+    expect((await run("done")).recorded).toBe(true);
+    saved = false;
+    expect((await run("skipped")).recorded).toBe(true);
+    expect(marked).toEqual(["job:done", "job:skipped"]);
   });
 
   it("refuses a card while an earlier step is open", () => {
@@ -62,7 +79,7 @@ describe("setup journey", () => {
   });
 
   it("sends every setup card tool on a setup turn, and propose_config", () => {
-    const names = [...Object.keys(setupJourneyTools(() => null)), ...Object.keys(markSetupStepTool(() => {}, () => null))];
+    const names = [...Object.keys(setupJourneyTools(() => null)), ...Object.keys(markSetupStepTool(() => {}, () => null, () => false))];
     for (const name of [...names, "propose_config"]) expect(SETUP_TURN_TOOLS.has(name)).toBe(true);
     expect(SETUP_TURN_TOOLS.size).toBe(names.length + 1);
   });
@@ -88,7 +105,7 @@ describe("setup journey", () => {
       active: true,
       progress: { name: "done" as const, brain: "done" as const, job: "done" as const },
     };
-    const t = markSetupStepTool((step, status) => marked.push(`${step}:${status}`), () => j).mark_setup_step!;
+    const t = markSetupStepTool((step, status) => marked.push(`${step}:${status}`), () => j, () => true).mark_setup_step!;
     const run = (status: string, messages: unknown[]) =>
       t.execute!({ step: "tools", status }, { toolCallId: "x", messages } as never) as Promise<{ recorded: boolean }>;
     expect((await run("done", [card("request_connection")])).recorded).toBe(false);

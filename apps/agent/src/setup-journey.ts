@@ -236,6 +236,8 @@ export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet =
 export function markSetupStepTool(
   mark: (step: SetupStep, status: SetupStepStatus) => void,
   journey: () => SetupJourney | null,
+  /** Whether a job has actually been saved (the profile is configured). */
+  jobSaved: () => boolean,
 ): ToolSet {
   return {
     mark_setup_step: tool({
@@ -257,6 +259,18 @@ export function markSetupStepTool(
             error:
               `Not yet: the ${step} card above is still waiting for the builder. Wait for its ✓ ` +
               `receipt. If they say they do not want it, call this with "skipped".`,
+          };
+        }
+        // The job is done when a job is SAVED, not when the model says so
+        // (25 Sep 2026): a model that marked it done without ever drawing the
+        // card ended setup with empty instructions, and the agent stayed in
+        // "what should this agent do?" mode for good.
+        if (step === "job" && status === "done" && !jobSaved()) {
+          return {
+            recorded: false,
+            error:
+              "Not yet: no job has been saved. Call propose_config with the job you agreed, and " +
+              "wait for the builder's \"✓ Job confirmed.\" - that marks the step itself.",
           };
         }
         // Skipping the rest of a step whose cards were partly answered (GitHub

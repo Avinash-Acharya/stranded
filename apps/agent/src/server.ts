@@ -8096,7 +8096,7 @@ ${base}
           ? customerConnectTool
           : {}
         : this.inSetupConversation()
-          ? { ...setupJourneyTools(() => this.getSetupJourney()), ...markSetupStepTool((step, status) => this.markSetupStep(step, status), () => this.getSetupJourney()) }
+          ? { ...setupJourneyTools(() => this.getSetupJourney()), ...markSetupStepTool((step, status) => this.markSetupStep(step, status), () => this.getSetupJourney(), () => this.getAgentProfileRow()?.configured_at != null) }
           : {};
     const allTools: ToolSet = { ...baseTools, ...cardTools };
     return withTaskManagementIfRunningATask(
