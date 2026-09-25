@@ -10808,6 +10808,14 @@ export default {
         purpose: result.purpose,
       });
       const changeParts: string[] = result.changeSummary ? [result.changeSummary] : [];
+      // A capability switch is logged only when it actually changes. The
+      // Schedule and Settings pages send every switch on every save, so the
+      // log said "customer schedules enabled" each time a task was edited,
+      // and Activity could no longer answer when a grant changed (25 Sep
+      // 2026). The registry mirrors are the before-values.
+      const before = (await team.listAgents()).find((a) => a.name === name);
+      const flipped = (next: boolean, was: number | undefined) =>
+        was === undefined || Boolean(was) !== next;
       // Per-agent model selection: a sibling field to `profile`/`tasks`, not
       // routed through applyConfigPatch - same reasoning enabled_vendors'
       // own connect/disconnect actions bypass it (KB §16's security line).
@@ -10834,9 +10842,10 @@ export default {
         // Logged like every other capability change - turning this on is
         // handing strangers' editors a way to spend this team's model key,
         // and Activity is where a builder finds out when and by whom.
-        changeParts.push(
-          body.endUserMcp ? "customer editor access enabled" : "customer editor access disabled",
-        );
+        if (flipped(body.endUserMcp, before?.end_user_mcp))
+          changeParts.push(
+            body.endUserMcp ? "customer editor access enabled" : "customer editor access disabled",
+          );
       }
       if (typeof body.endUserSchedules === "boolean") {
         await agent.setEndUserSchedules(body.endUserSchedules);
@@ -10854,18 +10863,20 @@ export default {
         // Logged like every other capability change: a builder should be able
         // to find out from Activity when their customers gained or lost the
         // ability to schedule work on their key, and who did it.
-        changeParts.push(
-          body.endUserSchedules ? "customer schedules enabled" : "customer schedules disabled",
-        );
+        if (flipped(body.endUserSchedules, before?.end_user_schedules))
+          changeParts.push(
+            body.endUserSchedules ? "customer schedules enabled" : "customer schedules disabled",
+          );
       }
       if (typeof body.endUserWebhooks === "boolean") {
         await agent.setEndUserWebhooks(body.endUserWebhooks);
         // The mirror second, never first - same ordering and the same
         // reasoning as the schedules pair above.
         await team.setAgentEndUserWebhooks(name, body.endUserWebhooks);
-        changeParts.push(
-          body.endUserWebhooks ? "customer webhooks enabled" : "customer webhooks disabled",
-        );
+        if (flipped(body.endUserWebhooks, before?.end_user_webhooks))
+          changeParts.push(
+            body.endUserWebhooks ? "customer webhooks enabled" : "customer webhooks disabled",
+          );
       }
       if (typeof body.endUserUploads === "boolean") {
         await agent.setEndUserUploads(body.endUserUploads);
@@ -10875,9 +10886,10 @@ export default {
         // survivable direction (a real grant with a stale mirror) is what the
         // GET above repairs.
         await team.setAgentEndUserUploads(name, body.endUserUploads);
-        changeParts.push(
-          body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
-        );
+        if (flipped(body.endUserUploads, before?.end_user_uploads))
+          changeParts.push(
+            body.endUserUploads ? "customer uploads enabled" : "customer uploads disabled",
+          );
       }
       if (body.turnTokenBudget !== undefined || body.customerRunsPerHour !== undefined) {
         if (
