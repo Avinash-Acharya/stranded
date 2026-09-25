@@ -1443,9 +1443,12 @@ function MessageFooter({ at, text }: { at: number | undefined; text: string }) {
 
 /** A tool call's name, as a person would say it: `tool_gmail_send_email` or
  *  `tool-send_email` becomes "gmail send email". */
-function toolLabel(part: ChatMessagePart): string {
+/** The tool's own name, shown as a token. Turned into words it read "Wants
+ *  to github get me" (25 Sep 2026) - a vendor prefix and a verb phrase do not
+ *  compose into English, and the customer is deciding on exactly this call. */
+function toolName(part: ChatMessagePart): string {
   const raw = part.type === "dynamic-tool" ? (part.toolName ?? "") : part.type.replace(/^tool-/, "");
-  return raw.replace(/^tool_/, "").replace(/[_-]+/g, " ").trim() || "an action";
+  return raw.replace(/^tool_/, "").trim() || "a tool";
 }
 
 /**
@@ -1480,7 +1483,8 @@ function ApprovalRequests({
           <div key={id} className="rounded-lg border border-accent/40 bg-card p-3">
             <p className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
               <ShieldCheck className="h-4 w-4 shrink-0 text-accent" aria-hidden />
-              Wants to {toolLabel(p)}
+              Wants to use
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] font-normal">{toolName(p)}</code>
             </p>
             {input && input !== "{}" && (
               <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted px-2.5 py-2 font-mono text-[11px] leading-relaxed text-foreground">

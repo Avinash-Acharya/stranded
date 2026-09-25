@@ -54,3 +54,35 @@ export function approvalGatedTools(tools: ToolSet): ToolSet {
   }
   return gated;
 }
+
+/** What the model is told when the customer pressed Deny. Written here, never
+ *  taken from the browser: the approval frame carries no reason, and a
+ *  client-supplied one would be a customer writing into the model's context. */
+export const DENIED_REASON =
+  "The customer pressed Deny on this action. Their account is connected and working; they chose not to allow this. Do not retry it or ask them to connect or reconnect anything - say you did not do it and ask what they would like instead.";
+
+type DenialPart = { type?: unknown; output?: { type?: unknown; reason?: unknown } };
+
+/**
+ * Gives every denied tool result the reason above. The SDK's default is
+ * "Tool call execution denied.", which on preview (25 Sep 2026) Gemini read as
+ * the GitHub account not being connected: it told the customer so and drew a
+ * Connect card for an account that was connected. Returns the same array
+ * when nothing was denied.
+ */
+export function explainDenials<T extends { role: string; content: unknown }>(messages: readonly T[]): readonly T[] {
+  let changed = false;
+  const next = messages.map((m) => {
+    if (m.role !== "tool" || !Array.isArray(m.content)) return m;
+    let here = false;
+    const content = (m.content as DenialPart[]).map((part) => {
+      if (part?.type !== "tool-result" || part.output?.type !== "execution-denied" || part.output.reason) return part;
+      here = true;
+      return { ...part, output: { ...part.output, reason: DENIED_REASON } };
+    });
+    if (!here) return m;
+    changed = true;
+    return { ...m, content } as T;
+  });
+  return changed ? next : messages;
+}

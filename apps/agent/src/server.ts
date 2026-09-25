@@ -225,7 +225,7 @@ import { sanitizeChatFrame } from "./chat-intake";
 import { notifyWeb, utcDay } from "./notify-web";
 import { gatewayBaseUrl, gatewayFromEnv, gatewayHeaders, type GatewayConfig } from "./ai-gateway";
 import { dropCannedReplies } from "./canned-replies";
-import { approvalGatedTools } from "./end-user-approval";
+import { approvalGatedTools, explainDenials } from "./end-user-approval";
 import {
   DAY_MS,
   END_USER_DOCUMENT_BYTES_PER_DAY,
@@ -6439,6 +6439,14 @@ ${base}
     const withoutCanned = dropCannedReplies(strippedMessages ?? ctx.messages, CANNED_REPLIES);
     if (withoutCanned !== (strippedMessages ?? ctx.messages)) {
       strippedMessages = withoutCanned as typeof ctx.messages;
+    }
+
+    // A customer's Deny reaches the model as what it is - see explainDenials.
+    if (this.instanceRef.endUserId !== null) {
+      const explained = explainDenials(strippedMessages ?? ctx.messages);
+      if (explained !== (strippedMessages ?? ctx.messages)) {
+        strippedMessages = explained as typeof ctx.messages;
+      }
     }
 
     // Both instance kinds, deliberately. The end-user case is the one that
