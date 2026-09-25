@@ -1530,6 +1530,44 @@ product fact, not a telemetry bug** — the path is wired end to end and no MCP 
 completed a request against either environment. Full narrative:
 Part 5 (incident history).
 
+## Analytics after the pivot: builders, customers, agents, money (25 Sep 2026)
+
+The owner's verdict on PostHog was "garbage": it could not say how many builders
+onboarded, how many customers arrived, which agent does well, or where money went.
+The events were all pre-pivot (teams, turns, MCP `recall`).
+
+**Dashboard:** "Stranded — founder view" (PostHog project 587189, dashboard 2134270,
+pinned, production filter). The old "product health" dashboard is unpinned and marked pre-pivot.
+
+**Identity.** A builder is their better-auth user id. A customer is `eu_<endUserId>`,
+which is per team: one person using two orgs' agents counts twice, the same unit
+Stranded bills on. System-side events (webhooks, settlement) use `org_<teamId>`.
+Group 0 is `team` (group property `slug`). Group 1 is `agent`, keyed `<teamId>:<slug>`.
+Every agent-scoped event also carries a plain `agent` property. The agent slug is
+allowed because it is a listed agent's public URL, and /privacy says so.
+Emails and display names are still never sent.
+
+| Event | Where | Key properties |
+|---|---|---|
+| `user_signed_up` | auth.ts | `method` google/password |
+| `team_created` | auth.ts | builders = unique senders |
+| `agent_created` | agent server.ts | `isPrimary`, `agentCount` |
+| `setup_step_completed` | agent `markSetupStep` | `step`, `status`, `stepIndex`; sent only on a change |
+| `agent_went_live` / `agent_unpublished` | listing route | `category`, `firstTime` |
+| `customer_joined` | TeamDO `registerEndUserInstance` | first time a customer opens an agent |
+| `agent_turn_completed` | agent onChatResponse | `audience` builder/customer, `inSetup`, `status`, tokens |
+| `turn_refused` | agent beforeTurn | `reason` out_of_runs/out_of_credit/suspended/hourly_cap |
+| `email_sent` | auth.ts, notifications.ts | `kind`, `ok`, `error` (a code, never the message) |
+| `customer_payment` | builder webhook route | `outcome`, `reason`, `amount`, `currency`, `runs` |
+| `wallet_topped_up` / `wallet_reversed` | Dodo webhook | `amountCents` |
+| `platform_fee_charged` | `settleMonth` | `amountCents`, `activeEndUsers`, `runs`, `month` |
+
+**The revenue gap this turned up.** Before this change, `settleMonth` ran only when a
+builder opened the billing page. The spend gate counts only the month in progress,
+so any month whose builder never opened that page afterwards was never charged.
+The daily cron now also calls `/api/cron/settle` (`settleEveryWallet`). That settles
+last month for every org that has a wallet row.
+
 ## One social card, shared by every link (9 Sep 2026)
 
 `apps/web/public/og.png` is committed, not generated per request, and declared once on the
