@@ -6310,6 +6310,7 @@ ${base}
     const admission = await team.admitTurn({
       definitionName: this.instanceRef.definitionName,
       endUserId: this.instanceRef.endUserId,
+      setupTurn: this.inSetupConversation(),
     });
     const consumed = "consumed" in admission ? admission.consumed : null;
     if (consumed) {

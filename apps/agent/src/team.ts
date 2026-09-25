@@ -1087,9 +1087,15 @@ export class TeamDO extends Agent<Env> {
   async admitTurn(input: {
     definitionName: string;
     endUserId: string | null;
+    /** The builder chatting in an agent whose setup journey is still active. */
+    setupTurn?: boolean;
   }): Promise<TurnAdmission> {
     this.ensureReady();
     const sql = this.sql.bind(this);
+    // A team created before the window existed sits at 0 forever and was
+    // paused mid-setup with no way forward (25 Sep 2026). Its builder's own
+    // setup chat opens it; a closed window (2) still never reopens.
+    if (input.setupTurn) this.setSetupWindow(1);
     if (teamAgents.getAgentSuspension(sql, input.definitionName)) {
       return { ok: false, reason: "suspended" };
     }
