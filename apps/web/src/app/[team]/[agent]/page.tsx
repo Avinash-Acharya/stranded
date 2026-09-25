@@ -643,9 +643,9 @@ function Reaches({ listing }: { listing: PublicListing }) {
                 ) : (
                   <>
                     <span className="font-medium text-err">
-                      Operated by {listing.operatorName}, not by Stranded.
+                      Added by {listing.operatorName}, not vetted by Stranded.
                     </span>{" "}
-                    Your account is reached through their own server.
+                    Your account is reached through the server at the address shown.
                   </>
                 )}
               </p>
@@ -662,10 +662,13 @@ function Reaches({ listing }: { listing: PublicListing }) {
         <div className="mb-6 flex max-w-2xl gap-3 rounded-md border-2 border-err px-4 py-3">
           <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-err" strokeWidth={1.5} />
           <p className="text-[13px] leading-relaxed">
-            <strong className="font-medium">This operator runs their own server.</strong>{" "}
-            Accounts you connect through it are reached by software {listing.operatorName}
-            controls and Stranded does not vet. Disconnecting here stops Stranded calling it;
-            only the service&rsquo;s own settings page revokes what that server holds.
+            {/* "Added", not "runs" (25 Sep 2026): setup now pastes every tool as a
+                URL, so this fired for GitHub's own server and told strangers the
+                builder ran it. We know who added the address, not who runs it. */}
+            <strong className="font-medium">Stranded does not vet this server.</strong>{" "}
+            {listing.operatorName} added its address, and it may be run by them or by the
+            service itself - check the address. Disconnecting here stops Stranded calling
+            it; only the service&rsquo;s own settings page revokes what that server holds.
           </p>
         </div>
       )}
