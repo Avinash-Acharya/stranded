@@ -227,6 +227,7 @@ export const stripeAdapter: ProviderAdapter = {
           clientReferenceId: asString(data.client_reference_id),
           providerCustomerId: asId(data.customer),
           providerSubscriptionId: asId(data.subscription),
+          providerPaymentId: asId(data.payment_intent),
           payerEmail: asString(details?.email) ?? asString(data.customer_email),
           amount: asNumber(data.amount_total),
           currency: asString(data.currency),
@@ -304,6 +305,8 @@ export const stripeAdapter: ProviderAdapter = {
           clientReferenceId: null,
           providerCustomerId: asId(data.customer),
           providerSubscriptionId: null,
+          // Both a Charge and a Dispute name their PaymentIntent.
+          providerPaymentId: asId(data.payment_intent),
           payerEmail: null,
           amount: asNumber(data.amount_refunded) ?? asNumber(data.amount),
           currency: asString(data.currency),

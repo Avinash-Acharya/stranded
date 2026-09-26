@@ -62,13 +62,15 @@ const inter = Inter({
 //
 // `metadataBase` is what turns "/og.png" into the absolute URL every crawler
 // requires; without it Next warns and emits a relative og:image, which
-// Slack, X and iMessage all silently ignore. It reads LEGAL_CONFIG.siteUrl
-// so the canonical host has one definition, not two.
+// Slack, X and iMessage all silently ignore. It reads the host the deploy
+// script names for this environment (scripts/deploy.mjs, `buildEnv`), so a
+// preview link unfurls with preview's image rather than production's, and
+// falls back to LEGAL_CONFIG.siteUrl so the canonical host has one definition.
 //
 // The PNG itself is committed, not generated per request - see
 // scripts/generate-og.mjs for why, and run `npm run og` after editing it.
 export const metadata: Metadata = {
-  metadataBase: new URL(LEGAL_CONFIG.siteUrl),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_ORIGIN || LEGAL_CONFIG.siteUrl),
   title: SITE_SHARE_TITLE,
   description: SITE_SHARE_DESCRIPTION,
   // No `url`: every page without its own card inherits this object, and a

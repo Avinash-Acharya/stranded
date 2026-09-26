@@ -35,6 +35,10 @@ export type NormalizedEvent = {
   clientReferenceId: string | null;
   providerCustomerId: string | null;
   providerSubscriptionId: string | null;
+  /** The one payment (Stripe's `pi_...`). A one-off Payment Link creates no
+   *  Customer unless the builder set `customer_creation=always`, so for a pack
+   *  this is the only key its later refund or dispute carries (26 Sep 2026). */
+  providerPaymentId?: string | null;
   /** The payer's billing email. Used for ONE thing: letting a builder resolve
    *  a payment we could not match. Never used to match automatically. */
   payerEmail: string | null;

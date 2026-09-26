@@ -109,14 +109,16 @@ export function buildClientReference(endUserId: string, planId: string): string 
   return `${endUserId}__${planId}`;
 }
 
-/** `<provider>:sub:<id>` when there is a subscription, `<provider>:cus:<id>`
- *  otherwise - the most specific key available, because one Stripe customer
- *  can hold two subscriptions. */
+/** `<provider>:sub:<id>`, then `<provider>:pi:<id>`, then `<provider>:cus:<id>`
+ *  - most specific first, because one Stripe customer can hold two
+ *  subscriptions and a pack beside them. The payment key is what lets a
+ *  refund of a pack bought with no Customer find its buyer at all. */
 function lookupKeys(event: NormalizedEvent, provider: string): string[] {
   const keys: string[] = [];
   if (event.providerSubscriptionId) {
     keys.push(`${provider}:sub:${event.providerSubscriptionId}`);
   }
+  if (event.providerPaymentId) keys.push(`${provider}:pi:${event.providerPaymentId}`);
   if (event.providerCustomerId) keys.push(`${provider}:cus:${event.providerCustomerId}`);
   return keys;
 }

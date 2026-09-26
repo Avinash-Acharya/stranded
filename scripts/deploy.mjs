@@ -73,6 +73,16 @@ const APPS = {
     worker: { production: "stranded-web", preview: "stranded-web-preview" },
     script: { production: "deploy", preview: "deploy:preview" },
     checks: true,
+    // THE HOST A SHARED LINK'S IMAGE IS FETCHED FROM (26 Sep 2026). `/`, /faq
+    // and /docs are prerendered, so their og:image is written at BUILD time
+    // and a runtime var cannot reach it. Without this every preview page
+    // pointed its card at stranded.page - production's image, which is the
+    // old one until production is deployed too. Each run builds its own, so
+    // naming the host here is per environment, not baked into both.
+    buildEnv: {
+      production: { NEXT_PUBLIC_SITE_ORIGIN: "https://stranded.page" },
+      preview: { NEXT_PUBLIC_SITE_ORIGIN: "https://preview.stranded.page" },
+    },
   },
   admin: {
     dir: "apps/admin",
@@ -119,8 +129,8 @@ function die(msg) {
   process.exit(1);
 }
 
-function run(cmd, args, cwd) {
-  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: true });
+function run(cmd, args, cwd, env) {
+  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", shell: true, env: { ...process.env, ...env } });
   return r.status === 0;
 }
 
@@ -226,7 +236,7 @@ for (const name of selected) {
   const cwd = resolve(ROOT, app.dir);
   const script = app.script[args.env];
   console.log(C.bold(`\n  ── ${name} → ${app.worker[args.env]} ──\n`));
-  if (!run("npm", ["run", script], cwd)) {
+  if (!run("npm", ["run", script], cwd, app.buildEnv?.[args.env])) {
     die(
       `${name} failed to deploy.\n  Already deployed this run: ${deployed.join(", ") || "nothing"}.\n` +
         `  Fix and re-run; deploys are idempotent, so repeating the whole command is safe.`,

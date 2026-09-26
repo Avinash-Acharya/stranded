@@ -348,7 +348,14 @@ export async function listAgentCustomers(
           ),
         ),
       );
-    const refs = new Map(bindings.map((row) => [row.endUserId, row.lookupKey]));
+    // A `pi_` names one payment; a customer or subscription names the person,
+    // so it wins whenever the buyer has one.
+    const refs = new Map<string, string>();
+    for (const row of bindings) {
+      if (!row.lookupKey.includes(":pi:") || !refs.has(row.endUserId)) {
+        refs.set(row.endUserId, row.lookupKey);
+      }
+    }
     for (const row of rows) row.processorRef = refs.get(row.endUserId) ?? null;
   }
 

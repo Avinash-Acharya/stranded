@@ -282,4 +282,25 @@ describe("refunds and chargebacks", () => {
       expect(result.ok && result.event?.providerCustomerId).toBe("cus_9");
     }
   });
+
+  // A one-off Payment Link makes no Customer by default, so a pack's checkout
+  // and its refund share nothing but the PaymentIntent.
+  it("carries the payment intent on a pack bought with no customer, and on its refund", async () => {
+    const paid = await verify(
+      event("checkout.session.completed", {
+        client_reference_id: "user-1__plan-1",
+        customer: null,
+        payment_intent: "pi_7",
+        amount_total: 500,
+        currency: "usd",
+        payment_status: "paid",
+      }),
+    );
+    expect(paid.ok && paid.event?.providerCustomerId).toBeNull();
+    expect(paid.ok && paid.event?.providerPaymentId).toBe("pi_7");
+    for (const type of ["charge.refunded", "charge.dispute.created"]) {
+      const back = await verify(event(type, { customer: null, payment_intent: "pi_7", amount: 500, currency: "usd" }));
+      expect(back.ok && back.event?.providerPaymentId).toBe("pi_7");
+    }
+  });
 });
