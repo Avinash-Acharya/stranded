@@ -1932,6 +1932,21 @@ an LLM bill, only infra and margin. What is still open:
    withdraws before month end: the accrual is subtracted, but a race with
    turns in flight could slip a few cents.
 
+## A tier grants at most 10,000 runs (owner, 26 Sep 2026)
+
+`validatePlan` refuses a tier above `MAX_GRANT_RUNS`, which is
+`INCLUDED_RUNS_PER_MONTH` from `lib/pricing.ts`, and the pricing form clamps
+the field to it. The hint under the field says that past the included runs we
+charge per run, built from the same constants by `grantRunsHint()`. The
+landing page no longer names the runs allowance at all (owner, same day): the
+per-run line lives on this form and on the builder's billing page.
+
+**What this cap does not do.** The included 10,000 runs are per ORG per month
+(`priceMonth`), not per customer. A tier capped at 10,000 does not keep a
+builder inside the allowance: two busy customers can still pass it, and
+stacked `once` packs can take one customer past 10,000. The cap only stops a
+single tier from promising more runs than our included number.
+
 ## A mandate charge on an Indian card lands two days later (25 Sep 2026)
 
 Dodo's India docs: a charge on an RBI e-mandate (Indian cards, UPI) is debited

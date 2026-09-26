@@ -14,10 +14,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { authClient } from "@/lib/auth-client";
 import { customerAgentHref } from "@/lib/customer-nav";
 import {
+  MAX_GRANT_RUNS,
   MAX_PLANS_PER_AGENT,
   MAX_PLAN_BLURB,
   MAX_PLAN_NAME,
   fromMinorUnits,
+  grantRunsHint,
   planAllowanceLabel,
   planPriceLabel,
   toMinorUnits,
@@ -381,12 +383,15 @@ function TierCard({
           </div>
         </Field>
 
-        <Field label="Runs included">
+        <Field label="Runs included" hint={grantRunsHint()}>
           <Input
             value={draft.grantRuns}
             disabled={!canManage}
             inputMode="numeric"
-            onChange={(e) => onChange({ grantRuns: e.target.value.replace(/\D/g, "").slice(0, 7) })}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, "").slice(0, 7);
+              onChange({ grantRuns: digits && Number(digits) > MAX_GRANT_RUNS ? String(MAX_GRANT_RUNS) : digits });
+            }}
           />
         </Field>
 

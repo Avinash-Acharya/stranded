@@ -81,6 +81,11 @@ describe("validatePlan", () => {
     expect(validatePlan(input({ grantRuns: 1.5 })).ok).toBe(false);
   });
 
+  it("caps a tier at the runs included in our own bill", () => {
+    expect(validatePlan(input({ grantRuns: 10_000 })).ok).toBe(true);
+    expect(validatePlan(input({ grantRuns: 10_001 })).ok).toBe(false);
+  });
+
   it("refuses a fractional or negative price", () => {
     expect(validatePlan(input({ priceAmount: -1 })).ok).toBe(false);
     expect(validatePlan(input({ priceAmount: 4.5 })).ok).toBe(false);

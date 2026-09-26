@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
+import { INCLUDED_RUNS_PER_MONTH, PRICE_PER_RUN_CENTS } from "./pricing";
 
 // WHAT AN AGENT COSTS - reads and writes of `agent_plan`. See the table's own
 // comment in schema.ts for why a subscription, a credit pack and a free tier
@@ -20,6 +21,21 @@ export type PlanPeriod = (typeof PLAN_PERIODS)[number];
 export const MAX_PLANS_PER_AGENT = 4;
 export const MAX_PLAN_NAME = 32;
 export const MAX_PLAN_BLURB = 80;
+/** The most runs one tier may grant (owner, 26 Sep 2026): the same number as
+ *  the runs included in Stranded's own monthly bill, so the form can say in
+ *  one line where per-run charges start. The allowance is org-wide, so this
+ *  caps a tier, not the builder's bill. */
+export const MAX_GRANT_RUNS = INCLUDED_RUNS_PER_MONTH;
+
+/** The hint under the runs field, built from the pricing constants so the
+ *  sentence cannot drift from the bill. */
+export function grantRunsHint(): string {
+  return (
+    `Up to ${MAX_GRANT_RUNS.toLocaleString("en-US")}. Your org's first ` +
+    `${INCLUDED_RUNS_PER_MONTH.toLocaleString("en-US")} runs a month are included; ` +
+    `after that we charge $${(PRICE_PER_RUN_CENTS / 100).toFixed(2)} a run.`
+  );
+}
 /** Currencies are three letters by definition; anything else is a typo or an
  *  attempt to put something else in the column. */
 const CURRENCY_RE = /^[a-z]{3}$/;
@@ -268,6 +284,9 @@ export function validatePlan(input: PlanInput): { ok: true } | { ok: false; erro
   }
   if (!Number.isInteger(input.grantRuns) || input.grantRuns < 1) {
     return { ok: false, error: "A tier has to include at least one run." };
+  }
+  if (input.grantRuns > MAX_GRANT_RUNS) {
+    return { ok: false, error: `A tier can include up to ${MAX_GRANT_RUNS.toLocaleString("en-US")} runs.` };
   }
   if (!(PLAN_PERIODS as readonly string[]).includes(input.period)) {
     return { ok: false, error: "Pick monthly, yearly, or a one-off pack." };
