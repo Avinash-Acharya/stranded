@@ -6335,6 +6335,7 @@ ${base}
       definitionName: this.instanceRef.definitionName,
       endUserId: this.instanceRef.endUserId,
       setupTurn: this.inSetupConversation(),
+      continuation: ctx.continuation,
     });
     const consumed = "consumed" in admission ? admission.consumed : null;
     if (consumed) {

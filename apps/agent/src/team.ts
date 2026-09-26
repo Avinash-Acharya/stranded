@@ -1097,6 +1097,8 @@ export class TeamDO extends Agent<Env> {
     endUserId: string | null;
     /** The builder chatting in an agent whose setup journey is still active. */
     setupTurn?: boolean;
+    /** Think's `TurnContext.continuation`: the same turn picking up again. */
+    continuation?: boolean;
   }): Promise<TurnAdmission> {
     this.ensureReady();
     const sql = this.sql.bind(this);
@@ -1115,6 +1117,14 @@ export class TeamDO extends Agent<Env> {
     ) {
       return { ok: false, reason: "out_of_credit" };
     }
+    // A CONTINUATION IS THE SAME TURN (26 Sep 2026). Think enters beforeTurn
+    // again with `continuation: true` when the customer answers an approval
+    // card, and after a tool result or a recovery. Each entry took a run, so
+    // one message with one Allow or Deny cost two runs on preview. Worse, a
+    // customer whose message took their last run was refused the continuation:
+    // they pressed Allow and nothing happened. The gates above still apply;
+    // only the counting is skipped, here and on Stranded's own bill.
+    if (input.continuation) return { ok: true, consumed: null };
     const member =
       input.endUserId !== null &&
       sql`SELECT 1 FROM member_end_user WHERE end_user_id = ${input.endUserId}`.length > 0;
