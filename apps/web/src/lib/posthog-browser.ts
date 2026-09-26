@@ -133,8 +133,10 @@ const ATTRIBUTION_PARAMS = new Set([
   "fbclid",
 ]);
 
-/** Path segments after these are an id or a human-typed name, never a route. */
-const DYNAMIC_PARENTS = new Set(["agents", "t", "a", "org", "invite", "accept-invite"]);
+/** Path segments after these are an id or a human-typed name, never a route.
+ *  Not "org": `/org/billing` and `/org/new` are pages, and collapsing them to
+ *  `/org/:name` hid which one was opened (26 Sep 2026). */
+const DYNAMIC_PARENTS = new Set(["agents", "t", "a", "invite", "accept-invite"]);
 
 export function sanitizePath(pathname: string): string {
   const segments = pathname.split("/");

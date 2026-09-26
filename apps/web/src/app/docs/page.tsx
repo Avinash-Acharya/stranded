@@ -10,7 +10,7 @@ import {
 export const metadata: Metadata = {
   title: "Docs — Stranded",
   description:
-    "Everything a builder needs to take an agent from sign-up to a listed, paid, public agent: your model key, the name, the brief, tools, the listing, pricing tiers and the seven ways to wake it.",
+    "Everything a builder needs to take an agent from sign-up to a listed, paid, public agent: your model key, the name, the brief, tools, the listing, pricing tiers, going live and the seven ways to wake it.",
   alternates: { canonical: "/docs" },
 };
 
@@ -38,6 +38,10 @@ export const metadata: Metadata = {
 // default, the builder's to give - because a builder who reads "your
 // customers can schedule runs" and then cannot find the switch concludes the
 // feature is broken rather than that it is theirs to turn on.
+//
+// BROUGHT UP TO DATE (26 Sep 2026): sign-in is Google or email, setup is one
+// chat, going live is a checklist, browsing and code are "coming soon", the
+// customer grants are six plus approval, and Stranded's bill is a Dodo wallet.
 export default function DocsPage() {
   const perUser = (PRICE_PER_ACTIVE_END_USER_CENTS / 100).toFixed(0);
   const perRun = (PRICE_PER_RUN_CENTS / 100).toFixed(2);
@@ -51,7 +55,7 @@ export default function DocsPage() {
           Build <span className="italic font-normal">and ship</span>
         </>
       }
-      updated="September 21, 2026"
+      updated="September 26, 2026"
     >
       <p>
         This is the whole path, in the order you will walk it: from signing in to a public
@@ -65,81 +69,78 @@ export default function DocsPage() {
           The short version
         </p>
         <p>
-          Sign in, paste your model key, name your agent, tell it what its job is, connect
-          the tools it needs, edit the listing it writes about itself, and press publish. It
-          is then live at <code>stranded.page/your-org/your-agent</code> and anyone can sign
-          in and use it. Charging for it is a separate step you can take whenever you like.
+          Sign in, name your org and your agent, and answer your agent&apos;s questions in
+          one chat: your model key, its job, its tools and what customers may do. Then work
+          through the go-live checklist — listing, pricing, a test as a customer — and press
+          Go live. It is then at <code>stranded.page/your-org/your-agent</code> and anyone
+          can sign in and use it.
         </p>
       </div>
 
       <h2>1. Signing in</h2>
       <p>
-        Google is the only way in, for you and for your customers, and that is deliberate
-        rather than unfinished. It means an email address on this platform is verified by
-        construction — there is no confirmation mail to send, no mail provider to pay for,
-        and no unverified account to abuse. There is no password to reset because there is no
-        password.
+        Sign in with Google, or with an email address and a password. A password account
+        does nothing until you click the link we email you, so every address on this platform
+        is verified. Your customers sign in the same two ways.
       </p>
 
       <h2>2. Your org, and the slug that becomes your address</h2>
       <p>
-        Your first sign-in creates an org. Its slug is the first half of every URL you will
-        ever hand a customer — <code>stranded.page/&lt;org&gt;/&lt;agent&gt;</code> — so pick
-        the name you would put on an invoice rather than a scratch name. An org is not a
-        login: you can invite people into it as members or admins, and what they may do is
-        scoped by that role.
+        Onboarding asks for two names. The first is your org, and its slug is the first half
+        of every URL you will ever hand a customer —{" "}
+        <code>stranded.page/&lt;org&gt;/&lt;agent&gt;</code> — so pick the name you would put
+        on an invoice rather than a scratch name. An org is not a login: you can invite people
+        into it as members or admins, and what they may do is scoped by that role.
       </p>
 
-      <h2>3. Your model key</h2>
+      <h2>3. Naming the agent</h2>
       <p>
-        Stranded does not sell you tokens. You paste a key from Anthropic, OpenAI, OpenRouter,
-        Groq or any OpenAI-compatible endpoint, and every run your agents make bills to your
-        account with that provider. We store it in a per-org vault and never in a Durable
-        Object, and the only thing we do with it is call the model you picked.
-      </p>
-      <p>
-        After the key loads, pick a model. If the provider publishes per-model capabilities —
-        Anthropic and OpenRouter do — you will also get a <strong>reasoning effort</strong>{" "}
-        control offering exactly the levels that model advertises, and no control at all on a
-        model with none. OpenAI, Groq and custom endpoints publish nothing, so there you get
-        the full range with a warning saying so: it is a preference, not a fact about the
-        model, and leaving it on <code>Provider default</code> is the right answer unless you
-        know the model reasons.
+        <strong>This one is permanent.</strong> The second name is the agent&apos;s storage
+        identity and the second half of its public URL, and neither can be changed afterwards
+        without losing everything the agent has learned. Its display name and its listing copy
+        are all editable later; the name in the address is not.
       </p>
 
-      <h2>4. Naming the agent</h2>
+      <h2>4. Setup is one chat</h2>
       <p>
-        <strong>This one is permanent.</strong> The name you choose is the agent&apos;s
-        storage identity and the second half of its public URL, and neither can be changed
-        afterwards without losing everything the agent has learned. Its display name and its
-        listing copy are all editable later; the name in the address is not.
+        Your agent then interviews you. Each answer is a card you confirm, and nothing is saved
+        until you do. You are never writing a config file, and you are never picking from a
+        list of blocks. It asks about four things, in order:
       </p>
+      <ul>
+        <li>
+          <strong>Its brain.</strong> Paste a key from Anthropic, OpenAI, OpenRouter, Google or
+          any OpenAI-compatible endpoint, then pick a model. Stranded does not sell you tokens:
+          every run bills to your account with that provider, and the key lives in your
+          org&apos;s vault. Where the provider publishes per-model capabilities — Anthropic and
+          OpenRouter do — you also get a <strong>reasoning effort</strong> control with exactly
+          the levels that model offers. Elsewhere you get the full range with a warning, and{" "}
+          <code>Provider default</code> is the right answer unless you know the model reasons.
+        </li>
+        <li>
+          <strong>Its job.</strong> Plain language. What you write becomes its instructions,
+          and the public listing publishes them in full, so write them as though a stranger
+          deciding whether to trust this agent will read them. They will.
+        </li>
+        <li>
+          <strong>Its tools.</strong> See the next section.
+        </li>
+        <li>
+          <strong>What customers may do.</strong> See section 9.
+        </li>
+      </ul>
 
-      <h2>5. Telling it the job</h2>
-      <p>
-        You describe what the agent is for in plain language, in a chat, and it proposes its
-        own configuration back to you — instructions, the tools it thinks it needs, the shape
-        of the work. You approve or edit. You are never writing a config file, and you are
-        never picking from a list of blocks.
-      </p>
-      <p>
-        What you write in those instructions is what a customer will later read on the public
-        listing, so write them as though a stranger deciding whether to trust this agent will
-        read them. They will.
-      </p>
-
-      <h2>6. Connecting tools</h2>
+      <h2>5. Connecting tools</h2>
       <p>There are exactly two kinds of connection, and no third:</p>
       <ul>
         <li>
-          <strong>A pasted API key.</strong> One key, held by the team, used by the agent for
+          <strong>A pasted API key.</strong> One key, held by your org, used by the agent for
           everybody. This is the operator&apos;s own credential.
         </li>
         <li>
-          <strong>MCP or OAuth.</strong> A server you point the agent at, or an account
-          somebody connects with a consent screen. A customer connecting their own Gmail
-          connects it to their own instance of your agent — never to yours, and never to
-          another customer&apos;s.
+          <strong>MCP or OAuth.</strong> An MCP server&apos;s URL with a token, or your own
+          OAuth app. A customer who connects their own account connects it to their own copy of
+          your agent — never to yours, and never to another customer&apos;s.
         </li>
       </ul>
       <p>
@@ -149,23 +150,28 @@ export default function DocsPage() {
         Connections page.
       </p>
 
-      <h2>7. The listing</h2>
+      <h2>6. Going live</h2>
       <p>
-        Every agent built here is listed. At the end of the flow your agent writes a draft of
-        its own listing — a category, a description and a note about what it costs — you edit
-        anything that is wrong, and your submit publishes it to the{" "}
-        <Link href="/directory">directory</Link>.
+        Setup ends at your Stranded wallet (section 11). After that, a checklist sits on every
+        page of the agent until it is live:
       </p>
+      <ul>
+        <li>Write the listing a stranger reads — the Listing tab drafts it for you.</li>
+        <li>Set what customers pay. Free is fine.</li>
+        <li>Check the job and its instructions.</li>
+        <li>Check the tools it connects to.</li>
+        <li>Try it as a customer, and check it works.</li>
+      </ul>
       <p>
-        Publishing governs the directory and the public page, never access: the address{" "}
-        <code>stranded.page/&lt;org&gt;/&lt;agent&gt;</code> already works for anyone you send
-        it to, published or not. The listing shows your agent&apos;s instructions and the tools
-        it can reach, so someone deciding whether to trust it can see what it does. Nothing
-        belonging to your customers is ever part of a listing. You can rewrite the words or
-        unlist it entirely from the agent&apos;s Listing tab at any time.
+        Then press Go live. Every agent built here is listed in the{" "}
+        <Link href="/directory">directory</Link> once it goes live. The listing shows its
+        instructions and the tools it can reach, so someone deciding whether to trust it can
+        see what it does. Nothing belonging to your customers is ever part of a listing. You
+        can rewrite the words or unlist it from the Listing tab at any time. Listing governs
+        the directory and the public page, never access.
       </p>
 
-      <h2>8. Waking it up</h2>
+      <h2>7. Waking it up</h2>
       <p>Seven things can start a run, and you choose which are switched on:</p>
       <ul>
         <li>
@@ -195,40 +201,36 @@ export default function DocsPage() {
         </li>
       </ul>
 
-      <h2>9. Capabilities worth knowing about</h2>
+      <h2>8. Capabilities worth knowing about</h2>
       <ul>
         <li>
           <strong>Knowledge.</strong> Upload documents or point it at URLs and they are
           chunked, embedded and retrievable. PDFs, Word files, spreadsheets and web pages all
-          go through the same converter. This is a separate store from memory and the two are
-          deliberately never merged.
-        </li>
-        <li>
-          <strong>Browser access.</strong> Two rungs, switched on per agent, no add-on.{" "}
-          <code>read</code> fetches a page as markdown, pulls named fields out of it and
-          screenshots it. <code>drive</code> adds a real Chrome the agent can click, type and
-          sign in with.
-        </li>
-        <li>
-          <strong>Code execution.</strong> The agent writes a program and runs it in a real
-          container. This is an add-on rather than a switch, because a container bills for
-          every second it is awake — ask and it is granted to your team.
+          go through the same converter.
         </li>
         <li>
           <strong>Long work.</strong> A run that takes days is a normal run here. Nothing is
           holding a connection open waiting for it.
         </li>
+        <li>
+          <strong>Web browsing and code execution</strong> are coming soon. They show as such
+          on the Connections tab until they are switched on.
+        </li>
       </ul>
 
-      <h2>10. What your customers get</h2>
+      <h2>9. What your customers get</h2>
       <p>
-        A customer signs in with Google at your agent&apos;s address and immediately has their
-        own dashboard: every agent they use from any operator, their own connected accounts,
-        their run history, their balance, and an MCP endpoint so they can reach your agent
-        from their editor. You build none of that.
+        A customer signs in at your agent&apos;s address and immediately has their own
+        dashboard: every agent they use from any operator, their own connected accounts, their
+        run history and their balance. You build none of that.
       </p>
       <p>
-        Four things are <strong>grants</strong> — off by default, yours to give, and written
+        <strong>Approval is on by default.</strong> Before your agent changes anything in a
+        customer&apos;s accounts, the customer presses Allow, Deny or Always. You can switch
+        it off per agent.
+      </p>
+      <p>
+        Six things are <strong>grants</strong> — off by default, yours to give, and written
         only by a human on your own pages. No agent can turn them on for itself:
       </p>
       <ul>
@@ -236,15 +238,21 @@ export default function DocsPage() {
           <strong>Vendors</strong> your agent may reach at all.
         </li>
         <li>
-          <strong>Customer schedules</strong> — may a customer arm their own recurring run?
+          <strong>Their own schedules</strong> — may a customer set the agent to run for them
+          on a timer?
         </li>
         <li>
-          <strong>Customer MCP</strong> — may a customer reach your agent from their editor?
-          This spends your model key unattended, which is why it is off by default.
+          <strong>Their own webhook</strong> — a private URL that starts a run when their other
+          tools call it.
         </li>
         <li>
-          <strong>Customer file uploads</strong> — may a customer attach an image or a
-          document to a message?
+          <strong>Use it from their editor</strong> — may a customer reach your agent over MCP
+          from Claude Code, Cursor and others? This spends your model key unattended, which is
+          why it is off by default.
+        </li>
+        <li>
+          <strong>File uploads</strong> — may a customer attach an image or a document to a
+          message?
         </li>
         <li>
           <strong>Slack install</strong> — may a customer install your Slack app into their
@@ -257,52 +265,55 @@ export default function DocsPage() {
         rather than greyed out at them.
       </p>
 
-      <h2>11. Charging for it</h2>
+      <h2>10. Charging for it</h2>
       <p>
-        <strong>Money never flows through Stranded.</strong> You keep your own payment
-        processor, we hold no key to it, we initiate no charge and we take no cut. What you
-        declare here is the shape of your offer, not an integration.
+        <strong>Money never flows through Stranded.</strong> Your customers pay you on your own
+        Stripe checkout. We hold no key to it, we initiate no charge and we take no cut. What
+        you declare here is the shape of your offer, not an integration.
       </p>
       <p>
-        A tier grants a number of <strong>runs</strong> and optionally expires. That single
-        fact is the whole difference between a subscription, a prepaid pack and a free tier —
-        a monthly price that expires monthly, a one-off price that never expires, and a price
-        of zero. A run is one message your agent answers; a turn that errors is refunded.
+        A tier grants a number of <strong>runs</strong> — up to {includedRuns} — and
+        optionally expires. That single fact is the whole difference between a subscription,
+        a prepaid pack and a free tier: a monthly price that expires monthly, a one-off price
+        that never expires, and a price of zero. A run is one message your agent answers; a
+        turn that errors is refunded.
       </p>
       <p>
-        To connect your processor you paste a webhook signing secret and point your processor
-        at Stranded. The first payment is what binds a customer to their subscription, so the
-        checkout has to carry the customer reference we give you — renewals do not carry one
-        and could not otherwise be matched to anybody. Payments that cannot be matched park
-        for you to look at rather than being guessed at by email address.
+        On the Pricing tab, paste your checkout link on each paid tier, and customers can pay
+        straight from your listing. Then connect Stripe: paste the webhook URL we show you into
+        Stripe, and paste Stripe&apos;s signing secret back. The first payment is what binds a
+        customer to their subscription — renewals do not carry our customer reference and
+        could not otherwise be matched to anybody. Payments that cannot be matched park for you
+        to look at rather than being guessed at by email address.
       </p>
       <p>
         Your customer list shows the opaque per-customer id and your processor&apos;s own
         reference, never a name or an email. That is not an omission: we promise every
         customer that an operator sees usage shape and not who they are. If you want the name,
-        the card and the invoices, open your own processor — the reference on that list is
-        what takes you there.
+        the card and the invoices, open your own Stripe — the reference on that list is what
+        takes you there.
       </p>
 
-      <h2>12. What Stranded charges you</h2>
+      <h2>11. What Stranded charges you</h2>
       <p>
         <strong>
           ${perUser} per active customer per month, plus ${perRun} per run after the first{" "}
-          {includedRuns}.
+          {includedRuns} across your org.
         </strong>{" "}
         &ldquo;Active&rdquo; means a distinct person who actually ran something on our
         infrastructure that month. It is deliberately a weaker word than &ldquo;paying&rdquo;:
         we cannot see whether you got paid, so we do not price against it.
       </p>
       <p>
-        There is no free credit. A month with no customers has
-        no per-user line at all, and {includedRuns} runs covers ordinary building and testing
-        — so the months you spend building cost nothing. Top up by hand, or set an automatic
-        recharge with a threshold and an amount you choose, approved once on your
-        processor&apos;s own page.
+        There is no free credit. Our bill comes out of a prepaid wallet: setup ends with adding
+        $20 through Dodo Payments, and the wallet tops itself up by $20 when it drops below $5.
+        A month with no customers has no per-user line at all, and {includedRuns} runs covers
+        ordinary building and testing. If you do not need the deposit, you can withdraw it
+        within 30 days, before a customer uses it. Your org&apos;s Billing page shows the
+        balance and every charge.
       </p>
 
-      <h2>13. Things that are true and worth knowing early</h2>
+      <h2>12. Things that are true and worth knowing early</h2>
       <ul>
         <li>
           Stranded is in open beta. Read the <Link href="/terms">Terms</Link> before putting

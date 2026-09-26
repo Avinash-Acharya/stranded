@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./db/schema";
 import { capture as captureAnalytics, emailErrorCode } from "./analytics";
+import { renderEmail } from "./email";
 
 // NOTIFICATIONS (23 Sep 2026): in-app for everything, email for the little
 // that cannot wait.
@@ -107,7 +108,12 @@ export async function notify(
     .from(schema.user)
     .where(inArray(schema.user.id, inserted.map((r) => r.userId)));
   const link = href ? `${env.BETTER_AUTH_URL}${href}` : env.BETTER_AUTH_URL;
-  const text = `${input.title}\n\n${input.body ?? ""}\n\n${link}\n\n- Stranded`;
+  const mail = renderEmail(env.BETTER_AUTH_URL, {
+    heading: input.title,
+    lines: [input.body ?? ""],
+    action: { label: "Open Stranded", url: link },
+    reason: "You got this because it needs your attention. Everything else stays in the app's notifications.",
+  });
   for (const person of people) {
     // One recipient per message, so no builder ever sees another's address.
     // A failed send must not fail the event that caused it - the in-app row
@@ -116,8 +122,7 @@ export async function notify(
       from: { email: env.NOTIFY_FROM, name: "Stranded" },
       to: person.email,
       subject: input.title,
-      text,
-      html: `<p><strong>${escapeHtml(input.title)}</strong></p><p>${escapeHtml(input.body ?? "")}</p><p><a href="${escapeHtml(link)}">Open Stranded</a></p>`,
+      ...mail,
     }).then(
       () => captureAnalytics(env, "stranded-web", { event: "email_sent", distinctId: person.id, properties: { kind: input.kind, ok: true } }),
       (error: unknown) => {
@@ -130,14 +135,6 @@ export async function notify(
       },
     );
   }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 export async function listNotifications(d1: D1Database, userId: string, limit = 30) {

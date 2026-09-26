@@ -38,8 +38,8 @@ const BUILDER: Entry[] = [
     q: "Do I need to write code?",
     a: (
       <>
-        No. You describe the job in a chat and the agent proposes its own configuration back
-        to you. You approve or edit it. The parts people normally spend two months building —
+        No. Your agent interviews you in one chat — model key, job, tools, what customers may
+        do — and each answer is a card you confirm. The parts people normally spend two months building —
         sign-in, a paywall, a per-customer dashboard, a credential vault — already exist and
         are not yours to write.
       </>
@@ -49,7 +49,7 @@ const BUILDER: Entry[] = [
     q: "Whose model key pays for the runs?",
     a: (
       <>
-        Yours. You paste a key from Anthropic, OpenAI, OpenRouter, Groq or any
+        Yours. You paste a key from Anthropic, OpenAI, OpenRouter, Google or any
         OpenAI-compatible endpoint, and every token your agents spend bills to your account
         with that provider. We never buy tokens on your behalf and never resell them, which is
         the reason there is nothing for us to meter.
@@ -72,8 +72,9 @@ const BUILDER: Entry[] = [
       <>
         You declare tiers, and a tier grants a number of runs and optionally expires. That one
         fact is the whole difference between a subscription, a prepaid pack and a free tier.
-        You point your processor&apos;s webhook at us and paste its signing secret; when a
-        payment arrives and verifies, the runs are granted. We are counting what was bought
+        You paste your Stripe checkout link on each paid tier, so customers can pay from your
+        listing. Then you point Stripe&apos;s webhook at us and paste its signing secret; when
+        a payment arrives and verifies, the runs are granted. We are counting what was bought
         and what is left — the money itself never touches us.
       </>
     ),
@@ -105,9 +106,9 @@ const BUILDER: Entry[] = [
     q: "Do I have to list my agent publicly?",
     a: (
       <>
-        Every agent built here gets a listing, and the last step of building one is editing
-        the listing it drafted about itself. You can unlist it afterwards with one button on
-        its Listing tab. Listing governs the <Link href="/directory">directory</Link> and the
+        Every agent built here is listed once you press Go live. Before that, a checklist asks
+        you to write the listing (the Listing tab drafts it for you), set pricing and try the
+        agent as a customer. You can unlist it afterwards with one button on its Listing tab. Listing governs the <Link href="/directory">directory</Link> and the
         public page, never access — the agent&apos;s address works for anyone you send it to
         either way.
       </>
@@ -163,18 +164,19 @@ const BUILDER: Entry[] = [
     a: (
       <>
         Runs stop, which your customers experience as a dead product rather than as an unpaid
-        invoice — so set an automatic recharge. You approve a mandate once on the
-        processor&apos;s own page and pick your own threshold and amount; a declining card is
-        retried the next day rather than on every page load.
+        invoice. That is why setup ends with adding $20 to your wallet through Dodo Payments,
+        with an automatic top-up of $20 whenever it drops below $5. You can change the
+        threshold and amount, or top up by hand, on your org&apos;s Billing page.
       </>
     ),
   },
   {
-    q: "Can I bring other people into my team?",
+    q: "Can I bring other people into my org?",
     a: (
       <>
-        Yes — owners, admins and members, and the role decides what each may do. A member
-        asking to run an agent can be made to wait for an owner or admin to approve it.
+        Yes — owners, admins and members, and the role decides what each may do. When a member
+        uses one of your org&apos;s agents as a customer, those runs count as your own, not
+        as a customer&apos;s.
       </>
     ),
   },
@@ -207,8 +209,9 @@ const CUSTOMER: Entry[] = [
     q: "Do I need an account?",
     a: (
       <>
-        Yes, and it is a Google sign-in — there is no password to make or lose. One account
-        covers every agent you use, from every operator, in one dashboard.
+        Yes. Sign in with Google, or with an email address and a password (we email you a link
+        to confirm it). One account covers every agent you use, from every operator, in one
+        dashboard.
       </>
     ),
   },
@@ -220,6 +223,16 @@ const CUSTOMER: Entry[] = [
         searchable by them, and is never part of a public listing. They see how many runs you
         used, because that is the number being billed — not what you said, and not which
         person said it.
+      </>
+    ),
+  },
+  {
+    q: "Will the agent change things in my accounts without asking?",
+    a: (
+      <>
+        Not unless the operator has switched approval off. By default, before an agent changes
+        anything in an account you connected, it stops and asks, and you press Allow, Deny or
+        Always.
       </>
     ),
   },
@@ -272,7 +285,8 @@ const CUSTOMER: Entry[] = [
       <>
         That is the operator&apos;s decision to grant, and it is off by default. If they have
         granted it, the Schedule page appears in your agent&apos;s own tabs; if they have not,
-        it is absent rather than greyed out.
+        it is absent rather than greyed out. A private webhook, so your other tools can start a
+        run, is a separate grant that works the same way.
       </>
     ),
   },
@@ -332,7 +346,7 @@ export default function FaqPage() {
           Questions <span className="italic font-normal">answered</span>
         </>
       }
-      updated="September 21, 2026"
+      updated="September 26, 2026"
     >
       <p>
         Two sets, because two different people arrive here. If you are building and selling an

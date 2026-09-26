@@ -9,6 +9,7 @@ import { userAlreadyOwnsATeam } from "./team-creation";
 import { isReservedSlug } from "./team-slug";
 import { DEFAULT_PLAN, seatsInUse, teamPlanSnapshot } from "./plan";
 import { capture as captureAnalytics, captureGroup, emailErrorCode } from "./analytics";
+import { renderEmail, type EmailContent } from "./email";
 
 /**
  * KB §14a.3 trap 2: a module-level `export const auth = betterAuth({...})`
@@ -84,7 +85,15 @@ export function createAuth(env: CloudflareEnv) {
       requireEmailVerification: true,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
-        await sendAuthMail(env, user.id, "reset_password", user.email, "Reset your Stranded password", "Someone asked to reset your password. If it was you, open this link within the hour:", url);
+        await sendAuthMail(env, user.id, "reset_password", user.email, "Reset your Stranded password", {
+          heading: "Reset your password",
+          lines: [
+            "Someone asked to reset the password for your Stranded account. If it was you, the button below works for one hour.",
+            "If it was not you, ignore this email. Your password has not changed.",
+          ],
+          action: { label: "Reset password", url },
+          reason: "You got this because a password reset was requested for this address.",
+        });
       },
     },
     emailVerification: {
@@ -92,7 +101,12 @@ export function createAuth(env: CloudflareEnv) {
       sendOnSignIn: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
-        await sendAuthMail(env, user.id, "verify_email", user.email, "Confirm your email for Stranded", "Open this link to confirm your email and finish signing up:", url);
+        await sendAuthMail(env, user.id, "verify_email", user.email, "Confirm your email for Stranded", {
+          heading: "Confirm your email",
+          lines: ["Press the button to confirm your email and finish signing in to Stranded."],
+          action: { label: "Confirm email", url },
+          reason: "You got this because someone signed up to Stranded with this address. If it was not you, ignore it.",
+        });
       },
     },
     socialProviders: {
@@ -409,8 +423,7 @@ async function sendAuthMail(
   kind: string,
   to: string,
   subject: string,
-  line: string,
-  url: string,
+  content: EmailContent,
 ) {
   // `email_sent` answers "did the mail go, and if not why" in PostHog.
   const track = (props: Record<string, unknown>) =>
@@ -419,14 +432,12 @@ async function sendAuthMail(
     await track({ ok: false, error: "not_configured" });
     throw new Error("Email is not configured on this deployment.");
   }
-  const safe = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   try {
     await env.EMAIL.send({
       from: { email: env.NOTIFY_FROM, name: "Stranded" },
       to,
       subject,
-      text: `${line}\n\n${url}\n\nIf this was not you, ignore this email.\n\n- Stranded`,
-      html: `<p>${line}</p><p><a href="${safe}">${safe}</a></p><p>If this was not you, ignore this email.</p>`,
+      ...renderEmail(env.BETTER_AUTH_URL, content),
     });
   } catch (error) {
     await track({ ok: false, error: emailErrorCode(error) });

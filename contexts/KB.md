@@ -1562,6 +1562,20 @@ Emails and display names are still never sent.
 | `wallet_topped_up` / `wallet_reversed` | Dodo webhook | `amountCents` |
 | `platform_fee_charged` | `settleMonth` | `amountCents`, `activeEndUsers`, `runs`, `month` |
 
+**Outbound mail has one layout** (`lib/email.ts`, 26 Sep 2026): the PNG mark
+(`public/email-logo.png`, drawn from `public/logo.svg`, because Gmail and Outlook do not
+show SVG), a heading, the lines, one button with the raw link under it, and a footer saying
+why the mail was sent. Inline hex colours and tables are allowed there and only there:
+mail clients strip `<style>` and know no CSS tokens. **There is no unsubscribe link, on
+purpose**: everything sent is transactional (verify, reset, the two CRITICAL
+notifications), and unsubscribe rules (CAN-SPAM, the Gmail/Yahoo bulk-sender one-click
+rule) are for commercial mail. The first promotional mail must add a List-Unsubscribe
+header and a link in the same commit.
+
+**Paths are collapsed for analytics, except `/org`** (26 Sep 2026): `/org/billing` and
+`/org/new` are pages, so `org` came out of `DYNAMIC_PARENTS` in `posthog-browser.ts`.
+Events before that date show both as `/org/:name`.
+
 **The revenue gap this turned up.** Before this change, `settleMonth` ran only when a
 builder opened the billing page. The spend gate counts only the month in progress,
 so any month whose builder never opened that page afterwards was never charged.

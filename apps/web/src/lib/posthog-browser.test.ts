@@ -63,6 +63,7 @@ describe("sanitizePath", () => {
     expect(sanitizePath("/")).toBe("/");
     expect(sanitizePath("/agents")).toBe("/agents");
     expect(sanitizePath("/memory")).toBe("/memory");
+    expect(sanitizePath("/org/billing")).toBe("/org/billing");
   });
 
   // An agent's slug is derived from a display name a human typed, which
