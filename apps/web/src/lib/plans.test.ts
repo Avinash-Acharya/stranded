@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   checkoutHref,
+  isCancellable,
   isLowBalance,
   lowBalanceThreshold,
   topUpLabel,
@@ -367,5 +368,15 @@ describe("when a balance counts as low", () => {
     expect(isLowBalance(0, 100)).toBe(false);
     expect(isLowBalance(20, 100)).toBe(true);
     expect(isLowBalance(21, 100)).toBe(false);
+  });
+});
+
+describe("isCancellable", () => {
+  it("is true only for a paid monthly or yearly tier", () => {
+    expect(isCancellable({ period: "month", priceAmount: 500 })).toBe(true);
+    expect(isCancellable({ period: "year", priceAmount: 5000 })).toBe(true);
+    expect(isCancellable({ period: "once", priceAmount: 500 })).toBe(false);
+    expect(isCancellable({ period: "month", priceAmount: 0 })).toBe(false);
+    expect(isCancellable({ period: null, priceAmount: null })).toBe(false);
   });
 });

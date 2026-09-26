@@ -217,14 +217,20 @@ export async function listSubscriptions(
       expiresAt: row.expiresAt,
     }));
     const balance = summariseLedger(ledger, now);
-    // The tier behind the grant that is still alive - not simply the newest
-    // event, which may well be the revocation or the failed charge.
-    const live = group.find(
-      (row) =>
-        (row.eventType === "granted" || row.eventType === "renewed") &&
-        (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()) &&
-        row.planName !== null,
-    );
+    // The tier behind a grant that is still alive - not simply the newest
+    // event, which may well be the revocation or the failed charge. The PAID
+    // one when there are several (27 Sep 2026): beside a free tier, the row
+    // is about what this person pays for, and a free refill landing after a
+    // pack must not turn the row into "Free". Newest first among equals,
+    // because the sort is stable.
+    const live = group
+      .filter(
+        (row) =>
+          (row.eventType === "granted" || row.eventType === "renewed") &&
+          (row.expiresAt === null || row.expiresAt.getTime() > now.getTime()) &&
+          row.planName !== null,
+      )
+      .sort((a, b) => (b.priceAmount ?? 0) - (a.priceAmount ?? 0))[0];
     const first = group[0]!;
     out.push({
       teamSlug: first.teamSlug,
@@ -235,7 +241,10 @@ export async function listSubscriptions(
       currency: live?.currency ?? null,
       period: (live?.period as PlanPeriod | undefined) ?? null,
       granted: balance.granted,
-      renewsAt: balance.resetsAt,
+      // THAT tier's own end, not the soonest across everything held: a pack
+      // beside a free tier read "Pack · $5 · runs out 1 Oct" - the free
+      // refill's date under a pack that never expires.
+      renewsAt: live ? (live.expiresAt?.toISOString() ?? null) : balance.resetsAt,
       cancelled: balance.cancelled,
       paymentFailed: balance.paymentFailed,
       portalUrl: first.portalUrl,

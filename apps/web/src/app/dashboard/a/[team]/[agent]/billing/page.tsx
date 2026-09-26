@@ -18,7 +18,7 @@ import {
 } from "@/components/app/customer-billing";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { customerAgentHref } from "@/lib/customer-nav";
-import { isLowBalance } from "@/lib/plans";
+import { isCancellable, isLowBalance } from "@/lib/plans";
 
 // WHAT YOU HAVE LEFT, WHAT IT COSTS, AND WHO GETS PAID (17 Sep 2026).
 //
@@ -133,7 +133,7 @@ export default function CustomerAgentBillingPage() {
                 rather than a line in the one below, because somebody who
                 came here to leave should not have to read about periods to
                 find the way out. */}
-            {portalUrl && (
+            {portalUrl && plans?.some(isCancellable) && (
               <Card className="space-y-3 p-6">
                 <SectionHeader label="Cancel or change your card" icon={ExternalLink} />
                 <p className="text-[13px] leading-relaxed text-muted-foreground">

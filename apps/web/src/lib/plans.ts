@@ -232,6 +232,13 @@ export async function listPlansForListings(
  * not. When every tier is one-off, packs are the whole product and the
  * cheapest of them is exactly right.
  */
+/** Whether a tier has anything to CANCEL: a paid monthly or yearly one. A
+ *  pack and a free tier have no next payment, so a Cancel beside them points
+ *  at a billing portal with nothing in it (27 Sep 2026). */
+export function isCancellable(tier: { period: string | null; priceAmount: number | null }): boolean {
+  return (tier.period === "month" || tier.period === "year") && (tier.priceAmount ?? 0) > 0;
+}
+
 export function planFromLabel(plans: AgentPlan[]): string | null {
   if (plans.length === 0) return null;
   const recurring = plans.filter((plan) => plan.period !== "once");

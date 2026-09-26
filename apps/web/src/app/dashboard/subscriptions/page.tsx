@@ -13,7 +13,7 @@ import { Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { agentSeed, Blobatar, teamSeed } from "@/components/ui/blobatar";
 import { customerAgentHref } from "@/lib/customer-nav";
-import { formatPrice } from "@/lib/plans";
+import { formatPrice, isCancellable } from "@/lib/plans";
 import {
   DUE_SOON_DAYS,
   daysUntil,
@@ -257,7 +257,7 @@ function SubscriptionCard({ row }: { row: SubscriptionRow }) {
         >
           Manage
         </LinkButton>
-        {row.portalUrl && (
+        {row.portalUrl && isCancellable(row) && (
           <LinkButton
             href={row.portalUrl}
             variant="ghost"
