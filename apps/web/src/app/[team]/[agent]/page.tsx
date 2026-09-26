@@ -488,17 +488,10 @@ function Listing({
         </div>
       </section>
 
-      {/* WHAT IT DOES ----------------------------------------------------- */}
-      {listing.purpose && listing.purpose !== listing.summary && (
-        <Band>
-          <BandTitle>What it does</BandTitle>
-          {/* Narrow, and left-aligned to the same edge as the title above it.
-              A 900px line of body copy is one nobody finishes. */}
-          <p className="max-w-2xl whitespace-pre-line text-[15px] leading-relaxed text-foreground/80">
-            {listing.purpose}
-          </p>
-        </Band>
-      )}
+      {/* No "What it does" band (removed 26 Sep 2026). It showed `purpose`,
+          the first line of the instructions cut at 100 characters, which the
+          setup chat writes to the model ("You are a friendly..."). The
+          summary above and the full instructions below already say it. */}
 
       {listing.disclosure && (
         <Band>
