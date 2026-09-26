@@ -1260,7 +1260,10 @@ export function AgentChat({
                           </div>
                         )}
                         <ApprovalRequests message={m} answered={answered} onAnswer={answerApproval} />
-                        {m !== streamingMessage && <MessageFooter at={at} text={text} />}
+                        {m !== streamingMessage &&
+                          (text || approvalParts(m, answered).length > 0) && (
+                            <MessageFooter at={at} text={text} />
+                          )}
                       </div>
                     )}
                   </div>
@@ -1485,6 +1488,27 @@ function toolName(part: ChatMessagePart): string {
  * exactly what it would send, with Allow, Deny and "Always allow for this
  * agent". A call already answered shows the answer instead of the buttons.
  */
+/** A tool the person pressed Allow on carries the answer on the part, so
+ *  it survives a reload; `answered` only holds this page load's presses.
+ *  Without this an allowed call vanished on reload and left a row holding
+ *  nothing but a time (26 Sep 2026). */
+function approvedByPerson(p: ChatMessage["parts"][number]): boolean {
+  const approval = (p as { approval?: { approved?: boolean; isAutomatic?: boolean } }).approval;
+  return approval?.approved === true && approval.isAutomatic !== true;
+}
+
+function approvalParts(message: ChatMessage, answered: Record<string, boolean>) {
+  return message.parts.filter(
+    (p) =>
+      (p.type.startsWith("tool-") || p.type === "dynamic-tool") &&
+      typeof p.toolCallId === "string" &&
+      (p.state === "approval-requested" ||
+        p.state === "output-denied" ||
+        p.toolCallId in answered ||
+        approvedByPerson(p)),
+  );
+}
+
 function ApprovalRequests({
   message,
   answered,
@@ -1494,18 +1518,20 @@ function ApprovalRequests({
   answered: Record<string, boolean>;
   onAnswer: (toolCallId: string, approved: boolean, always?: boolean) => void;
 }) {
-  const parts = message.parts.filter(
-    (p) =>
-      (p.type.startsWith("tool-") || p.type === "dynamic-tool") &&
-      typeof p.toolCallId === "string" &&
-      (p.state === "approval-requested" || p.state === "output-denied" || p.toolCallId in answered),
-  );
+  const parts = approvalParts(message, answered);
   if (parts.length === 0) return null;
   return (
     <div className="mt-2 flex flex-col gap-2">
       {parts.map((p) => {
         const id = p.toolCallId as string;
-        const decided = id in answered ? answered[id] : p.state === "output-denied" ? false : undefined;
+        const decided =
+          id in answered
+            ? answered[id]
+            : p.state === "output-denied"
+              ? false
+              : approvedByPerson(p)
+                ? true
+                : undefined;
         const input = p.input === undefined ? "" : JSON.stringify(p.input, null, 2);
         return (
           <div key={id} className="rounded-lg border border-accent/40 bg-card p-3">
