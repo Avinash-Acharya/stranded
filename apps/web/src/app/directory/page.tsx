@@ -179,29 +179,6 @@ export default async function DirectoryPage() {
           </div>
         </section>
 
-        {/* §6, said out loud. The single most tempting thing to leave off a
-            page like this, which is exactly why it gets its own band. */}
-        <section className="border-t border-border px-6 py-14 md:px-12 md:py-20">
-          <div className="mx-auto max-w-6xl">
-              <div className="max-w-3xl rounded-md border border-border bg-sunken p-6 md:p-8">
-                <p className="mb-2 font-mono text-xs uppercase tracking-widest text-muted-foreground">
-                  The part most pages leave out
-                </p>
-                <p className="mb-3 text-base leading-relaxed text-foreground/90">
-                  We are not promising you customers.
-                </p>
-                <p className="text-[13px] leading-relaxed text-muted-foreground">
-                  The split is even: you build the agent and bring some of the audience, we
-                  build the infrastructure it runs on and do our share of the marketing. A
-                  builder arriving with no audience at all is not getting a growth channel
-                  here &mdash; they are getting somewhere very good to
-                  run an agent. Both are worth having. Only one of them is a promise we can
-                  keep today.
-                </p>
-              </div>
-          </div>
-        </section>
-
         <CtaSection />
       </main>
 
