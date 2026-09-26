@@ -49,7 +49,7 @@ export default function LoginClient() {
   }
 
   return (
-    <AuthShell crossLinkHref="/signup" crossLinkLabel="Sign up">
+    <AuthShell crossLinkHref={next ? `/signup?next=${encodeURIComponent(next)}` : "/signup"} crossLinkLabel="Sign up">
       <p className="mb-1 text-[13px] text-muted-foreground">Welcome back</p>
       <h1 className="mb-8 font-sans text-4xl font-thin uppercase tracking-tight">Log in</h1>
 

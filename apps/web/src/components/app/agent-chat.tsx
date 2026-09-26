@@ -166,6 +166,7 @@ export function AgentChat({
    *  what stops a chat transport growing a dependency on the pricing table. */
   onBalance,
   onAgentChanged,
+  onOpen,
   /** THE OPERATOR'S UPLOAD GRANT (`end_user_uploads`, 18 Sep 2026). False
    *  draws no paperclip at all, which is the nav rule this product follows
    *  everywhere: never a control leading to "your operator does not offer
@@ -199,6 +200,9 @@ export function AgentChat({
    *  `/api/me/changes`, which is the same list a customer who was offline
    *  sees, so there is one source of truth for what the notice says. */
   onAgentChanged?: () => void;
+  /** The socket opened - by then the agent Worker has registered this
+   *  customer's instance, so a roster read made before it can be refreshed. */
+  onOpen?: () => void;
   allowAttachments?: boolean;
   operator?: string;
   grants?: CustomerAgentGrants;
@@ -279,6 +283,8 @@ export function AgentChat({
   onBalanceRef.current = onBalance;
   const onAgentChangedRef = useRef(onAgentChanged);
   onAgentChangedRef.current = onAgentChanged;
+  const onOpenRef = useRef(onOpen);
+  onOpenRef.current = onOpen;
 
   /** Closes out a turn, wherever it ended. One function so the three exits -
    *  a finished transcript, a stream error, a give-up - cannot leave the
@@ -306,6 +312,7 @@ export function AgentChat({
       setStatus("open");
       setGaveUp(false);
       reconnectAttemptsRef.current = 0;
+      onOpenRef.current?.();
     });
     ws.addEventListener("close", () => {
       if (intentionalCloseRef.current) return;

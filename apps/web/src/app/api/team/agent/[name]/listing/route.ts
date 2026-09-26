@@ -241,10 +241,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     );
   }
 
-  const transcript = await readOwnTranscript(env, request.headers, {
-    teamSlug: slug,
-    agentName: name,
-  });
+  const existing = await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name });
 
   // A DEMO IS OPTIONAL, AND STOPPED BEING A CONDITION OF PUBLISHING
   // (21 Sep 2026). It used to be required, which was defensible while
@@ -259,16 +256,28 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   // omits that band on the public page, which is honest - "no recorded
   // conversation" is a true and readable state, and the Listing tab keeps
   // asking for one.
-  const selection = selectDemoTurns(transcript.turns, body.demoMessageIds ?? []);
-  if (!selection.ok && (body.demoMessageIds?.length ?? 0) > 0) {
-    // Only an ACTIVE selection can fail now: somebody picked messages and the
-    // pick did not survive the re-read. Silently publishing without the demo
-    // they chose would be the one wrong answer here.
-    return Response.json({ error: selection.error }, { status: 400 });
+  //
+  // NO IDS AT ALL MEANS "KEEP THE DEMO", not "no demo" (26 Sep 2026). The
+  // go-live banner publishes with no selection, and until this it silently
+  // wiped a demo the builder had picked on the Listing tab. An empty list is
+  // still an explicit "none".
+  let demo = existing?.demo ?? [];
+  if (body.demoMessageIds !== undefined) {
+    const transcript = await readOwnTranscript(env, request.headers, {
+      teamSlug: slug,
+      agentName: name,
+    });
+    const selection = selectDemoTurns(transcript.turns, body.demoMessageIds);
+    if (!selection.ok && body.demoMessageIds.length > 0) {
+      // Only an ACTIVE selection can fail now: somebody picked messages and the
+      // pick did not survive the re-read. Silently publishing without the demo
+      // they chose would be the one wrong answer here.
+      return Response.json({ error: selection.error }, { status: 400 });
+    }
+    demo = selection.ok ? selection.turns : [];
   }
-  const demo = selection.ok ? selection.turns : [];
 
-  const wasLive = Boolean((await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name }))?.publishedAt);
+  const wasLive = Boolean(existing?.publishedAt);
   await upsertListing(env.DB, {
     organizationId: minted.teamId,
     agentName: name,

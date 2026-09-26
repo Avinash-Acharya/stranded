@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { authClient } from "@/lib/auth-client";
+import { customerAgentHref } from "@/lib/customer-nav";
 import {
   MAX_PLANS_PER_AGENT,
   MAX_PLAN_BLURB,
@@ -85,6 +87,11 @@ export function PricingEditor({ name, canManage }: { name: string; canManage: bo
   const queryClient = useQueryClient();
   const [drafts, setDrafts] = useState<PlanDraft[] | null>(null);
   const [saved, setSaved] = useState(false);
+  const orgSlug = authClient.useActiveOrganization().data?.slug;
+  const returnUrl =
+    orgSlug && typeof window !== "undefined"
+      ? `${window.location.origin}${customerAgentHref(orgSlug, name, "chat")}`
+      : null;
 
   const plansQuery = useQuery({
     queryKey: plansQueryKey(name),
@@ -166,7 +173,7 @@ export function PricingEditor({ name, canManage }: { name: string; canManage: bo
           save.mutate(drafts);
         }}
       >
-        <HowThisWorks />
+        <HowThisWorks returnUrl={returnUrl} />
 
         {drafts.length === 0 ? (
           <Card className="p-6">
@@ -223,7 +230,7 @@ export function PricingEditor({ name, canManage }: { name: string; canManage: bo
  *  17 Sep 2026; it now does, and the sentence that warned about it would be
  *  the lie it was written to prevent. What is still true and still worth
  *  saying out loud is which side of the money each party is on. */
-function HowThisWorks() {
+function HowThisWorks({ returnUrl }: { returnUrl: string | null }) {
   return (
     <Card className="p-5">
       <SectionHeader label="How this works" />
@@ -237,6 +244,22 @@ function HowThisWorks() {
           <strong className="text-foreground">We add one thing to the link.</strong> A reference
           that says which of your customers is paying, so the payment can be matched back to
           them without anyone guessing from an email address.
+        </li>
+        {/* A customer can now start checkout from the public listing, in the
+            same tab (26 Sep 2026) - without this redirect they finish on
+            Stripe's own receipt with no way back to the agent they paid for. */}
+        <li>
+          <strong className="text-foreground">Send them back after they pay.</strong> In each
+          Stripe Payment Link, open After payment, choose &ldquo;Don&rsquo;t show confirmation
+          page&rdquo; and redirect to{" "}
+          {returnUrl ? (
+            <code className="break-all rounded bg-sunken px-1 font-mono text-[12px] text-foreground">
+              {returnUrl}
+            </code>
+          ) : (
+            "this agent's chat"
+          )}
+          . Their runs are waiting there.
         </li>
         <li>
           <strong className="text-foreground">We count the runs.</strong> A tier buys a number of

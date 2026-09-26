@@ -2029,6 +2029,26 @@ with a server-written reason (`explainDenials`), because the SDK's default
   nothing of the first. The Stripe card now says it is shared, and "Make a new
   URL" asks first, because rotating it from one agent's page breaks every
   agent's payments.
+- **Pay from the listing** (26 Sep 2026). Each paid tier on `/<team>/<agent>`
+  has "Choose <tier>", a plain `<a>` (never next/link: a prefetch would enrol
+  the reader) to `/api/me/checkout`. That route signs the reader in first
+  (`/login?next=` back to itself), sends members to the chat, enrols the
+  reader with `mintEndUserToken`, and 302s to `checkoutHref` - so the
+  `client_reference_id` rule is unchanged, only the button moved. A paid-only
+  agent's hero says "See plans" and scrolls to `#pricing`. The Pricing tab
+  tells the builder to set each Stripe Payment Link's after-payment redirect
+  to the agent's chat; without it the customer ends on Stripe's receipt.
+  Login and signup now carry `?next=` across to each other - a new customer
+  pressing "Sign up" used to lose it and land in builder onboarding.
+- **The plan wall on a first visit.** The customer roster lists only agents
+  with an `agent_instances` row, and the chat's own socket makes that row, so
+  on a first visit the chat page did not know the agent charged and showed
+  the composer. The page re-reads the roster when the socket opens.
+- **Go live kept the demo.** The banner publishes with no `demoMessageIds`,
+  and the route read that as "no demo" and wiped the one picked on the
+  Listing tab. Absent ids now keep the stored demo; `[]` still clears it. The
+  demo itself is unchanged: picked on the Listing tab from the builder's own
+  customer-view conversation, re-read server-side by id.
 
 **Positioning this rests on (owner, 25 Sep 2026): we are not a marketplace.**
 Builders bring their own customers - they built a vertical agent for a niche

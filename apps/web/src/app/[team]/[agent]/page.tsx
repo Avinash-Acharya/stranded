@@ -32,7 +32,7 @@ import { ReviewReply } from "@/components/app/review-reply";
 import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
-import { LinkButton } from "@/components/ui/button";
+import { LinkButton, buttonVariants } from "@/components/ui/button";
 import { getOwnListing, listPublishedListings, type PublicListing } from "@/lib/listings";
 import {
   listPlansForListings,
@@ -400,6 +400,12 @@ function Listing({
   // to a call to action is the smallest number they could pay. The free tier
   // wins that comparison when there is one, which is the honest answer.
   const priceLabel = planFromLabel(plans);
+  // An agent that charges from the first message: the next step is picking a
+  // tier, and the tiers are on this page - so the button goes there rather
+  // than into a dashboard that would only show them again.
+  const paidOnly = plans.length > 0 && plans.every((plan) => plan.priceAmount > 0);
+  const startHref = paidOnly ? "#pricing" : chatHref;
+  const startLabel = paidOnly ? "See plans" : "Start using it";
   const listedOn = listing.publishedAt
     ? new Date(listing.publishedAt).toLocaleDateString(undefined, {
         year: "numeric",
@@ -430,8 +436,8 @@ function Listing({
               </p>
             )}
             <div className="mt-8 flex flex-wrap items-center gap-4">
-              <LinkButton href={chatHref}>
-                Start using it
+              <LinkButton href={startHref}>
+                {startLabel}
                 <ArrowRight className="h-3.5 w-3.5" />
               </LinkButton>
               {share && (
@@ -512,7 +518,9 @@ function Listing({
 
       {plans.length > 0 && (
         <Band>
-          <Pricing listing={listing} plans={plans} chatHref={chatHref} />
+          <div id="pricing" className="scroll-mt-20">
+            <Pricing listing={listing} plans={plans} chatHref={chatHref} />
+          </div>
         </Band>
       )}
 
@@ -563,8 +571,8 @@ function Listing({
           memory of your work, your own connected accounts, and your own history. Nothing is
           shared with anyone else who uses it.
         </p>
-        <LinkButton href={chatHref}>
-          Start using it
+        <LinkButton href={startHref}>
+          {startLabel}
           <ArrowRight className="h-3.5 w-3.5" />
         </LinkButton>
       </Band>
@@ -891,17 +899,15 @@ function NotListed({
 }
 
 /**
- * The tiers, as their builder declared them.
+ * The tiers, as their builder declared them, each with the button that buys it.
  *
- * NO CHECKOUT BUTTON HERE, deliberately. A payment has to be attributable to
+ * THE BUTTON IS NOT THE CHECKOUT LINK. A payment has to be attributable to
  * somebody, and the reference that makes that possible is the reader's
- * end-user id - which does not exist until they have signed in and this
- * operator has a row for them. Putting a Pay link on a page a stranger can
- * load would mean either sending them to checkout with no reference (a payment
- * nobody can match) or inventing one (a payment matched to the wrong person).
- * So the public page prices the thing and the button says "start", and the
- * actual Subscribe link lives inside the customer's own dashboard, where we
- * know who they are.
+ * end-user id - which does not exist until they have signed in. So a paid
+ * tier links to `/api/me/checkout`, which signs the reader in first and only
+ * then hands them the builder's link with the reference on it (26 Sep 2026;
+ * until then the Pay button lived only inside the dashboard). A tier with no
+ * link pasted gets no button, and a free tier starts the chat.
  */
 function Pricing({
   listing,
@@ -948,6 +954,20 @@ function Pricing({
                 {plan.blurb}
               </p>
             )}
+            {plan.priceAmount === 0 ? (
+              <LinkButton href={chatHref} variant="outline" size="sm" className="mt-4">
+                Start free
+              </LinkButton>
+            ) : plan.checkoutUrl ? (
+              // A plain <a>: next/link would prefetch this route, and the
+              // route enrols a signed-in reader with this operator.
+              <a
+                href={`/api/me/checkout?${new URLSearchParams({ team: listing.teamSlug, agent: listing.agentName, plan: plan.id })}`}
+                className={`${buttonVariants({ variant: "outline", size: "sm" })} mt-4`}
+              >
+                Choose {plan.name}
+              </a>
+            ) : null}
           </div>
         ))}
       </div>
@@ -960,11 +980,9 @@ function Pricing({
       </p>
       <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         Billed by {listing.operatorName} through their own payment provider — Stranded never
-        holds your card and takes no cut.{" "}
-        <Link href={chatHref} className="underline underline-offset-2 hover:text-foreground">
-          Start using it
-        </Link>{" "}
-        and you can pick a tier from your own dashboard.
+        holds your card and takes no cut. You sign in first, so the payment is tied to your
+        account, then pay on {listing.operatorName}&rsquo;s own checkout and land in your
+        dashboard.
       </p>
       {listing.pricingNote && (
         <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">

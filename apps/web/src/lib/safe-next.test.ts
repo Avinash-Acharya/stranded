@@ -11,6 +11,9 @@ describe("safeNext", () => {
     expect(safeNext("/org")).toBe("/org");
     expect(safeNext("/accept-invite?id=abc-123")).toBe("/accept-invite?id=abc-123");
     expect(safeNext("/agents/agent_default")).toBe("/agents/agent_default");
+    // The listing's "Choose a tier" goes through sign-in and back to this.
+    const checkout = "/api/me/checkout?team=general&agent=github-monitor&plan=4f1c2b9e-0a7d-4c3e-9b1a-2d5e6f7a8b9c";
+    expect(safeNext(checkout)).toBe(checkout);
   });
 
   it("rejects an absolute URL", () => {

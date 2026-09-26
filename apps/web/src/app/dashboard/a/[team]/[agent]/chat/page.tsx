@@ -224,6 +224,14 @@ export default function CustomerAgentChatPage() {
             onAgentChanged={() => {
               void queryClient.invalidateQueries({ queryKey: agentChangesKey(team, agentName) });
             }}
+            // A FIRST VISIT (26 Sep 2026). The roster lists only agents this
+            // customer already holds an instance of, and the instance is made
+            // by this very connection - so on a first visit `agent` is unknown,
+            // nothing here knows the agent charges, and the plan wall above
+            // could not show. Re-read the roster once the socket is up.
+            onOpen={() => {
+              if (!agent) void queryClient.invalidateQueries({ queryKey: MY_AGENTS_QUERY_KEY });
+            }}
             // The operator's upload grant, off the roster read this page
             // already makes. A hint only - the agent re-reads the real grant
             // on every turn and strips anything that arrives without it.
