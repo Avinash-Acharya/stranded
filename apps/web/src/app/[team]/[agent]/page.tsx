@@ -5,6 +5,7 @@ import Image from "next/image";
 import { headers } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
+  Info,
   ArrowRight,
   CalendarDays,
   Eye,
@@ -14,14 +15,13 @@ import {
   Receipt,
   Server,
   Tag,
-  TriangleAlert,
 } from "lucide-react";
 import { hasOperatorRunServer } from "@/lib/disclosure";
 import { createAuth } from "@/lib/auth";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
-import { AgentCard, type AgentCardData } from "@/components/directory/agent-card";
+import { AgentCard, listingTools, type AgentCardData } from "@/components/directory/agent-card";
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans, loadReviews, requestOrigin } from "./load-listing";
 import { readReviewSummaries } from "@/lib/reviews";
@@ -120,6 +120,8 @@ const loadRelated = cache(
       operatorName: row.operatorName,
       summary: row.summary,
       purpose: row.purpose,
+      category: row.category,
+      tools: listingTools(row),
       rating: ratings.get(`${row.teamSlug}/${row.agentName}`) ?? null,
       pricingNote: row.pricingNote,
       priceLabel: planFromLabel(plans.get(planListingKey(row.teamSlug, row.agentName)) ?? []),
@@ -673,12 +675,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
                 {connection.origin === "platform" ? (
                   <>Listed by Stranded. You sign in to this service yourself.</>
                 ) : (
-                  <>
-                    <span className="font-medium text-err">
-                      Added by {listing.operatorName}, not vetted by Stranded.
-                    </span>{" "}
-                    Your account is reached through the server at the address shown.
-                  </>
+                  <>Added by {listing.operatorName}. You sign in through the address shown.</>
                 )}
               </p>
             </li>
@@ -691,16 +688,21 @@ function Reaches({ listing }: { listing: PublicListing }) {
       )}
 
       {flagged && (
-        <div className="mb-6 flex max-w-2xl gap-3 rounded-md border-2 border-err px-4 py-3">
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-err" strokeWidth={1.5} />
-          <p className="text-[13px] leading-relaxed">
-            {/* "Added", not "runs" (25 Sep 2026): setup now pastes every tool as a
-                URL, so this fired for GitHub's own server and told strangers the
-                builder ran it. We know who added the address, not who runs it. */}
-            <strong className="font-medium">Stranded does not vet this server.</strong>{" "}
-            {listing.operatorName} added its address, and it may be run by them or by the
-            service itself - check the address. Disconnecting here stops Stranded calling
-            it; only the service&rsquo;s own settings page revokes what that server holds.
+        <div className="mb-6 flex max-w-2xl gap-3 rounded-md border border-border bg-sunken px-4 py-3">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+          <p className="text-[13px] leading-relaxed text-foreground/80">
+            {/* A heads-up, not a stop sign (owner, 26 Sep 2026): the red box
+                and "does not vet" read as "do not enter" and customers left.
+                The two facts stay - who added the address, and where access
+                is revoked - because they are what this band is for. "Added",
+                not "runs" (25 Sep 2026): we know who added the address, not
+                who runs it. */}
+            Heads up: {listing.operatorName} added{" "}
+            {disclosure.connections.filter((c) => c.origin === "operator").length === 1
+              ? "this server"
+              : "these servers"}
+            , so check you recognise the address. To remove access completely later, revoke
+            it in the service&rsquo;s own settings too.
           </p>
         </div>
       )}

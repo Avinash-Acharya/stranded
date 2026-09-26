@@ -2990,7 +2990,8 @@ pricing step is new, because all three pricing drafts were rejected. Every
 section of the old two-act page that is not listed below was deleted, not
 hidden.
 
-Page title: `Stranded — monetise your AI agent`
+Page title: `Stranded — monetize your AI agent`
+(American spelling everywhere, `Monetize`: owner, 26 Sep 2026.)
 Meta description: `You build the agent and share one link. Every customer signs in, pays you on your own checkout and gets a private copy of it. Bring your own model key, your own MCP servers and your own payment gateway.`
 (`apps/web/src/app/page.tsx`)
 
@@ -3026,14 +3027,14 @@ boxy, round, pinned through `SHAPE_TRAIT`, drifting on `.hero-float`.
 
 No `Open beta` chip (owner, 26 Sep 2026). `/terms` still says it.
 
-Headline, two lines. `Monetise` is semibold and carries the highlighter bar:
+Headline, two lines. `Monetize` is semibold and carries the highlighter bar:
 
-> **Monetise**
+> **Monetize**
 > your AI agent.
 
 Pencil note (aria-hidden, Caveat): a caret in the gap between `your` and `AI`,
 and a hand-drawn arrow to it from the word `stranded` written underneath. So
-the line reads "Monetise your *stranded* AI agent" without the name being set
+the line reads "Monetize your *stranded* AI agent" without the name being set
 in the headline.
 
 Lead:
@@ -3194,7 +3195,7 @@ Buttons: `Start free` (/signup) · `Log in` (/login)
 ## 6. Footer
 `components/landing/Footer.tsx` (shared with /blog, /contact, /directory and the legal pages)
 
-> Monetise
+> Monetize
 > *your AI agent.*
 
 Product: How it works · Build · Bring your own · Directory · Pricing · Contact

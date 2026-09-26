@@ -42,7 +42,7 @@ export function CtaSection() {
         </Reveal>
 
         <Reveal delay={150}>
-          {/* The close answers the hero: the hero says monetise it, this
+          {/* The close answers the hero: the hero says monetize it, this
               says the agent is already good enough to be paid for. "Your
               turn" and "Share your first link" come from the timeline
               direction (owner, 26 Sep 2026) - the one action this page

@@ -10,7 +10,7 @@ import { Footer } from "@/components/landing/Footer";
 import { SiteJsonLd } from "@/components/landing/site-jsonld";
 
 export const metadata = {
-  title: "Stranded — monetise your AI agent",
+  title: "Stranded — monetize your AI agent",
   description:
     "You build the agent and share one link. Every customer signs in, pays you on your own checkout and gets a private copy of it. Bring your own model key, your own MCP servers and your own payment gateway.",
   alternates: { canonical: "/" },
@@ -19,7 +19,7 @@ export const metadata = {
 // ONE STORY, TOLD ONCE (26 Sep 2026, the "D" rewrite - the owner's picks
 // from three drawn directions, merged).
 //
-//   hero       Monetise your AI agent. The three faces, the three rings,
+//   hero       Monetize your AI agent. The three faces, the three rings,
 //              "stranded" pencilled into the gap, one sentence, two buttons.
 //   press      how it works as a print run: you design it, we print a copy
 //              per customer, they pay you. No numbers on the money.

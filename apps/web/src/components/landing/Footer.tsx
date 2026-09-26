@@ -13,7 +13,7 @@ export function Footer() {
                 outlived it by two weeks. The footer now signs off with the
                 hero's claim, in the landing page's type (26 Sep 2026). */}
             <h2 className="mb-8 text-4xl font-light leading-[1.02] tracking-[-0.03em] md:text-5xl">
-              Monetise
+              Monetize
               <br />
               <em className="font-semibold">your AI agent.</em>
             </h2>

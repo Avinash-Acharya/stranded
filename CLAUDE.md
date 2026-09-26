@@ -29,7 +29,7 @@ scheduled runs, multi-day work, BYOK. **"Mid-run human approval" shipped 23 Sep 
 carries the SDK's `needsApproval`, deny-by-default, and the customer answers Allow / Deny /
 Always in their chat. The old builder-side `RunAgentApprovalWorkflow` (a teammate permission)
 is deleted, and `run_agent` over MCP is owner/admin only. **The landing page was rewritten again on
-26 Sep 2026** from the owner's picks across three drawn directions: "Monetise your AI agent"
+26 Sep 2026** from the owner's picks across three drawn directions: "Monetize your AI agent"
 hero, a print-run press, then four steps on one rail (customers, build, bring your own,
 what it costs) sharing `StoryStep`, and the "Your turn" close. It never names the runs
 allowance and never says "100%" without our $2 beside it. Every other customer-facing surface was already correct

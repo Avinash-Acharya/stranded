@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Receipt, Star } from "lucide-react";
+import { Plug, Receipt, Star } from "lucide-react";
 import { Blobatar, agentSeed, teamSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import type { PublicListing } from "@/lib/listings";
@@ -15,13 +15,16 @@ import type { PublicListing } from "@/lib/listings";
 // what it does, and two facts a reader actually chooses on: who runs it and
 // the smallest number they could pay.
 //
-// The category moved to the filter rail. It is a way to narrow a list, not a
-// thing worth repeating on every row of the narrowed one.
+// THE CATEGORY AND THE TOOLS CAME BACK (owner, 26 Sep 2026): the category as
+// a label over the name, the services it reaches as one line under the blurb.
+// Both are free text of any length, so both truncate to one line.
 
 export type AgentCardData = Pick<
   PublicListing,
-  "teamSlug" | "agentName" | "displayName" | "operatorName" | "summary" | "purpose"
+  "teamSlug" | "agentName" | "displayName" | "operatorName" | "summary" | "purpose" | "category"
 > & {
+  /** The services it reaches, by name, from the published disclosure. */
+  tools: string[];
   /** "Free", "From $5/mo" - live from `agent_plan`, not the builder's prose.
    *  Null when they have declared no tiers. */
   priceLabel: string | null;
@@ -34,6 +37,11 @@ export type AgentCardData = Pick<
   rating: { average: number | null; count: number } | null;
 };
 
+/** Service names for a card, one each, from what the agent was published with. */
+export function listingTools(listing: Pick<PublicListing, "disclosure">): string[] {
+  return [...new Set(listing.disclosure?.connections.map((c) => c.label) ?? [])];
+}
+
 export function AgentCard({ listing }: { listing: AgentCardData }) {
   const blurb = listing.summary ?? listing.purpose;
   return (
@@ -41,6 +49,11 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
       href={`/${listing.teamSlug}/${listing.agentName}`}
       className="group flex flex-col rounded-lg border border-border bg-card p-5 transition-colors hover:border-border-strong"
     >
+      {listing.category?.trim() && (
+        <p className="mb-3 truncate font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
+          {listing.category}
+        </p>
+      )}
       <div className="flex items-center gap-2.5">
         <LiveBlobatar seed={agentSeed(listing.teamSlug, listing.agentName)} size={52} />
         <h3 className="min-w-0 truncate text-[15px] font-medium leading-snug tracking-tight text-foreground">
@@ -59,6 +72,11 @@ export function AgentCard({ listing }: { listing: AgentCardData }) {
         {/* The operator's own blobatar where a generic person icon was: on a
             grid, "who runs this" is the fact a reader scans down, and the
             same face is beside their name on every listing they publish. */}
+        {listing.tools.length > 0 && (
+          <Fact icon={<Plug className="h-3.5 w-3.5" strokeWidth={1.5} />}>
+            {listing.tools.join(" · ")}
+          </Fact>
+        )}
         <Fact icon={<Blobatar seed={teamSeed(listing.teamSlug)} size={22} />}>
           {listing.operatorName}
         </Fact>

@@ -725,7 +725,7 @@ body {
    one. The few `opacity: 0` defaults are things in transit (a copy being
    shipped, a coin travelling back) that have no resting place. */
 
-/* "Monetise": <Mark>'s bar without its fill (at 108px the fill is a
+/* "Monetize": <Mark>'s bar without its fill (at 108px the fill is a
    slab), swiped once on load. */
 .lp-mark {
   background-image: linear-gradient(var(--accent-line), var(--accent-line));

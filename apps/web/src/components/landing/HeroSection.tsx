@@ -9,13 +9,13 @@ import { GeometricBg, hand, Reveal } from "./HarmonyComponents";
 // THE HEADLINE IS THE VERB (26 Sep 2026, the "D" rewrite).
 //
 // It was the name, "Stranded Agents", with the claim moved into the sentence
-// underneath. The owner's pick from three drawn directions was "Monetise your
+// underneath. The owner's pick from three drawn directions was "Monetize your
 // AI agent": it says who this is for (somebody who already has an agent) and
-// what they get (paid) before a visitor has read anything else. "Monetise"
+// what they get (paid) before a visitor has read anything else. "Monetize"
 // carries the page's highlighter because it is the word a builder would
 // repeat to somebody else.
 //
-// THE NAME IS PENCILLED IN rather than set in the line. "Monetise your
+// THE NAME IS PENCILLED IN rather than set in the line. "Monetize your
 // stranded AI agent" is the joke and the positioning at once - the agent that
 // works on your laptop and has nowhere to go - but a headline that has to be
 // parsed around a proper noun is a worse headline. So it is a proofreader's
@@ -110,7 +110,7 @@ export function HeroSection() {
 
         <Reveal delay={250} className="w-full">
           <h1 className="mt-8 pb-[0.75em] text-[13vw] font-light leading-[0.98] tracking-[-0.045em] sm:text-7xl md:text-8xl lg:text-[108px]">
-            <span className="lp-mark font-semibold">Monetise</span>
+            <span className="lp-mark font-semibold">Monetize</span>
             <br />
             your
             <StrandedInsert />

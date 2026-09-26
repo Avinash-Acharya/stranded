@@ -21,7 +21,7 @@ import { AgentCard, type AgentCardData } from "./agent-card";
 // complete grid; the controls only ever take things away from something that
 // already rendered.
 
-export type DirectoryEntry = AgentCardData & { category: string | null };
+export type DirectoryEntry = AgentCardData;
 
 const ALL = "__all__";
 /** Where an agent whose builder left the category blank is counted. */
@@ -62,6 +62,7 @@ export function DirectoryBrowser({ listings }: { listings: DirectoryEntry[] }) {
         listing.purpose,
         listing.category,
         listing.agentName,
+        ...listing.tools,
       ]
         .filter((field): field is string => Boolean(field))
         .some((field) => field.toLowerCase().includes(needle));
@@ -108,7 +109,7 @@ export function DirectoryBrowser({ listings }: { listings: DirectoryEntry[] }) {
 
       <div>
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-medium tracking-tight">Browse agents</h2>
+          <h1 className="text-lg font-medium tracking-tight">Browse agents</h1>
           <div className="relative w-full sm:w-64">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
