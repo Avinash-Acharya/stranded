@@ -400,7 +400,9 @@ function TierCard({
           hint={
             draft.period === "once"
               ? "A pack. The runs never expire and never refill."
-              : "The runs reset when a renewal payment arrives — not on a calendar."
+              : minor === 0
+                ? `Free runs refill at the start of every ${draft.period}, for anyone who comes back.`
+                : "The runs reset when a renewal payment arrives — not on a calendar."
           }
         >
           <Select
