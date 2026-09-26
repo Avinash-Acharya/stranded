@@ -104,20 +104,28 @@ export function useAgentAllowance(team: string, agent: string, enabled: boolean)
 export function BalanceCard({
   allowance,
   topUp,
-  freePlan,
+  plans,
 }: {
   allowance: AllowanceView;
   topUp: TopUpView | null;
-  /** The agent's zero-price tier, if it has one. */
-  freePlan?: AgentPlan;
+  /** The agent's live tiers. */
+  plans?: AgentPlan[];
 }) {
   if (!allowance.metered) return null;
   // A FREE TIER REFILLS ON THE CALENDAR, with no payment (lib/free-tier.ts).
   // Every sentence below used to promise a refill "when your next payment
-  // goes through", which a free customer never makes (26 Sep 2026). Said only
-  // when the free tier is all this customer holds.
+  // goes through", which a free customer never makes (26 Sep 2026). Said when
+  // nothing else this customer holds renews: a one-off pack never expires, so
+  // beside one the only date that can come round is the free refill.
+  const held = allowance.planNames ?? [];
+  const freePlan = plans?.find((p) => p.priceAmount === 0);
   const heldFree =
-    freePlan && (allowance.planNames ?? []).every((n) => n === freePlan.name) ? freePlan : undefined;
+    freePlan &&
+    held.includes(freePlan.name) &&
+    held.every((n) => n === freePlan.name || plans?.find((p) => p.name === n)?.period === "once")
+      ? freePlan
+      : undefined;
+  const alsoPack = heldFree !== undefined && held.length > 1;
 
   const granted = allowance.granted ?? 0;
   const used = allowance.used ?? 0;
@@ -180,7 +188,8 @@ export function BalanceCard({
           : allowance.resetsAt ? (
               heldFree ? (
                 <>
-                  Refills <LocalTime value={allowance.resetsAt} style="date" />, free.
+                  Your free runs refill <LocalTime value={allowance.resetsAt} style="date" />.
+                  {alsoPack && " The rest do not expire."}
                 </>
               ) : (
                 <>

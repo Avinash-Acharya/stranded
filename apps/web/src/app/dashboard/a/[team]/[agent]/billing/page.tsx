@@ -95,7 +95,7 @@ export default function CustomerAgentBillingPage() {
 
         {agent?.metered && (
           <div className="space-y-6">
-            {allowance ? <BalanceCard allowance={allowance} topUp={topUp} freePlan={freePlan} /> : (
+            {allowance ? <BalanceCard allowance={allowance} topUp={topUp} plans={plans} /> : (
               <Skeleton className="h-40 w-full" />
             )}
 
