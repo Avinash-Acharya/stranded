@@ -321,7 +321,32 @@ describe("a customer paying a builder through Stripe", () => {
 
     const refunded = await deliver("charge.refunded", { id: "ch_1", object: "charge", customer: "cus_A", amount_refunded: 500, currency: "usd" });
     expect(refunded.json.status).toBe("applied");
-    expect(pushes[1]!.body).toEqual({ revoke: true, endUserId: customer });
+    expect(pushes[1]!.body).toEqual({ revoke: true, endUserId: customer, before: expect.any(Number) });
+  });
+
+  // A one-off Payment Link makes no Stripe Customer by default, so the pack's
+  // checkout and its refund share nothing but the PaymentIntent (27 Sep 2026).
+  it("finds a pack bought with no customer when it is refunded", async () => {
+    await deliver("checkout.session.completed", checkout(pack, { payment_intent: "pi_P" }));
+    const refunded = await deliver("charge.refunded", { id: "ch_P", object: "charge", customer: null, payment_intent: "pi_P", amount_refunded: 1000, currency: "usd" });
+    expect(refunded.json.status).toBe("applied");
+    expect(pushes.at(-1)!.body).toMatchObject({ revoke: true, endUserId: customer });
+  });
+
+  // A failed revoke answered 200 until 27 Sep 2026, so Stripe never retried it
+  // and the refunded customer kept spending.
+  it("answers 503 when the revoke cannot reach the agent, and revokes on the redelivery", async () => {
+    await deliver("checkout.session.completed", checkout(starter));
+    agentUp = false;
+    const first = await deliver("charge.refunded", { id: "ch_R", object: "charge", customer: "cus_A", amount_refunded: 500, currency: "usd" }, { id: "evt_refund" });
+    expect(first.status).toBe(503);
+    agentUp = true;
+    pushes.length = 0;
+    const again = await deliver("charge.refunded", { id: "ch_R", object: "charge", customer: "cus_A", amount_refunded: 500, currency: "usd" }, { id: "evt_refund" });
+    expect(again.status).toBe(200);
+    expect(again.json.status).toBe("duplicate");
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.body).toMatchObject({ revoke: true, endUserId: customer });
   });
 
   it("refuses an event not signed with the builder's secret, and records nothing", async () => {
