@@ -1756,7 +1756,11 @@ async function handleEndUserChatRequest(
       ? Response.json({
           available: true,
           displayName: publicRow?.display_name ?? identity.agentName,
-          purpose: publicRow?.purpose ?? null,
+          // The listing description first: it is written for a customer.
+          // `purpose` is the first line of the instructions, which the
+          // setup chat writes to the model ("You are a friendly..."), and
+          // the chat greeted every customer with it (26 Sep 2026).
+          purpose: publicRow?.description || publicRow?.purpose || null,
         })
       : Response.json(
           { available: false, error: "This agent is no longer available." },
