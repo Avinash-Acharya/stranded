@@ -9645,6 +9645,10 @@ export default {
           "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
           "cache-control": "public, max-age=86400",
           "access-control-allow-origin": "*",
+          // An upload only has to claim image/*, and image/svg+xml can carry
+          // script when opened directly. Nothing here is ever a page.
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
         },
       });
     }

@@ -1,3 +1,5 @@
+import { isAcceptableImagePart, UPLOAD_MAX_PER_MESSAGE } from "./end-user-uploads";
+
 /**
  * WHAT A BROWSER IS ALLOWED TO PUT INTO A TRANSCRIPT (23 Sep 2026).
  *
@@ -20,6 +22,10 @@
  * that declares tools writes tool definitions into the model's context), and
  * `tool-result` frames are dropped for the same reason: with no client tools
  * there is no legitimate result for a browser to supply.
+ *
+ * A new file part is kept only if it is an image the composer could have
+ * made (`isAcceptableImagePart`), and at most `UPLOAD_MAX_PER_MESSAGE` of
+ * them (26 Sep 2026).
  */
 
 const CHAT_REQUEST = "cf_agent_use_chat_request";
@@ -63,10 +69,13 @@ export function sanitizeChatFrame(raw: string, serverMessages: readonly StoredMe
       continue;
     }
     if (incoming.role !== "user") continue;
+    let files = 0;
     const parts = Array.isArray(incoming.parts)
-      ? (incoming.parts as Array<{ type?: unknown }>).filter(
-          (p) => p && typeof p.type === "string" && USER_PART_TYPES.has(p.type),
-        )
+      ? (incoming.parts as Array<{ type?: unknown; mediaType?: unknown; url?: unknown }>).filter((p) => {
+          if (!p || typeof p.type !== "string" || !USER_PART_TYPES.has(p.type)) return false;
+          if (p.type !== "file") return true;
+          return isAcceptableImagePart(p) && ++files <= UPLOAD_MAX_PER_MESSAGE;
+        })
       : [];
     if (parts.length === 0) continue;
     messages.push({ id, role: "user", parts });

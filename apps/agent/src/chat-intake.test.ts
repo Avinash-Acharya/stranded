@@ -47,6 +47,33 @@ describe("sanitizeChatFrame", () => {
     expect(body.clientTools).toBeUndefined();
   });
 
+  it("keeps only real images the composer could have sent, four at most", () => {
+    const png = { type: "file", mediaType: "image/png", url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==" };
+    const out = sanitizeChatFrame(
+      request([
+        {
+          id: "u1",
+          role: "user",
+          parts: [
+            { type: "text", text: "look" },
+            png,
+            // Labelled a PNG, but the bytes are an HTML page.
+            { type: "file", mediaType: "image/png", url: "data:image/png;base64,PGh0bWw+PHNjcmlwdD4=" },
+            { type: "file", mediaType: "image/png", url: "https://attacker.example/x.png" },
+            { type: "file", mediaType: "application/pdf", url: "data:application/pdf;base64,JVBERi0xLjQ=" },
+            { type: "file", mediaType: "image/jpeg", url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==" },
+            png,
+            png,
+            png,
+            png,
+          ],
+        },
+      ]),
+      stored,
+    );
+    expect(bodyOf(out).messages[0].parts).toEqual([{ type: "text", text: "look" }, png, png, png, png]);
+  });
+
   it("drops tool-result frames and passes everything else through", () => {
     expect(sanitizeChatFrame(JSON.stringify({ type: "cf_agent_tool_result" }), stored)).toBeNull();
     expect(sanitizeChatFrame('{"type":"cf_agent_chat_clear"}', stored)).toBe('{"type":"cf_agent_chat_clear"}');

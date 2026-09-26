@@ -479,13 +479,13 @@
       row.className = "vendor";
       const logos =
         '<div class="logos">' +
-        (v.logoUrlLight ? '<img src="' + v.logoUrlLight + '" alt="light" title="light theme" />' : "") +
-        (v.logoUrlDark ? '<span class="dark-chip"><img src="' + v.logoUrlDark + '" alt="dark" title="dark theme" /></span>' : "") +
+        (v.logoUrlLight ? '<img src="' + escapeHtml(v.logoUrlLight) + '" alt="light" title="light theme" />' : "") +
+        (v.logoUrlDark ? '<span class="dark-chip"><img src="' + escapeHtml(v.logoUrlDark) + '" alt="dark" title="dark theme" /></span>' : "") +
         (v.logoUrlLight || v.logoUrlDark ? "" : '<div style="width:28px"></div>') +
         "</div>";
       row.innerHTML =
         logos +
-        '<div class="meta"><div>' + v.label + (v.hasSecret ? " · has secret" : "") + '</div><div class="id">' + v.vendorId + " · " + v.authType + '</div></div>';
+        '<div class="meta"><div>' + escapeHtml(v.label) + (v.hasSecret ? " · has secret" : "") + '</div><div class="id">' + escapeHtml(v.vendorId) + " · " + escapeHtml(v.authType) + '</div></div>';
       const editBtn = document.createElement("button");
       editBtn.className = "secondary";
       editBtn.type = "button";

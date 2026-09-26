@@ -24,7 +24,9 @@ import { Reveal, StoryStep, useReveal } from "./HarmonyComponents";
 // share ONE timeline that resets together; a CSS animation per element with
 // its own delay drifts out of step after the first cycle. Before the section
 // is on screen, and always under reduced motion, the clock is null and every
-// card shows its finished state.
+// card shows its finished state. The progress bar under the cards is the one
+// thing that moves every frame, so it is a CSS sweep of the same period
+// (`.lp-progress`) rather than a width written on every tick.
 const PERIOD = 12_000;
 
 function useLoop(running: boolean): number | null {
@@ -193,10 +195,7 @@ export function BuildSection() {
       </div>
 
       <div aria-hidden className="mt-4 h-0.5 overflow-hidden rounded-sm bg-ink/10">
-        <div
-          className="h-0.5 origin-left bg-ink"
-          style={{ transform: `scaleX(${f === null ? 1 : Math.min(f / 0.97, 1)})` }}
-        />
+        <div className={`h-0.5 origin-left bg-ink ${visible ? "lp-progress" : ""}`} />
       </div>
 
       <Reveal delay={100}>

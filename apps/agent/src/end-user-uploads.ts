@@ -145,3 +145,41 @@ export const UPLOAD_ACCEPT_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp
 export function isAllowedUploadMediaType(mediaType: string): boolean {
   return (UPLOAD_ACCEPT_MEDIA_TYPES as readonly string[]).includes(mediaType);
 }
+
+/** The first bytes of each accepted type. A part's `mediaType` is whatever
+ *  the sender typed, so the bytes are what say it is really that image. */
+const MAGIC: Record<(typeof UPLOAD_ACCEPT_MEDIA_TYPES)[number], (b: number[]) => boolean> = {
+  "image/png": (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  "image/jpeg": (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  "image/webp": (b) =>
+    String.fromCharCode(...b.slice(0, 4)) === "RIFF" && String.fromCharCode(...b.slice(8, 12)) === "WEBP",
+};
+
+/**
+ * Whether a file part from a browser is an image our composer could have
+ * produced (26 Sep 2026): an accepted type, inline as a base64 data URL of
+ * that same type, within the size cap, and starting with that type's bytes.
+ *
+ * The limits above were only ever enforced by the composer, and a raw
+ * WebSocket client does not run the composer. Without this, a client could
+ * put any file part into a transcript: a remote URL the model provider would
+ * fetch, a PDF or HTML page labelled as an image, or as many as fit in the
+ * frame - all of it sent to the builder's model on their key.
+ */
+export function isAcceptableImagePart(part: { mediaType?: unknown; url?: unknown }): boolean {
+  const { mediaType, url } = part;
+  if (typeof mediaType !== "string" || typeof url !== "string") return false;
+  if (!isAllowedUploadMediaType(mediaType)) return false;
+  const prefix = `data:${mediaType};base64,`;
+  if (!url.startsWith(prefix)) return false;
+  const b64 = url.slice(prefix.length);
+  const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  if (Math.floor((b64.length * 3) / 4) - padding > UPLOAD_MAX_ENCODED_BYTES) return false;
+  let head: number[];
+  try {
+    head = [...atob(b64.slice(0, 16))].map((c) => c.charCodeAt(0));
+  } catch {
+    return false;
+  }
+  return MAGIC[mediaType as keyof typeof MAGIC](head);
+}
