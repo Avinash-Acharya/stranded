@@ -8,6 +8,7 @@ import {
   type DirectoryEntry,
 } from "@/components/directory/directory-browser";
 import { listPublishedListings, type PublicListing } from "@/lib/listings";
+import { SITE_SHARE_IMAGE } from "@/lib/share-copy";
 import { listingTools } from "@/components/directory/agent-card";
 import { listPlansForListings, planFromLabel, planListingKey } from "@/lib/plans";
 import { readReviewSummaries } from "@/lib/reviews";
@@ -85,7 +86,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Directory — Stranded",
   description:
-    "Vertical AI agents you can use from your own dashboard: agents that run on a schedule, work for days, and pause for your approval.",
+    "AI agents you sign in to and use from your own dashboard, each with your own private copy, run by the person who built it.",
   // Absolute via the root layout's `metadataBase`, same as a listing's. This
   // page is reachable at one address only, but the canonical is what stops a
   // crawler treating `?utm_source=...` on a shared link as a second copy of
@@ -97,7 +98,16 @@ export const metadata: Metadata = {
     url: "/directory",
     title: "The Stranded directory",
     description:
-      "Agents that run on a schedule, work for days, and pause for approval - each one run by the person who built it.",
+      "AI agents you sign in to and use from your own dashboard, each one run by the person who built it.",
+    // A page's own openGraph replaces the layout's whole object, image and all.
+    images: [SITE_SHARE_IMAGE],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "The Stranded directory",
+    description:
+      "AI agents you sign in to and use from your own dashboard, each one run by the person who built it.",
+    images: [SITE_SHARE_IMAGE],
   },
 };
 

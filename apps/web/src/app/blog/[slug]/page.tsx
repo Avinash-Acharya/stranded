@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { LegalShell } from "@/components/legal/legal-shell";
 import { previewOf, readPublishedPost, type BlogPost } from "@/lib/blog";
+import { SITE_SHARE_IMAGE } from "@/lib/share-copy";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,20 @@ export async function generateMetadata({
     title: `${post.title} — Stranded`,
     description: post.excerpt ?? previewOf(post.body),
     alternates: { canonical: `/blog/${encodeURIComponent(post.slug)}` },
-    openGraph: { type: "article", url: `/blog/${encodeURIComponent(post.slug)}`, title: post.title },
+    openGraph: {
+      type: "article",
+      url: `/blog/${encodeURIComponent(post.slug)}`,
+      title: post.title,
+      description: post.excerpt ?? previewOf(post.body),
+      // A page's own openGraph replaces the layout's whole object, image and all.
+      images: [SITE_SHARE_IMAGE],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: post.title,
+      description: post.excerpt ?? previewOf(post.body),
+      images: [SITE_SHARE_IMAGE],
+    },
   };
 }
 

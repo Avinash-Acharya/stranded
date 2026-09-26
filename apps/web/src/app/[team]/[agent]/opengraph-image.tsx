@@ -224,7 +224,7 @@ export default async function Image({
   const blurb =
     listing?.summary ??
     listing?.purpose ??
-    (listing ? null : "A directory of agents that run on a schedule, work for days, and pause for your approval.");
+    (listing ? null : "AI agents you sign in to and use from your own dashboard.");
   const footer = [listing?.category, priceLabel].filter((x): x is string => Boolean(x));
   // THE DETAILS ROW (25 Sep 2026): what it works with, how it is rated and
   // whether it runs on its own - the questions somebody scrolling past a link

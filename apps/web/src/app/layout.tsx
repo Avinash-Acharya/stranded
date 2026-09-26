@@ -6,6 +6,7 @@ import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
 import { POPUP_CLOSE_SCRIPT } from "@/lib/connect-popup";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
+import { SITE_SHARE_DESCRIPTION, SITE_SHARE_IMAGE, SITE_SHARE_TITLE } from "@/lib/share-copy";
 import "./globals.css";
 
 // Typeface pass (Sep 2026). Was Lato + Geist Mono; both were replaced for
@@ -68,37 +69,23 @@ const inter = Inter({
 // scripts/generate-og.mjs for why, and run `npm run og` after editing it.
 export const metadata: Metadata = {
   metadataBase: new URL(LEGAL_CONFIG.siteUrl),
-  title: "Stranded — the harness for vertical AI agents",
-  description:
-    "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
-    "Bring your own model, your own tools.",
+  title: SITE_SHARE_TITLE,
+  description: SITE_SHARE_DESCRIPTION,
+  // No `url`: every page without its own card inherits this object, and a
+  // fixed og:url told crawlers that /docs and /faq were the home page.
   openGraph: {
     type: "website",
     siteName: "Stranded",
-    url: LEGAL_CONFIG.siteUrl,
-    title: "Stranded — the harness for vertical AI agents",
-    description:
-      "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
-      "Bring your own model, your own tools.",
-    images: [
-      {
-        url: "/og.png",
-        width: 1200,
-        height: 630,
-        // Read aloud by a screen reader on X and in Slack's image alt, so it
-        // describes the card rather than repeating the title beside it.
-        alt: "Stranded — build and list vertical AI agents with no code, and keep 100% of the revenue.",
-      },
-    ],
+    title: SITE_SHARE_TITLE,
+    description: SITE_SHARE_DESCRIPTION,
+    images: [SITE_SHARE_IMAGE],
   },
   twitter: {
     // The large card, because the image is the whole point of it.
     card: "summary_large_image",
-    title: "Stranded — the harness for vertical AI agents",
-    description:
-      "Build a vertical AI agent, list it, and let customers use it from their own dashboard. " +
-      "Bring your own model, your own tools.",
-    images: ["/og.png"],
+    title: SITE_SHARE_TITLE,
+    description: SITE_SHARE_DESCRIPTION,
+    images: [SITE_SHARE_IMAGE],
   },
 };
 

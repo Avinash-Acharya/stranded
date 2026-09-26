@@ -8,6 +8,23 @@ import type { PublicListing } from "./listings";
 // both. These pad it with facts the listing already holds - category, what it
 // connects to, the live price, who runs it - never with invented copy.
 
+// WHAT EVERY OTHER LINK UNFURLS WITH (26 Sep 2026). The landing's own words
+// (KB Part 3), so a shared stranded.page link and the page it opens say the
+// same thing. They said "the harness for vertical AI agents" and "keep 100% of
+// the revenue" for a week after the page stopped.
+export const SITE_SHARE_TITLE = "Stranded — monetize your AI agent";
+export const SITE_SHARE_DESCRIPTION =
+  "You build the agent and share one link. Every customer signs in, pays you on your own " +
+  "checkout and gets a private copy of it. We run all of that.";
+/** Bump the version whenever `npm run og` redraws the card: X, Slack,
+ *  LinkedIn and Facebook cache an image by its URL, query string included. */
+export const SITE_SHARE_IMAGE = {
+  url: "/og.png?v=2026-09-26",
+  width: 1200,
+  height: 630,
+  alt: "Monetize your AI agent. You build the agent and share one link; every customer signs in, pays you and gets a private copy of it.",
+};
+
 type ShareListing = Pick<
   PublicListing,
   "displayName" | "operatorName" | "category" | "summary" | "purpose" | "disclosure"
