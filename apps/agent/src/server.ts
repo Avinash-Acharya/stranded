@@ -1123,7 +1123,17 @@ function chatRateLimitedModel(): MockLanguageModelV4 {
 // surfaces and are read live from D1 there precisely so they cannot go stale;
 // quoting one here would mean a figure baked into a sentence in a Durable
 // Object that no plan edit can ever reach.
+//
+// NAMES NO REFILL (26 Sep 2026). It said the runs come back "when your next
+// payment goes through", which is false twice: a free tier refills on the
+// calendar with no payment, and a one-off pack never refills. Billing shows
+// which one this customer holds.
 export const OUT_OF_RUNS_MESSAGE =
+  "You have used all the runs in your plan for this agent. " +
+  "See Billing in your dashboard for when it refills or how to get more.";
+
+/** The sentence above until 26 Sep 2026, still in older transcripts. */
+const OUT_OF_RUNS_MESSAGE_BEFORE =
   "You have used all the runs included in your current plan for this agent. " +
   "Your allowance renews when your next payment goes through - see Billing in " +
   "your dashboard for the details.";
@@ -1139,6 +1149,7 @@ const CANNED_REPLIES: ReadonlySet<string> = new Set([
   OUT_OF_CREDIT_MESSAGE,
   SUSPENDED_MESSAGE,
   OUT_OF_RUNS_MESSAGE,
+  OUT_OF_RUNS_MESSAGE_BEFORE,
   NO_ALLOWANCE_MESSAGE,
 ]);
 

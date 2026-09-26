@@ -62,6 +62,7 @@ export default function CustomerAgentBillingPage() {
   const { data: pricing } = useAgentPlans(team, agentName);
   const plans = pricing?.plans;
   const portalUrl = pricing?.portalUrl ?? null;
+  const freePlan = plans?.find((p) => p.priceAmount === 0);
   const { data: allowance } = useAgentAllowance(team, agentName, agent?.metered === true);
 
   // Offered here whenever the balance is low OR gone - unlike the chat strip,
@@ -94,7 +95,7 @@ export default function CustomerAgentBillingPage() {
 
         {agent?.metered && (
           <div className="space-y-6">
-            {allowance ? <BalanceCard allowance={allowance} topUp={topUp} /> : (
+            {allowance ? <BalanceCard allowance={allowance} topUp={topUp} freePlan={freePlan} /> : (
               <Skeleton className="h-40 w-full" />
             )}
 
@@ -162,6 +163,8 @@ export default function CustomerAgentBillingPage() {
                 exists because your next payment arrived, so if you cancel with {operator}, what
                 you have already paid for stays until it runs out. A one-off pack never expires,
                 and your monthly runs are always spent before it.
+                {freePlan && freePlan.period !== "once" &&
+                  ` The free plan is the exception: it refills at the start of every ${freePlan.period} without a payment.`}
               </p>
             </Card>
           </div>

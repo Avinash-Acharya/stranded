@@ -104,11 +104,20 @@ export function useAgentAllowance(team: string, agent: string, enabled: boolean)
 export function BalanceCard({
   allowance,
   topUp,
+  freePlan,
 }: {
   allowance: AllowanceView;
   topUp: TopUpView | null;
+  /** The agent's zero-price tier, if it has one. */
+  freePlan?: AgentPlan;
 }) {
   if (!allowance.metered) return null;
+  // A FREE TIER REFILLS ON THE CALENDAR, with no payment (lib/free-tier.ts).
+  // Every sentence below used to promise a refill "when your next payment
+  // goes through", which a free customer never makes (26 Sep 2026). Said only
+  // when the free tier is all this customer holds.
+  const heldFree =
+    freePlan && (allowance.planNames ?? []).every((n) => n === freePlan.name) ? freePlan : undefined;
 
   const granted = allowance.granted ?? 0;
   const used = allowance.used ?? 0;
@@ -161,14 +170,24 @@ export function BalanceCard({
 
       <p className="text-[13px] leading-relaxed text-muted-foreground">
         {out
-          ? allowance.everGranted
-            ? "This agent will not take a turn until your allowance renews or you add more. Your next payment renews it — nothing renews on its own."
-            : "Pick a plan below to start using this agent."
+          ? !allowance.everGranted
+            ? "Pick a plan below to start using this agent."
+            : heldFree?.period === "once"
+              ? "This agent will not take a turn until you add more."
+              : heldFree
+                ? `This agent will not take a turn until your free runs refill at the start of next ${heldFree.period}, or you add more.`
+                : "This agent will not take a turn until your allowance renews or you add more. Your next payment renews it — nothing renews on its own."
           : allowance.resetsAt ? (
-              <>
-                Renews <LocalTime value={allowance.resetsAt} style="date" />, when your next
-                payment goes through.
-              </>
+              heldFree ? (
+                <>
+                  Refills <LocalTime value={allowance.resetsAt} style="date" />, free.
+                </>
+              ) : (
+                <>
+                  Renews <LocalTime value={allowance.resetsAt} style="date" />, when your next
+                  payment goes through.
+                </>
+              )
             ) : (
               "These runs do not expire."
             )}
