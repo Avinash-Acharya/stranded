@@ -87,7 +87,7 @@ export default function CustomerAgentSetupPage() {
       <PageHeader
         eyebrow="This agent"
         title="Connections"
-        description="The accounts this agent signs in as on your behalf."
+        description="What this agent reaches, and any account it signs in as on your behalf."
       />
 
       <PageBody>

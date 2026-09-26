@@ -1609,6 +1609,14 @@ the fence (`document-fence.test.ts` keeps both apps' marker in step); and a firs
 page load sends two requests at once, so `registerEndUserInstance` re-checks `hasInstance`
 with no await before its insert.
 
+A server's sign-in type now travels with it. `request_connection` takes `signIn`
+(`oauth`/`token`/`none`, null when the builder has not said) so the setup card opens on the
+builder's answer rather than on "OAuth app (recommended)". The listing's disclosure
+snapshot carries `auth` per connection, so the listing says "Needs no sign-in" or "reached
+with the operator's own key", and `hasOperatorRunServer` counts only servers a customer
+signs in through - a snapshot published before 26 Sep 2026 has no `auth` and keeps the
+cautious wording until it is republished.
+
 **The revenue gap this turned up.** Before this change, `settleMonth` ran only when a
 builder opened the billing page. The spend gate counts only the month in progress,
 so any month whose builder never opened that page afterwards was never charged.
