@@ -81,3 +81,19 @@ describe("the browser allowlist in a snapshot", () => {
     expect(parsed?.egressHosts).toEqual(["example.com"]);
   });
 });
+
+describe("a server the customer never signs in to", () => {
+  const one = (auth: string | undefined) =>
+    parseDisclosure(JSON.stringify({ connections: [{ id: "x", host: "x.example", origin: "operator", auth }] }));
+
+  it("is not flagged when it needs no sign-in or runs on the operator's key", () => {
+    expect(hasOperatorRunServer(one("none"))).toBe(false);
+    expect(hasOperatorRunServer(one("token"))).toBe(false);
+  });
+
+  it("is flagged for an OAuth server, and for an older snapshot with no type", () => {
+    expect(hasOperatorRunServer(one("oauth"))).toBe(true);
+    expect(hasOperatorRunServer(one(undefined))).toBe(true);
+    expect(one("bogus")?.connections[0]?.auth).toBeUndefined();
+  });
+});

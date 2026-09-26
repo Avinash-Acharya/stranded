@@ -507,6 +507,7 @@ export function AgentSetupChat({
             vendorId={typeof inp.vendorId === "string" ? inp.vendorId : null}
             label={String(inp.label ?? "that tool")}
             reason={String(inp.reason ?? "")}
+            signIn={inp.signIn === "none" || inp.signIn === "token" || inp.signIn === "oauth" ? inp.signIn : null}
           />
         );
       case "tool-offer_to_customers":

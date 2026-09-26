@@ -42,6 +42,10 @@ export interface DisclosedConnection {
    *  the whole question anyway - who is on the other end. */
   host: string;
   origin: ConnectionOrigin;
+  /** How a customer reaches it: their own sign-in, the operator's key, or
+   *  nothing at all. Absent when the server is unknown - the listing then
+   *  keeps its cautious "you sign in" line. */
+  auth?: "oauth" | "token" | "none";
 }
 
 export interface DisclosedSchedule {
@@ -75,6 +79,7 @@ export interface KnownServer {
   label: string;
   url: string;
   origin: ConnectionOrigin;
+  authKind?: "oauth" | "token" | "none";
 }
 
 /**
@@ -125,6 +130,7 @@ export function buildDisclosure(input: {
       label: server?.label ?? id,
       host: server ? (hostOf(server.url) ?? "") : "",
       origin: server?.origin ?? "operator",
+      ...(server?.authKind ? { auth: server.authKind } : {}),
     };
   });
   // Platform first, then alphabetical inside each group, so the operator-run

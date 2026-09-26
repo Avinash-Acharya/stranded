@@ -212,6 +212,14 @@ export const setupJourneyTools = (journey: () => SetupJourney | null): ToolSet =
           ),
         label: z.string().describe("The vendor's name, e.g. \"Linear\""),
         reason: z.string().describe("One short sentence: what this agent will use it for"),
+        signIn: z
+          .enum(["oauth", "token", "none"])
+          .nullable()
+          .describe(
+            "How the builder said this server signs in: \"none\" when it needs no sign-in, " +
+              "\"token\" for one key of theirs, \"oauth\" when each customer signs in with their " +
+              "own account. null when they have not said - the card then recommends OAuth.",
+          ),
       }),
       execute: async (input) => card("tools", input),
     }),
@@ -380,7 +388,9 @@ export function setupGuideInstructions(configured: boolean): string {
     "this chat connections happen on those cards, never on another screen. Never ask for a " +
     "URL, token, client id or secret in the chat - the card collects it and you never see it. " +
     "The card recommends an OAuth app, so each customer signs in with their own account; a " +
-    "token is one key of the builder's shared by every customer.\n" +
+    "token is one key of the builder's shared by every customer. When the builder has said " +
+    "how a server signs in (no sign-in, a token, or OAuth), pass it as signIn so the card " +
+    "opens on that choice.\n" +
     "3. customers - go through EVERY feature that fits the job, calling offer_to_customers " +
     "for each, one at a time. Then name, in one line, any of the five you did not offer, so " +
     "the builder can ask for one. When that is done, call mark_setup_step customers \"done\". " +

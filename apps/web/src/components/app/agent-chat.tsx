@@ -447,7 +447,7 @@ export function AgentChat({
           // retypes it. Never the body itself - that is the model provider's
           // own text about the OPERATOR's account (see the agent's
           // CUSTOMER_TURN_ERROR).
-          setTurnError("This agent could not answer just now. Try sending your message again in a minute.");
+          setTurnError("This agent could not answer just now. Try again later — the message was not counted.");
           keepPending();
           endTurn();
           return;

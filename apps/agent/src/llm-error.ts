@@ -263,6 +263,8 @@ export function turnErrorText(raw: unknown): string {
  * is the operator's account talking to the operator - on preview it named
  * their Groq org id and offered a link to upgrade their plan, in a
  * stranger's chat (25 Sep 2026). The operator still sees the real error.
+ * No "in a minute": the commonest cause is the operator's daily quota, which
+ * a minute does not fix.
  */
 export const CUSTOMER_TURN_ERROR =
-  "This agent could not answer just now. Try sending your message again in a minute.";
+  "This agent could not answer just now. Try again later — the message was not counted.";

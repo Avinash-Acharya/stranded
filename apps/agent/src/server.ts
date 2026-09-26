@@ -8824,9 +8824,11 @@ ${base}
           title: `A customer's message to ${agentName} failed`,
           // The SDK wraps retried failures as "Failed after 5 attempts. Last
           // error: AI_APICallError: ..."; the builder wants the provider's part.
+          // Cut near web's own 1000-character cap, not at 240: Gemini's quota
+          // error names the limit and the model only after two links.
           body: `Your model provider said: ${turnErrorText(result.error)
             .replace(/^Failed after \d+ attempts\. Last error: (?:AI_\w+: )?/, "")
-            .slice(0, 240)}`,
+            .slice(0, 900)}`,
           href: "/activity",
           dedupeKey: `customer_run_failed:${agentName}:${utcDay()}`,
         }),
@@ -12839,12 +12841,14 @@ export default {
           label: v.label,
           url: v.url,
           origin: "platform" as const,
+          authKind: vendorAuthKind(v.auth.type),
         })),
         ...customRows.map((c) => ({
           id: c.id,
           label: c.label,
           url: c.url,
           origin: "operator" as const,
+          authKind: customAuthKind(c.auth_type),
         })),
       ];
       const summaryRpc = agent as unknown as {

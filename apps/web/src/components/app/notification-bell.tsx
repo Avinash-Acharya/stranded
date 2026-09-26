@@ -104,7 +104,7 @@ export function NotificationBell() {
                       {item.title}
                     </p>
                     {item.body && (
-                      <p className="mt-0.5 line-clamp-2 text-[12px] leading-relaxed text-muted-foreground">
+                      <p className="mt-0.5 line-clamp-2 break-words text-[12px] leading-relaxed text-muted-foreground group-focus-within:line-clamp-none group-hover:line-clamp-none">
                         {item.body}
                       </p>
                     )}
@@ -114,7 +114,7 @@ export function NotificationBell() {
                   </>
                 );
                 return (
-                  <li key={item.id} className="border-b border-border last:border-b-0">
+                  <li key={item.id} className="group border-b border-border last:border-b-0">
                     {item.href ? (
                       <Link
                         href={item.href}

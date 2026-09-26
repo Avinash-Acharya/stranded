@@ -93,7 +93,7 @@ export default function CustomerAgentSetupPage() {
       <PageBody>
         <section className="mb-10">
           <SectionHeader
-            label="Accounts you have connected"
+            label="What this agent connects to"
             count={connectionsQuery.data?.connections.length}
             action={
               pending > 0 ? (
@@ -105,11 +105,16 @@ export default function CustomerAgentSetupPage() {
               ) : null
             }
           />
-          <p className="mb-4 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-            This agent works on your behalf, so it signs in as you. Your accounts are stored
-            encrypted and are never shared with the operator or with any other customer —
-            disconnect one here and Stranded throws its stored access away.
-          </p>
+          {/* Said only when a row is really an account of theirs: a server
+              that needs no sign-in was counted under "Accounts you have
+              connected" (26 Sep 2026). */}
+          {connectionsQuery.data?.connections.some((c) => c.kind === "yours") && (
+            <p className="mb-4 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
+              This agent works on your behalf, so it signs in as you. Your accounts are stored
+              encrypted and are never shared with the operator or with any other customer —
+              disconnect one here and Stranded throws its stored access away.
+            </p>
+          )}
 
           {connectionsQuery.isPending && <Skeleton className="h-28 w-full" />}
           {connectionsQuery.error && (

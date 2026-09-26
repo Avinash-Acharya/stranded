@@ -194,10 +194,13 @@ export function ConnectionCard({
   vendorId,
   label,
   reason,
+  signIn = null,
 }: {
   vendorId: string | null;
   label: string;
   reason: string;
+  /** What the builder told the agent about signing in, if anything. */
+  signIn?: "oauth" | "token" | "none" | null;
 }) {
   const { agentName, requestSecure, receipt, celebrate } = useSetup();
   const [conns, setConns] = useState<Connections | null>(null);
@@ -206,7 +209,10 @@ export function ConnectionCard({
   const [savedApp, setSavedApp] = useState(false);
   // OAuth app first and preselected (owner, 24 Sep 2026): it is the only way
   // each customer brings their own account. A token is one key for everyone.
-  const [how, setHow] = useState<"token" | "oauth">("oauth");
+  // ...unless the builder already said: a server they called sign-in free
+  // opened on "OAuth app (recommended)" anyway (26 Sep 2026).
+  const [how, setHow] = useState<"token" | "oauth">(signIn === "token" ? "token" : "oauth");
+  const [noSignIn, setNoSignIn] = useState(signIn === "none");
 
   useEffect(() => {
     void readConnections(agentName).then(setConns);
@@ -358,6 +364,23 @@ export function ConnectionCard({
           <Button className="mt-4" onClick={() => askImap(imap)}>
             <KeyRound className="h-4 w-4" /> Enter mailbox details
           </Button>
+        </>
+      ) : noSignIn ? (
+        <>
+          <p className="text-[14px] leading-relaxed text-muted-foreground">
+            It needs no sign-in, so all it takes is {label}&apos;s MCP server URL - its docs list it,
+            usually ending in <code className="font-mono text-[12px]">/mcp</code>.
+          </p>
+          <Button className="mt-4" onClick={() => ask("none")}>
+            <KeyRound className="h-4 w-4" /> Enter the server URL
+          </Button>
+          <button
+            type="button"
+            onClick={() => setNoSignIn(false)}
+            className="mt-3 block text-[12px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          >
+            It needs a sign-in after all
+          </button>
         </>
       ) : (
         <>

@@ -665,11 +665,17 @@ function Reaches({ listing }: { listing: PublicListing }) {
                 )}
               </div>
               <p className="mt-1 text-[13px] text-foreground/70">
-                {connection.origin === "platform" ? (
-                  <>Listed by Stranded. You sign in to this service yourself.</>
-                ) : (
-                  <>Added by {listing.operatorName}. You sign in through the address shown.</>
-                )}
+                {connection.origin === "platform" ? "Listed by Stranded. " : `Added by ${listing.operatorName}. `}
+                {/* Said from the server's own sign-in type: a server needing
+                    none was told "you sign in" (26 Sep 2026). An older
+                    snapshot has no type and keeps the old line. */}
+                {connection.auth === "none"
+                  ? "Needs no sign-in."
+                  : connection.auth === "token"
+                    ? `Reached with ${listing.operatorName}'s own key - you do not sign in.`
+                    : connection.origin === "platform"
+                      ? "You sign in to this service yourself."
+                      : "You sign in through the address shown."}
               </p>
             </li>
           ))}
@@ -691,7 +697,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
                 not "runs" (25 Sep 2026): we know who added the address, not
                 who runs it. */}
             Heads up: {listing.operatorName} added{" "}
-            {disclosure.connections.filter((c) => c.origin === "operator").length === 1
+            {disclosure.connections.filter((c) => c.origin === "operator" && c.auth !== "none" && c.auth !== "token").length === 1
               ? "this server"
               : "these servers"}
             , so check you recognise the address. To remove access completely later, revoke

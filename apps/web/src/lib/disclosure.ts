@@ -19,6 +19,8 @@ export interface DisclosedConnection {
   label: string;
   host: string;
   origin: ConnectionOrigin;
+  /** Absent on a listing published before 26 Sep 2026. */
+  auth?: "oauth" | "token" | "none";
 }
 
 export interface DisclosedSchedule {
@@ -77,6 +79,7 @@ export function parseDisclosure(raw: string | null): AgentDisclosure | null {
         // UNKNOWN FALLS TO "operator", the cautious side, which is the same
         // rule the agent Worker applies when it cannot identify a server.
         origin: c.origin === "platform" ? "platform" : "operator",
+        ...(c.auth === "oauth" || c.auth === "token" || c.auth === "none" ? { auth: c.auth } : {}),
       };
     }),
     tools: Array.isArray(source.tools) ? source.tools.filter((t) => typeof t === "string") : [],
@@ -98,8 +101,13 @@ export function parseDisclosure(raw: string | null): AgentDisclosure | null {
   };
 }
 
-/** Does this listing reach a server its own operator runs? The one boolean
- *  the warning is drawn from. */
+/** Does this listing reach a server its own operator runs, AND that a
+ *  customer signs in through? The one boolean the warning is drawn from. A
+ *  server needing no sign-in, or reached on the operator's own key, holds no
+ *  account of the customer's, so there is nothing there to revoke. An older
+ *  snapshot with no sign-in type counts, the cautious side. */
 export function hasOperatorRunServer(disclosure: AgentDisclosure | null): boolean {
-  return Boolean(disclosure?.connections.some((c) => c.origin === "operator"));
+  return Boolean(
+    disclosure?.connections.some((c) => c.origin === "operator" && c.auth !== "none" && c.auth !== "token"),
+  );
 }
