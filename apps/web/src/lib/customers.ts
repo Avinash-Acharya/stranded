@@ -106,9 +106,10 @@ export type CustomerRow = {
   since: number;
   /** Epoch ms of the most recent thing that happened to them. */
   lastEventAt: number;
-  /** `stripe:sub:sub_123` / `stripe:cus:cus_123`, for looking them up in the
-   *  processor that actually knows who they are. Null for a free tier, which
-   *  never touched a processor. */
+  /** `cus_123` / `sub_123` / `pi_123`, for pasting into the processor that
+   *  actually knows who they are - bare, because Stripe's search finds
+   *  nothing for `stripe:cus:cus_123`. Null for a free tier, which never
+   *  touched a processor. */
   processorRef: string | null;
 };
 
@@ -356,7 +357,7 @@ export async function listAgentCustomers(
         refs.set(row.endUserId, row.lookupKey);
       }
     }
-    for (const row of rows) row.processorRef = refs.get(row.endUserId) ?? null;
+    for (const row of rows) row.processorRef = refs.get(row.endUserId)?.split(":").pop() ?? null;
   }
 
   return {
