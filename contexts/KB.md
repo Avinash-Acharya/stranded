@@ -1593,7 +1593,14 @@ if they come back:
   is labelled `refused: <reason>` and no run outcome or completed-turn event is written.
 - *No sentence promises a refill by payment.* A free tier refills at the start of each
   period with no payment, and a one-off pack never refills. The out-of-runs reply names no
-  refill; customer Billing says when free runs come back.
+  refill; customer Billing says when free runs come back, including beside a pack, since
+  the pack never expires and the only date that can come round is the free refill.
+- *A one-off Stripe payment leaves no reference.* A Payment Link for a one-time price
+  creates no Stripe Customer by default (`customer_creation: if_required`), so the
+  `checkout.session.completed` has `customer: null`, no `payer_binding` is written (nothing
+  renews, so none is needed) and the builder's Customers list shows no `cus_...` for that
+  person. The grant itself is matched by `client_reference_id` and lands. A builder who
+  wants the reference turns on "create customers" on that Payment Link in Stripe.
 
 Also from that test: the empty customer chat greets with the listing `description` before
 the instructions' first line (which the setup chat writes as "You are..."); an attached
