@@ -1941,6 +1941,11 @@ export class TeamDO extends Agent<Env> {
     endUserId: string,
   ): Promise<void> {
     this.ensureReady();
+    // A customer's first page load sends two requests at once, and both pass
+    // claimEndUserInstance's hasInstance check before either registers: the
+    // second insert threw UNIQUE on preview (26 Sep 2026). The check and the
+    // insert run here with no await between them, so this one cannot race.
+    if (agentInstances.hasInstance(this.sql.bind(this), instanceKey)) return;
     agentInstances.registerInstance(this.sql.bind(this), instanceKey, definitionName, endUserId);
     // A customer's first time on an agent: "how many end users did we get,
     // and on which agents" is a count of these. The team's own people trying
