@@ -18,7 +18,7 @@ const FACES = [
 
 export function CtaSection() {
   return (
-    <section className="relative flex min-h-[70vh] flex-col items-center justify-center overflow-hidden bg-band px-6 py-28 text-band-foreground md:py-36">
+    <section className="relative mt-24 flex min-h-[70vh] flex-col items-center justify-center overflow-hidden bg-band px-6 py-24 text-band-foreground md:mt-36 md:py-28">
       <GeometricBg tone="onDark" />
 
       <div className="relative z-10 flex flex-col items-center text-center">
@@ -42,39 +42,36 @@ export function CtaSection() {
         </Reveal>
 
         <Reveal delay={150}>
-          {/* The close of the technical act, and it answers the hero rather
-              than repeating it: the hero says your agent already has
-              customers, this says the only thing left is to let them in. The
-              old pair - "Your team already decided this once / Stop making
-              them decide it again" - was the internal-tool product, and it
-              was addressed to a buyer this page no longer has. */}
-          <h2 className="text-5xl font-thin uppercase leading-[0.95] tracking-tight md:text-8xl">
+          {/* The close answers the hero: the hero says monetise it, this
+              says the agent is already good enough to be paid for. "Your
+              turn" and "Share your first link" come from the timeline
+              direction (owner, 26 Sep 2026) - the one action this page
+              exists to get is a builder sending their link to somebody. */}
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-band-foreground/55">
+            Your turn
+          </p>
+          <h2 className="mt-5 text-5xl font-light leading-none tracking-[-0.045em] md:text-[88px] [&_em]:font-semibold">
             Your agent works.
             <br />
-            <span className="font-normal italic">Now let it get paid.</span>
+            <em>Now let it get paid.</em>
           </h2>
         </Reveal>
 
         <Reveal delay={300}>
-          {/* Closer to home than "one evening between the agent on your
-              laptop and the first invoice" (22 Sep 2026), which described a
-              schedule. This describes the reader: they already did the hard
-              part, on their own time, and the thing standing between it and
-              a customer is not more work. */}
-          <p className="mx-auto mt-8 max-w-md text-lg font-light text-band-foreground/60 md:text-xl">
-            The agent on your laptop is already good enough for somebody to pay for.
+          <p className="mx-auto mt-7 max-w-md text-lg text-band-foreground/70 md:text-xl">
+            Share your first link.
           </p>
 
-          <div className="mt-12 flex w-full flex-col items-center gap-6 md:flex-row md:justify-center md:gap-10">
-            <Link href="/signup" className="w-full max-w-xs md:w-auto">
-              <span className="block w-full rounded-md border border-band-foreground bg-band-foreground px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-band transition-colors duration-200 hover:bg-transparent hover:text-band-foreground md:text-sm">
-                Start free
-              </span>
+          <div className="mt-10 flex w-full flex-col items-center gap-3 sm:flex-row sm:justify-center">
+            <Link
+              href="/signup"
+              className="inline-flex h-[52px] w-full max-w-xs items-center justify-center rounded-md bg-band-foreground px-8 text-[15px] font-medium text-band transition-opacity hover:opacity-85 sm:w-auto"
+            >
+              Start free
             </Link>
-
             <Link
               href="/login"
-              className="font-mono text-xs uppercase tracking-[0.15em] text-band-foreground/50 transition-colors duration-200 hover:text-band-foreground"
+              className="inline-flex h-[52px] w-full max-w-xs items-center justify-center rounded-md border border-band-foreground/25 px-6 text-[15px] text-band-foreground transition-colors hover:border-band-foreground/60 sm:w-auto"
             >
               Log in
             </Link>

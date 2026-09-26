@@ -2,6 +2,12 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "motion/react";
+import { Caveat } from "next/font/google";
+
+// The one handwritten face on the page (26 Sep 2026), for the pencil notes:
+// "stranded" inserted into the hero's headline and "all yours" on the price.
+// Two notes and no more - a page annotated everywhere is annotated nowhere.
+export const hand = Caveat({ subsets: ["latin"], weight: "700", display: "swap" });
 
 // Generic in the element so a <span> can observe itself too - Mark below
 // needs that, and every existing caller keeps the HTMLDivElement default.
@@ -58,80 +64,61 @@ export function Reveal({
 }
 
 /**
- * HOW EVERY SECTION ON `/` OPENS (22 Sep 2026).
+ * ONE STEP OF THE STORY (26 Sep 2026, replacing SectionHead).
  *
- * There were two spellings of the same block and no rule about which a
- * section got. Four of them (demo, skip, model, pricing) ran an eyebrow on
- * the left and a light lead paragraph pushed right; three (build, triggers,
- * connect) ran the eyebrow over a display headline, left-aligned, with no
- * lead at all. Every one had its own margins, its own breakpoint and its own
- * copy of the 1px accent square, so "consistent" was something a reader had
- * to take on faith between two sections that were never compared side by
- * side. Scrolling the page compares all of them.
+ * The page below the press is told as four steps down one vertical rail:
+ * what your customers get, how you build it, what you bring, what it costs.
+ * The rail is the owner's pick from the "follow one customer" direction, and
+ * the dates that direction carried are what was wrong with it - so each dot
+ * is labelled with the step's name instead. Below lg there is no room for a
+ * left column, so the label becomes an eyebrow over the headline and the
+ * rail (drawn once, in `page.tsx`) is hidden.
  *
- * So the two spellings become one component with an optional headline: a
- * section states what it is (the eyebrow), optionally says it at display
- * size (the headline), and optionally answers in one light line (the lead).
- * The spacing below the block is the section's own business, because the
- * thing underneath is sometimes a hairline grid and sometimes a two-column
- * split - `className` takes that margin.
- *
- * `accent` is for the one section whose square is the accent rather than
- * ink: the customer demo, which is the page's centrepiece and the only
- * block act one points at.
+ * The headline is sentence case, light, with the second half italic and
+ * semibold - the storefront direction's type, which replaced the thin
+ * uppercase display on this date.
  */
-export function SectionHead({
-  eyebrow,
+export function StoryStep({
+  id,
+  n,
+  label,
   headline,
   lead,
-  accent = false,
-  className = "",
+  children,
 }: {
-  eyebrow: string;
-  /** Display type, two lines, the second italic - pass it as a fragment. */
-  headline?: ReactNode;
+  id: string;
+  n: string;
+  label: string;
+  /** Two halves, the second in an <em> - pass it as a fragment. */
+  headline: ReactNode;
   lead?: ReactNode;
-  accent?: boolean;
-  className?: string;
+  children: ReactNode;
 }) {
   return (
-    <div className={className}>
-      {/* When there is a headline the eyebrow sits over it and the lead goes
-          underneath; when there is not, the lead moves up beside the eyebrow
-          so the block stays one line tall instead of two. */}
-      <div
-        className={
-          headline
-            ? "flex items-center gap-3"
-            : "flex flex-col gap-2 md:flex-row md:items-baseline md:justify-between md:gap-8"
-        }
-      >
-        <div className="flex items-center gap-3">
-          <span className={`h-1 w-1 ${accent ? "bg-[var(--accent)]" : "bg-ink"}`} />
-          <span className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-ink/60">
-            {eyebrow}
-          </span>
-        </div>
-
-        {!headline && lead && (
-          <p className="text-base font-light leading-snug text-ink/55 md:max-w-md md:text-right md:text-lg">
-            {lead}
-          </p>
-        )}
-      </div>
-
-      {headline && (
-        <h2 className="mt-4 max-w-4xl text-4xl font-thin uppercase leading-[0.95] tracking-tight md:text-6xl">
-          {headline}
-        </h2>
-      )}
-
-      {headline && lead && (
-        <p className="mt-6 max-w-md text-base font-light leading-relaxed text-ink/65 md:text-lg">
-          {lead}
+    <section id={id} className="relative scroll-mt-24 lg:grid lg:grid-cols-[176px_40px_minmax(0,1fr)]">
+      <div className="flex items-baseline gap-3 lg:block lg:pt-3">
+        <span className="font-mono text-[11px] tracking-[0.16em] text-ink/35">{n}</span>
+        <p className="font-mono text-[11px] font-semibold uppercase leading-[1.7] tracking-[0.16em] text-[var(--accent)] lg:mt-1 lg:max-w-[150px]">
+          {label}
         </p>
-      )}
-    </div>
+      </div>
+      <div aria-hidden className="hidden justify-center pt-4 lg:flex">
+        <span className="h-[11px] w-[11px] rounded-full bg-[var(--accent)] ring-[6px] ring-[var(--page-bg)]" />
+      </div>
+      <div className="mt-4 min-w-0 lg:mt-0 lg:pl-10">
+        <Reveal>
+          <h2 className="text-4xl font-light leading-[1.04] tracking-[-0.03em] md:text-[56px] [&_em]:font-semibold">
+            {headline}
+          </h2>
+          {lead && (
+            <p className="mt-4 max-w-[620px] text-base leading-relaxed text-muted-foreground md:text-lg">
+              {lead}
+            </p>
+          )}
+        </Reveal>
+        {children}
+      </div>
+    </section>
   );
 }
 

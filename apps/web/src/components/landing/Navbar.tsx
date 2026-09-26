@@ -12,15 +12,13 @@ import { cn } from "@/lib/utils";
 // Root-relative so they still work from /contact, /privacy and /terms, which
 // share this navbar but do not contain these sections.
 const SECTION_LINKS = [
-  { href: "/#demo", label: "See it" },
-  { href: "/#earn", label: "Earn" },
-  // "Features" used to sit here and point at `#features`, the capability
-  // grid, which came out of the page on 22 Sep 2026 (see app/page.tsx). A
-  // link that scrolls nowhere is worse than one destination fewer.
-  { href: "/#skip", label: "Why" },
+  // One entry per step of the page, in page order (26 Sep 2026). The old
+  // anchors - #demo, #earn, #skip, #triggers, #connect - went with their
+  // sections.
+  { href: "/#how", label: "How it works" },
+  { href: "/#customers", label: "Customers" },
   { href: "/#build", label: "Build" },
-  { href: "/#triggers", label: "Triggers" },
-  { href: "/#connect", label: "Connect" },
+  { href: "/#byo", label: "Bring your own" },
   { href: "/#pricing", label: "Pricing" },
   // A page, not an anchor - the only entry here that is. It stays in the same
   // list because a visitor reads this as one row of destinations and does not

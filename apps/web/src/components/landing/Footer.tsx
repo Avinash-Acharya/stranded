@@ -9,24 +9,27 @@ export function Footer() {
       <div className="mb-12 grid grid-cols-1 gap-12 md:mb-24 md:grid-cols-5 md:gap-4">
         <div className="col-span-1 md:col-span-2">
           <Reveal>
-            <h2 className="mb-8 text-4xl font-thin uppercase tracking-tight md:text-6xl">
-              Persistent
+            {/* "Persistent by design" was the memory product's line and
+                outlived it by two weeks. The footer now signs off with the
+                hero's claim, in the landing page's type (26 Sep 2026). */}
+            <h2 className="mb-8 text-4xl font-light leading-[1.02] tracking-[-0.03em] md:text-5xl">
+              Monetise
               <br />
-              by <span className="italic">design</span>
+              <em className="font-semibold">your AI agent.</em>
             </h2>
           </Reveal>
         </div>
 
         <div className="flex flex-col gap-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">
           <span className="mb-2 font-bold text-ink">Product</span>
-          <Link href="/#demo" className="transition-colors duration-200 hover:text-ink">
-            See it
+          <Link href="/#how" className="transition-colors duration-200 hover:text-ink">
+            How it works
           </Link>
-          <Link href="/#triggers" className="transition-colors duration-200 hover:text-ink">
-            Triggers
+          <Link href="/#build" className="transition-colors duration-200 hover:text-ink">
+            Build
           </Link>
-          <Link href="/#connect" className="transition-colors duration-200 hover:text-ink">
-            Connect
+          <Link href="/#byo" className="transition-colors duration-200 hover:text-ink">
+            Bring your own
           </Link>
           <Link href="/directory" className="transition-colors duration-200 hover:text-ink">
             Directory

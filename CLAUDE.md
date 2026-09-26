@@ -28,13 +28,11 @@ scheduled runs, multi-day work, BYOK. **"Mid-run human approval" shipped 23 Sep 
 *customer* approval (`end-user-approval.ts`): on a customer's instance every tool that can act
 carries the SDK's `needsApproval`, deny-by-default, and the customer answers Allow / Deny /
 Always in their chat. The old builder-side `RunAgentApprovalWorkflow` (a teammate permission)
-is deleted, and `run_agent` over MCP is owner/admin only. **The landing page was rewritten to the pivot on
-21 Sep 2026** and is now two acts: value first (what your agent already has, the customer's
-own dashboard playing itself, the two months you are not building, one button), then the
-machinery it used to open on. **Act two was cut to fit on 22 Sep 2026** — the eleven-tile
-capability grid (which opened on "Durable memory"), the workflow-comparison table, and
-every remaining promise of team memory are gone, and every section now opens with one
-shared `SectionHead`. Every other customer-facing surface was already correct
+is deleted, and `run_agent` over MCP is owner/admin only. **The landing page was rewritten again on
+26 Sep 2026** from the owner's picks across three drawn directions: "Monetise your AI agent"
+hero, a print-run press, then four steps on one rail (customers, build, bring your own,
+what it costs) sharing `StoryStep`, and the "Your turn" close. It never names the runs
+allowance and never says "100%" without our $2 beside it. Every other customer-facing surface was already correct
 (checked 15 Sep 2026, not assumed: `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP
 tool descriptions). Full detail: `contexts/KB.md` Part 3, which is the page word for
 word, and Part 2 → "What the pivot does to this codebase".
@@ -368,8 +366,9 @@ rules below — both closed, not up for reinterpretation.
   turn. One grant covers images and documents; only the image half carries the
   vision-model caveat, and the toggle says so.
 - **The price on `/` is imported from `lib/pricing.ts`, and the word is ACTIVE, never
-  PAYING** (21 Sep 2026). `PricingSection` names Stranded's own price for the first
-  time - $2 per active end user, 10,000 runs included, $0.01 after. **There is NO free
+  PAYING** (21 Sep 2026). `PricingSection` names Stranded's own price - $2 per active
+  end user - and, since 26 Sep 2026, deliberately NOT the 10,000 included runs or the
+  $0.01 after them (owner: those live on the bill and the pricing tab). **There is NO free
   credit** (owner, 23 Sep 2026 - the $5 "welcome credit" was never theirs and is removed) -
   and every figure is read from the module the builder's bill is computed from, so a
   founder changing the price changes the page by changing it. "Paying" is not a fact we

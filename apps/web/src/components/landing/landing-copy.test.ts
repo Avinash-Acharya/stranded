@@ -62,26 +62,34 @@ describe("the landing page after the pivot", () => {
     expect(findingsFor(/#features/)).toEqual([]);
   });
 
-  it("prices runs, because runs are what the meter counts", () => {
-    // `consumeRun` decrements once per answered turn. Nothing in the
-    // product measures a customer's hours, so an hours-shaped promise here
-    // would be a number no invoice could produce.
+  it("names our price from lib/pricing and never the runs allowance", () => {
+    // Owner, 26 Sep 2026: the included runs are for the builder's bill and
+    // the pricing tab (where a tier is capped at them), not for this page.
+    // The one number this page does name is imported, so changing the price
+    // changes the page.
     const pricing = RENDERED.find(([f]) => f === "PricingSection.tsx");
     expect(pricing).toBeDefined();
-    expect(pricing![1]).toMatch(/runs a month/);
-    expect(pricing![1]).not.toMatch(/hours?\s+(a|per)\s+(month|customer)/i);
+    expect(pricing![1]).toMatch(/PRICE_PER_ACTIVE_END_USER_CENTS/);
+    expect(findingsFor(/INCLUDED_RUNS_PER_MONTH|runs a month|10,000/)).toEqual([]);
   });
 
-  it("opens every section with the one shared head", () => {
-    // Two hand-rolled spellings of the eyebrow block, with different margins
+  it("never says 100% without our fee beside it", () => {
+    // "We say 100% revenue but say we take $2" (owner, 26 Sep 2026). Said
+    // apart they read as a contradiction, so a section that claims the
+    // whole payment must also say what we bill, and from where.
+    for (const [file, text] of RENDERED.filter(([, t]) => /(?<!% )100%(?= of|")/.test(t))) {
+      expect(`${file}: ${/PRICE_PER_ACTIVE_END_USER_CENTS/.test(text)}`).toBe(`${file}: true`);
+    }
+  });
+
+  it("hangs every step of the story off the one shared step", () => {
+    // Two hand-rolled spellings of a section head, with different margins
     // and breakpoints, is what "consistent" meant before. The rule is only
-    // real if a new section cannot quietly add a third.
-    const sections = RENDERED.filter(([f]) =>
-      /^(CustomerDemo|Value|ThreeLines|Pricing|Builder|Triggers|Connect)Section\.tsx$/.test(f),
-    );
-    expect(sections).toHaveLength(7);
-    for (const [file, text] of sections) {
-      expect(`${file}: ${text.includes("<SectionHead")}`).toBe(`${file}: true`);
+    // real if a new step cannot quietly add a second.
+    const steps = RENDERED.filter(([f]) => /^(Customers|Build|Byo|Pricing)Section\.tsx$/.test(f));
+    expect(steps).toHaveLength(4);
+    for (const [file, text] of steps) {
+      expect(`${file}: ${text.includes("<StoryStep")}`).toBe(`${file}: true`);
     }
   });
 

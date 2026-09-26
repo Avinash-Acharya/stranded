@@ -1,72 +1,100 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowDown, Package, Store, type LucideIcon } from "lucide-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { GeometricBg, Mark, Reveal } from "./HarmonyComponents";
+import { GeometricBg, hand, Reveal } from "./HarmonyComponents";
 
-// THE HEADLINE IS THE NAME (21 Sep 2026, second pass).
+// THE HEADLINE IS THE VERB (26 Sep 2026, the "D" rewrite).
 //
-// It was "Your agent / already has / ___" with the third line rotating
-// through customers, logins, a paywall, receipts. The rotation was the wrong
-// kind of clever: a visitor reads one frame of it, and the frame they land on
-// decides what the product sounds like. What replaced it is the plainest
-// thing a hero can say - the name, at full size - with the entire claim moved
-// into the sentence under it, where a reader can take it in one pass.
+// It was the name, "Stranded Agents", with the claim moved into the sentence
+// underneath. The owner's pick from three drawn directions was "Monetise your
+// AI agent": it says who this is for (somebody who already has an agent) and
+// what they get (paid) before a visitor has read anything else. "Monetise"
+// carries the page's highlighter because it is the word a builder would
+// repeat to somebody else.
 //
-// THE GLYPH ROW IS THE PRODUCT'S OWN FACE. It was three lucide outlines
-// (triangle, square, circle) at 16px, which was a generic "modern brutalist"
-// tell and said nothing about what is being sold. These are the same
-// blobatars the app draws for every agent, on real `agentSeed` addresses, at
-// a size somebody actually sees - so the first mark on the page is the thing
-// a customer meets on their own dashboard. They float, gently and out of
-// phase (`.hero-float` in globals.css, stood down under reduced motion): the
-// package's own idle already breathes and blinks, and this is only the
-// drift that keeps the row from reading as three stickers.
+// THE NAME IS PENCILLED IN rather than set in the line. "Monetise your
+// stranded AI agent" is the joke and the positioning at once - the agent that
+// works on your laptop and has nowhere to go - but a headline that has to be
+// parsed around a proper noun is a worse headline. So it is a proofreader's
+// insertion: a caret in the gap and the word written underneath, drawn after
+// the line has landed. Everything in that note is sized in em, so it scales
+// with the headline at every breakpoint rather than being re-placed per
+// screen. It is aria-hidden; the heading a screen reader gets is the plain
+// one.
 //
-// AND THEY WEAR THE OLD SHAPES (22 Sep 2026). blobatar's vocabulary has a
-// triangle, a boxy and a round in it, so the row can be the same three
-// silhouettes the page has always opened on and still be the product's own
-// mark rather than a stock icon set. The shape is pinned rather than seeded
-// because that is the one thing about these three faces that is a
-// composition decision - see SHAPE_TRAIT, and note that nothing in the app
-// may do this.
+// THE THREE FACES AND THE THREE RINGS stay from the page this replaced -
+// the owner asked for both by name. The faces wear the old silhouettes
+// (SHAPE_TRAIT; nothing in the app may pin a shape) and the rings are
+// GeometricBg unchanged.
 const FACES = [
   { seed: agentSeed("northwind", "lease-review"), traits: SHAPE_TRAIT.triangle },
   { seed: agentSeed("cadence", "weekly-digest"), traits: SHAPE_TRAIT.boxy },
   { seed: agentSeed("harbour", "inbox-triage"), traits: SHAPE_TRAIT.round },
 ];
 
+// Two analogies a builder already understands, said once. They were pills,
+// and pills under a headline read as filter chips somebody could click.
+const ANALOGIES: { icon: LucideIcon; title: string; line: string }[] = [
+  { icon: Package, title: "Dropshipping for agents", line: "You sell, we fulfil." },
+  { icon: Store, title: "Shopify for agents", line: "Your store, your checkout." },
+];
+
+function StrandedInsert() {
+  return (
+    <span className="relative">
+      {" "}
+      <span aria-hidden className="pointer-events-none absolute left-1/2 top-[0.99em] h-0 w-0">
+        <svg
+          viewBox="0 0 160 80"
+          fill="none"
+          className="absolute left-[-1.45em] top-0 h-[0.8em] w-[1.6em] overflow-visible text-[var(--accent)]"
+        >
+          <path
+            className="lp-draw"
+            pathLength={1}
+            d="M132 17 Q139 9 145 1 Q151 9 158 17"
+            stroke="currentColor"
+            strokeWidth={2.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            className="lp-draw"
+            pathLength={1}
+            d="M88 50 C 108 58, 136 50, 144 22"
+            stroke="currentColor"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+          />
+        </svg>
+        <span
+          // Its own em is 0.42 of the headline's, hence the larger offsets.
+          className={`lp-pop absolute left-[-4.75em] top-[0.62em] rotate-[-6deg] text-[0.42em] leading-none tracking-normal text-[var(--accent)] ${hand.className}`}
+        >
+          stranded
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export function HeroSection() {
   return (
-    <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden border-[12px] border-[var(--page-bg)] bg-[var(--page-bg)] text-ink">
-      <div className="pointer-events-none fixed inset-0 z-30 m-3 rounded-md border border-ink/12" />
-
+    <section className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-[var(--page-bg)] px-4 pb-20 pt-28 text-center text-ink md:pt-32">
       <GeometricBg />
 
-      <div className="z-10 flex w-full flex-col items-center space-y-8 px-4 text-center">
-        {/* Open beta, said once and said first. It is above the glyph row
-            rather than in the footnote at the bottom of the hero because a
-            visitor deciding whether this is production-ready is deciding it
-            in the first two seconds, and a caveat found later reads as one
-            that was hidden. The accent square is the only hue in the hero;
-            /terms carries the same fact at length, in a warn-toned box. */}
+      <div className="relative z-10 flex w-full flex-col items-center">
         <Reveal delay={100}>
-          <span className="inline-flex items-center gap-2 rounded-full border border-ink/25 px-3 py-1.5 font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-ink/70 md:text-[10px]">
-            <span className="h-1 w-1 bg-[var(--accent)]" />
-            Open beta
-          </span>
-        </Reveal>
-
-        <Reveal delay={200}>
           <div className="flex items-end justify-center gap-5 md:gap-8">
             {FACES.map(({ seed, traits }, i) => (
               <span
                 key={seed}
                 className="hero-float"
                 // Out of phase and at slightly different speeds, so the row
-                // drifts rather than marching. Inline because three values
-                // is not a stylesheet.
+                // drifts rather than marching.
                 style={{ animationDelay: `${i * 1.4}s`, animationDuration: `${7 + i}s` }}
               >
                 <LiveBlobatar
@@ -80,69 +108,57 @@ export function HeroSection() {
           </div>
         </Reveal>
 
-        <Reveal delay={400} className="w-full">
-          <h1 className="mx-auto flex w-full max-w-4xl flex-col items-center text-[15vw] font-thin uppercase leading-[0.85] tracking-tight md:text-[10vw]">
-            <span className="block">Stranded</span>
-            <span className="block font-normal italic">Agents</span>
+        <Reveal delay={250} className="w-full">
+          <h1 className="mt-8 pb-[0.75em] text-[13vw] font-light leading-[0.98] tracking-[-0.045em] sm:text-7xl md:text-8xl lg:text-[108px]">
+            <span className="lp-mark font-semibold">Monetise</span>
+            <br />
+            your
+            <StrandedInsert />
+            AI agent.
           </h1>
         </Reveal>
 
-        <Reveal delay={600}>
-          {/* The only body-weight sans above the fold - this is the line that
-              makes the hero legible as a product page rather than a poster,
-              and since the headline stopped making the claim it is also the
-              only place the claim is made. Two marks, no more: what you do
-              (build and list, no code) and what you get (all of it).
-              CUT TO ONE SENTENCE (22 Sep 2026): the second half listed
-              sign-in, paywall, dashboard, model key and gateway, which is
-              act one's job - the window two screens down SHOWS the first
-              three, and §4 prices them. A hero that also lists them is the
-              page making its argument twice before the reader has scrolled
-              once. */}
-          <p className="mx-auto max-w-2xl text-base font-light leading-relaxed text-ink/70 md:text-lg">
-            Build and list your commercial vertical AI agents <Mark>with no code</Mark> while
-            you keep <Mark>100% of the revenue</Mark>.
+        <Reveal delay={400} className="flex w-full flex-col items-center">
+          {/* "You build none of it" was here and was wrong (owner, 26 Sep
+              2026): the builder builds the agent, which is the one part
+              that is theirs. What they do not build is everything a
+              stranger needs before paying for it. */}
+          <p className="max-w-[720px] text-lg leading-relaxed text-muted-foreground md:text-xl">
+            You build the agent and share one link. Every customer signs in, pays you on your
+            own checkout and gets a private copy of it. We run all of that.
           </p>
 
-          <div className="pointer-events-auto mx-auto mt-10 flex w-full max-w-sm flex-col items-center gap-5 md:mt-12 md:max-w-none md:flex-row md:justify-center md:gap-10">
-            {/* Hand-rolled rather than the themed Button so it can carry the
-                landing page's own weight and tracking. It runs on --ink /
-                --paper, so it inverts with the page like everything else -
-                the landing page no longer opts out of the theme system. */}
-            <Link href="/signup" className="w-full md:w-auto">
-              <span className="block w-full rounded-md border border-ink bg-ink px-10 py-4 text-center font-mono text-xs font-bold uppercase tracking-widest text-paper transition-colors duration-200 hover:bg-transparent hover:text-ink md:text-sm">
-                Start free
-              </span>
-            </Link>
-
-            {/* Points DOWN, not away. The next screen is the customer's own
-                dashboard playing itself, which is the one thing that makes
-                the sentence above concrete - and a visitor who is not ready
-                for /signup is ready for that. Log in lives in the navbar. */}
-            <a
-              href="#demo"
-              className="font-mono text-xs uppercase tracking-[0.15em] text-ink/60 transition-colors duration-200 hover:text-ink"
+          <div className="mt-9 flex w-full max-w-sm flex-col gap-3 sm:w-auto sm:max-w-none sm:flex-row">
+            <Link
+              href="/signup"
+              className="inline-flex h-[52px] items-center justify-center rounded-md bg-ink px-8 text-[15px] font-medium text-paper transition-opacity hover:opacity-85"
             >
-              See what your customer gets &darr;
+              Start free
+            </Link>
+            <a
+              href="#how"
+              className="inline-flex h-[52px] items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-6 text-[15px] text-ink transition-colors hover:border-ink/40"
+            >
+              See a copy ship
+              <ArrowDown className="h-4 w-4" strokeWidth={1.75} />
             </a>
+          </div>
+
+          <div className="mt-14 grid w-full max-w-2xl grid-cols-1 gap-5 text-left sm:grid-cols-2 sm:gap-0 sm:divide-x sm:divide-ink/15">
+            {ANALOGIES.map(({ icon: Icon, title, line }) => (
+              <div key={title} className="flex items-center gap-4 sm:px-8">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-ink/15 bg-paper">
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={1.5} />
+                </span>
+                <span className="text-sm leading-snug">
+                  <span className="block font-semibold">{title}</span>
+                  <span className="text-muted-foreground">{line}</span>
+                </span>
+              </div>
+            ))}
           </div>
         </Reveal>
       </div>
-
-      {/* Your model, your connections, flat price - the BYO and anti-meter
-          points, stated once, quietly.
-          Positioning lives on the Reveal itself: its translateY transform makes
-          it a containing block, so an absolute child would anchor to it, not
-          to the section. */}
-      <Reveal
-        delay={800}
-        className="pb-safe absolute bottom-6 left-0 right-0 z-20 flex justify-center px-6 md:bottom-10"
-      >
-        <p className="text-center font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground md:text-[11px] md:tracking-[0.3em]">
-          Bring your own model <span className="mx-2 text-ink/25">·</span> Your own MCP servers
-          <span className="mx-2 text-ink/25">·</span> Your own payment gateway
-        </p>
-      </Reveal>
     </section>
   );
 }

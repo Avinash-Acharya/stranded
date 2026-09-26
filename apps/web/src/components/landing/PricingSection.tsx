@@ -1,197 +1,141 @@
 "use client";
 
-import { Boxes, Container, Globe } from "lucide-react";
-import { Reveal, SectionHead } from "./HarmonyComponents";
-import {
-  INCLUDED_RUNS_PER_MONTH,
-  PRICE_PER_ACTIVE_END_USER_CENTS,
-  PRICE_PER_RUN_CENTS,
-} from "@/lib/pricing";
+import { PRICE_PER_ACTIVE_END_USER_CENTS } from "@/lib/pricing";
+import { hand, Reveal, StoryStep, useReveal } from "./HarmonyComponents";
 
-const ACCENT = "var(--accent)";
+// STEP FOUR: WHAT STRANDED COSTS, told from the builder's side (owner,
+// 26 Sep 2026).
+//
+// Every earlier version drew OUR bill - a price, an allowance, a chart of
+// what we take as customers grow - and the owner's note on the last one was
+// that it only made us look bad. The question a builder is actually asking is
+// what one customer is worth to THEM, so that is the chart: three prices a
+// builder might set, and the same thin sliver of ours under each. The number
+// that grows is theirs.
+//
+// "100% OF YOUR PRICE" AND "OUR $2" ARE ALWAYS SAID TOGETHER. Said apart they
+// read as a contradiction (owner, 26 Sep 2026: "we say 100% revenue but say
+// we take 2usd") - so the section states the distinction outright: the
+// customer's payment goes to the builder's own checkout, whole, and our fee
+// is a separate bill against their prepaid wallet.
+//
+// THE RUNS ALLOWANCE IS NOT ON THIS PAGE any more (owner, 26 Sep 2026). It is
+// on the builder's own bill and in the pricing tab, where a tier is capped at
+// the included runs and the per-run price is named beside the field.
+//
+// "ACTIVE", NEVER "PAYING", and "nothing until somebody turns up", never
+// "until you get paid" - both for the reason lib/pricing.ts gives: we cannot
+// observe who paid a builder, only who used the agent.
+const ours = PRICE_PER_ACTIVE_END_USER_CENTS / 100;
+const PRICES = [10, 30, 100];
+const TOP = PRICES[PRICES.length - 1];
 
-// THE ONLY PLACE ON THE PAGE THAT NAMES OUR OWN PRICE (21 Sep 2026).
-//
-// There deliberately was no pricing section until today, and the reason given
-// was that a table of tiers is not what this page is for. That is still true
-// and this is not a table of tiers - there are no tiers. It is one number
-// and one included allowance.
-//
-// TWO CELLS CAME OUT ON 22 SEP 2026, and neither for space. The welcome
-// credit is gone entirely (23 Sep 2026: Stranded gives no free credit). And
-// "0% of what your customers pay you" was the
-// page's fourth telling of one fact: the hero says it, the demo captions say
-// it, and the number strip says it twice over. A fact repeated four times
-// reads as the only fact there is.
-//
-// EVERY NUMBER HERE IS IMPORTED, never typed. The landing copy rules say a
-// number on this page has to be one another surface commits to, and the
-// surface that commits to these is the builder's own bill - same module, same
-// constants, so a founder changing the price changes this section by changing
-// it. `pricing-parity.test.ts` already guards the other copy of them.
-//
-// WHY "ACTIVE" AND NOT "PAYING", which is the version everybody would rather
-// read. Because "paying" is not a fact we can observe: money never flows
-// through Stranded, so everything we know about who paid a builder arrives
-// from a webhook that builder configured on a processor account they own.
-// Quoting a price against it would be quoting against a number the customer
-// controls. `lib/pricing.ts` has the long version, and this section must
-// never soften "active" into "paying" to make the sentence nicer - the bill
-// would then say something the page does not.
-//
-// AND WHY THE BIG SENTENCE IS "NOTHING UNTIL SOMEBODY TURNS UP" RATHER THAN
-// "nothing until you get paid". The first is true and structural: the bill is
-// a count of people, so a month with nobody in it has no per-user line, and
-// the included runs cover the building. The second is a promise about the
-// builder's revenue, which we cannot see and therefore cannot condition a
-// price on. Do not upgrade the claim.
-const perUser = (PRICE_PER_ACTIVE_END_USER_CENTS / 100).toFixed(0);
-const perRun = (PRICE_PER_RUN_CENTS / 100).toFixed(2);
-const includedRuns = INCLUDED_RUNS_PER_MONTH.toLocaleString("en-US");
+function Fact({ tone, big, title, body }: { tone: "ok" | "accent"; big: string; title: string; body: string }) {
+  const color = tone === "ok" ? "text-[var(--ok)]" : "text-[var(--accent)]";
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-5">
+      <span className={`w-[124px] shrink-0 text-5xl font-light leading-none tracking-[-0.04em] ${color}`}>{big}</span>
+      <div>
+        <p className="text-[15px] font-semibold">{title}</p>
+        <p className="mt-1 text-sm leading-normal text-muted-foreground">{body}</p>
+      </div>
+    </div>
+  );
+}
 
 export function PricingSection() {
+  // The bars grow when the chart scrolls in. Reduced motion is handled in
+  // CSS rather than read here, so the server and the first client render
+  // agree on the markup.
+  const [ref, drawn] = useReveal<HTMLUListElement>();
+
   return (
-    <section
+    <StoryStep
       id="pricing"
-      className="border-b border-ink/15 bg-[var(--page-bg)] px-4 py-16 text-ink sm:px-6 md:py-20 lg:px-8"
+      n="04"
+      label="What Stranded costs"
+      headline={
+        <>
+          Charge $10 or $100.
+          <br />
+          <em>Our ${ours} never moves.</em>
+        </>
+      }
+      lead="Your listing, your price. Ours is flat, and it is a separate bill."
     >
-      <div className="mx-auto max-w-6xl">
-        <Reveal>
-          <SectionHead
-            eyebrow="What Stranded costs"
-            lead="One number. No tiers, no seats, no minimum."
-            className="mb-6 md:mb-8"
-          />
-        </Reveal>
-
-        {/* THE CONCLUSION LEADS (22 Sep 2026). It used to close the block,
-            under the price and three facts, which is the wrong order for the
-            one thing a visitor is actually afraid of: that a price exists
-            before a customer does. Answer that first and the number below it
-            is read as information rather than as a bill. */}
-        <Reveal delay={50}>
-          <div className="mb-6 flex flex-col gap-4 border-t border-ink/15 pt-6 md:mb-8 md:flex-row md:items-baseline md:justify-between md:gap-10">
-            <div>
-              <p
-                className="font-mono text-[10px] font-bold uppercase tracking-[0.14em]"
-                style={{ color: ACCENT }}
-              >
-                Nothing up front
-              </p>
-              <p className="mt-2 text-xl font-light leading-tight tracking-tight md:text-2xl">
-                You pay nothing until somebody turns up.
-              </p>
-            </div>
-
-            <p className="text-[13px] font-light leading-snug text-ink/50 md:max-w-lg md:text-right md:text-sm">
-              The bill is a count of people, so a month with no customers has no bill - and
-              the included runs cover the months you spend building. Nobody buys capacity
-              here and hopes to fill it. A cost only exists once a customer does, which is
-              the same customer paying you, in full, on your own gateway.
+      <Reveal delay={100}>
+        <div className="mt-10 grid overflow-hidden rounded-lg border border-ink/15 bg-paper shadow-raise lg:grid-cols-2">
+          <div className="flex flex-col gap-6 border-b border-ink/15 p-6 md:p-7 lg:border-b-0 lg:border-r">
+            <Fact
+              tone="ok"
+              big="100%"
+              title="of your price goes to you"
+              body="Your customer pays on your own checkout, into your own Stripe. We never hold the card and never take a percentage."
+            />
+            <Fact
+              tone="accent"
+              big={`$${ours}`}
+              title="a month per customer, to us"
+              body="For each customer who used your agent that month, from your prepaid Stranded wallet."
+            />
+            <p className="mt-auto border-t border-ink/15 pt-4 text-sm font-medium">
+              You pay nothing until somebody turns up.
             </p>
           </div>
-        </Reveal>
 
-        <Reveal delay={100}>
-          <div className="grid grid-cols-1 gap-px bg-ink/12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
-            {/* THE NUMBER, at display size. The unit is deliberately tiny
-                beside it: the thing a visitor has to carry away is "two
-                dollars", and a unit set at the same weight turns the whole
-                line into a formula they have to read rather than a price
-                they have already read. */}
-            <div className="flex flex-col justify-between gap-6 bg-[var(--page-bg)] p-5 md:p-7">
-              <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
-                01
-              </span>
-
-              <p className="flex items-baseline gap-2">
-                <span
-                  className="text-[18vw] font-thin leading-[0.8] tracking-tighter sm:text-[12vw] lg:text-[7vw]"
-                  style={{ color: ACCENT }}
-                >
-                  ${perUser}
-                </span>
-                <span className="font-mono text-[11px] uppercase leading-tight tracking-[0.12em] text-ink/45">
-                  / active user
-                  <br />/ month
-                </span>
-              </p>
-
-              <p className="text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                Counted once for each person who actually ran your agent that month. Not per
-                seat, not per token, not per tool you connect.
-              </p>
-            </div>
-
-            {/* THE ALLOWANCE, set as a claim rather than as a footnote to
-                the price: it is the second number on this page a builder has
-                to be able to hold. It counts RUNS because that is what the
-                meter counts - `consumeRun` in the agent Worker decrements
-                once per answered turn, and nothing anywhere measures
-                a customer's hours. If that unit ever changes it changes in
-                `lib/pricing.ts` and `billable-runs.ts` first, and this
-                sentence follows it. */}
-            <div className="flex flex-col justify-center gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-              <span className="flex items-center justify-between gap-4">
-                <Boxes strokeWidth={1.25} className="h-7 w-7 shrink-0" />
-                <span className="font-mono text-[10px] leading-none tracking-[0.1em] text-ink/25">
-                  02
-                </span>
-              </span>
-
-              <p className="text-2xl font-light leading-tight tracking-tight md:text-3xl">
-                <strong className="font-medium">{includedRuns} runs a month</strong>, included
-                on every team.
-              </p>
-
-              <p className="text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                A run is one message your agent answers. Two agents on a ten-minute schedule, running
-                all month, still sit inside this. Past it, ${perRun} a run.
-              </p>
-            </div>
-
-            {/* ADD-ONS. One exists, and it is honest about why it is not just
-                switched on: a container bills for every second it is awake,
-                including the sixty it idles after the program finished (see
-                apps/agent/src/sandbox-access.ts), so it is granted per team
-                rather than offered and capped. Browser access sits beside it
-                as the contrast - same tier of capability, no add-on, because
-                a page read is bounded by how long a page takes to load. */}
-            <div className="grid grid-cols-1 gap-px bg-ink/12 lg:col-span-2 sm:grid-cols-2">
-              <div className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-                <span className="flex items-center justify-between gap-4">
-                  <Container strokeWidth={1.25} className="h-7 w-7 shrink-0" />
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/40">
-                    Coming soon
+          <div className="p-6 md:p-7">
+            <p className="text-[15px] font-semibold">What one customer is worth to you, a month</p>
+            <ul ref={ref} className="mt-7 flex flex-col gap-5">
+              {PRICES.map((price, i) => (
+                <li key={price} className="relative flex items-center gap-4">
+                  <span className="w-[92px] shrink-0 whitespace-nowrap text-sm text-muted-foreground">
+                    Charge <span className="font-semibold text-ink">${price}</span>
                   </span>
-                </span>
-                <p className="text-xl font-light leading-tight tracking-tight">Code execution</p>
-                <p className="mt-auto text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                  Your agent writes a program and runs it in a real container - not a
-                  calculator, not a snippet evaluator. It bills for every second the container
-                  is awake, so it will be granted per team on request rather than left running
-                  for everyone.
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-3 bg-[var(--page-bg)] p-5 md:p-7">
-                <span className="flex items-center justify-between gap-4">
-                  <Globe strokeWidth={1.25} className="h-7 w-7 shrink-0" />
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-ink/40">
-                    Coming soon
+                  <div className="flex h-7 flex-1 overflow-hidden rounded-sm bg-sunken">
+                    <span className="h-full shrink-0 bg-[var(--accent)]" style={{ width: `${(ours * 100) / TOP}%` }} />
+                    <span
+                      className={`h-full origin-left bg-[var(--ok)] transition-transform duration-700 ease-out motion-reduce:scale-x-100 ${
+                        drawn ? "scale-x-100" : "scale-x-0"
+                      }`}
+                      style={{ width: `${((price - ours) * 100) / TOP}%`, transitionDelay: `${i * 180}ms` }}
+                    />
+                  </div>
+                  <span className="w-[72px] shrink-0 text-right text-sm">
+                    <span className="font-semibold">${price - ours}</span>{" "}
+                    <span className="text-muted-foreground">yours</span>
                   </span>
-                </span>
-                <p className="text-xl font-light leading-tight tracking-tight">Browser access</p>
-                <p className="mt-auto text-[13px] font-light leading-snug text-ink/50 md:text-sm">
-                  Read a page as markdown, pull fields out of it, screenshot it - or let the
-                  agent drive a real Chrome through a sign-in and a form. Two rungs, switched
-                  on per agent.
-                </p>
-              </div>
+                  {price === TOP && (
+                    <span
+                      aria-hidden
+                      className={`absolute right-1 top-full mt-1 hidden rotate-[-4deg] items-end gap-0.5 text-[22px] leading-none text-[var(--accent)] md:flex ${hand.className}`}
+                    >
+                      all yours
+                      <svg viewBox="0 0 24 24" className="mb-2 h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                        <path className="lp-draw" pathLength={1} d="M3 21 C 10 19, 14 13, 14 3" />
+                        <path d="M10 7 L14 3 L18 7" />
+                      </svg>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-2 border-t md:mt-10 border-ink/15 pt-4 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[var(--ok)]" />
+                Yours, in your Stripe
+              </span>
+              <span className="inline-flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[var(--accent)]" />
+                Our ${ours}, from your wallet
+              </span>
+              <span className="basis-full">
+                Before your own model tokens and payment fees, which stay on your accounts, at cost.
+              </span>
             </div>
           </div>
-        </Reveal>
-      </div>
-    </section>
+        </div>
+      </Reveal>
+    </StoryStep>
   );
 }
