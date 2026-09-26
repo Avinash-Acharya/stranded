@@ -1208,9 +1208,16 @@ export function AgentChat({
                 const prev = windowedMessages[i - 1];
                 const prevAt = prev ? times[prev.id] : undefined;
                 const newDay = at !== undefined && (prevAt === undefined ? i === 0 : !isSameDay(prevAt, at));
-                const text = m.parts
-                  .filter((p) => p.type === "text")
-                  .map((p) => p.text ?? "")
+                const textParts = m.parts.filter((p) => p.type === "text").map((p) => p.text ?? "");
+                // An attached document is its own text part, fenced for the
+                // model (agent/src/document-upload.ts). Its sender sees the
+                // file's name, not the fence (26 Sep 2026).
+                const docNames =
+                  m.role === "user"
+                    ? textParts.flatMap((t) => DOCUMENT_FENCE.exec(t)?.[1] ?? [])
+                    : [];
+                const text = textParts
+                  .filter((t) => m.role !== "user" || !DOCUMENT_FENCE.test(t))
                   .join("");
                 return (
                   <div key={m.id} className="flex flex-col gap-2">
@@ -1220,6 +1227,15 @@ export function AgentChat({
                          right, the time tucked into its corner. */
                       <div className="flex flex-col items-end gap-1.5">
                         <MessageFiles message={m} align="end" />
+                        {docNames.map((name, j) => (
+                          <span
+                            key={`${m.id}-doc-${j}`}
+                            className="flex max-w-[85%] items-center gap-2 rounded-md bg-card px-2.5 py-1.5 text-[13px] text-foreground shadow-raise"
+                          >
+                            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+                            <span className="truncate">{name}</span>
+                          </span>
+                        ))}
                         {text && (
                           <div className="max-w-[85%] rounded-lg rounded-br-xs bg-foreground px-3.5 pb-1.5 pt-2.5 text-[15px] leading-relaxed text-background">
                             <ChatMarkdown text={text} />
@@ -1305,6 +1321,9 @@ export function AgentChat({
  * right-aligned bubble and the agent's is a full-width answer, and the
  * thumbnails have to hang off whichever edge that row is on.
  */
+/** The opening marker of a fenced document, capturing its file name. */
+const DOCUMENT_FENCE = /^--- BEGIN ATTACHED DOCUMENT: (.+?) \(quoted material/;
+
 function MessageFiles({ message, align }: { message: ChatMessage; align: "start" | "end" }) {
   const files = message.parts.filter((p) => p.type === "file" && typeof p.url === "string");
   if (files.length === 0) return null;
