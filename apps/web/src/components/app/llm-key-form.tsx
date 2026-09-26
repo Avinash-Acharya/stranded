@@ -156,6 +156,7 @@ export function LlmKeyForm({
   method = "POST",
   showNameField = false,
   initialName = "",
+  fixedName,
   providerLocked = false,
 }: {
   initialProvider?: LlmProvider;
@@ -171,6 +172,9 @@ export function LlmKeyForm({
   method?: "POST" | "PATCH";
   showNameField?: boolean;
   initialName?: string;
+  /** Sent as `name` without drawing the field: the setup chat's "Change model
+   *  or key" names the new config after the agent it is for. */
+  fixedName?: string;
   // Live-caught (Aug 2026): PATCH /api/team/llm-configs/:id (rotating an
   // existing config's key) re-validates against the credential's own
   // *stored* provider (server.ts's own comment: "against the credential's
@@ -273,7 +277,7 @@ export function LlmKeyForm({
     const res = await fetch(endpoint, {
       method,
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(showNameField ? { name, ...fields } : fields),
+      body: JSON.stringify(showNameField ? { name, ...fields } : fixedName ? { name: fixedName, ...fields } : fields),
       signal: AbortSignal.timeout(30_000),
     }).catch(() => null);
     const data = ((await res?.json().catch(() => null)) ?? {
@@ -401,7 +405,7 @@ export function LlmKeyForm({
           {loadingModels ? "Loading…" : "Load models"}
         </Button>
         {!models && !modelsError && (
-          <span className="font-mono text-[11px] text-muted-foreground">
+          <span className="text-[13px] text-muted-foreground">
             Then pick which one your agents use.
           </span>
         )}

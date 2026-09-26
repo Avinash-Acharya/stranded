@@ -110,8 +110,21 @@ function ErrorLine({ text }: { text: string | null }) {
 /** The one card with no model behind it: the agent cannot think until it has
  *  a key, so this step is scripted. It is the same key form as Keys, so the
  *  builder picks the provider, the model and the effort themselves. */
-export function BrainCard({ onSaved }: { onSaved: (model: string) => void }) {
+export function BrainCard({
+  onSaved,
+  forAgent,
+}: {
+  onSaved: (model: string) => void;
+  /** Changing the brain of one agent (the setup chat's way back). Without it
+   *  the key lands in the org's default slot, which is right for a team's
+   *  first key but re-brained every agent on that slot when used to fix one
+   *  (26 Sep 2026: a new agent on a named key with a dead key kept failing,
+   *  and its siblings on the default slot silently changed model). So a
+   *  change saves a config named after this agent and points it there. */
+  forAgent?: { name: string; title: string };
+}) {
   const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   if (done) {
     return (
@@ -127,11 +140,24 @@ export function BrainCard({ onSaved }: { onSaved: (model: string) => void }) {
     <SetupCardFrame icon={<Sparkles className="h-4 w-4" />} title="Give me a brain">
       <LlmKeyForm
         submitLabel="Connect"
-        onSaved={(_id, model) => {
+        {...(forAgent ? { endpoint: "/api/team/llm-configs", fixedName: forAgent.title } : {})}
+        onSaved={async (id, model) => {
+          if (forAgent && id) {
+            const res = await fetch(`/api/team/agent/${encodeURIComponent(forAgent.name)}/config`, {
+              method: "PATCH",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ llmCredentialId: id }),
+            }).catch(() => null);
+            if (!res?.ok) {
+              setError("The key saved, but this agent could not be switched to it. Try again.");
+              return;
+            }
+          }
           setDone(model ?? "your model");
           onSaved(model ?? "");
         }}
       />
+      <ErrorLine text={error} />
     </SetupCardFrame>
   );
 }

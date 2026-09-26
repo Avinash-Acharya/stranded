@@ -636,10 +636,11 @@ export function AgentSetupChat({
             {/* The way back (24 Sep 2026): once the brain step is done it is
                 gone, and a key that saves fine can still fail every turn (a
                 rate-limited free model) - the rest of setup needs a working
-                model, so this is the only way forward. Saving replaces the
-                same default slot. */}
+                model, so this is the only way forward. It saves a config for
+                THIS agent and points the agent at it (see BrainCard). */}
             {changingBrain && (
               <BrainCard
+                forAgent={{ name: agentName, title }}
                 onSaved={(model) => {
                   setChangingBrain(false);
                   setTurnError(null);
