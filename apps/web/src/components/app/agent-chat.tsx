@@ -1167,8 +1167,10 @@ export function AgentChat({
           <div ref={scrollRef} onScroll={onTranscriptScroll} className="flex-1 overflow-y-auto">
             {/* THE STAGE: the face, pinned. It fades into the transcript
                 rather than sitting on a bar, so the conversation scrolls up
-                under it instead of stopping at a rule. */}
-            <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-75% to-transparent px-4 pb-6 pt-4">
+                under it instead of stopping at a rule. Solid behind its own
+                text, with the fade hanging below it: a fade across the whole
+                block let messages show through the name (26 Sep 2026). */}
+            <div className="sticky top-0 z-20 flex flex-col items-center bg-[var(--page-bg)] px-4 pb-3 pt-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-[var(--page-bg)] after:to-transparent">
               <LiveBlobatar seed={face} size={92} pinned={pinned} />
               <p className="mt-2 text-[15px] font-semibold leading-tight text-foreground">{title}</p>
               <p className="mt-1 flex h-[18px] items-center gap-1.5 text-[13px] leading-tight text-muted-foreground">

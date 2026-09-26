@@ -534,7 +534,7 @@ export function AgentSetupChat({
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned and big enough to read, and the
               rail under it. */}
-          <div className="sticky top-0 z-20 flex flex-col items-center bg-gradient-to-b from-[var(--page-bg)] from-80% to-transparent px-4 pb-5 pt-4">
+          <div className="sticky top-0 z-20 flex flex-col items-center bg-[var(--page-bg)] px-4 pb-3 pt-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-[var(--page-bg)] after:to-transparent">
             <div ref={faceRef} className={cn("relative z-10", !landed && "invisible")}>
               <div className={cn("relative", !birth && "motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]")}>
                 <Ripple burst={burst} />

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
-import { actorDisplayName, ActorLabel, useTeamMembers } from "@/components/app/actor-label";
+import { actorDisplayName, ActorLabel, END_USER_ACTOR, useTeamMembers } from "@/components/app/actor-label";
 import { AppShell, EmptyState, PageBody, PageHeader } from "@/components/app/app-shell";
 import { Button, LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -206,7 +206,12 @@ export default function ActivityPage() {
   const actorOptions = useMemo(() => {
     return (facets?.actors ?? []).map((id) => ({
       id,
-      label: id === "scheduler" ? "Scheduled runs" : (actorDisplayName(id, members) ?? id),
+      label:
+        id === "scheduler"
+          ? "Scheduled runs"
+          : id === END_USER_ACTOR
+            ? "Customers"
+            : (actorDisplayName(id, members) ?? id),
     }));
   }, [facets, members]);
 

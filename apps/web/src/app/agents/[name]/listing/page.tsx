@@ -319,8 +319,8 @@ function ListingTab({
               <p className="text-[13px] text-muted-foreground">
                 {picked.length === 0
                   ? reusingDemo
-                    ? "keeping the recorded demo"
-                    : "pick the messages to show"
+                    ? "Keeping the recorded demo"
+                    : "Pick the messages to show"
                   : `${picked.length} of ${MAX_DEMO_TURNS} picked`}
               </p>
               {picked.length > 0 && (
@@ -362,7 +362,7 @@ function ListingTab({
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="mb-1 block text-[12px] text-muted-foreground">
-                        {turn.role === "user" ? "you asked" : "it answered"}
+                        {turn.role === "user" ? "You asked" : "It answered"}
                       </span>
                       <span className="block text-[13px] leading-relaxed text-foreground/80">
                         {turn.text.length > 240 ? `${turn.text.slice(0, 240)}…` : turn.text}
@@ -377,7 +377,7 @@ function ListingTab({
 
         {listing && listing.demo.length > 0 && (
           <div className="mt-6">
-            <SectionHeader label="What is published now" />
+            <SectionHeader label={published ? "What is published now" : "The demo in your draft"} />
             <div className="space-y-3 rounded-lg border border-border-strong bg-sunken p-4">
               {listing.demo.map((turn) => (
                 <div key={turn.id} className={turn.role === "user" ? "text-right" : "text-left"}>

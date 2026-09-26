@@ -34,7 +34,7 @@ const EXTRACTOR_ACTOR = "extractor";
 // than against the person, so there is nothing here to resolve and nothing a
 // builder could correlate between two runs - which is the point. Rendered as
 // a badge so it reads as a category, not as a user whose name failed to load.
-const END_USER_ACTOR = "end_user";
+export const END_USER_ACTOR = "end_user";
 
 // Fetched once per page via useTeamMembers below, not per-row - a team's
 // member list is small and doesn't change mid-session, so there's no reason
