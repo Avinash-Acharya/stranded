@@ -257,7 +257,7 @@ function SubscriptionCard({ row }: { row: SubscriptionRow }) {
         >
           Manage
         </LinkButton>
-        {row.portalUrl && isCancellable(row) && (
+        {row.portalUrl && isCancellable(row) && !row.cancelled && (
           <LinkButton
             href={row.portalUrl}
             variant="ghost"
