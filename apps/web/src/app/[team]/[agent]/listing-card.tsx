@@ -41,7 +41,7 @@ export function clamp(text: string, max: number): string {
   const cut = text.slice(0, max);
   const lastSpace = cut.lastIndexOf(" ");
   const kept = lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut;
-  return `${kept.trimEnd()}…`;
+  return `${kept.trimEnd().replace(/[,;:.]+$/, "")}…`;
 }
 
 /**
@@ -240,7 +240,7 @@ export function ListingCard(d: ListingCardData) {
               color: MUTED,
             }}
           >
-            {clamp(d.blurb, long ? 44 : 90)}
+            {clamp(d.blurb, long ? 44 : 76)}
           </div>
         )}
         {d.facts.length > 0 && (
