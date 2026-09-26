@@ -162,14 +162,30 @@ export async function POST(
     }).catch(() => {});
   }
 
-  if (result.outcome === "applied" && result.revoke) {
-    const revoked = await pushRevoke(env, endpoint.organizationId, result.agentName, result.endUserId);
+  // A refund takes runs away, and a failed push answers 503 for the same
+  // reason a failed grant does: the redelivery is the retry, and the ledger
+  // hands a duplicate refund back with its payer so this runs again.
+  // Answering 200 here (until 27 Sep 2026) left a refunded customer spending.
+  const revoke =
+    result.outcome === "applied" && result.revoke
+      ? { endUserId: result.endUserId, agentName: result.agentName }
+      : result.outcome === "duplicate"
+        ? result.revoke
+        : undefined;
+  if (revoke) {
+    const revoked = await pushRevoke(
+      env,
+      endpoint.organizationId,
+      revoke.agentName,
+      revoke.endUserId,
+      verified.event.occurredAt.getTime(),
+    );
     if (!revoked.ok) {
       await recordDelivery(env.DB, {
         id: endpoint.id,
         error: `Recorded the refund but could not remove the customer's runs: ${revoked.error}`,
       });
-      return done("applied", "recorded, meter update pending");
+      return Response.json({ status: result.outcome, detail: "recorded, meter update pending" }, { status: 503 });
     }
   }
 

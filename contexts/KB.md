@@ -1605,6 +1605,13 @@ if they come back:
   `cus_`/`sub_`. Builders need do nothing; `customer_creation=always` on the link (API
   or CLI) adds a `cus_` and lets that buyer into the customer portal, which finds people
   by their Customer's email.
+- *A refund never took runs away, until 27 Sep 2026.* `revokeAllowances` wrote
+  `SET used = granted`, but the column is `runs`, so every revoke threw in TeamDO; and a
+  failed revoke push answered 200, so Stripe never retried it. The ledger said "revoked"
+  while the customer kept spending. Now: the column is right (with a test), a failed
+  revoke answers 503 like a failed grant, a redelivered refund carries its payer so the
+  retry revokes, and the revoke only takes grants recorded before the refund happened -
+  a retry days later must not take a pack bought since.
 
 Also from that test: the empty customer chat greets with the listing `description` before
 the instructions' first line (which the setup chat writes as "You are..."); an attached

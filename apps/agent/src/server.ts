@@ -11305,7 +11305,8 @@ export default {
       if ((body as { revoke?: unknown }).revoke === true) {
         const who = typeof body.endUserId === "string" ? body.endUserId.trim() : "";
         if (!who) return Response.json({ error: "endUserId is required" }, { status: 400 });
-        await team.revokeAllowance(who, name);
+        const before = (body as { before?: unknown }).before;
+        await team.revokeAllowance(who, name, typeof before === "number" && Number.isFinite(before) ? before : undefined);
         return Response.json({ ok: true, revoked: true });
       }
       const grantKey = typeof body.grantKey === "string" ? body.grantKey.trim() : "";

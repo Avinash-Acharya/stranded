@@ -139,6 +139,8 @@ export async function pushRevoke(
   organizationId: string,
   agentName: string,
   endUserId: string,
+  /** Epoch ms of the refund; grants recorded after it are kept. */
+  before: number,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  return callAgent(env, organizationId, agentName, "allowance", { revoke: true, endUserId });
+  return callAgent(env, organizationId, agentName, "allowance", { revoke: true, endUserId, before });
 }

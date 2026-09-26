@@ -477,11 +477,20 @@ export function dropAgentAllowances(sql: SqlTaggedTemplate, agentName: string): 
  * Take away everything one customer has left on one agent (23 Sep 2026), after
  * the builder refunded them or lost a chargeback. Marks every grant spent
  * rather than deleting it, so the customer's dashboard still shows what they
- * had and used.
+ * had and used. The column is `runs`: this said `granted` until 27 Sep 2026,
+ * so every refund threw at the Durable Object and took nothing away.
  */
-export function revokeAllowances(sql: SqlTaggedTemplate, endUserId: string, agentName: string): void {
+export function revokeAllowances(
+  sql: SqlTaggedTemplate,
+  endUserId: string,
+  agentName: string,
+  /** Epoch ms of the refund: only grants recorded by then are taken. A
+   *  refund's delivery is retried for days, and a retry must not take a pack
+   *  the customer bought after it. */
+  before: number = Number.MAX_SAFE_INTEGER,
+): void {
   sql`
-    UPDATE end_user_allowance SET used = granted
-    WHERE end_user_id = ${endUserId} AND agent_name = ${agentName}
+    UPDATE end_user_allowance SET used = runs
+    WHERE end_user_id = ${endUserId} AND agent_name = ${agentName} AND created_at <= ${before}
   `;
 }

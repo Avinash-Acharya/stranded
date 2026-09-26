@@ -11,6 +11,7 @@ import {
   readBalance,
   recordGrant,
   refundRun,
+  revokeAllowances,
   runWasBillable,
   summariseAllowance,
   type AllowanceGrant,
@@ -467,5 +468,29 @@ describe("runWasBillable", () => {
 
   it("charges an abort, because the model call was already paid for", () => {
     expect(runWasBillable("aborted")).toBe(true);
+  });
+});
+
+describe("revoking after a refund", () => {
+  it("leaves one customer nothing on that agent and touches nobody else", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "a" }), NOW);
+    recordGrant(sql, grant({ grantKey: "b", runs: 50, expiresAt: null }), NOW);
+    recordGrant(sql, grant({ grantKey: "c", endUserId: "u2" }), NOW);
+    recordGrant(sql, grant({ grantKey: "d", agentName: "other" }), NOW);
+    revokeAllowances(sql, "u1", "triage");
+    expect(readBalance(sql, WHO, NOW)).toMatchObject({ granted: 150, remaining: 0 });
+    expect(readBalance(sql, { endUserId: "u2", agentName: "triage" }, NOW).remaining).toBe(100);
+    expect(readBalance(sql, { endUserId: "u1", agentName: "other" }, NOW).remaining).toBe(100);
+  });
+
+  // A refund's delivery is retried for days; the retry must not take a pack
+  // bought after the refund happened.
+  it("spares a grant recorded after the refund", () => {
+    const sql = makeSql();
+    recordGrant(sql, grant({ grantKey: "old" }), NOW);
+    recordGrant(sql, grant({ grantKey: "new", runs: 50 }), NOW + DAY);
+    revokeAllowances(sql, "u1", "triage", NOW + 1000);
+    expect(readBalance(sql, WHO, NOW + DAY).remaining).toBe(50);
   });
 });

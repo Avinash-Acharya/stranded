@@ -68,8 +68,9 @@ export type ApplyOutcome =
       revoke?: boolean;
     }
   /** `grant` is the grant this event already made, handed back so the route
-   *  can push it again: a redelivery is how a push that failed gets retried. */
-  | { outcome: "duplicate"; grant?: GrantPush }
+   *  can push it again: a redelivery is how a push that failed gets retried.
+   *  `revoke` is the same for a refund - taking runs away is idempotent. */
+  | { outcome: "duplicate"; grant?: GrantPush; revoke?: { endUserId: string; agentName: string } }
   | { outcome: "unmatched"; reason: string }
   | { outcome: "ignored"; reason: string };
 
@@ -121,6 +122,35 @@ function lookupKeys(event: NormalizedEvent, provider: string): string[] {
   if (event.providerPaymentId) keys.push(`${provider}:pi:${event.providerPaymentId}`);
   if (event.providerCustomerId) keys.push(`${provider}:cus:${event.providerCustomerId}`);
   return keys;
+}
+
+/** The payer an event belongs to, through the binding their first checkout
+ *  wrote - most specific key first. */
+async function findBinding(
+  d1: D1Database,
+  organizationId: string,
+  provider: string,
+  event: NormalizedEvent,
+): Promise<{ endUserId: string; agentName: string; planId: string | null } | null> {
+  const db = drizzle(d1, { schema });
+  for (const key of lookupKeys(event, provider)) {
+    const [row] = await db
+      .select({
+        endUserId: schema.payerBinding.endUserId,
+        agentName: schema.payerBinding.agentName,
+        planId: schema.payerBinding.planId,
+      })
+      .from(schema.payerBinding)
+      .where(
+        and(
+          eq(schema.payerBinding.organizationId, organizationId),
+          eq(schema.payerBinding.lookupKey, key),
+        ),
+      )
+      .limit(1);
+    if (row) return row;
+  }
+  return null;
 }
 
 /** Names the PERIOD rather than the message, so two different events covering
@@ -253,7 +283,12 @@ export async function applyEvent(
   const db = drizzle(d1, { schema });
 
   if (!(await claimEvent(d1, params))) {
-    return { outcome: "duplicate", grant: await existingGrant(d1, grantKeyFor(event, provider)) };
+    const refunded = event.type === "refunded" ? await findBinding(d1, organizationId, provider, event) : null;
+    return {
+      outcome: "duplicate",
+      grant: await existingGrant(d1, grantKeyFor(event, provider)),
+      ...(refunded ? { revoke: { endUserId: refunded.endUserId, agentName: refunded.agentName } } : {}),
+    };
   }
 
   const settle = async (outcome: ApplyOutcome): Promise<ApplyOutcome> => {
@@ -368,26 +403,7 @@ export async function applyEvent(
     }
   } else {
     const keys = lookupKeys(event, provider);
-    for (const key of keys) {
-      const [row] = await db
-        .select({
-          endUserId: schema.payerBinding.endUserId,
-          agentName: schema.payerBinding.agentName,
-          planId: schema.payerBinding.planId,
-        })
-        .from(schema.payerBinding)
-        .where(
-          and(
-            eq(schema.payerBinding.organizationId, organizationId),
-            eq(schema.payerBinding.lookupKey, key),
-          ),
-        )
-        .limit(1);
-      if (row) {
-        binding = row;
-        break;
-      }
-    }
+    binding = await findBinding(d1, organizationId, provider, event);
     // THE FIRST PAYMENT AFTER A FREE TRIAL. The trial named a tier without
     // paying for it, and that name is a string the buyer could have edited, so
     // this payment has to cover the tier before the binding becomes real -

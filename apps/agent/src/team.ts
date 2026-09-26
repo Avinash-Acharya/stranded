@@ -2182,9 +2182,9 @@ export class TeamDO extends Agent<Env> {
    * the gap between them is worth one free run per browser tab.
    */
   /** See `revokeAllowances`: a refund or a lost dispute on this customer. */
-  async revokeAllowance(endUserId: string, agentName: string): Promise<void> {
+  async revokeAllowance(endUserId: string, agentName: string, before?: number): Promise<void> {
     this.ensureReady();
-    revokeAllowances(this.sql.bind(this), endUserId, agentName);
+    revokeAllowances(this.sql.bind(this), endUserId, agentName, before);
   }
 
   async consumeRun(input: {
