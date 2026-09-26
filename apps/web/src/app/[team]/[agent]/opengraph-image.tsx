@@ -35,11 +35,14 @@ import { ListingCard } from "./listing-card";
 //
 // THE FONTS ARE OUR OWN ASSETS, FETCHED FROM OUR OWN ORIGIN. satori reads
 // woff and not woff2, and a Worker has no filesystem, so the four faces this
-// card uses are committed under `public/og-fonts/` and fetched over whatever
-// host served the request. Same-origin on purpose: a crawler waiting on this
-// image must never be waiting on Google Fonts. If a face cannot be fetched
-// the card still renders in satori's fallback - a plainer picture beats no
-// picture, and a crawler that gets nothing caches the nothing.
+// card uses are committed under `public/og-fonts/` and read through the
+// ASSETS binding. Not over HTTP to our own host: a Worker's fetch to its own
+// custom domain never reaches its assets, so every card rendered in satori's
+// fallback face from the day this shipped until 27 Sep 2026 - no Caveat, no
+// mono, no semibold, and nothing failed loudly. Our own assets on purpose: a
+// crawler waiting on this image must never be waiting on Google Fonts. If a
+// face cannot be read the card still renders in the fallback - a plainer
+// picture beats no picture, and a crawler that gets nothing caches the nothing.
 
 export const runtime = "nodejs";
 // AND IT MUST BE DYNAMIC, for the same reason the page is: every field on
@@ -91,7 +94,10 @@ export async function generateImageMetadata({
 
 async function loadFont(base: string, file: string): Promise<ArrayBuffer | null> {
   try {
-    const res = await fetch(`${base}/og-fonts/${file}`);
+    const url = `${base}/og-fonts/${file}`;
+    // No ASSETS under `next dev`, where a plain fetch to localhost does work.
+    const assets = (await getCloudflareContext({ async: true }).catch(() => null))?.env.ASSETS;
+    const res = assets ? await assets.fetch(url) : await fetch(url);
     if (!res.ok) return null;
     return await res.arrayBuffer();
   } catch {
