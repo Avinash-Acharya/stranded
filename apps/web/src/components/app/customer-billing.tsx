@@ -45,6 +45,9 @@ export type AllowanceView = {
   resetsAt?: number | null;
   everGranted?: boolean;
   planNames?: string[];
+  /** The last thing the processor said was a cancellation or a refund: the
+   *  date is when the paid runs end, not when anything renews. */
+  cancelled?: boolean;
 };
 
 export function agentAllowanceKey(team: string, agent: string) {
@@ -190,6 +193,11 @@ export function BalanceCard({
                 <>
                   Your free runs refill <LocalTime value={allowance.resetsAt} style="date" />.
                   {alsoPack && " The rest do not expire."}
+                </>
+              ) : allowance.cancelled ? (
+                <>
+                  Your plan is cancelled. These runs last until{" "}
+                  <LocalTime value={allowance.resetsAt} style="date" />, and nothing renews.
                 </>
               ) : (
                 <>

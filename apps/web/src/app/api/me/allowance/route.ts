@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { createAuth } from "@/lib/auth";
 import { proxyToEndUserApi } from "@/lib/end-user-proxy";
+import { readBalance } from "@/lib/entitlements";
 import { claimFreeTier, resyncGrants } from "@/lib/free-tier";
 import { findEndUserTeamBySlug } from "@/lib/my-agents";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
@@ -71,6 +72,7 @@ export async function GET(request: Request) {
     metered?: boolean;
     remaining?: number;
     everGranted?: boolean;
+    resetsAt?: number | null;
   } | null;
   if (!body) return Response.json({ error: "unreadable answer" }, { status: 502 });
 
@@ -102,6 +104,18 @@ export async function GET(request: Request) {
         search: { agent },
       });
     }
+  }
+
+  // A CANCELLED PLAN STILL HAS A DATE (27 Sep 2026) - the day its paid runs
+  // run out - and "renews" under it is a promise nobody is going to keep. The
+  // meter never hears about a cancellation; only the ledger does, so it is
+  // read here, and only when there is a date for it to change the meaning of.
+  if (body.metered === true && body.resetsAt) {
+    const { cancelled } = await readBalance(env.DB, {
+      endUserId: relationship.endUserId,
+      agentName: agent,
+    });
+    return Response.json({ ...body, cancelled });
   }
 
   return Response.json(body);
