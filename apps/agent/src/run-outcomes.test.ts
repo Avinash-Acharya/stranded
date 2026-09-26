@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { SqlTaggedTemplate } from "./team-agents";
@@ -376,5 +377,22 @@ describe("getUsageSummary's rating counts", () => {
     const summary = getUsageSummary(sql, { agentName: "agent_default" });
     expect(summary.ratedCount).toBe(1);
     expect(summary.positiveCount).toBe(0);
+  });
+});
+
+// A refused turn runs against a canned model and used to be recorded as a
+// completed run (preview, 26 Sep 2026). onChatResponse is a Durable Object
+// hook, so this reads the source the way mcp-server.test.ts does.
+describe("a refused turn is not a run", () => {
+  const server = readFileSync(new URL("./server.ts", import.meta.url), "utf8");
+  it("beforeTurn marks both refusals", () => {
+    expect(server).toContain('this._refusedReason = "hourly_cap";');
+    expect(server).toContain("this._refusedReason = admission.reason;");
+  });
+  it("onChatResponse returns before recording an outcome", () => {
+    const skip = server.indexOf("if (refusedReason) return;");
+    expect(skip).toBeGreaterThan(-1);
+    expect(server.indexOf("await team.recordRunOutcome({", skip)).toBeGreaterThan(skip);
+    expect(server.lastIndexOf("await team.recordRunOutcome({")).toBeGreaterThan(skip);
   });
 });

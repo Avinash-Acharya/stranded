@@ -3530,6 +3530,13 @@ export class StrandedAgent extends Think<Env> {
   // one that can fail.
   private _consumedGrantKey: string | undefined;
 
+  // Why beforeTurn turned this turn away, if it did. A refusal still runs,
+  // against a canned model, and onChatResponse used to record it as a
+  // completed run: it counted in Analytics, in marketplace ranking and in
+  // the customer's own run history as "Done" (26 Sep 2026). Read and
+  // cleared by onChatResponse, like `_consumedGrantKey`.
+  private _refusedReason: string | undefined;
+
 
 
   private agentMetaReady = false;
@@ -6333,6 +6340,7 @@ ${base}
           properties: { reason: "hourly_cap", audience: this.instanceRef.endUserId !== null ? "customer" : "builder" },
         }),
       );
+      this._refusedReason = "hourly_cap";
       return { model: instanceRunLimitedModel(), stopWhen: loopPolicyStopWhen() };
     }
 
@@ -6409,6 +6417,7 @@ ${base}
           : admission.reason === "out_of_credit"
             ? outOfCreditModel()
             : outOfRunsModel(consumed?.everGranted ?? false);
+      this._refusedReason = admission.reason;
       return { model, stopWhen: loopPolicyStopWhen() };
     }
     // Held for onChatResponse, the only place that learns whether this turn
@@ -8713,6 +8722,8 @@ ${base}
     // inference to anyone willing to press it.
     const consumedGrantKey = this._consumedGrantKey;
     this._consumedGrantKey = undefined;
+    const refusedReason = this._refusedReason;
+    this._refusedReason = undefined;
     if (consumedGrantKey && !runWasBillable(result.status)) {
       const refundTeam = await getAgentByName(this.env.TeamDO, this.instanceRef.teamId);
       const left = await refundTeam.refundRun(consumedGrantKey, {
@@ -8893,7 +8904,8 @@ ${base}
     // every customer turn landed on the scheduler's id, so "how many
     // customers are active" read as one.
     const customerId = this.instanceRef.endUserId;
-    this.ctx.waitUntil(
+    // A refused turn already sent `turn_refused` from beforeTurn.
+    if (!refusedReason) this.ctx.waitUntil(
       captureAnalytics(this.env, "stranded-agent", {
         event: "agent_turn_completed",
         distinctId: customerId !== null ? `eu_${customerId}` : (currentUserId ?? SCHEDULER_ATTRIBUTION),
@@ -8919,8 +8931,9 @@ ${base}
 
     await team.logActivity({
       kind,
-      taskName:
-        scheduledKind === "scheduled"
+      taskName: refusedReason
+        ? `refused: ${refusedReason}`
+        : scheduledKind === "scheduled"
           ? (scheduledTaskName ?? "scheduled")
           : approvedRunKind === "approved"
             ? "run_agent"
@@ -8965,7 +8978,9 @@ ${base}
     // Written for every turn this hook sees (aborted turns already returned
     // above), same "every turn, not just successes" reasoning the analytics
     // capture above already uses - a team whose turns all error looks
-    // identical to a healthy one if only successes are counted.
+    // identical to a healthy one if only successes are counted. A refused
+    // turn is not a run: the model was never called.
+    if (refusedReason) return;
     await team.recordRunOutcome({
       agentName,
       endUserId: this.instanceRef.endUserId,
