@@ -54,7 +54,10 @@ function SettingsForm({
     // resolves to rather than leaving the picker on a value it cannot render.
     config.llmConfigs.some((c) => c.id === config.llmCredentialId)
       ? config.llmCredentialId
-      : (config.llmConfigs[0]?.id ?? ""),
+      : // "llm" is the default slot, which is what the agent actually
+        // runs on when its pointer dangles (resolveLlmCredential). The
+        // first row was a named config it was not using (26 Sep 2026).
+        (config.llmConfigs.find((c) => c.id === "llm")?.id ?? config.llmConfigs[0]?.id ?? ""),
   );
 
   const [saving, setSaving] = useState(false);
