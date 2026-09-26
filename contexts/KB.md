@@ -1576,6 +1576,32 @@ header and a link in the same commit.
 `/org/new` are pages, so `org` came out of `DYNAMIC_PARENTS` in `posthog-browser.ts`.
 Events before that date show both as `/org/:name`.
 
+**What the meter counts, after the 26 Sep 2026 end-to-end test on preview.**
+A run is one answered customer message, and three things found on preview break that
+if they come back:
+
+- *A continuation is the same run.* Think enters `beforeTurn` again with
+  `ctx.continuation === true` when a customer answers an approval card (and after a
+  tool result or a recovery). `admitTurn` took a run on each entry, so one message with
+  one Allow or Deny cost two runs, and a customer whose message took their last run was
+  refused the continuation: Allow did nothing. `admitTurn({ continuation })` still checks
+  suspension and credit but counts nothing, for the customer or for Stranded's bill.
+- *A refused turn is not a run.* A refusal (out of runs, out of credit, suspended, the
+  hourly breaker) runs against a canned model, and `onChatResponse` recorded it as a
+  completed run: it counted in Analytics, in ranking and in `agent_turn_completed`, and the
+  customer's history listed it as Done. `beforeTurn` sets `_refusedReason`; the activity row
+  is labelled `refused: <reason>` and no run outcome or completed-turn event is written.
+- *No sentence promises a refill by payment.* A free tier refills at the start of each
+  period with no payment, and a one-off pack never refills. The out-of-runs reply names no
+  refill; customer Billing says when free runs come back.
+
+Also from that test: the empty customer chat greets with the listing `description` before
+the instructions' first line (which the setup chat writes as "You are..."); an attached
+document shows as a file-name chip in the sender's own bubble while the model still gets
+the fence (`document-fence.test.ts` keeps both apps' marker in step); and a first customer
+page load sends two requests at once, so `registerEndUserInstance` re-checks `hasInstance`
+with no await before its insert.
+
 **The revenue gap this turned up.** Before this change, `settleMonth` ran only when a
 builder opened the billing page. The spend gate counts only the month in progress,
 so any month whose builder never opened that page afterwards was never charged.
