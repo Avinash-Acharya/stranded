@@ -1932,6 +1932,29 @@ an LLM bill, only infra and margin. What is still open:
    withdraws before month end: the accrual is subtracted, but a race with
    turns in flight could slip a few cents.
 
+## Dodo in live mode (26 Sep 2026)
+
+Production `stranded-web` has all four Dodo secrets, set from the owner's live
+API key. Production sets no `DODO_ENVIRONMENT`, so `lib/dodo.ts` talks to
+`live.dodopayments.com`. Preview keeps `test_mode`. Created through the API
+to match the test-mode pair:
+
+- `Stranded credit` (`pdt_0NoRI0WiemRNXtZiVyS9p`): one-time, pay what you
+  want, $5 minimum, $25 suggested. This is `DODO_TOPUP_PRODUCT_ID`.
+- `Stranded auto top-up` (`pdt_0NoRI0YgHOoLcV4BvgWBr`): $0 recurring, monthly,
+  **subscription period 10 years**. This is `DODO_MANDATE_PRODUCT_ID`. Dodo's
+  docs say a subscription expires at the end of its period, and an expired
+  mandate disarms auto top-up. The test-mode product was made with a
+  one-month period, so a preview mandate can lapse after a month.
+- Webhook `ep_3Jrl8zbzO6QkwCGYtwI18WIooBS` to
+  `https://stranded.page/api/hooks/dodo`: payment.succeeded,
+  subscription.active/cancelled/expired/on_hold, refund.succeeded/failed,
+  dispute.accepted/lost. Its secret is `DODO_WEBHOOK_SECRET`. An unsigned
+  POST answers 400, which is the check that the secret is present.
+
+Stranded never sends anyone to Dodo's customer portal. Its return URL in the
+dashboard is set to `/org/billing` for builders who reach it from a Dodo email.
+
 ## A tier grants at most 10,000 runs (owner, 26 Sep 2026)
 
 `validatePlan` refuses a tier above `MAX_GRANT_RUNS`, which is
