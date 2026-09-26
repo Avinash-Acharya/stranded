@@ -18,10 +18,10 @@ export const SITE_SHARE_DESCRIPTION =
   "checkout and gets a private copy of it. We run all of that.";
 /** Bump the version whenever `npm run og` redraws the card: X, Slack,
  *  LinkedIn and Facebook cache an image by its URL, query string included.
- *  `.2` because production served the OLD file under the first 2026-09-26 URL
- *  (Workers Assets ignores the query), so anything that unfurled it holds that. */
+ *  Workers Assets ignores the query, so the old file is served under a new
+ *  version until the deploy lands - share a link only after it has. */
 export const SITE_SHARE_IMAGE = {
-  url: "/og.png?v=2026-09-26.2",
+  url: "/og.png?v=2026-09-27",
   width: 1200,
   height: 630,
   alt: "Monetize your AI agent. You build the agent and share one link; every customer signs in, pays you and gets a private copy of it.",

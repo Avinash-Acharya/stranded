@@ -23,9 +23,8 @@
  *
  * Design: the hero, reduced to a still (redrawn 26 Sep 2026 for the "D"
  * landing - it still said "Sell your agent, not your weekend" and "keep 100%
- * of the revenue", which the page stopped saying). Dark, because the site's
- * default theme is; the dark tokens written out as hex (satori reads no
- * oklch). The hero's three faces, pinned to the same silhouettes and seeds,
+ * of the revenue", which the page stopped saying). Light, always - see the
+ * palette below; the tokens written out as hex (satori reads no oklch). The hero's three faces, pinned to the same silhouettes and seeds,
  * "Monetize your AI agent." with "stranded" pencilled into the gap, and the
  * hero's lead. No "100%" and no runs allowance, the landing's own rules.
  * Fonts are the real Inter, JetBrains Mono and Caveat, fetched as .woff
@@ -76,12 +75,15 @@ async function loadFont(spec) {
   return data;
 }
 
-// The dark tokens from globals.css, converted from oklch.
-const PAGE_BG = "#0a0a0a"; // --page-bg
-const INK = "#e5e5e2"; // --ink
-const MUTED = "#b4aca7"; // --muted-foreground
-const ACCENT = "#6293ff"; // --accent
-const ACCENT_LINE = "rgba(98,147,255,0.4)"; // --accent-line
+// The LIGHT tokens from globals.css, converted from oklch. Always light,
+// whatever the site defaults to (owner, 27 Sep 2026): a card sits in
+// somebody else's feed, most of which is white, and the light hero reads
+// best there.
+const PAGE_BG = "#f4f4f4"; // --page-bg
+const INK = "#000000"; // --ink
+const MUTED = "#5d5752"; // --muted-foreground
+const ACCENT = "#063fec"; // --accent
+const ACCENT_LINE = "rgba(6,63,236,0.35)"; // --accent-line
 
 /** The hero's three faces: same seeds as HeroSection (agentSeed's format),
  *  same SHAPE_TRAIT silhouettes - triangle, boxy, round. */
@@ -100,10 +102,10 @@ function face([seed, shape]) {
   });
 }
 
-/** GeometricBg's rings at their dark-mode alphas (ink/22, /18, /13). */
+/** GeometricBg's rings at their light-mode alphas (ink/10, /8, /5). */
 function ring(size, alpha) {
   return h("div", {
-    style: { position: "absolute", display: "flex", width: size, height: size, borderRadius: size, border: `1px solid rgba(229,229,226,${alpha})` },
+    style: { position: "absolute", display: "flex", width: size, height: size, borderRadius: size, border: `1px solid rgba(0,0,0,${alpha})` },
   });
 }
 
@@ -127,9 +129,9 @@ const card = h(
   h(
     "div",
     { style: { position: "absolute", top: 0, left: 0, width: 1200, height: 630, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" } },
-    ring(1180, 0.16),
-    ring(880, 0.12),
-    ring(600, 0.09),
+    ring(1180, 0.1),
+    ring(880, 0.08),
+    ring(600, 0.05),
   ),
   h(
     "div",

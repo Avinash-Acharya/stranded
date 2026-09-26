@@ -1,5 +1,4 @@
 import { ImageResponse } from "next/og";
-import { blobatar } from "blobatar/blob";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { getPublishedListing } from "@/lib/listings";
 import { listPlansBySlug, planFromLabel } from "@/lib/plans";
@@ -7,6 +6,7 @@ import { listReviewsBySlug, summariseReviews } from "@/lib/reviews";
 import { connectionLabels } from "@/lib/share-copy";
 import { agentSeed } from "@/components/ui/blobatar";
 import { loadListing, requestOrigin } from "./load-listing";
+import { ListingCard } from "./listing-card";
 
 // THE CARD A SHARED LISTING LINK UNFURLS INTO (17 Sep 2026).
 //
@@ -34,7 +34,7 @@ import { loadListing, requestOrigin } from "./load-listing";
 // rather than reasoned about. Do not "simplify" it back to edge.
 //
 // THE FONTS ARE OUR OWN ASSETS, FETCHED FROM OUR OWN ORIGIN. satori reads
-// woff and not woff2, and a Worker has no filesystem, so the two faces this
+// woff and not woff2, and a Worker has no filesystem, so the four faces this
 // card uses are committed under `public/og-fonts/` and fetched over whatever
 // host served the request. Same-origin on purpose: a crawler waiting on this
 // image must never be waiting on Google Fonts. If a face cannot be fetched
@@ -99,44 +99,6 @@ async function loadFont(base: string, file: string): Promise<ArrayBuffer | null>
   }
 }
 
-/** Cut to a whole word at or under `max` characters, with an ellipsis only
- *  when something was actually removed. Satori has no line-clamp, so the
- *  clamp has to be on the string. */
-function clamp(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const cut = text.slice(0, max);
-  const lastSpace = cut.lastIndexOf(" ");
-  const kept = lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut;
-  return `${kept.trimEnd()}…`;
-}
-
-/**
- * THE AGENT'S FACE, AS A BASE64 SVG DATA URI (22 Sep 2026).
- *
- * The card named the agent and said what it cost, but two agents unfurled
- * into two pieces of the same grey typography - and the face is the one
- * thing on this product that already tells them apart at a glance, in the
- * sidebar, on the directory grid and at the top of the listing itself. A
- * link preview that drops it is the only place the agent appears without it.
- *
- * `blobatar/blob` RATHER THAN `blobatar/uri`, which every other call site
- * uses. `blobatarUri` percent-encodes, and satori's data-URI reader is only
- * dependable on the base64 form - so the markup is taken raw here and
- * encoded the way satori wants. Same seed as everywhere else
- * (`agentSeed`), so this is the same creature the page draws, not a second
- * one that happens to look similar.
- *
- * Rendered from the TEAM SLUG AND AGENT NAME IN THE URL even though nothing
- * else on this card may come from there - and that is not a hole in the rule
- * above. A blobatar is a hash of its seed: it carries no text, so there is
- * no arbitrary string to render, and it is only ever drawn on a card that a
- * published listing already filled in.
- */
-function faceUri(teamSlug: string, agentName: string): string {
-  const svg = blobatar(agentSeed(teamSlug, agentName), { size: 512 });
-  return `data:image/svg+xml;base64,${Buffer.from(svg, "utf-8").toString("base64")}`;
-}
-
 export default async function Image({
   params,
 }: {
@@ -190,19 +152,20 @@ export default async function Image({
     : null;
 
   const base = await requestOrigin();
-  const [sans, mono] = await Promise.all([
-    loadFont(base, "inter-400.woff"),
-    loadFont(base, "mono-700.woff"),
-  ]);
-  const fonts = [
-    sans && { name: "Inter", data: sans, weight: 400 as const, style: "normal" as const },
-    mono && {
-      name: "JetBrains Mono",
-      data: mono,
-      weight: 700 as const,
-      style: "normal" as const,
-    },
-  ].filter((font): font is Exclude<typeof font, null | false | undefined> => Boolean(font));
+  const faces = [
+    ["Inter", "inter-400.woff", 400],
+    ["Inter", "inter-600.woff", 600],
+    ["JetBrains Mono", "mono-700.woff", 700],
+    ["Caveat", "caveat-700.woff", 700],
+  ] as const;
+  const fonts = (
+    await Promise.all(
+      faces.map(async ([name, file, weight]) => {
+        const data = await loadFont(base, file);
+        return data && { name, data, weight, style: "normal" as const };
+      }),
+    )
+  ).filter((font): font is Exclude<typeof font, null> => Boolean(font));
 
   // NOTHING PUBLISHED, NOTHING PERSONALISED - and that is a rule about abuse
   // rather than about tidiness.
@@ -225,7 +188,6 @@ export default async function Image({
     listing?.summary ??
     listing?.purpose ??
     (listing ? null : "AI agents you sign in to and use from your own dashboard.");
-  const footer = [listing?.category, priceLabel].filter((x): x is string => Boolean(x));
   // THE DETAILS ROW (25 Sep 2026): what it works with, how it is rated and
   // whether it runs on its own - the questions somebody scrolling past a link
   // asks before they click. Every one is read off the published listing.
@@ -242,125 +204,19 @@ export default async function Image({
 
   return new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          // The product's own light tokens, written out because there is no
-          // stylesheet here to read them from: --page-bg and --ink.
-          backgroundColor: "#f4f4f4",
-          color: "#000000",
-          fontFamily: "Inter",
-          padding: "60px 72px",
-        }}
-      >
-        {/* The publisher's mark, small and at the top - exactly where the
-            listing page itself puts it. The agent's name is this card's
-            title; ours is the line saying who is holding the coats. */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            fontFamily: "JetBrains Mono",
-            fontSize: 19,
-            letterSpacing: 4,
-            color: "#525252",
-          }}
-        >
-          <div style={{ display: "flex" }}>STRANDED</div>
-          <div style={{ display: "flex" }}>{listing ? "AI AGENT" : "DIRECTORY"}</div>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 56 }}>
-        <div style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              display: "flex",
-              fontSize: title.length > 26 ? 60 : 78,
-              lineHeight: 1.04,
-              letterSpacing: -2,
-            }}
-          >
-            {clamp(title, 60)}
-          </div>
-          {operator && (
-            <div style={{ display: "flex", marginTop: 16, fontSize: 30, color: "#525252" }}>
-              by {clamp(operator, 48)}
-            </div>
-          )}
-          {blurb && (
-            <div
-              style={{
-                display: "flex",
-                marginTop: 26,
-                maxWidth: 620,
-                fontSize: 27,
-                lineHeight: 1.45,
-                color: "#3d3d3d",
-              }}
-            >
-              {clamp(blurb, 120)}
-            </div>
-          )}
-          {facts.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 30 }}>
-              {facts.map((fact) => (
-                <div
-                  key={fact}
-                  style={{
-                    display: "flex",
-                    padding: "8px 16px",
-                    border: "1.5px solid #c7c7c7",
-                    borderRadius: 8,
-                    fontSize: 22,
-                    color: "#262626",
-                  }}
-                >
-                  {fact}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-          {listing && (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={faceUri(team, agent)} width={260} height={260} alt="" />
-          )}
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-            borderTop: "2px solid #000000",
-            paddingTop: 20,
-            fontFamily: "JetBrains Mono",
-            fontSize: 21,
-            letterSpacing: 2,
-          }}
-        >
-          {footer.length > 0 ? (
-            footer.map((item, i) => (
-              <div key={item} style={{ display: "flex", gap: 14 }}>
-                {i > 0 && <div style={{ display: "flex", color: "#a3a3a3" }}>/</div>}
-                <div style={{ display: "flex" }}>{item.toUpperCase()}</div>
-              </div>
-            ))
-          ) : (
-            <div style={{ display: "flex" }}>STRANDED.PAGE</div>
-          )}
-          {address && (
-            <div style={{ display: "flex", marginLeft: "auto", fontSize: 18, letterSpacing: 0, color: "#737373" }}>
-              {clamp(address, 52)}
-            </div>
-          )}
-        </div>
-      </div>
+      <ListingCard
+        title={title}
+        operator={operator}
+        blurb={blurb}
+        facts={facts}
+        category={listing?.category ?? null}
+        price={priceLabel}
+        address={address}
+        // A blobatar is a hash of its seed and carries no text, so the URL's
+        // own names are safe here even for an address nobody published - see
+        // the rule above. The generic card gets a fixed creature.
+        seed={listing ? agentSeed(team, agent) : "stranded:directory"}
+      />
     ),
     {
       ...size,
