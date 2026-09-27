@@ -2287,8 +2287,8 @@ What exists for SEO / AEO / GEO, and why each piece is shaped the way it is.
   §11 and the sub-processor table say exactly that, and must change with it. The script loads
   only once a public page is opened; on a private path `ga-disable-<id>` is set, which stops
   every hit including enhanced measurement. Page views are sent by hand without the query
-  string. `GA_MEASUREMENT_ID` in `components/app/google-analytics.tsx` is empty until the owner
-  creates the property; empty means nothing loads. PostHog remains the product analytics.
+  string. `GA_MEASUREMENT_ID` in `components/app/google-analytics.tsx` is `G-0QNCGMG6X2` (property
+  "Stranded", 28 Sep 2026); an empty id means nothing loads. PostHog remains the product analytics.
 - **Content pattern for posts** (GEO research, 27 Sep 2026): a two-sentence answer first,
   question-shaped H2s, one table per comparison, every statistic linked to its primary source
   with a date, an FAQ at the end. Unverifiable numbers stay out - a wrong figure is what gets

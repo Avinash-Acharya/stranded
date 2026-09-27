@@ -17,9 +17,9 @@ import { isTrackablePublicPath } from "@/lib/public-paths";
 // click) that would otherwise report a dashboard URL. Page addresses go
 // without their query string: `?next=`, `?error=` and OAuth `state` live there.
 //
-// Production host only, and nothing at all until the id is filled in.
+// Production host only. Property "Stranded", stream for https://stranded.page.
 // The id is public (it is in every page that loads gtag), so it is a constant.
-export const GA_MEASUREMENT_ID = "";
+export const GA_MEASUREMENT_ID = "G-0QNCGMG6X2";
 
 declare global {
   interface Window {
