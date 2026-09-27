@@ -87,7 +87,7 @@ export function HeroSection() {
       <GeometricBg />
 
       <div className="relative z-10 flex w-full flex-col items-center">
-        <Reveal delay={100}>
+        <Reveal atLoad delay={100}>
           <div className="flex items-end justify-center gap-5 md:gap-8">
             {FACES.map(({ seed, traits }, i) => (
               <span
@@ -108,7 +108,7 @@ export function HeroSection() {
           </div>
         </Reveal>
 
-        <Reveal delay={250} className="w-full">
+        <Reveal atLoad delay={250} className="w-full">
           <h1 className="mt-8 pb-[0.75em] text-[13vw] font-light leading-[0.98] tracking-[-0.045em] sm:text-7xl md:text-8xl lg:text-[108px]">
             <span className="lp-mark font-semibold">Monetize</span>
             <br />
@@ -118,7 +118,7 @@ export function HeroSection() {
           </h1>
         </Reveal>
 
-        <Reveal delay={400} className="flex w-full flex-col items-center">
+        <Reveal atLoad delay={400} className="flex w-full flex-col items-center">
           {/* "You build none of it" was here and was wrong (owner, 26 Sep
               2026): the builder builds the agent, which is the one part
               that is theirs. What they do not build is everything a

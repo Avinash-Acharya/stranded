@@ -363,7 +363,7 @@ export default function ConnectionsPage() {
                           {config.effort ? ` · effort ${config.effort}` : ""}
                         </p>
                         {config.baseURL && (
-                          <p className="mt-1 font-mono text-xs text-muted-foreground/70">{config.baseURL}</p>
+                          <p className="mt-1 font-mono text-xs text-muted-foreground">{config.baseURL}</p>
                         )}
                       </div>
                       <div className="flex items-center gap-2">

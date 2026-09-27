@@ -344,7 +344,7 @@ function Steps({ hasSecret, hasPortal }: { hasSecret: boolean; hasPortal: boolea
     <ol className="space-y-1.5 text-[13px] leading-relaxed text-muted-foreground">
       {steps.map((step, index) => (
         <li key={step} className="flex gap-2">
-          <span className="font-mono text-[11px] text-muted-foreground/70">{index + 1}.</span>
+          <span className="font-mono text-[11px] text-muted-foreground">{index + 1}.</span>
           <span
             className={
               (index === 2 && hasSecret) || (index === 3 && hasPortal)

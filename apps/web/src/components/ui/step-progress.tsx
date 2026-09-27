@@ -71,7 +71,7 @@ export function StepProgress({
                 "flex items-center gap-1.5 text-[12px]",
                 isDone && "text-ok",
                 isCurrent && "font-semibold text-foreground",
-                !isDone && !isCurrent && "text-muted-foreground/60",
+                !isDone && !isCurrent && "text-muted-foreground",
               )}
             >
               <span

@@ -659,7 +659,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <span className="text-[15px] font-medium">{connection.label}</span>
                 {connection.host && (
-                  <span className="font-mono text-[12px] text-foreground/60">
+                  <span className="font-mono text-[12px] text-muted-foreground">
                     {connection.host}
                   </span>
                 )}
@@ -708,21 +708,21 @@ function Reaches({ listing }: { listing: PublicListing }) {
 
       <dl className="grid max-w-2xl grid-cols-1 gap-x-8 gap-y-3 text-[13px] sm:grid-cols-2">
         <div>
-          <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+          <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
             Can be started by
           </dt>
           <dd className="mt-1">{disclosure.triggers.join(", ")}</dd>
         </div>
         {disclosure.schedules.length > 0 && (
           <div>
-            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
               Runs on its own
             </dt>
             <dd className="mt-1 space-y-0.5">
               {disclosure.schedules.map((schedule) => (
                 <div key={schedule.name}>
                   {schedule.name}{" "}
-                  <span className="font-mono text-[12px] text-foreground/60">
+                  <span className="font-mono text-[12px] text-muted-foreground">
                     {schedule.schedule}
                   </span>
                 </div>
@@ -732,7 +732,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
         )}
         {disclosure.tools.length > 0 && (
           <div>
-            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
               Built-in tools
             </dt>
             <dd className="mt-1 font-mono text-[12px]">{disclosure.tools.join(", ")}</dd>
@@ -740,7 +740,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
         )}
         {disclosure.browserAccess !== "off" && (
           <div>
-            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
               Open web
             </dt>
             <dd className="mt-1">
@@ -766,7 +766,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
         )}
         {disclosure.sandbox && (
           <div>
-            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/60">
+            <dt className="font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
               Code execution
             </dt>
             <dd className="mt-1">Runs code in a sandbox with no network access</dd>
@@ -775,7 +775,7 @@ function Reaches({ listing }: { listing: PublicListing }) {
       </dl>
 
       {captured && (
-        <p className="mt-6 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.15em] text-foreground/50">
+        <p className="mt-6 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
           <Server className="h-3.5 w-3.5" strokeWidth={1.5} />
           Read from the agent itself on {captured}
         </p>
@@ -802,7 +802,7 @@ function Instructions({ listing }: { listing: PublicListing }) {
   return (
     <>
       <BandTitle>What it was told to do</BandTitle>
-      <p className="mb-5 max-w-2xl text-[13px] leading-relaxed text-foreground/60">
+      <p className="mb-5 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
         The operator&rsquo;s own instructions to this agent, published in full. They say what it
         is meant to do; the section above says what it can actually reach.
       </p>

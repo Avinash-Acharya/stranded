@@ -436,7 +436,7 @@ function CustomerAgentList({
       {populated.map((team) => (
         <div key={team.slug} className={many ? "mt-2" : undefined}>
           {many && (
-            <p className="mb-0.5 px-5 text-[11px] text-muted-foreground/70">{team.name}</p>
+            <p className="mb-0.5 px-5 text-[11px] text-muted-foreground">{team.name}</p>
           )}
           {team.agents.map((a) => (
             <CustomerAgentListRow

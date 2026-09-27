@@ -424,7 +424,7 @@ function ListingTab({
               <span className={item.done ? "text-foreground/70" : "text-muted-foreground"}>
                 {item.label}
                 {item.optional && !item.done && (
-                  <span className="ml-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground/60">
+                  <span className="ml-2 font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
                     optional
                   </span>
                 )}

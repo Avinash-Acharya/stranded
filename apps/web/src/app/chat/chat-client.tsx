@@ -1050,7 +1050,7 @@ export default function ChatClient() {
                     <span aria-hidden className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
                     <span className="truncate">{stage ?? "Thinking…"}</span>
                     {turnStartedAt !== null && (
-                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
+                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
                         {formatElapsed(Math.max(0, nowTick - turnStartedAt))}
                       </span>
                     )}
@@ -1157,7 +1157,7 @@ export default function ChatClient() {
                       now={nowTick}
                     />
                     {awaitingReply && turnStartedAt !== null && nowTick - turnStartedAt > 30_000 && (
-                      <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                      <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
                         Still working — long tool calls and cold starts can take a minute.
                       </p>
                     )}

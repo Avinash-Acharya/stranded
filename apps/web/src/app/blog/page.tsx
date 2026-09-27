@@ -74,7 +74,7 @@ export default async function BlogIndexPage() {
                     href={`/blog/${post.slug}`}
                     className="group flex flex-col gap-2 py-7 transition-opacity hover:opacity-70 md:flex-row md:items-baseline md:gap-8"
                   >
-                    <time className="shrink-0 font-mono text-[11px] uppercase tracking-[0.12em] text-ink/40 md:w-40">
+                    <time className="shrink-0 font-mono text-[11px] uppercase tracking-[0.12em] text-ink/55 md:w-40">
                       {formatDate(post.publishedAt)}
                     </time>
                     <div className="min-w-0">
@@ -82,7 +82,7 @@ export default async function BlogIndexPage() {
                         {post.title}
                       </h2>
                       {post.excerpt && (
-                        <p className="mt-2 text-[13px] font-light leading-snug text-ink/50 md:text-sm">
+                        <p className="mt-2 text-[13px] font-light leading-snug text-ink/55 md:text-sm">
                           {post.excerpt}
                         </p>
                       )}

@@ -40,13 +40,29 @@ export function Reveal({
   className = "",
   delay = 0,
   duration = 1000,
+  atLoad = false,
 }: {
   children: ReactNode;
   className?: string;
   delay?: number;
   duration?: number;
+  /** Above the fold: the same rise, played by CSS from the first paint.
+   *  The observer version renders at opacity 0 until the page's JavaScript
+   *  has loaded and run, which held the hero's headline - the page's largest
+   *  paint - back to 6.7s on a throttled phone (Lighthouse, 28 Sep 2026). */
+  atLoad?: boolean;
 }) {
   const [ref, isVisible] = useReveal();
+  if (atLoad) {
+    return (
+      <div
+        className={`lp-rise ${className}`}
+        style={{ animationDuration: `${duration}ms`, animationDelay: `${delay}ms` }}
+      >
+        {children}
+      </div>
+    );
+  }
   return (
     <div
       ref={ref}
@@ -97,7 +113,7 @@ export function StoryStep({
   return (
     <section id={id} className="relative scroll-mt-24 lg:grid lg:grid-cols-[176px_40px_minmax(0,1fr)]">
       <div className="flex items-baseline gap-3 lg:block lg:pt-3">
-        <span className="font-mono text-[11px] tracking-[0.16em] text-ink/35">{n}</span>
+        <span className="font-mono text-[11px] tracking-[0.16em] text-ink/55">{n}</span>
         <p className="font-mono text-[11px] font-semibold uppercase leading-[1.7] tracking-[0.16em] text-[var(--accent)] lg:mt-1 lg:max-w-[150px]">
           {label}
         </p>

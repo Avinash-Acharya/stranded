@@ -1179,7 +1179,7 @@ export function AgentChat({
                     <span aria-hidden className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
                     <span className="truncate">{liveLabel}</span>
                     {turnStartedAt !== null && (
-                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground/70">
+                      <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
                         {formatElapsed(elapsed)}
                       </span>
                     )}
@@ -1284,7 +1284,7 @@ export function AgentChat({
                     now={nowTick}
                   />
                   {working && elapsed > LONG_TURN_MS && (
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground/80">
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
                       Still working. This agent can take a while on jobs that involve other
                       services - you can leave this page and come back.
                     </p>

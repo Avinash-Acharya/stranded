@@ -135,12 +135,12 @@ export function TurnSteps({
                 className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
               />
             ) : (
-              <Check className="h-3 w-3 shrink-0 text-muted-foreground/70" aria-hidden />
+              <Check className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
             )}
             <span className={cn("truncate", open ? "text-foreground" : "text-muted-foreground")}>
               {step.label}
             </span>
-            <span className="shrink-0 font-mono tabular-nums text-muted-foreground/60">
+            <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {formatElapsed((step.endedAt ?? now) - step.startedAt)}
             </span>
           </li>
@@ -153,7 +153,7 @@ export function TurnSteps({
             className="inline-block h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent"
           />
           <span className="truncate text-foreground">{stage ?? GENERIC_STAGE}</span>
-          <span className="shrink-0 font-mono tabular-nums text-muted-foreground/60">
+          <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
             {formatElapsed(Math.max(0, now - liveSince))}
           </span>
         </li>

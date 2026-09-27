@@ -95,7 +95,7 @@ export function AgentSwitcher({
               pinned={current?.currentStage ? thinking : undefined}
             />
           )}
-          <span className={cn("truncate", !current && "text-muted-foreground/70")}>{label}</span>
+          <span className={cn("truncate", !current && "text-muted-foreground")}>{label}</span>
           <span
             aria-hidden
             className={cn(

@@ -410,7 +410,7 @@ export function FleetGraph({
               </p>
             )}
             {!overviewError && overview && usedTriggerKinds.length === 0 && (
-              <p className="text-[13px] leading-relaxed text-muted-foreground/70">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 No webhook, email or Slack trigger set up yet. Agents still run on a schedule,
                 in chat, and when a coding agent calls them.
               </p>
@@ -500,21 +500,21 @@ export function FleetGraph({
                       ) : connections ? (
                         <span className="text-warn">No model key connected</span>
                       ) : (
-                        <span className="text-muted-foreground/70">Loading…</span>
+                        <span className="text-muted-foreground">Loading…</span>
                       )}
                     </div>
 
                     {cfg === "loading" && (
-                      <p className="text-[13px] text-muted-foreground/70">Loading schedule…</p>
+                      <p className="text-[13px] text-muted-foreground">Loading schedule…</p>
                     )}
                     {cfg && cfg !== "loading" && cfg !== "error" && (
                       <div className="space-y-1">
                         {cfg.tasks.length === 0 && (
-                          <p className="font-mono text-[11px] text-muted-foreground/70">No scheduled tasks</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">No scheduled tasks</p>
                         )}
                         {cfg.tasks.slice(0, 3).map((t) => (
                           <div key={t.id} className="flex items-center gap-1.5 font-mono text-[11px] text-foreground/70">
-                            <Clock className="h-3 w-3 shrink-0 text-muted-foreground/70" />
+                            <Clock className="h-3 w-3 shrink-0 text-muted-foreground" />
                             <span
                               className={cn(
                                 "h-1.5 w-1.5 shrink-0 rounded-full",
@@ -525,7 +525,7 @@ export function FleetGraph({
                           </div>
                         ))}
                         {cfg.tasks.length > 3 && (
-                          <p className="font-mono text-[11px] text-muted-foreground/70">+{cfg.tasks.length - 3} more</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">+{cfg.tasks.length - 3} more</p>
                         )}
                       </div>
                     )}
@@ -548,7 +548,7 @@ export function FleetGraph({
           {/* Column 3: bucket-A tools (paste-a-key, team-shared) in use */}
           <div className="flex w-48 shrink-0 flex-col justify-center gap-6 2xl:w-56">
             {sortedToolIds.length === 0 && (
-              <p className="font-mono text-xs text-muted-foreground/70">No tools enabled on any agent yet.</p>
+              <p className="font-mono text-xs text-muted-foreground">No tools enabled on any agent yet.</p>
             )}
             {sortedToolIds.map((id) => (
               <div key={id} ref={registerNode(toolNode(id))}>
@@ -579,7 +579,7 @@ export function FleetGraph({
               </p>
             )}
             {sortedVendorIds.length === 0 && !overviewError && (
-              <p className="font-mono text-xs text-muted-foreground/70">No vendors connected on any agent yet.</p>
+              <p className="font-mono text-xs text-muted-foreground">No vendors connected on any agent yet.</p>
             )}
             {sortedVendorIds.map((id) => {
               const usedBy = agents.filter((a) => agentVendors(a.name).some((v) => v.id === id));

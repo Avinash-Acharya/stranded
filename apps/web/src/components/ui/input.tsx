@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 // is a token - an API key, a webhook secret - the call site asks for mono.
 const field = [
   "w-full rounded-md border border-border bg-sunken px-3 py-2",
-  "text-[13px] text-foreground placeholder:text-muted-foreground/70",
+  "text-[13px] text-foreground placeholder:text-muted-foreground",
   "outline-none transition-colors duration-150",
   "hover:border-input focus:border-foreground",
   "focus-visible:outline-none",

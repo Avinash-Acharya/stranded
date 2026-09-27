@@ -739,6 +739,19 @@ body {
    one. The few `opacity: 0` defaults are things in transit (a copy being
    shipped, a coin travelling back) that have no resting place. */
 
+/* The hero's rise: Reveal's fade-up, played by CSS from the first paint so
+   the headline does not wait for JavaScript (see Reveal's `atLoad`). Its
+   duration and delay are set inline. */
+.lp-rise {
+  animation: lp-rise 1s ease-out both;
+}
+@keyframes lp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(2rem);
+  }
+}
+
 /* "Monetize": <Mark>'s bar without its fill (at 108px the fill is a
    slab), swiped once on load. */
 .lp-mark {
@@ -996,6 +1009,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lp-rise,
   .lp-mark,
   .lp-draw,
   .lp-pop,

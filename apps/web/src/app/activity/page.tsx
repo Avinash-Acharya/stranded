@@ -413,7 +413,7 @@ export default function ActivityPage() {
             {e.detail && (
               <p className="text-[13px] leading-relaxed text-foreground/80">{e.detail}</p>
             )}
-            <p className="font-mono text-[11px] text-muted-foreground/70">run {e.run_id}</p>
+            <p className="font-mono text-[11px] text-muted-foreground">run {e.run_id}</p>
           </Card>
         ))}
       </div>
@@ -426,7 +426,7 @@ export default function ActivityPage() {
             </p>
           )}
           {!activityQuery.hasNextPage && !activityQuery.isFetchingNextPage && (
-            <p className="text-[13px] text-muted-foreground/70">
+            <p className="text-[13px] text-muted-foreground">
               End of activity
             </p>
           )}

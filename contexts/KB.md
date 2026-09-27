@@ -2299,6 +2299,22 @@ What exists for SEO / AEO / GEO, and why each piece is shaped the way it is.
   with a date, an FAQ at the end. Unverifiable numbers stay out - a wrong figure is what gets
   quoted back.
 
+## Text contrast floor and the hero's first paint (28 Sep 2026)
+
+- **No text below 4.5:1, in either theme.** Measured (sRGB blend, WCAG formula) on white,
+  `--page-bg` and `--sunken`: `text-muted-foreground/70` is 3.2-3.5:1, `/60` 2.7:1,
+  `text-foreground/60` about 3:1, `text-ink/35` 2.4:1 - all of them were in the product,
+  in the overview cards, the listing page, chat timestamps, input placeholders and the
+  landing's step numbers. They are now solid `text-muted-foreground` (about 7:1) or, on
+  the landing/blog, `text-ink/55` - the lightest ink step that passes. Solid
+  `text-foreground/70` passes (about 5:1) and stays. A faded token is still fine on a
+  decorative `aria-hidden` icon, which is not text.
+- **The hero does not wait for JavaScript.** `Reveal` renders at opacity 0 until an
+  IntersectionObserver fires after hydration, which held the hero headline - the page's
+  largest paint - to 6.7s on a throttled phone. The hero's three Reveals pass `atLoad`,
+  which plays the identical rise as a CSS animation (`.lp-rise`) from the first paint.
+  Below the fold keeps the observer; it is not the LCP. Reduced motion shows it still.
+
 ## Landing page — closed copy decisions (Sep 2026)
 
 `landing.md` is the copy reference; these rules outrank it where they disagree, and they
