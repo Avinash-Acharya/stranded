@@ -400,7 +400,7 @@ colour-coding, and all three are fixable inside the system:
   a rule is structural, and the hard offset shadow on anything sitting on top of the page.
   Before this the dark theme had *two* surface values, which is why everything looked alike.
 
-It runs **light and dark, light by default (8 Sep 2026; was dark by default), with a toggle
+It runs **light and dark, light by default (27 Sep 2026; also 8-21 Sep, dark 21-27 Sep), with a toggle
 on every page** — so never write a
 literal `bg-white` / `text-black` / `#f4f4f4` / `#000`. Product surfaces use the shadcn-style
 tokens (`bg-background`, `text-foreground`, `border-border`); the landing/marketing side uses
@@ -3063,7 +3063,7 @@ Meta description: `You build the agent and share one link. Every customer signs 
 
 **Type (from B):** headlines are sentence case, Inter light, with the second
 half italic semibold. Mono uppercase is for labels only. Every colour is a
-token, so the page follows the theme toggle and the site's dark default.
+token, so the page follows the theme toggle and the site's light default.
 
 **The rules the copy test holds** (`landing-copy.test.ts`): no team memory;
 never promise the builder customers; no dead anchors; our price is imported
@@ -6206,8 +6206,8 @@ vocabulary again, stop — it was a deliberate rejection, not an oversight.
 
 ### Both themes, every page (Sep 2026)
 
-"Light mode only for now" above is spent: the system runs light **and** dark, dark is the
-default, and every page carries a toggle. `ThemeScript` in the root layout puts `.dark` on
+"Light mode only for now" above is spent: the system runs light **and** dark, light is the
+default (27 Sep 2026; dark was 21-27 Sep), and every page carries a toggle. `ThemeScript` in the root layout puts `.dark` on
 `<html>` before first paint (no flash), `ThemeToggle` is the sidebar's labelled switch and
 `ThemeToggleIcon` the bare-icon one for the shells that have no sidebar — Navbar (landing,
 /contact, /terms, /privacy), AuthShell (login, signup, accept-invite, org/new) and the

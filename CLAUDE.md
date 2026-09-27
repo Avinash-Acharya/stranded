@@ -97,10 +97,9 @@ rules below — both closed, not up for reinterpretation.
   the password-reset link. Everything else is in-app (the bell). There is no username any more
   - people are shown by name, then email - and org names are unique (`refuseTakenOrgName`).
   The UI says "org", never "team"; code identifiers still say team.
-- **Dark theme by default** (21 Sep 2026), light supported, a toggle on every page. The default
-  lives in `ThemeScript`, which tests the stored value for `"light"` rather than for `"dark"` -
-  an absent value is a first visit, and reading it as "not dark" is what made light the default
-  before. Never a literal
+- **Light theme by default** (owner, 27 Sep 2026; dark was the default 21-27 Sep), dark
+  supported, a toggle on every page. The default lives in `ThemeScript`, which tests the stored
+  value for `"dark"` - an absent value is a first visit, and it lands on light. Never a literal
   `bg-white`/`text-black`/hex color — use the token system (`--page-bg`, `--ink`, `--paper`,
   shadcn's `bg-background`/`text-foreground`). Status color goes through `text-err`/
   `bg-ok-soft`/etc., never a `text-red-700 dark:text-red-400` literal.

@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
-/* Explicit toggle, not prefers-color-scheme: dark is the default (see
-   ThemeScript in layout.tsx, which sets this class before first paint), and
-   a person can still opt into light from the sidebar toggle regardless of
-   their OS setting. */
+/* Explicit toggle, not prefers-color-scheme: light is the default (27 Sep
+   2026; see ThemeScript in layout.tsx, which sets this class before first
+   paint), and a person can still opt into dark from the toggle regardless
+   of their OS setting. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
@@ -282,7 +282,7 @@
     0 8px 24px oklch(0.147 0.004 49.25 / 10%), 0 2px 6px oklch(0.147 0.004 49.25 / 7%);
 }
 
-/* Dark is the default theme (see ThemeScript) - the same OKLCH scale walked
+/* The dark theme (opt-in since 27 Sep 2026, see ThemeScript) - the same OKLCH scale walked
    the other direction: page canvas darkest, card surfaces stepping up,
    foreground/background inverted so every "invert to system color"
    component (Button, IconChip, the active nav pill) flips correctly for
