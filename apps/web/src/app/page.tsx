@@ -10,9 +10,9 @@ import { Footer } from "@/components/landing/Footer";
 import { SiteJsonLd } from "@/components/landing/site-jsonld";
 
 export const metadata = {
-  title: "Stranded — monetize your AI agent",
+  title: "Stranded — build, sell and monetize your AI agent",
   description:
-    "You build the agent and share one link. Every customer signs in, pays you on your own checkout and gets a private copy of it. Bring your own model key, your own MCP servers and your own payment gateway.",
+    "Build an AI agent and sell it with one link. Every customer signs in, pays you on your own checkout and gets a private copy. Bring your own model key.",
   alternates: { canonical: "/" },
 };
 

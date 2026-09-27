@@ -84,7 +84,7 @@ import { readReviewSummaries } from "@/lib/reviews";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Directory — Stranded",
+  title: "AI agent directory: vertical agents you can use — Stranded",
   description:
     "AI agents you sign in to and use from your own dashboard, each with your own private copy, run by the person who built it.",
   // Absolute via the root layout's `metadataBase`, same as a listing's. This

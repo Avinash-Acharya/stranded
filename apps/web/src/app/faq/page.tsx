@@ -6,7 +6,7 @@ import { isValidElement, type ReactNode } from "react";
 import { serializeJsonLd } from "@/components/directory/listing-jsonld";
 
 export const metadata: Metadata = {
-  title: "FAQ — Stranded",
+  title: "FAQ: selling and using AI agents — Stranded",
   description:
     "The questions builders and their customers actually ask: who pays for what, who can see what, what a run is, and what happens when something runs out.",
   alternates: { canonical: "/faq" },

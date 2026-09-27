@@ -67,7 +67,7 @@ export function Navbar() {
             />
             <Image
               src="/logo.svg"
-              alt="Stranded"
+              alt=""
               width={32}
               height={32}
               className="relative z-10 border-0 outline-none dark:invert"
@@ -155,7 +155,7 @@ export function Navbar() {
               />
               <Image
                 src="/logo.svg"
-                alt="Stranded"
+                alt=""
                 width={24}
                 height={24}
                 className="relative z-10 border-0 outline-none dark:invert"

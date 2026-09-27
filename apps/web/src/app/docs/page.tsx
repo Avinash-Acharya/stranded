@@ -8,9 +8,9 @@ import {
 } from "@/lib/pricing";
 
 export const metadata: Metadata = {
-  title: "Docs — Stranded",
+  title: "Docs: build, price and sell an AI agent — Stranded",
   description:
-    "Everything a builder needs to take an agent from sign-up to a listed, paid, public agent: your model key, the name, the brief, tools, the listing, pricing tiers, going live and the seven ways to wake it.",
+    "How to take an AI agent from sign-up to a listed, paid, public agent: model key, instructions, tools, the listing, pricing tiers and going live.",
   alternates: { canonical: "/docs" },
 };
 

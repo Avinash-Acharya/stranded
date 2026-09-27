@@ -6,8 +6,9 @@ import { Footer } from "@/components/landing/Footer";
 import { listPublishedPosts, type BlogSummary } from "@/lib/blog";
 
 export const metadata: Metadata = {
-  title: "Blog — Stranded",
-  description: "Notes on building, selling and running vertical AI agents.",
+  title: "Blog: building and monetizing AI agents — Stranded",
+  description:
+    "Guides on building, pricing and selling vertical AI agents: pricing models, real numbers, and what it takes to get paying customers.",
   alternates: { canonical: "/blog" },
 };
 

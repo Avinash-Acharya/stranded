@@ -9,18 +9,55 @@ import { SITE_SHARE_IMAGE } from "@/lib/share-copy";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
 import { serializeJsonLd } from "@/components/directory/listing-jsonld";
 
-// A POST'S CARD IS ITS FIRST IMAGE (27 Sep 2026). There is no cover-image
-// column and there does not need to be one: a post that opens with an
-// infographic wants that infographic on the shared link, and one with no
-// image falls back to the site card. Only a site-relative path counts - a
-// hotlinked image is somebody else's to move.
+// A POST'S SHARE CARD (27-28 Sep 2026). No cover-image column: a post names
+// its card in an HTML comment, `<!-- card: /blog/x-card.png -->`, which the
+// renderer drops (`skipHtml`), so it is visible to nobody. Without one, the
+// first image is the card, and without an image, the site card. A 1200x630
+// card is worth naming: a tall infographic is cropped to its middle by every
+// platform that unfurls it. Only site-relative paths count - a hotlinked
+// image is somebody else's to move.
 function coverOf(post: BlogPost): string | null {
-  return post.body.match(/!\[[^\]]*\]\((\/[^)\s]+)\)/)?.[1] ?? null;
+  return (
+    post.body.match(/<!--\s*card:\s*(\/[^\s>]+)\s*-->/)?.[1] ??
+    firstImageOf(post.body)?.split("#")[0] ??
+    null
+  );
+}
+
+function firstImageOf(body: string): string | null {
+  return body.match(/!\[[^\]]*\]\((\/[^)\s]+)\)/)?.[1] ?? null;
+}
+
+// AN IMAGE'S SIZE RIDES IN ITS URL FRAGMENT, `/blog/x.webp#1200x2010`. The
+// fragment never reaches the server, and without width and height the
+// browser cannot reserve the space, so the text below jumps when the image
+// arrives (Lighthouse measured 0.156 CLS on the first post). The first image
+// is the page's largest paint and is fetched first; the rest wait until
+// they are near the viewport.
+function markdownImage(firstSrc: string | null) {
+  return function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+    if (typeof src !== "string") return null;
+    const [path, size] = src.split("#");
+    const [width, height] = (size?.match(/^(\d+)x(\d+)$/) ?? []).slice(1).map(Number);
+    const first = src === firstSrc;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- markdown images are static files, sized above
+      <img
+        src={path}
+        alt={alt ?? ""}
+        width={width}
+        height={height}
+        loading={first ? "eager" : "lazy"}
+        fetchPriority={first ? "high" : "auto"}
+        decoding="async"
+      />
+    );
+  };
 }
 
 export const dynamic = "force-dynamic";
 
-// THE BODY IS RENDERED WITH NO CUSTOM COMPONENT MAP, on purpose. It sits
+// THE BODY IS RENDERED WITH ONE CUSTOM COMPONENT, the image above, on purpose. It sits
 // inside `.legal-content`, which already styles h2/h3/p/ul/li/a/code/table
 // for the Terms and the Privacy page - so the markdown inherits the house
 // prose style by being in the right box, and there is no second definition
@@ -133,7 +170,13 @@ export default async function BlogPostPage({ params }: { params: Promise<{ slug:
           <strong>{post.excerpt}</strong>
         </p>
       )}
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{post.body}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        components={{ img: markdownImage(firstImageOf(post.body)) }}
+      >
+        {post.body}
+      </ReactMarkdown>
     </LegalShell>
   );
 }

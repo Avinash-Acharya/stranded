@@ -2279,10 +2279,15 @@ What exists for SEO / AEO / GEO, and why each piece is shaped the way it is.
 - **`/llms.txt`** is a static file in `public/`. It carries the key facts in words an answer
   engine can quote - $2 per active end user, money never flows through us, BYOK. Keep it in
   step with `lib/pricing.ts` by hand.
-- **A blog post's og:image is its first site-relative markdown image** (`coverOf`), so a post
-  that opens with an infographic unfurls with it. Infographics are HTML in
-  `apps/web/scripts/infographics/`, rendered to `public/blog/*.png` with headless Chrome
-  (command in the file's header) - so an image needs a deploy, the post text does not.
+- **A blog post's share card is named in an HTML comment** at the top of the body,
+  `<!-- card: /blog/x-card.png -->` (1200x630), else its first site-relative image, else the
+  site card. The renderer runs with `skipHtml`, so the comment is invisible - and any other
+  HTML in a body is dropped rather than shown as text. **Body images carry their size in the
+  URL fragment**, `![alt](/blog/x.webp#1200x2010)`: without width and height the first post
+  measured 0.156 CLS. The first image is fetched eagerly at high priority (it is the LCP).
+  Infographics are HTML in `apps/web/scripts/infographics/`, rendered to PNG with headless
+  Chrome (command in the file's header), then `sharp` (already installed) makes the 1200px
+  WebP for the body and the 1200x630 card crop. An image needs a deploy; post text does not.
 - **Google Analytics runs on public pages only, with cookies** (owner, 27 Sep 2026). /privacy
   §11 and the sub-processor table say exactly that, and must change with it. The script loads
   only once a public page is opened; on a private path `ga-disable-<id>` is set, which stops
