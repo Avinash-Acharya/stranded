@@ -2258,6 +2258,42 @@ to matter when writing code:
   the model cannot emit it) **and** the create branch is gone from `propose-config-card.tsx`.
   Re-adding either half re-arms the whole failure.
 
+## Search, answer engines and Google Analytics (27 Sep 2026)
+
+What exists for SEO / AEO / GEO, and why each piece is shaped the way it is.
+
+- **robots.txt names the AI crawlers** (OAI-SearchBot, ChatGPT-User, GPTBot, Claude-SearchBot,
+  Claude-User, ClaudeBot, PerplexityBot, Perplexity-User, Google-Extended, Applebot-Extended)
+  in the SAME group as `*`. A crawler that finds its own name obeys only that group, so a
+  separate `Allow: /` group would have opened the app's private prefixes to it. The private
+  prefixes live in `lib/public-paths.ts`, shared with Google Analytics.
+- **Cloudflare AI Crawl Control overrides robots.txt at the edge.** On 27 Sep 2026 it answered
+  403 to GPTBot, ClaudeBot, PerplexityBot, Perplexity-User, CCBot and Amazonbot, which meant
+  Perplexity could not cite the site at all. Owner's call: allow all AI crawlers. That is a
+  dashboard setting (Security -> AI Crawl Control), not code - check it before assuming GEO
+  work is reaching anyone: `curl -A "PerplexityBot/1.0" https://stranded.page/faq`.
+- **Structured data**: Organization / WebSite / SoftwareApplication on `/`, SoftwareApplication +
+  BreadcrumbList per listing, **BlogPosting + BreadcrumbList per post**, **FAQPage on /faq**
+  (built from the same nodes the page renders, via `textOf`). Google no longer shows FAQ rich
+  results for a site like this; the graph is for answer engines.
+- **`/llms.txt`** is a static file in `public/`. It carries the key facts in words an answer
+  engine can quote - $2 per active end user, money never flows through us, BYOK. Keep it in
+  step with `lib/pricing.ts` by hand.
+- **A blog post's og:image is its first site-relative markdown image** (`coverOf`), so a post
+  that opens with an infographic unfurls with it. Infographics are HTML in
+  `apps/web/scripts/infographics/`, rendered to `public/blog/*.png` with headless Chrome
+  (command in the file's header) - so an image needs a deploy, the post text does not.
+- **Google Analytics runs on public pages only, with cookies** (owner, 27 Sep 2026). /privacy
+  §11 and the sub-processor table say exactly that, and must change with it. The script loads
+  only once a public page is opened; on a private path `ga-disable-<id>` is set, which stops
+  every hit including enhanced measurement. Page views are sent by hand without the query
+  string. `GA_MEASUREMENT_ID` in `components/app/google-analytics.tsx` is empty until the owner
+  creates the property; empty means nothing loads. PostHog remains the product analytics.
+- **Content pattern for posts** (GEO research, 27 Sep 2026): a two-sentence answer first,
+  question-shaped H2s, one table per comparison, every statistic linked to its primary source
+  with a date, an FAQ at the end. Unverifiable numbers stay out - a wrong figure is what gets
+  quoted back.
+
 ## Landing page — closed copy decisions (Sep 2026)
 
 `landing.md` is the copy reference; these rules outrank it where they disagree, and they

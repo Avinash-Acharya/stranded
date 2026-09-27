@@ -528,6 +528,20 @@ body {
 .legal-content a:hover {
   opacity: 0.6;
 }
+/* A blog post's infographic. Bordered so a light image still has an edge on
+   the light page. */
+.legal-content img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 1.5rem 0 2rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.legal-content ol {
+  margin: 0 0 1.25rem 1.25rem;
+  list-style: decimal;
+}
 .legal-content strong {
   font-weight: 700;
   color: var(--ink);

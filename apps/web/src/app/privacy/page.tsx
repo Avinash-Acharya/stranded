@@ -13,7 +13,7 @@ export default function PrivacyPolicyPage() {
   const { productName, siteUrl, supportEmail, legalEmail, legalEntityName } = LEGAL_CONFIG;
 
   return (
-    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 25, 2026">
+    <LegalShell eyebrow="Legal" title="Privacy Policy" updated="September 27, 2026">
       <p>
         <strong>This is a template, not legal advice.</strong> It was drafted to describe how{" "}
         {productName} actually works today; it has not been reviewed by a lawyer. Have counsel
@@ -236,6 +236,25 @@ export default function PrivacyPolicyPage() {
               </td>
             </tr>
             <tr>
+              <td>Google Analytics</td>
+              <td>
+                Visitor analytics <strong>on our public pages only</strong> — the home page, the
+                blog, the docs, the FAQ, the directory and agent listings — to see which
+                searches and links bring people here. It never reports anything from inside the
+                product or your dashboard. Page addresses are sent without their query string. Google
+                signals and ad personalisation are switched off.
+              </td>
+              <td>
+                <Link
+                  href="https://policies.google.com/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  policies.google.com/privacy
+                </Link>
+              </td>
+            </tr>
+            <tr>
               <td>Dodo Payments</td>
               <td>
                 Payment processing, if and when paid plans begin.{" "}
@@ -449,13 +468,16 @@ export default function PrivacyPolicyPage() {
 
       <h2>11. Cookies</h2>
       <p>
-        We use a session cookie to keep you signed in. That is the only cookie {productName}{" "}
-        sets. <strong>Analytics sets no cookie at all</strong> — PostHog is configured to keep
-        its visitor id in your browser&rsquo;s session storage, which your browser discards
-        when you close the tab. The consequence is deliberate and worth stating: we cannot
-        recognise you as the same visitor on a later visit, and we do not track you across
-        other websites. You can control cookies and site data through your browser settings;
-        disabling them may affect sign-in.
+        We use a session cookie to keep you signed in. PostHog, our product analytics, sets
+        no cookie at all — it keeps its visitor id in your browser&rsquo;s session storage,
+        which your browser discards when you close the tab. On our public pages only (the home
+        page, blog, docs, FAQ, directory and agent listings), Google Analytics sets its own
+        first-party cookies (<code>_ga</code> and <code>_ga_*</code>) to count returning
+        visitors and see which searches bring people here. It never reports anything from inside the
+        product or your dashboard, and it is not used for advertising. You can control cookies
+        and site data through your browser settings, or block Google Analytics with
+        Google&rsquo;s opt-out add-on; blocking it changes nothing about the Service, while
+        disabling cookies entirely may affect sign-in.
       </p>
 
       <h2>12. Changes to This Policy</h2>

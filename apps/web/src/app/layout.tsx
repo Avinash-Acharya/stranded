@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { AnalyticsProvider } from "@/components/app/analytics-provider";
+import { GoogleAnalytics } from "@/components/app/google-analytics";
 import { QueryProvider } from "@/components/app/query-provider";
 import { ThemeScript } from "@/components/app/theme-script";
 import { POPUP_CLOSE_SCRIPT } from "@/lib/connect-popup";
@@ -104,6 +105,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="antialiased">
         <AnalyticsProvider />
+        <GoogleAnalytics />
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>

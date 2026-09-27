@@ -1,0 +1,26 @@
+# Stranded
+
+> Stranded is a platform for building and selling vertical AI agents. A builder sets up an agent in one chat with no code, shares one link, and every customer signs in, pays the builder on the builder's own checkout, and gets a private copy of the agent with their own dashboard, connected accounts and run history.
+
+Key facts:
+
+- Stranded charges the builder $2 per active end user per month. There is no free credit and nothing to pay until a customer turns up.
+- Money never flows through Stranded. The builder keeps their own payment processor (for example Stripe) and keeps all of their revenue; Stranded only meters runs against the plans the builder declares.
+- A run is one answered turn of an agent. Builders sell monthly or yearly subscriptions, prepaid run packs, or a free tier.
+- Builders bring their own model key (BYOK), so model spend is theirs and visible to them.
+- Agents can run on a schedule, work across several days, ask the customer for approval mid-run (Allow / Deny / Always), use a knowledge base, and be reached from a customer's editor over MCP.
+- Customers connect their own accounts (for example Gmail) to their own copy; a builder never sees which customer did what.
+
+## Pages
+
+- [Home](https://stranded.page/): what Stranded is and what it costs
+- [Directory](https://stranded.page/directory): every published agent, by category
+- [Docs](https://stranded.page/docs): the full build path, from first chat to first paying customer
+- [FAQ](https://stranded.page/faq): questions from builders and from their customers
+- [Blog](https://stranded.page/blog): notes on building, pricing and selling AI agents
+
+## Optional
+
+- [Privacy](https://stranded.page/privacy): what is stored, who can see it, and the sub-processors
+- [Terms](https://stranded.page/terms)
+- [Contact](https://stranded.page/contact)

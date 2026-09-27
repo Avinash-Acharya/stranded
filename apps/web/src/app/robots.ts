@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
+import { PRIVATE_PREFIXES } from "@/lib/public-paths";
 
 // WHAT A CRAWLER MAY FETCH (17 Sep 2026), and the sitemap that tells it where
 // to start. Before this there was neither, which does not mean "crawl
@@ -29,6 +30,27 @@ import { LEGAL_CONFIG } from "@/lib/legal-config";
 // ENVIRONMENT=production refuses everything; unset counts as not production.
 export const dynamic = "force-dynamic";
 
+// AI CRAWLERS ARE NAMED, NOT LEFT TO `*` (27 Sep 2026). They are already
+// allowed by the wildcard, but naming them in the same group puts the answer
+// on the page in words a crawler operator greps for - and a bot that finds
+// its own name uses THAT group and ignores `*`, so they share one group and
+// one disallow list rather than each getting a bare `Allow: /` that would
+// open the app's private prefixes to them. robots.txt is only half of it:
+// Cloudflare's AI Crawl Control blocks some of these at the edge before the
+// Worker runs, and that is a dashboard setting, not this file.
+const AI_CRAWLERS = [
+  "OAI-SearchBot",
+  "ChatGPT-User",
+  "GPTBot",
+  "Claude-SearchBot",
+  "Claude-User",
+  "ClaudeBot",
+  "PerplexityBot",
+  "Perplexity-User",
+  "Google-Extended",
+  "Applebot-Extended",
+];
+
 export default async function robots(): Promise<MetadataRoute.Robots> {
   const environment = await getCloudflareContext({ async: true })
     .then(({ env }) => env.ENVIRONMENT)
@@ -39,28 +61,10 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   return {
     rules: [
       {
-        userAgent: "*",
+        userAgent: ["*", ...AI_CRAWLERS],
         allow: "/",
-        disallow: [
-          // The API, including every `/api/me/*` and `/api/team/*` proxy.
-          // None of it renders, all of it needs a session.
-          "/api/",
-          // The builder's app.
-          "/agents",
-          "/overview",
-          "/activity",
-          "/connections",
-          "/memory",
-          "/chat",
-          "/org",
-          "/onboarding",
-          // The customer's dashboard, including every agent's chat under it.
-          "/dashboard",
-          // Sign-in surfaces. They resolve for a stranger, but arriving at
-          // one from a search result is never what somebody was looking for.
-          "/login",
-          "/accept-invite",
-        ],
+        // Kept with the analytics exclusions in one list; see that file.
+        disallow: [...PRIVATE_PREFIXES],
       },
     ],
     sitemap: `${LEGAL_CONFIG.siteUrl}/sitemap.xml`,

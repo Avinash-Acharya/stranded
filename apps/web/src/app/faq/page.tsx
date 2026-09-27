@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { LegalShell } from "@/components/legal/legal-shell";
 import { describePrice } from "@/lib/pricing";
+import { isValidElement, type ReactNode } from "react";
+import { serializeJsonLd } from "@/components/directory/listing-jsonld";
 
 export const metadata: Metadata = {
   title: "FAQ — Stranded",
@@ -337,6 +339,37 @@ function Questions({ entries }: { entries: Entry[] }) {
   );
 }
 
+// The answer's words with the markup taken off, for the FAQPage graph below.
+// Walks the same nodes the page renders, so the two cannot say different things.
+function textOf(node: ReactNode): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (isValidElement(node)) return textOf((node.props as { children?: ReactNode }).children);
+  return "";
+}
+
+// FAQPage (27 Sep 2026). Google shows no FAQ rich result for a site like this
+// one any more; the graph is here for answer engines, which read question and
+// answer pairs far more reliably out of markup than out of <details>.
+function FaqJsonLd() {
+  const graph = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [...BUILDER, ...CUSTOMER].map(({ q, a }) => ({
+      "@type": "Question",
+      name: q,
+      acceptedAnswer: { "@type": "Answer", text: textOf(a).replace(/\s+/g, " ").trim() },
+    })),
+  };
+  return (
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{ __html: serializeJsonLd(graph) }}
+    />
+  );
+}
+
 export default function FaqPage() {
   return (
     <LegalShell
@@ -348,6 +381,7 @@ export default function FaqPage() {
       }
       updated="September 26, 2026"
     >
+      <FaqJsonLd />
       <p>
         Two sets, because two different people arrive here. If you are building and selling an
         agent, the first set is yours. If you are using somebody else&apos;s, skip to the

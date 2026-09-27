@@ -1,0 +1,133 @@
+<!doctype html>
+<!--
+  Source for public/blog/monetize-ai-agents.png, the infographic in the blog
+  post "How to monetize an AI agent". Rendered with headless Chrome, from
+  apps/web (Git Bash):
+    chrome --headless=new --hide-scrollbars --force-device-scale-factor=2       --window-size=1200,2010 --virtual-time-budget=8000       --screenshot=public/blog/monetize-ai-agents.png       file:///<abs path>/scripts/infographics/monetize-ai-agents.html
+  Raise the window height if a section is added: the footer must show.
+  Light palette written out as hex (the landing's tokens), since the PNG is
+  shown on both themes.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&family=JetBrains+Mono:wght@500;700&display=block" rel="stylesheet">
+<style>
+  :root { --bg:#f4f4f4; --paper:#ffffff; --ink:#0a0a0a; --muted:#5d5752; --line:rgba(10,10,10,.14); --accent:#063fec; --ok:#0f7a3d; --warn:#a15c00; --err:#b42318; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1200px; background: var(--bg); color: var(--ink); font-family: Inter, system-ui, sans-serif; padding: 64px 64px 56px; }
+  .label { font-family: "JetBrains Mono", monospace; font-size: 13px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  h1 { font-size: 64px; font-weight: 300; letter-spacing: -.02em; line-height: 1.02; margin: 14px 0 16px; }
+  h1 em { font-style: italic; font-weight: 600; }
+  .lead { font-size: 21px; font-weight: 300; line-height: 1.45; color: var(--muted); max-width: 900px; }
+  section { margin-top: 44px; }
+  h2 { font-size: 26px; font-weight: 600; letter-spacing: -.01em; margin: 8px 0 18px; }
+
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .stat { background: var(--bg); padding: 26px 26px 22px; }
+  .stat b { display: block; font-family: "JetBrains Mono", monospace; font-size: 46px; font-weight: 700; letter-spacing: -.03em; color: var(--accent); }
+  .stat p { font-size: 16px; line-height: 1.4; margin-top: 8px; }
+  .stat small { display: block; margin-top: 12px; font-family: "JetBrains Mono", monospace; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th { text-align: left; font-family: "JetBrains Mono", monospace; font-size: 11.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 14px 18px; border-bottom: 2px solid var(--ink); }
+  td { padding: 16px 18px; font-size: 16px; line-height: 1.35; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 600; width: 200px; }
+  .pill { display: inline-block; font-family: "JetBrains Mono", monospace; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+  .hi { background: #e3f3e9; color: var(--ok); }
+  .mid { background: #fbeedb; color: var(--warn); }
+  .lo { background: #fbe4e2; color: var(--err); }
+
+  .math { display: grid; grid-template-columns: 1.1fr .9fr; gap: 28px; align-items: stretch; }
+  .ledger { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 22px 26px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; padding: 11px 0; border-bottom: 1px dashed var(--line); font-size: 17px; }
+  .row span:last-child { font-family: "JetBrains Mono", monospace; font-weight: 700; }
+  .row.minus span:last-child { color: var(--err); }
+  .row.total { border-bottom: 0; border-top: 2px solid var(--ink); margin-top: 6px; padding-top: 14px; font-weight: 600; font-size: 20px; }
+  .row.total span:last-child { color: var(--ok); font-size: 26px; }
+  .note { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.4; }
+  .rules { display: flex; flex-direction: column; gap: 12px; }
+  .rule { background: var(--ink); color: #fff; border-radius: 8px; padding: 18px 20px; font-size: 16px; line-height: 1.4; }
+  .rule b { font-family: "JetBrains Mono", monospace; color: #9db4ff; margin-right: 8px; }
+
+  .steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; counter-reset: s; }
+  .step { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 16px 14px 18px; position: relative; }
+  .step::before { counter-increment: s; content: "0" counter(s); display: block; font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 13px; color: var(--accent); margin-bottom: 10px; }
+  .step strong { display: block; font-size: 16px; margin-bottom: 6px; }
+  .step span { font-size: 13.5px; line-height: 1.35; color: var(--muted); }
+
+  footer { margin-top: 44px; padding-top: 18px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; }
+  footer .brand { font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 18px; letter-spacing: .04em; }
+  footer .src { font-size: 12px; color: var(--muted); max-width: 820px; text-align: right; line-height: 1.45; }
+</style>
+</head>
+<body>
+  <div class="label">Field guide · September 2026</div>
+  <h1>How to <em>monetize</em><br>an AI agent</h1>
+  <p class="lead">Five ways to charge, what each one costs you, and the arithmetic of a single customer. Pick a narrow job, price it in a unit the buyer can count, and keep the model bill visible.</p>
+
+  <section>
+    <div class="label">The market</div>
+    <div class="stats">
+      <div class="stat"><b>40%</b><p>of enterprise apps will feature task-specific AI agents by the end of 2026, up from under 5% in 2025.</p><small>Gartner · Aug 2025</small></div>
+      <div class="stat"><b>$182.9B</b><p>projected AI agents market by 2033, from $7.6B in 2025 (49.6% a year).</p><small>Grand View Research</small></div>
+      <div class="stat"><b>40%+</b><p>of agentic AI projects will be cancelled by 2027, over cost, unclear value or weak risk controls.</p><small>Gartner · Jun 2025</small></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="label">Five pricing models</div>
+    <h2>Charge in a unit your customer can count</h2>
+    <table>
+      <thead><tr><th>Model</th><th>How it charges</th><th>Bill is predictable</th><th>Your model-cost risk</th><th>Best for</th></tr></thead>
+      <tbody>
+        <tr><td>Subscription</td><td>Flat monthly or yearly fee, with a run allowance</td><td><span class="pill hi">High</span></td><td><span class="pill mid">Medium</span></td><td>Daily-use agents with steady load</td></tr>
+        <tr><td>Prepaid run pack</td><td>Buy 100 runs once, spend them any time</td><td><span class="pill hi">High</span></td><td><span class="pill hi">Low</span></td><td>Occasional jobs, first purchase</td></tr>
+        <tr><td>Usage (per run)</td><td>Pay for each answered task</td><td><span class="pill mid">Medium</span></td><td><span class="pill hi">Low</span></td><td>Spiky or seasonal work</td></tr>
+        <tr><td>Outcome</td><td>Pay per result, e.g. Intercom Fin at $0.99 per resolution</td><td><span class="pill lo">Low</span></td><td><span class="pill lo">High</span></td><td>Measurable results: tickets, leads</td></tr>
+        <tr><td>Free tier</td><td>A small monthly allowance at $0</td><td><span class="pill hi">High</span></td><td><span class="pill mid">Medium</span></td><td>Getting the first customers in</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <div class="label">One customer, one month</div>
+    <h2>The arithmetic that decides your price</h2>
+    <div class="math">
+      <div class="ledger">
+        <div class="row"><span>Customer pays you · 300 runs</span><span>$29.00</span></div>
+        <div class="row minus"><span>Model tokens · 300 × $0.02</span><span>−$6.00</span></div>
+        <div class="row minus"><span>Payment processor fee</span><span>−$1.14</span></div>
+        <div class="row minus"><span>Platform (Stranded, per active customer)</span><span>−$2.00</span></div>
+        <div class="row total"><span>You keep</span><span>$19.86</span></div>
+        <p class="note">Illustrative. Model cost per run depends on your model and prompt; processor fee shown at 2.9% + $0.30.</p>
+      </div>
+      <div class="rules">
+        <div class="rule"><b>01</b>Price at 3–5× your model cost per run, so one heavy user cannot sink a month.</div>
+        <div class="rule"><b>02</b>A run is one answered task. Never bill per tool call: buyers cannot count those.</div>
+        <div class="rule"><b>03</b>Bring your own model key, so every token you pay for is on a bill you can read.</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="label">From idea to first sale</div>
+    <h2>Six steps</h2>
+    <div class="steps">
+      <div class="step"><strong>Pick one job</strong><span>A vertical task someone pays a person for today.</span></div>
+      <div class="step"><strong>Build it</strong><span>Model, instructions and a knowledge base.</span></div>
+      <div class="step"><strong>Connect tools</strong><span>Customers link their own accounts.</span></div>
+      <div class="step"><strong>Price in runs</strong><span>A pack, a plan and a free tier.</span></div>
+      <div class="step"><strong>List it</strong><span>A public page with a real demo.</span></div>
+      <div class="step"><strong>Share a link</strong><span>Sign-in, paywall and dashboard included.</span></div>
+    </div>
+  </section>
+
+  <footer>
+    <span class="brand">stranded.page</span>
+    <span class="src">Sources: Gartner press releases, 26 Aug 2025 and 25 Jun 2025 · Grand View Research, AI Agents Market Report · Intercom pricing page, Sep 2026.</span>
+  </footer>
+</body>
+</html>
