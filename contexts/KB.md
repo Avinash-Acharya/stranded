@@ -32,6 +32,21 @@ local copy, `llms.txt`). Always verify against the live docs before trusting it.
 
 ---
 
+## 0. The vision (owner-approved, 28 Sep 2026)
+
+This paragraph is the canonical statement of what Stranded is for. Pitch, landing, video and
+onboarding copy should agree with it. Where the sections below say "a builder brings the
+agent", this paragraph wins: the builder brings an idea and a niche, and the agent is built
+here.
+
+> Stranded exists so that anyone who knows a niche can turn an idea for an AI agent into a business. You bring what you know — the job, the customers, the judgment — and Stranded builds the agent with you in one conversation, then gives it everything a real product needs: a link you can share, a sign-in for every customer, a private copy of the agent that works on their own accounts, a dashboard, approvals before anything acts, and a paywall that charges on your own checkout. You keep your model key, your tools and your revenue; we charge a flat $2 for each customer who uses it, and nothing until somebody turns up. Today that means the lawyer, the accountant or the ops lead with a sharp idea can ship an agent to their niche in an afternoon instead of eight weeks. Tomorrow, every one of those agents sits in one directory where people find, trust and use them, and Stranded becomes the place people go to find an AI agent that does a specific job.
+
+The $2 is `PRICE_PER_ACTIVE_END_USER_CENTS` in `apps/web/src/lib/pricing.ts`. If that
+changes, change this paragraph too. The wording is "until somebody turns up", never
+"until somebody pays you", for the reasons in the CLAUDE.md pricing rule.
+
+---
+
 ## 1. The model, in one paragraph
 
 Stranded is a **commercial harness for vertical AI agents** — B2C2C. A builder brings their own model key, their own MCP connections, and their own payment gateway. Stranded provides hosting, no-code setup, triggers and schedules, long-running execution with human approvals, end-user authentication, secure credential storage, a customisable paywall, and a per-customer dashboard. Agents live at `stranded.page/<org>/<agent>`.
