@@ -7,6 +7,9 @@ import { selectDemoTurns, type TranscriptTurn } from "@/lib/listing-demo";
 import { parseDisclosure, type AgentDisclosure } from "@/lib/disclosure";
 import { getOwnListing, unpublishListing, upsertListing } from "@/lib/listings";
 import { listPlans } from "@/lib/plans";
+import { readAutoTopup } from "@/lib/auto-topup";
+import { readMandate } from "@/lib/dodo";
+import { fundedToGoLive, readWallet } from "@/lib/wallet";
 
 // PUBLISHING AN AGENT (17 Sep 2026) - the write side of `agent_listing`, and
 // the only route that may set `publishedAt`.
@@ -184,6 +187,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     published?: boolean;
     draft?: boolean;
     demoMessageIds?: string[];
+    /** The go-live checkout's subscription, straight off Dodo's return URL. */
+    subscriptionId?: string;
   };
 
   if (body.published === false) {
@@ -242,6 +247,35 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
   }
 
   const existing = await getOwnListing(env.DB, { organizationId: minted.teamId, agentName: name });
+
+  // STRANDED'S BILL IS PAID AT GO LIVE (owner, 28 Sep 2026; it was a wall at
+  // the end of the setup chat until then). Checked here and not only on the
+  // go-live page, because the Listing tab publishes too. After the copy gate,
+  // so a listing that cannot go live says so before anybody pays. Only a
+  // FIRST listing: a live agent updating its copy is not going live. What
+  // counts as paid is `fundedToGoLive`. Off where Dodo is not configured,
+  // like the rest of billing.
+  if (!body.draft && !existing?.publishedAt && env.DODO_API_KEY && env.DODO_MANDATE_PRODUCT_ID) {
+    const [mandate, wallet, checkout] = await Promise.all([
+      readAutoTopup(env.DB, minted.teamId),
+      readWallet(env.DB, minted.teamId),
+      typeof body.subscriptionId === "string" && body.subscriptionId
+        ? readMandate(env, body.subscriptionId)
+        : null,
+    ]);
+    const funded = fundedToGoLive({
+      organizationId: minted.teamId,
+      mandateId: mandate?.subscriptionId,
+      balanceCents: wallet.balanceCents,
+      checkout,
+    });
+    if (!funded) {
+      return Response.json(
+        { error: "Add $20 to your Stranded wallet to go live.", needsPayment: true },
+        { status: 402 },
+      );
+    }
+  }
 
   // A DEMO IS OPTIONAL, AND STOPPED BEING A CONDITION OF PUBLISHING
   // (21 Sep 2026). It used to be required, which was defensible while

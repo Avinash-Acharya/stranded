@@ -2,9 +2,10 @@
 //
 // A builder names the team and the agent, gives it a model key, and from then
 // on the job, connections and which features customers get happen in the
-// agent's own chat. Then a wallet popup, then the dashboard, where a banner
-// holds "Go live" until the builder has written the listing, set pricing and
-// tried it as a customer (owner, 25 Sep 2026 - those three left the chat).
+// agent's own chat. Then the dashboard, where a banner holds "Go live" until
+// the builder has written the listing, set pricing and tried it as a customer
+// (owner, 25 Sep 2026 - those three left the chat). Go live is where the
+// Stranded wallet is paid (owner, 28 Sep 2026 - it was a wall after the chat).
 //
 // The agent never touches a secret or a grant. Every step that writes
 // something is a CARD the browser draws from one of the tools below; the
@@ -15,7 +16,7 @@
 // screen, never the answer into storage.
 //
 // The journey lives in agent_meta (`setupJourney`), is started when an agent
-// is created, and ends at the payment wall, before the builder reaches the dashboard.
+// is created, and ends when the builder leaves the chat for the dashboard.
 // Agents created before this never start one and see no change.
 
 import { tool, type ToolSet } from "ai";
@@ -28,7 +29,7 @@ export const SETUP_STEPS = [
   "tools",
   "customers",
   // The chat ends here (owner, 25 Sep 2026). Listing, pricing and a test as a
-  // customer are the dashboard's go-live checklist; the wallet is a popup.
+  // customer are the dashboard's go-live checklist; the wallet is paid at Go live.
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
 export type SetupStepStatus = "done" | "skipped";
@@ -285,7 +286,7 @@ export function markSetupStepTool(
         // connected, Linear declined) finished it - it is not a skipped step.
         if (status === "skipped" && cards.answered.has(step)) status = "done";
         // In order, like the cards (25 Sep 2026): a model that marked
-        // its last step first put the payment wall up before setup had begun.
+        // its last step first ended setup before it had begun.
         const first = blockingStep(journey(), step);
         if (first) {
           return {
@@ -395,11 +396,10 @@ export function setupGuideInstructions(configured: boolean): string {
     "for each, one at a time. Then name, in one line, any of the five you did not offer, so " +
     "the builder can ask for one. When that is done, call mark_setup_step customers \"done\". " +
     "This is the LAST step in this chat. In the same reply, tell the builder in two short " +
-    "sentences that chat setup is finished: next, if their org has not funded its Stranded " +
-    "wallet yet, they add $20 once for all their agents (nothing is charged until their " +
-    "customers turn up, and it can be withdrawn), then their " +
-    "dashboard walks them through the listing, pricing and a test as a customer before they " +
-    "go live.\n" +
+    "sentences that chat setup is finished: next, their dashboard walks them through the " +
+    "listing, pricing and a test as a customer, and pressing Go live opens a checkout where, " +
+    "if their org has not funded its Stranded wallet yet, they add $20 once for all their " +
+    "agents (nothing is charged until their customers turn up, and it can be withdrawn).\n" +
     "Everything happens on cards in this chat. Never tell the builder to open a page, tab, " +
     "screen or settings; point at the card below your message instead. The one exception " +
     "is an after-setup item from the list above, which you describe as coming later.\n" +

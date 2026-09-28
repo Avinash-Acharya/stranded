@@ -4057,8 +4057,8 @@ ${base}
   endSetupJourney(): void {
     const j = this.getSetupJourney();
     if (!j?.active) return;
-    // Ends at the payment wall, not at publishing: live is the listing, which
-    // the builder turns on later from the dashboard banner.
+    // Ends when the builder leaves the chat, not at publishing: live is the
+    // listing, which the builder turns on (and pays for) from the dashboard.
     this.writeSetupJourney({ active: false, progress: j.progress });
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthlyChargeKey, summariseWallet, type WalletRow } from "./wallet";
+import { fundedToGoLive, monthlyChargeKey, summariseWallet, type WalletRow } from "./wallet";
 
 // The two pieces of this module that decide money and run without a database:
 // the sum that says what a builder has left, and the key that stops a charge
@@ -64,5 +64,27 @@ describe("the monthly charge key", () => {
   it("separates two builders in the same month", () => {
     const month = new Date("2026-10-01T00:00:00Z");
     expect(monthlyChargeKey("org_1", month)).not.toBe(monthlyChargeKey("org_2", month));
+  });
+});
+
+describe("fundedToGoLive", () => {
+  const base = { organizationId: "org_a", mandateId: null, balanceCents: 0, checkout: null };
+  const paid = { organizationId: "org_a", status: "pending", paid: true };
+
+  it("refuses a team that has paid nothing", () => {
+    expect(fundedToGoLive(base)).toBe(false);
+  });
+  it("lets through a live mandate or money in the wallet", () => {
+    expect(fundedToGoLive({ ...base, mandateId: "sub_1" })).toBe(true);
+    expect(fundedToGoLive({ ...base, balanceCents: 1 })).toBe(true);
+  });
+  it("lets through the checkout just paid, while the mandate is still pending", () => {
+    expect(fundedToGoLive({ ...base, checkout: paid })).toBe(true);
+    expect(fundedToGoLive({ ...base, checkout: { ...paid, paid: false, status: "active" } })).toBe(true);
+  });
+  it("refuses a checkout that is unpaid, or another team's", () => {
+    expect(fundedToGoLive({ ...base, checkout: { ...paid, paid: false } })).toBe(false);
+    expect(fundedToGoLive({ ...base, checkout: { ...paid, organizationId: "org_b" } })).toBe(false);
+    expect(fundedToGoLive({ ...base, checkout: { ...paid, organizationId: null } })).toBe(false);
   });
 });

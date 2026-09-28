@@ -55,6 +55,25 @@ export function summariseWallet(rows: WalletRow[]): WalletSummary {
   return { balanceCents: toppedUpCents - spentCents, toppedUpCents, spentCents };
 }
 
+/**
+ * May this team's first listing go live? Stranded's bill is paid at Go live
+ * (owner, 28 Sep 2026), and a team counts as paid by a live mandate, money in
+ * the wallet, or the checkout it has just come back from. That last one is
+ * read from Dodo and must name THIS team: the id arrives on a URL, so it is a
+ * claim until Dodo backs it, and the webhook that arms the mandate trails
+ * the redirect.
+ */
+export function fundedToGoLive(input: {
+  organizationId: string;
+  mandateId: string | null | undefined;
+  balanceCents: number;
+  checkout: { organizationId: string | null; status: string; paid: boolean } | null;
+}): boolean {
+  if (input.mandateId || input.balanceCents > 0) return true;
+  const c = input.checkout;
+  return c !== null && c.organizationId === input.organizationId && (c.status === "active" || c.paid);
+}
+
 /** What one builder has left. */
 export async function readWallet(
   d1: D1Database,

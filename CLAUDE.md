@@ -474,18 +474,23 @@ rules below — both closed, not up for reinterpretation.
   `offer_to_customers`) return their input and write nothing; the CARD writes through the same
   human-only route the dashboard uses and then posts a receipt into the chat. A secret is typed
   into the locked composer and goes straight to our API - it must never become a chat message.
-  The journey lives in `agent_meta` (`setupJourney`), is started at creation and ended at the
-  payment wall; agents older than it never have one. Customers get `request_connection` too,
+  The journey lives in `agent_meta` (`setupJourney`), is started at creation and ended when
+  the builder leaves the chat; agents older than it never have one. Customers get `request_connection` too,
   drawing their own Connect card (their accounts only), exempt from approval because it acts on
   nothing. Steps: name, brain (the Keys form - the builder picks model and effort, nothing is
   preselected), job, tools (URL + a token or the builder's own OAuth app, which setup only
   SAVES - the builder signs in as a customer when they test; the one-click catalog is hidden by
   `offeredVendors`, code kept), customers. Tools and customers take several cards, so only the
-  model marks them done. Then the chat closes behind the wallet popup (`PaymentWall`, no skip,
-  Dodo mandate for Stranded's own bill), and the dashboard opens on `GoLiveBanner`'s checklist -
+  model marks them done. Then "Open my dashboard", which opens on `GoLiveBanner`'s checklist -
   write the listing (the Listing tab drafts it), set pricing, check the job and tools, try it
   as a customer - which sits on every page of an unlisted agent until each is ticked and Go
-  live is pressed. **An org member using their own agent as a customer is not billed as a
+  live is pressed. **Stranded's own bill is paid at Go live** (owner, 28 Sep 2026; it was a
+  wall after the chat): Go live opens `/agents/<name>/go-live`, a checkout page with the order
+  on the left and Dodo's form embedded inline (`dodopayments-checkout`, so the card only
+  reaches Dodo), and paying publishes. The gate is the LISTING ROUTE, not the page: a first
+  publish answers 402 until `fundedToGoLive` (mandate, wallet balance, or the checkout just
+  paid, read from Dodo), because the Listing tab publishes too. An unfunded team still runs
+  its own and members' turns ($0 accrued); the credit gate stops its first real customer. **An org member using their own agent as a customer is not billed as a
   customer**: `web` puts `member` on the chat token from D1 and TeamDO's `member_end_user`
   bills their runs as builder runs. Onboarding draws no sidebar and no top bar.
 - `propose_config` has no `name` field and must not get one back — it configures the agent

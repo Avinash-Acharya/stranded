@@ -453,7 +453,7 @@ export class TeamDO extends Agent<Env> {
       // Column already exists.
     }
     // THE FIRST SETUP RUNS BEFORE THE WALLET EXISTS (25 Sep 2026). The wallet
-    // is funded at the payment wall, after pricing - but the builder testing
+    // is funded later (at Go live since 28 Sep 2026) - but the builder testing
     // their agent as a customer, two steps earlier, is one active end user,
     // $2 against $0, and the credit gate paused the whole team, their own
     // setup chat included. 0 = never opened, 1 = open (no credit gate),
@@ -1259,7 +1259,10 @@ export class TeamDO extends Agent<Env> {
     this.setSetupWindow(1);
   }
 
-  /** The builder reached the payment wall. */
+  /** The builder left the setup chat (the payment wall until 28 Sep 2026;
+   *  the wallet is paid at Go live now). Closed with $0, the builder and
+   *  their members still run - their runs accrue nothing - and the first
+   *  real customer is what the credit gate stops until the wallet is paid. */
   async closeSetupWindow(): Promise<void> {
     this.ensureReady();
     this.setSetupWindow(2);

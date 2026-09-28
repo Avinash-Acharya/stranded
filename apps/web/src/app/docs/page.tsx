@@ -152,8 +152,7 @@ export default function DocsPage() {
 
       <h2>6. Going live</h2>
       <p>
-        Setup ends at your Stranded wallet (section 11). After that, a checklist sits on every
-        page of the agent until it is live:
+        When setup ends, a checklist sits on every page of the agent until it is live:
       </p>
       <ul>
         <li>Write the listing a stranger reads — the Listing tab drafts it for you.</li>
@@ -163,7 +162,8 @@ export default function DocsPage() {
         <li>Try it as a customer, and check it works.</li>
       </ul>
       <p>
-        Then press Go live. Every agent built here is listed in the{" "}
+        Then press Go live. If your org has not funded its Stranded wallet yet (section 11), Go
+        live asks for that first, on a checkout page. Every agent built here is listed in the{" "}
         <Link href="/directory">directory</Link> once it goes live. The listing shows its
         instructions and the tools it can reach, so someone deciding whether to trust it can
         see what it does. Nothing belonging to your customers is ever part of a listing. You
@@ -305,8 +305,9 @@ export default function DocsPage() {
         we cannot see whether you got paid, so we do not price against it.
       </p>
       <p>
-        There is no free credit. Our bill comes out of a prepaid wallet: setup ends with adding
-        $20 through Dodo Payments, and the wallet tops itself up by $20 when it drops below $5.
+        There is no free credit. Our bill comes out of a prepaid wallet: going live adds $20
+        through Dodo Payments, once for your whole org, and the wallet tops itself up by $20
+        when it drops below $5.
         A month with no customers has no per-user line at all, and {includedRuns} runs covers
         ordinary building and testing. If you do not need the deposit, you can withdraw it
         within 30 days, before a customer uses it. Your org&apos;s Billing page shows the

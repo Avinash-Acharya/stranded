@@ -14,7 +14,6 @@ import {
   BrainCard,
   ConnectionCard,
   CustomerFeatureCard,
-  PaymentWall,
   SetupContext,
   type SecureRequest,
   type SetupCtx,
@@ -29,7 +28,7 @@ import { SETUP_STEPS, type SetupJourney, type SetupStep } from "@/lib/agent-conf
 import { openGoLiveOnArrival } from "@/components/app/go-live-banner";
 import { cn } from "@/lib/utils";
 
-/** The steps that happen in this chat; the payment wall waits for all of them. */
+/** The steps that happen in this chat; the way out waits for all of them. */
 const CHAT_STEPS = SETUP_STEPS.slice(SETUP_STEPS.indexOf("job"));
 
 // THE WHOLE SETUP, IN ONE CHAT (23 Sep 2026, owner's spec).
@@ -39,9 +38,9 @@ const CHAT_STEPS = SETUP_STEPS.slice(SETUP_STEPS.indexOf("job"));
 // one scripted step - it cannot think without a key), then the real model
 // walks them through the job, connections and customer features, drawing a
 // card for each (setup-cards.tsx). Any step can be skipped by saying so. Then
-// the chat closes behind the wallet popup, and the dashboard opens on the
-// go-live checklist: listing, pricing, a test as a customer (owner,
-// 25 Sep 2026 - those three left the chat; go-live-banner.tsx).
+// the builder opens the dashboard on the go-live checklist: listing,
+// pricing, a test as a customer (owner, 25 Sep 2026 - those three left the
+// chat; go-live-banner.tsx). Go live is where the wallet is paid (28 Sep 2026).
 //
 // SECRETS NEVER BECOME MESSAGES. A card that needs a token turns the input
 // box into a locked field (`requestSecure`); what is typed there goes to our
@@ -89,6 +88,7 @@ export function AgentSetupChat({
   const [streamingMessage, setStreamingMessage] = useState<ChatMessage | null>(null);
   const [brainDone, setBrainDone] = useState(!needsBrain);
   const [journey, setJourney] = useState<SetupJourney | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const [appliedProposals, setAppliedProposals] = useState<Record<string, string>>({});
   const [mood, setMood] = useState<Expression | null>(null);
   // A failed turn (24 Sep 2026): the agent broadcasts `stranded_turn_error`
@@ -403,8 +403,9 @@ export function AgentSetupChat({
     [agentName, orgSlug, journey, markStep, flash, refreshJourney],
   );
 
-  /** Past the payment wall: arm the schedules, end the journey, and hand the
-   *  builder their dashboard, opened on the go-live checklist. */
+  /** Setup is done: arm the schedules, end the journey, and hand the builder
+   *  their dashboard, opened on the go-live checklist. Stranded's own bill is
+   *  paid at Go live now (owner, 28 Sep 2026), not here. */
   async function finishSetup() {
     await armTasks();
     await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/config`, {
@@ -415,11 +416,10 @@ export function AgentSetupChat({
     openGoLiveOnArrival(agentName);
     router.push(agentTabHref(agentName));
   }
-  // The wall waits for the agent's reply to the last step, so the builder
-  // reads "that's the chat done" before the screen changes. Every chat step,
-  // not only the last (25 Sep 2026): a mark that arrived out of order put the
-  // wall up at the very start of setup.
-  const showWall =
+  // The way out waits for the agent's reply to the last step, so the builder
+  // reads "that's the chat done" first. Every chat step, not only the last
+  // (25 Sep 2026): a mark that arrived out of order ended setup at the start.
+  const setupDone =
     journey?.active === true &&
     CHAT_STEPS.every((s) => Boolean(journey.progress[s])) &&
     !awaitingReply &&
@@ -552,7 +552,6 @@ export function AgentSetupChat({
           </div>
         </div>
       )}
-      {showWall && <PaymentWall agentName={agentName} onDone={() => void finishSetup()} />}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
           {/* THE STAGE: the face, pinned, and the rail beside or under it.
@@ -685,7 +684,24 @@ export function AgentSetupChat({
         </div>
 
         <div className={cn("mx-auto w-full max-w-3xl px-4 pb-3 pt-1 md:px-6", fadeIn)}>
-          {secure && secureField ? (
+          {setupDone ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-card p-3 pl-4 shadow-raise">
+              <p className="text-[14px] leading-relaxed text-foreground">
+                Setup is done. Your dashboard walks you through going live.
+              </p>
+              <button
+                type="button"
+                disabled={finishing}
+                onClick={() => {
+                  setFinishing(true);
+                  void finishSetup();
+                }}
+                className="flex h-9 shrink-0 items-center justify-center rounded-md bg-foreground px-4 text-[13px] text-background hover:opacity-90 disabled:opacity-60"
+              >
+                {finishing ? "Opening…" : "Open my dashboard"}
+              </button>
+            </div>
+          ) : secure && secureField ? (
             <form onSubmit={secureNext} className="rounded-lg bg-card p-2 shadow-raise ring-2 ring-accent/50">
               <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-1">
                 <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">

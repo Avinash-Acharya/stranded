@@ -190,9 +190,45 @@ export async function createTopupCheckout(
  * `auto_topup` carries both a ceiling per charge and a cooldown. See
  * `maybeAutoTopUp`.
  */
+const CHECKOUT_THEME = {
+  font_primary_url: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap",
+  radius: "6px",
+  light: {
+    bg_primary: "#ffffff",
+    bg_secondary: "#f4f4f4",
+    text_primary: "#0c0a09",
+    text_secondary: "#57534e",
+    border_primary: "rgba(12,10,9,0.22)",
+    border_secondary: "rgba(12,10,9,0.12)",
+    button_primary: "#1c1917",
+    button_primary_hover: "#292524",
+    button_text_primary: "#fafaf9",
+    input_focus_border: "#1c1917",
+  },
+  dark: {
+    bg_primary: "#1c1a18",
+    bg_secondary: "#0a0a0a",
+    text_primary: "#e7e5e4",
+    text_secondary: "#a8a29e",
+    border_primary: "rgba(231,229,228,0.2)",
+    border_secondary: "rgba(231,229,228,0.12)",
+    button_primary: "#e7e5e4",
+    button_primary_hover: "#d6d3d1",
+    button_text_primary: "#0c0a09",
+    input_focus_border: "#e7e5e4",
+  },
+};
+
 export async function createMandateCheckout(
   env: CloudflareEnv,
-  params: { organizationId: string; returnUrl: string; initialCents?: number; payer?: ReturningPayer | null },
+  params: {
+    organizationId: string;
+    returnUrl: string;
+    initialCents?: number;
+    payer?: ReturningPayer | null;
+    /** The page's own theme, for a checkout embedded in it. */
+    theme?: "light" | "dark";
+  },
 ): Promise<CheckoutResult> {
   const apiKey = env.DODO_API_KEY;
   const productId = env.DODO_MANDATE_PRODUCT_ID;
@@ -209,7 +245,7 @@ export async function createMandateCheckout(
         metadata: { organizationId: params.organizationId },
         ...payerFields(params.payer),
         // Mandate only, unless the caller asks for a first top-up with it
-        // (the setup payment wall, 24 Sep 2026): a $0 checkout read as
+        // (the go-live checkout; the setup wall until 28 Sep 2026): a $0 checkout read as
         // "paying nothing" and left the wallet empty, so the agent was paused
         // the moment setup ended. The first charge credits the wallet through
         // the same `payment.succeeded` webhook, via this checkout's metadata.
@@ -223,6 +259,14 @@ export async function createMandateCheckout(
               }
             : { mandate_only: true },
         },
+        // The go-live page embeds this checkout inline (28 Sep 2026), so it
+        // wears the app's look. Dodo takes hex/rgb, not oklch: these are the
+        // globals.css tokens (--card, --page-bg, --foreground,
+        // --muted-foreground, --border, --primary) converted by hand.
+        // `theme` because an embedded frame otherwise follows the OS, and the
+        // app defaults to light: a dark-OS builder got a dark form on a light
+        // page. Absent (the Billing page's hosted checkout), Dodo's default.
+        customization: { theme_config: CHECKOUT_THEME, ...(params.theme ? { theme: params.theme } : {}) },
       }),
       signal: AbortSignal.timeout(10_000),
     });

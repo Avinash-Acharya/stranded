@@ -12,7 +12,7 @@ import {
 } from "./setup-journey";
 
 describe("setup journey", () => {
-  // Marking pricing out of order put the payment wall up at the start.
+  // Marking pricing out of order ended setup at the start.
   it("refuses to mark a step while an earlier one is open", async () => {
     const marked: string[] = [];
     const j = { active: true, progress: { name: "done" as const, brain: "done" as const } };

@@ -2139,7 +2139,7 @@ with a server-written reason (`explainDenials`), because the SDK's default
   adds what it works with, its rating and the page address.
 - **What a second agent shares with the first** (tested live, 25 Sep 2026).
   Per ORG: model keys (the brain step is done already), the wallet, the saved
-  card and the auto top-up mandate (the payment wall passes by itself), the
+  card and the auto top-up mandate (the go-live checkout passes by itself), the
   Stripe endpoint and its signing secret, the mailbox credential (switched on
   per agent), members, the hourly trigger cap, and the $2 bill - one customer
   using two agents is one active customer. Per AGENT: instructions, tools and
@@ -2174,7 +2174,23 @@ Builders bring their own customers - they built a vertical agent for a niche
 they know, and their own audience trusts them more than a directory. The
 pitch is print-on-demand: they bring the buyers, we only earn when one turns
 up. That is why the wallet is only drawn on per active customer, and why the
-payment wall says so in one line.
+go-live checkout says so in one line.
+
+**The wallet is paid at Go live, not after setup** (owner, 28 Sep 2026: "move
+the payment to the last, right before going live ... should look like actual
+professional payment screen, not a card which says pay and move"). Setup ends
+with "Open my dashboard"; Go live opens `/agents/<name>/go-live`, a two-pane
+checkout: the order on the left (the agent, wallet credit, tax and total from
+Dodo's `checkout.breakdown`, in the buyer's currency - an Indian card sees
+rupees plus GST), Dodo's inline form on the right. The session carries
+`customization.theme` (the SDK's own `theme` is ignored for session
+checkouts, and the frame otherwise followed the OS) and `theme_config` from
+our tokens; the frame's page colour itself is Dodo's and cannot be themed.
+Dodo redirects the tab back with `status`/`subscription_id`, the page
+confirms via PATCH auto-topup, then publishes with the subscription id, which
+the listing route verifies with Dodo before letting a first publish through
+(`fundedToGoLive`). The setup window still closes when the chat ends: with $0
+the builder and members still run, because their runs accrue nothing.
 
 ## Key constraints and closed decisions (do not re-litigate)
 

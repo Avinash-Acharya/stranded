@@ -2,22 +2,23 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Check } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { ShareModal } from "@/components/app/share-agent";
 import { agentTabHref } from "@/lib/agent-nav";
 import { customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
 
-// GOING LIVE IS A DASHBOARD DECISION (owner, 24 Sep 2026). Setup ends at the
-// payment wall with the agent unlisted, and this banner sits on top of every
-// page about that agent until the builder has checked each part and pressed
-// Go live. Since 25 Sep 2026 the listing, pricing and the test as a customer
-// happen HERE, not in the setup chat, and the checklist opens by itself the
-// first time the builder lands after the wallet popup. The ticks are the builder's own word, not a check we run - the
-// server's copy gate (listing route) still refuses a listing missing its copy.
+// GOING LIVE IS A DASHBOARD DECISION (owner, 24 Sep 2026). Setup ends with
+// the agent unlisted, and this banner sits on top of every page about that
+// agent until the builder has checked each part and pressed Go live. Since
+// 25 Sep 2026 the listing, pricing and the test as a customer happen HERE,
+// not in the setup chat, and the checklist opens by itself the first time
+// the builder lands after setup. The ticks are the builder's own word, not a
+// check we run - the server's copy gate (listing route) still refuses a
+// listing missing its copy. Go live opens the checkout page (go-live/page.tsx,
+// 28 Sep 2026), which takes Stranded's wallet payment and then publishes.
 //
 // The query key sits under the Listing tab's ["agent-listing", name], so
 // publishing or taking down there invalidates this too.
@@ -39,7 +40,6 @@ export function openGoLiveOnArrival(agentName: string) {
 }
 
 export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: string; displayName: string; teamSlug: string }) {
-  const queryClient = useQueryClient();
   const status = useQuery({
     queryKey: ["agent-listing", agentName, "status"],
     queryFn: async () => {
@@ -76,28 +76,6 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
       } catch {}
       return next;
     });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // THE MOMENT TO SHARE IT (25 Sep 2026). Customers come from the builder's
-  // own audience, so the first thing after going live is the link and the
-  // card it unfurls into - not a quiet banner that disappears.
-  const [justLive, setJustLive] = useState(false);
-  const pagePath = `/${encodeURIComponent(teamSlug)}/${encodeURIComponent(agentName)}`;
-
-  if (justLive) {
-    return (
-      <ShareModal
-        open
-        onClose={() => setJustLive(false)}
-        title={`${displayName} is live. Now share it.`}
-        description="Your customers come from you - your newsletter, your community, your clients. Post the link where they already are. This is the card they will see."
-        url={`${window.location.origin}${pagePath}`}
-        text={`I built ${displayName} - try it here:`}
-        imageSrc={`${pagePath}/opengraph-image/card`}
-      />
-    );
-  }
-
   // Unknown (loading or failed) draws nothing: a banner that flashes on a
   // live agent is worse than one that arrives a moment late.
   if (status.data !== false) return null;
@@ -107,25 +85,6 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
     { key: "tried", label: "Try it as a customer - it works", href: customerAgentHref(teamSlug, agentName, "chat") },
   ];
   const allTicked = items.every((i) => ticked.includes(i.key));
-
-  async function goLive() {
-    setBusy(true);
-    setError(null);
-    const res = await fetch(`/api/team/agent/${encodeURIComponent(agentName)}/listing`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ published: true }),
-    });
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    setBusy(false);
-    if (!res.ok || body.error) {
-      setError(body.error ?? "Could not go live. Try again.");
-      return;
-    }
-    setOpen(false);
-    setJustLive(true);
-    void queryClient.invalidateQueries({ queryKey: ["agent-listing", agentName] });
-  }
 
   return (
     <>
@@ -178,18 +137,17 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
             );
           })}
         </ul>
-        {error && (
-          <p role="alert" className="mt-4 rounded-md bg-err-soft px-3 py-2 text-[13px] leading-relaxed text-err">
-            {error}
-          </p>
-        )}
         <div className="mt-5 flex items-center justify-between gap-3">
           <p className="text-[13px] text-muted-foreground">
             {ticked.filter((k) => items.some((i) => i.key === k)).length} of {items.length} checked
           </p>
-          <Button disabled={!allTicked || busy} onClick={goLive}>
-            {busy ? "Going live…" : "Go live"}
-          </Button>
+          {allTicked ? (
+            <Link href={agentTabHref(agentName, "go-live")} className={buttonVariants()}>
+              Go live
+            </Link>
+          ) : (
+            <Button disabled>Go live</Button>
+          )}
         </div>
       </Modal>
     </>

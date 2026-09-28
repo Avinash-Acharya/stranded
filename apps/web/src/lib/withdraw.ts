@@ -6,7 +6,7 @@ import { getBillingOverview, syncBillingCredit } from "./billing";
 import { refundPayment } from "./dodo";
 import { findWalletEntry, recordWalletEntry } from "./wallet";
 
-// WITHDRAWING WHAT A BUILDER HAS NOT SPENT (25 Sep 2026). The payment wall
+// WITHDRAWING WHAT A BUILDER HAS NOT SPENT (25 Sep 2026). The go-live checkout
 // says the wallet is only drawn on once customers turn up and that the rest
 // can be taken back; this is the "taken back".
 //

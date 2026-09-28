@@ -45,7 +45,13 @@ export async function POST(request: Request) {
     return Response.json({ error: "owner or admin required" }, { status: 403 });
   }
 
-  type Body = { thresholdCents?: unknown; amountCents?: unknown; chargeNow?: unknown; setupAgent?: unknown };
+  type Body = {
+    thresholdCents?: unknown;
+    amountCents?: unknown;
+    chargeNow?: unknown;
+    goLiveAgent?: unknown;
+    theme?: unknown;
+  };
   const body = await request.json<Body>().catch(() => ({}) as Body);
   const thresholdCents = body.thresholdCents;
   const amountCents = body.amountCents;
@@ -103,22 +109,23 @@ export async function POST(request: Request) {
   });
 
   // Built from OUR origin, never from the body - an open redirect with a
-  // payment page in front of it is still an open redirect. The setup wall
-  // pays in the same tab and comes back to its own chat (25 Sep 2026): the
-  // body names an agent, never a path, and it only ever lands in a query
-  // parameter on our own /onboarding.
+  // payment page in front of it is still an open redirect. The go-live
+  // checkout (28 Sep 2026) comes back to its own page: the body names an
+  // agent, never a path, and it only ever lands as one encoded segment of
+  // our own /agents/<name>/go-live.
   const back =
-    typeof body.setupAgent === "string" && body.setupAgent
-      ? `/onboarding?agent=${encodeURIComponent(body.setupAgent)}`
+    typeof body.goLiveAgent === "string" && body.goLiveAgent
+      ? `/agents/${encodeURIComponent(body.goLiveAgent)}/go-live`
       : "/org/billing?auto=armed";
   const returnUrl = new URL(back, env.BETTER_AUTH_URL).toString();
   const result = await createMandateCheckout(env, {
     organizationId: minted.teamId,
     returnUrl,
-    // The first recharge rides the mandate's checkout when the setup wall
-    // asks or the wallet is already under the trigger. Same amount, same band.
+    // The first recharge rides the mandate's checkout when the go-live
+    // checkout asks or the wallet is already under the trigger. Same band.
     initialCents: chargeNow ? amountCents : undefined,
     payer: await returningPayer(env, await lastDodoPaymentId(env.DB, minted.teamId), minted.email),
+    theme: body.theme === "light" || body.theme === "dark" ? body.theme : undefined,
   });
   if (!result.ok) return Response.json({ error: result.error }, { status: 502 });
   return Response.json({ ok: true, checkoutUrl: result.checkoutUrl });
@@ -143,7 +150,7 @@ export async function PATCH(request: Request) {
   const ours = sub?.organizationId === minted.teamId;
   const armed = ours && sub?.status === "active";
   if (armed) await attachMandate(env.DB, { organizationId: minted.teamId, subscriptionId: body.subscriptionId });
-  // `paid` lets the setup wall through while Dodo is still activating the
+  // `paid` lets the go-live checkout through while Dodo is still activating the
   // mandate; the `subscription.active` webhook arms it when it lands.
   return Response.json({ armed, paid: ours && (armed || sub?.paid === true), status: sub?.status ?? null });
 }

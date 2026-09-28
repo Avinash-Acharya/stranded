@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, ExternalLink, Minus } from "lucide-react";
 import { AgentSaveBar, AgentTabShell } from "@/components/app/agent-tab";
@@ -14,6 +15,7 @@ import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { LISTING_CATEGORIES, listedCategory } from "@/lib/listing-categories";
 import { Skeleton } from "@/components/ui/skeleton";
 import { patchAgentConfig } from "@/lib/agent-config";
+import { agentTabHref } from "@/lib/agent-nav";
 import { MAX_DEMO_TURNS, type TranscriptTurn } from "@/lib/listing-demo";
 import type { PublicListing } from "@/lib/listings";
 import { cn } from "@/lib/utils";
@@ -82,6 +84,7 @@ function ListingTab({
   invalidate,
 }: Parameters<Parameters<typeof AgentTabShell>[0]["children"]>[0]) {
   const queryClient = useQueryClient();
+  const router = useRouter();
   const [category, setCategory] = useState(listedCategory(config.category));
   const [description, setDescription] = useState(config.description ?? "");
   const [pricingNote, setPricingNote] = useState(config.pricingNote ?? "");
@@ -129,6 +132,18 @@ function ListingTab({
         body: JSON.stringify(input),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
+      // A first publish pays Stranded's wallet first (listing route, 28 Sep
+      // 2026). The demo picked here is kept as a draft, then the checkout
+      // page takes the payment and publishes.
+      if (res.status === 402 && input.published) {
+        await fetch(`/api/team/agent/${encodeURIComponent(name)}/listing`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ draft: true, demoMessageIds: input.demoMessageIds }),
+        });
+        router.push(agentTabHref(name, "go-live"));
+        return {};
+      }
       if (!res.ok || body.error) throw new Error(body.error ?? "That did not work.");
       return body;
     },
