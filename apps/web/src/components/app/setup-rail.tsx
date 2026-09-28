@@ -89,12 +89,14 @@ export function SetupRail({
                   "flex h-4 w-4 items-center justify-center rounded-full",
                   st === "done" && "bg-ok text-background motion-safe:animate-[pop_300ms_ease-out]",
                   st === "current" && "bg-accent motion-safe:animate-pulse",
-                  (st === "todo" || st === "skipped") && "bg-muted",
+                  (st === "todo" || st === "skipped") && "bg-muted ring-1 ring-inset ring-border",
                 )}
               >
                 {st === "done" && <Check className="h-2.5 w-2.5" strokeWidth={3.5} />}
               </span>
-              {LABEL[s]}
+              {/* Beside the face on a phone the five labels do not fit: only
+                  the step you are on keeps its word on screen. */}
+              <span className={cn(compact && st !== "current" && "max-sm:sr-only")}>{LABEL[s]}</span>
             </li>
           );
         })}
