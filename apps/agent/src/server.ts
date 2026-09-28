@@ -1306,13 +1306,24 @@ function withProviderErrorDetail(
   model: Exclude<LanguageModel, string>,
   provider: LlmProvider,
   modelId: string,
+  onBusy?: (busy: boolean) => void,
 ): LanguageModel {
+  // THE WAIT, SAID OUT LOUD (28 Sep 2026). On a 503/429 the SDK retries on
+  // its own backoff (maxRetries, beforeTurn) - up to ~30 s of "Thinking…"
+  // that read as a stuck chat: 7 Gemini "high demand" 503s in one 4-minute
+  // prod onboarding, every turn 17-35 s. `isRetryable` is the SDK's own
+  // APICallError verdict, i.e. exactly the errors it is about to retry.
+  let busy = false;
   const explain = (error: unknown): unknown => {
     // Logged even when the message was fine, because the status code and the
     // URL are the two things a "it just stopped working" report never has
     // and neither the chat bubble nor the runtime's stack trace carries.
     const log = providerErrorLog(error, { provider, modelId });
     if (log) console.error("[byok] provider call failed", log);
+    if ((error as { isRetryable?: unknown } | null)?.isRetryable === true) {
+      busy = true;
+      onBusy?.(true);
+    }
     if (isToolCallRejection(error)) return withReadableMessage(error, toolCallRejectionText(modelId));
     const described = describeProviderError(error);
     return described ? withReadableMessage(error, described) : error;
@@ -1322,7 +1333,12 @@ function withProviderErrorDetail(
   // tokens a minute) pays a whole prompt for every attempt.
   const attempt = async <T>(call: () => PromiseLike<T>): Promise<T> => {
     try {
-      return await call();
+      const result = await call();
+      if (busy) {
+        busy = false;
+        onBusy?.(false);
+      }
+      return result;
     } catch (error) {
       if (!isToolCallRejection(error)) throw explain(error);
       try {
@@ -1353,6 +1369,7 @@ function knownProviderForBaseUrl(baseURL: string | undefined): "openai" | "openr
 function resolveBYOK(
   credential: string | null,
   route?: { gateway: GatewayConfig | null; tags: Parameters<typeof gatewayHeaders>[0] },
+  onBusy?: (busy: boolean) => void,
 ): {
   model: LanguageModel;
   providerOptions: EffortProviderOptions | undefined;
@@ -1419,7 +1436,7 @@ function resolveBYOK(
   // forgets would silently run the team's turns at the provider's default
   // effort while the UI claimed otherwise.
   return {
-    model: withProviderErrorDetail(resolved, provider, resolvedModel),
+    model: withProviderErrorDetail(resolved, provider, resolvedModel, onBusy),
     providerOptions: effortProviderOptions(provider, effort),
   };
 }
@@ -6483,7 +6500,9 @@ ${base}
     const refreshedSystem = await this.syncSessionInstructions(ctx.system);
 
     const credential = await this.resolveLlmCredential(team);
-    const resolvedLlm = resolveBYOK(credential, this.gatewayRoute());
+    const resolvedLlm = resolveBYOK(credential, this.gatewayRoute(), (busy) => {
+      void this.pushStage(busy ? "Model provider busy - retrying…" : "Thinking…").catch(() => {});
+    });
     // Live-caught bloat investigation (Aug 2026): activeTools is the AI
     // SDK's own mechanism for shrinking what's actually sent to the model
     // (filterActiveTools, node_modules/ai) - it drops entries from `tools`

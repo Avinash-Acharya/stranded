@@ -43,23 +43,34 @@ export function railState(
   return { status, finished };
 }
 
-export function SetupRail({ journey, brainDone }: { journey: SetupJourney | null; brainDone: boolean }) {
+export function SetupRail({
+  journey,
+  brainDone,
+  compact = false,
+}: {
+  journey: SetupJourney | null;
+  brainDone: boolean;
+  /** One row under the title, beside the face: no "Setting up" line. */
+  compact?: boolean;
+}) {
   const { status, finished } = railState(journey, brainDone);
   return (
     <div className="w-full max-w-3xl">
-      <div className="mb-2 flex items-center justify-between px-1 text-[13px]">
-        <span className="font-medium text-foreground">Setting up</span>
-        <span className="font-mono tabular-nums text-muted-foreground">
-          {finished}/{SETUP_STEPS.length}
-        </span>
-      </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      {!compact && (
+        <div className="mb-2 flex items-center justify-between px-1 text-[13px]">
+          <span className="font-medium text-foreground">Setting up</span>
+          <span className="font-mono tabular-nums text-muted-foreground">
+            {finished}/{SETUP_STEPS.length}
+          </span>
+        </div>
+      )}
+      <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", compact && "mt-1.5")}>
         <div
           className="h-full rounded-full bg-accent transition-[width] duration-700 ease-out"
           style={{ width: `${(finished / SETUP_STEPS.length) * 100}%` }}
         />
       </div>
-      <ol className="mt-3 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none]">
+      <ol className={cn("flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none]", compact ? "-ml-2 mt-1" : "mt-3")}>
         {SETUP_STEPS.map((s) => {
           const st = status[s];
           return (

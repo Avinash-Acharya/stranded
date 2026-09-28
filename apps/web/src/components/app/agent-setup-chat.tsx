@@ -520,6 +520,28 @@ export function AgentSetupChat({
   const face = agentSeed(orgSlug, agentName);
   const pinned = awaitingReply ? thinking : (mood ?? undefined);
   const secureField = secure?.fields[secureIdx];
+  // THE STAGE SHRINKS ONCE THERE IS A CONVERSATION (28 Sep 2026). Centred and
+  // big it is ~290px, pinned over a chat that on a laptop had less room than
+  // that left - the start of every reply was under it. Big only on the empty
+  // "tell me the job" screen; everywhere else it is one row.
+  const intro = displayMessages.length === 0 && !needsBrain;
+  const statusLine = awaitingReply
+    ? (stage ?? "Thinking…")
+    : status === "error" || status === "closed"
+      ? "Reconnecting…"
+      : "";
+  const changeModel = brainDone && !changingBrain && (
+    <button
+      type="button"
+      onClick={() => setChangingBrain(true)}
+      className={cn(
+        "shrink-0 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline",
+        intro && "mt-2",
+      )}
+    >
+      Change model
+    </button>
+  );
 
   return (
     <SetupContext.Provider value={ctx}>
@@ -533,31 +555,40 @@ export function AgentSetupChat({
       {showWall && <PaymentWall agentName={agentName} onDone={() => void finishSetup()} />}
       <div className="relative flex h-dvh min-h-[30rem] w-full flex-col">
         <div ref={scrollRef} className="flex-1 overflow-y-auto">
-          {/* THE STAGE: the face, pinned and big enough to read, and the
-              rail under it. */}
-          <div className="sticky top-0 z-20 flex flex-col items-center bg-[var(--page-bg)] px-4 pb-3 pt-4 after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-[var(--page-bg)] after:to-transparent">
-            <div ref={faceRef} className={cn("relative z-10", !landed && "invisible")}>
+          {/* THE STAGE: the face, pinned, and the rail beside or under it.
+              The face stays the first child in both layouts so it is never
+              remounted (no second pop, and the birth's FLIP target holds). */}
+          <div
+            className={cn(
+              "sticky top-0 z-20 flex bg-[var(--page-bg)] after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-6 after:bg-gradient-to-b after:from-[var(--page-bg)] after:to-transparent",
+              intro
+                ? "flex-col items-center px-4 pb-3 pt-4"
+                : "mx-auto w-full max-w-3xl items-center gap-3 pb-2 pl-4 pr-12 pt-3 md:pl-6",
+            )}
+          >
+            <div ref={faceRef} className={cn("relative z-10 shrink-0", !landed && "invisible")}>
               <div className={cn("relative", !birth && "motion-safe:animate-[blob-in_700ms_cubic-bezier(.2,1.5,.4,1)]")}>
                 <Ripple burst={burst} />
-                <LiveBlobatar seed={face} size={displayMessages.length === 0 && brainDone ? 132 : 96} pinned={pinned} />
+                <LiveBlobatar seed={face} size={intro ? 132 : 52} pinned={pinned} />
               </div>
             </div>
-            <div className={cn("flex flex-col items-center", fadeIn)}>
-              <h1 className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">{title}</h1>
-              <p className="mb-3 h-[18px] text-[13px] text-muted-foreground">
-                {awaitingReply ? (stage ?? "Thinking…") : status === "error" || status === "closed" ? "Reconnecting…" : ""}
-              </p>
-              <SetupRail journey={journey} brainDone={brainDone} />
-              {brainDone && !changingBrain && (
-                <button
-                  type="button"
-                  onClick={() => setChangingBrain(true)}
-                  className="mt-2 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                >
-                  Change model
-                </button>
-              )}
-            </div>
+            {intro ? (
+              <div className={cn("flex flex-col items-center", fadeIn)}>
+                <h1 className="mt-2 text-[16px] font-semibold tracking-tight text-foreground">{title}</h1>
+                <p className="mb-3 h-[18px] text-[13px] text-muted-foreground">{statusLine}</p>
+                <SetupRail journey={journey} brainDone={brainDone} />
+                {changeModel}
+              </div>
+            ) : (
+              <div className={cn("min-w-0 flex-1", fadeIn)}>
+                <div className="flex items-baseline gap-2">
+                  <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">{title}</h1>
+                  <p className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">{statusLine}</p>
+                  {changeModel}
+                </div>
+                <SetupRail journey={journey} brainDone={brainDone} compact />
+              </div>
+            )}
           </div>
 
           <div className={cn("mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6", fadeIn)}>
