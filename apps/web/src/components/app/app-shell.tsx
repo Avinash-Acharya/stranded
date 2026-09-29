@@ -434,6 +434,7 @@ export function AppShell({
             key={pathAgent}
             agentName={pathAgent}
             displayName={agents?.find((a) => a.name === pathAgent)?.displayName || pathAgent}
+            goLiveDueAt={agents?.find((a) => a.name === pathAgent)?.goLiveDueAt ?? null}
             teamSlug={org.slug}
           />
         )}

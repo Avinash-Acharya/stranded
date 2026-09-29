@@ -20,6 +20,9 @@ export type AgentRow = {
    *  see the agent Worker's own note on the list route. */
   runCount: number;
   endUserCount: number;
+  /** Epoch ms this agent is deleted at unless it goes live (TeamDO's
+   *  go-live deadline). Null once it went live. */
+  goLiveDueAt: number | null;
 };
 
 /** The window the counts on `AgentRow` cover. Set by the agent Worker; kept

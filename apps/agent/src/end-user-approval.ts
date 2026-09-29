@@ -31,6 +31,12 @@ export const APPROVAL_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
   // Draws a Connect card and nothing else - the customer does the connecting.
   "request_connection",
   "search_history",
+  // lazy-tools.ts: finding and loading a tool acts on nothing; the loaded
+  // tool itself is still gated when it is called.
+  "search_tools",
+  "load_tools",
+  // mcp-result-cap.ts: re-reads a result this turn already fetched.
+  "read_tool_result",
   "load_context",
   "unload_context",
   "set_context",

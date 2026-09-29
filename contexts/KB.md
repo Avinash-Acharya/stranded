@@ -2346,6 +2346,79 @@ What exists for SEO / AEO / GEO, and why each piece is shaped the way it is.
   which plays the identical rise as a CSS animation (`.lp-rise`) from the first paint.
   Below the fold keeps the observer; it is not the LCP. Reduced motion shows it still.
 
+## The harness kernel, audited, and the free-use loophole closed (29 Sep 2026)
+
+The owner asked whether the harness does the bare minimum an agent kernel should
+(model and router, loop, context and compaction, session, connection manager, tool
+bus, policy gate, vault, result shaping, HITL, identity, observability, workspace).
+Mostly yes, and mostly because Think and the Agents SDK own it. What shipped from
+the audit:
+
+- **MCP results are capped** (`mcp-result-cap.ts`). The model's MCP calls go through
+  `this.mcp.callTool` with no options, which we already wrap for the 3-minute
+  timeout; that wrapper now also cuts any result whose serialized form is over
+  40,000 characters to one text part with a notice. `structuredContent` is dropped,
+  not cut. Our own tools already truncated; vendor tools did not, and Think only
+  trims OLDER messages, so one big `list_*` could spend a turn's token budget.
+- **The cut tail is kept for the turn** (`ToolResultStore`, `read_tool_result`).
+  This is the cheap half of an "artifact store": a handle, per instance, in memory,
+  cleared at the next turn, never readable by another turn or customer. The other
+  half, files handed between connections (a browser download into a sandbox), is
+  not built: browser and sandbox are still `BROWSER_AND_SANDBOX_COMING_SOON`, and no
+  two connections exchange files yet.
+- **Many vendor tools load lazily** (`lazy-tools.ts`). Past 20 MCP tools on a
+  customer instance (after the builder's denylist), none are sent by default. The
+  agent gets `search_tools` and `load_tools`, and `beforeStep` activates what was
+  loaded for the rest of the turn. Under 20, nothing changes and the two tools are
+  not offered. Loading mid-turn costs that request its tools-prefix cache hit.
+- **The builder's own chat configures; it does not do the job** (owner). Outside
+  setup, the definition DO sends only `BUILDER_CHAT_TOOLS` (`propose_config`,
+  `search_knowledge`, `search_history`, and the task tools while a task runs); vendor,
+  MCP, browser, sandbox and Think's workspace tools are the customer side. This
+  covers the builder's own schedules and triggers too, since they run on the same
+  DO. `BUILDER_CHAT_NOTE` tells the model to send the builder to "Try as a customer".
+- **The org's own use is capped at 25 runs a UTC day** (`OPERATOR_RUNS_PER_DAY`,
+  `takeOperatorRun`, owner's number). Counted in `TeamDO.admitTurn`: any turn with no
+  end user, or a member's turn as a customer. Setup turns and continuations are not
+  counted. Refused with `OPERATOR_CAP_MESSAGE`. `web` carries the same constant for
+  `/terms`, held equal by `pricing-parity.test.ts`.
+- **An agent not live 7 days after it was made is deleted** (owner). TeamDO keeps
+  the clock (`armGoLiveDeadlines`, table `go_live_deadline`): a warning schedule 2
+  days before and a check at the deadline, both asking `web`
+  (`/api/internal/go-live-deadline`, `lib/go-live-deadline.ts`), because "live" is a
+  published `agent_listing` row. Live once means never asked again, so unlisting
+  later deletes nothing. A non-primary agent is deleted through the same agent-side
+  DELETE the dashboard uses. The primary cannot be deleted alone, so an unlisted
+  primary takes its org with it only when the org has no live agent and an empty
+  wallet; otherwise it is kept (config-only chat, capped). `web` unreachable means
+  ask again in a day, never delete on a guess. Agents that existed on 29 Sep 2026
+  got 7 days from their first TeamDO wake after deploy (owner's pick), not from
+  creation. The warning is `agent_expiring`, now in `CRITICAL_KINDS` so it is
+  emailed; the go-live banner shows the date; `/terms` §1 says all of it.
+
+**Open, not built (logged at the owner's request):**
+
+1. **One trace per run.** Run outcomes (`run_outcomes`), the activity log, AI Gateway
+   logs and PostHog each hold part of a run. Nothing shows the model calls, tool
+   calls, approval decisions and cost of one run in one place, which is what a
+   builder needs to answer "why did it do X". Build when builders ask that.
+2. **Per-tool trust tiers** (read / propose / act). Today there is a per-agent
+   denylist and, on customer instances, deny-by-default approval. A scheduled
+   customer run cannot wait for a click, so "act" tools in unattended runs are
+   either allowed or disabled outright.
+
+**Deliberately not built, and why** (from the same audit):
+
+- A `kind`/ports abstraction over connections (declaring "this connection is a
+  browser" so providers are swappable). Worth it only with two providers of one
+  kind; our only first-party capabilities are browser and sandbox, one each.
+- A hooks API for builders (their code in `before_model`/`before_tool`). Every hook
+  is untrusted code on the hot path of every customer turn; the SDK hooks exist for
+  us, and no builder has asked.
+- Packs (a versioned bundle of skills, connectors, policies and evals per vertical).
+  A marketplace-of-templates idea for when there are builders to share templates;
+  today one builder builds one agent from an idea (Part 1 §0).
+
 ## Landing page — closed copy decisions (Sep 2026)
 
 `landing.md` is the copy reference; these rules outrank it where they disagree, and they

@@ -10,6 +10,7 @@ import {
   PRICE_PER_RUN_CENTS,
   recordBillableRun,
   summariseBillableRuns,
+  takeOperatorRun,
   withinCredit,
 } from "./billable-runs";
 import type { SqlTaggedTemplate } from "./team-agents";
@@ -194,5 +195,18 @@ describe("the spend gate", () => {
     // TeamDO clamps on the way in, but the arithmetic must not depend on that
     // - a negative credit is refused here too.
     expect(withinCredit(usage(0, 1), -5_000)).toBe(false);
+  });
+});
+
+describe("takeOperatorRun", () => {
+  it("allows up to the cap per UTC day, then refuses until the day changes", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec("CREATE TABLE operator_run (day TEXT PRIMARY KEY, runs INTEGER NOT NULL)");
+    const sql = fakeSql(db);
+    const day1 = Date.UTC(2026, 8, 29, 10);
+    expect(takeOperatorRun(sql, day1, 2)).toBe(true);
+    expect(takeOperatorRun(sql, day1, 2)).toBe(true);
+    expect(takeOperatorRun(sql, day1, 2)).toBe(false);
+    expect(takeOperatorRun(sql, day1 + 24 * 3600_000, 2)).toBe(true);
   });
 });

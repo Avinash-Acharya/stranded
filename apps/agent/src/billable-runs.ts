@@ -186,3 +186,29 @@ export function accruedCents(usage: BillableUsage): number {
 export function withinCredit(usage: BillableUsage, creditCents: number): boolean {
   return accruedCents(usage) <= creditCents;
 }
+
+/**
+ * THE OPERATOR CAP (owner, 29 Sep 2026). A team's own runs - the builder's
+ * chat outside setup, their own schedules and triggers, and any member using
+ * an agent as a customer - are free on Stranded's bill (`member_end_user`,
+ * the '' sentinel above), which made the harness a free personal assistant
+ * for anyone who never went live, or went live and kept using it themselves.
+ * So they are capped, per team per UTC day, low enough to test with and too
+ * low to live on. Setup chat and continuations are not counted (admitTurn).
+ *
+ * Check and increment in one statement pair with no await between them, same
+ * as `consumeRun`: "may I?" then acting on it is one free run per tab.
+ */
+export const OPERATOR_RUNS_PER_DAY = 25;
+
+export function takeOperatorRun(sql: SqlTaggedTemplate, now = Date.now(), cap = OPERATOR_RUNS_PER_DAY): boolean {
+  const day = new Date(now).toISOString().slice(0, 10);
+  const used = sql<{ runs: number }>`SELECT runs FROM operator_run WHERE day = ${day}`[0]?.runs ?? 0;
+  if (used >= cap) return false;
+  sql`
+    INSERT INTO operator_run (day, runs) VALUES (${day}, 1)
+    ON CONFLICT(day) DO UPDATE SET runs = runs + 1
+  `;
+  sql`DELETE FROM operator_run WHERE day < ${day}`;
+  return true;
+}

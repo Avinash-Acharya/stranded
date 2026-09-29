@@ -39,7 +39,18 @@ export function openGoLiveOnArrival(agentName: string) {
   } catch {}
 }
 
-export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: string; displayName: string; teamSlug: string }) {
+export function GoLiveBanner({
+  agentName,
+  displayName,
+  teamSlug,
+  goLiveDueAt,
+}: {
+  agentName: string;
+  displayName: string;
+  teamSlug: string;
+  /** TeamDO's go-live deadline: deleted at this time unless live. */
+  goLiveDueAt: number | null;
+}) {
   const status = useQuery({
     queryKey: ["agent-listing", agentName, "status"],
     queryFn: async () => {
@@ -91,7 +102,18 @@ export function GoLiveBanner({ agentName, displayName, teamSlug }: { agentName: 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-line bg-warn-soft px-5 py-2.5 md:px-8">
         <p className="text-[13px] leading-relaxed text-warn">
           <span className="font-medium">{displayName} is not live.</span> It is not listed, and strangers cannot find it.
-          Check everything, then go live.
+          {goLiveDueAt !== null ? (
+            <>
+              {" "}
+              Go live by{" "}
+              <span className="font-medium">
+                {new Date(goLiveDueAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+              </span>{" "}
+              or it is deleted.
+            </>
+          ) : (
+            " Check everything, then go live."
+          )}
         </p>
         <Button size="sm" onClick={() => setOpen(true)}>
           Review and go live

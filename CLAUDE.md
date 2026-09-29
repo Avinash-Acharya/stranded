@@ -493,6 +493,13 @@ rules below — both closed, not up for reinterpretation.
   its own and members' turns ($0 accrued); the credit gate stops its first real customer. **An org member using their own agent as a customer is not billed as a
   customer**: `web` puts `member` on the chat token from D1 and TeamDO's `member_end_user`
   bills their runs as builder runs. Onboarding draws no sidebar and no top bar.
+- **The harness is not free for the builder's own use** (owner, 29 Sep 2026; KB Part 2 "The
+  harness kernel, audited"). Outside setup the builder's chat sends `BUILDER_CHAT_TOOLS` only
+  (config, knowledge, history) - job tools live on customer instances. The org's own runs
+  (builder, or a member as a customer; setup exempt) are capped at `OPERATOR_RUNS_PER_DAY`
+  in `admitTurn`. An agent not live 7 days after it was made is deleted (TeamDO
+  `armGoLiveDeadlines` asks `web`; a primary takes its org only if nothing is live and the
+  wallet is empty). `/terms` §1 states all three - change them together.
 - `propose_config` has no `name` field and must not get one back — it configures the agent
   whose chat it's in, never creates one. (The Zod field and the create branch in
   `propose-config-card.tsx` both have to stay gone — prose alone didn't stop this before.)

@@ -109,6 +109,32 @@ export const SETUP_TURN_TOOLS: ReadonlySet<string> = new Set([
   "propose_config",
 ]);
 
+/**
+ * THE ONLY TOOLS THE BUILDER'S OWN CHAT SENDS OUTSIDE SETUP (29 Sep 2026,
+ * owner). That chat configures the agent; the job's tools (vendor, MCP,
+ * browser, sandbox, workspace) belong to customer instances, where the
+ * builder's own use is counted against TeamDO's operator cap. An allowlist,
+ * so a tool added later is on the customer's side until somebody decides.
+ */
+export const BUILDER_CHAT_TOOLS: ReadonlySet<string> = new Set([
+  "propose_config",
+  "search_knowledge",
+  "search_history",
+  // manage-tasks.ts, present only while one of the builder's own tasks runs.
+  "pause_task",
+  "resume_task",
+  "reschedule_task",
+  "create_followup_task",
+]);
+
+/** Appended to the agent's instructions in the builder's own chat. */
+export const BUILDER_CHAT_NOTE =
+  "You are talking to your builder, in the chat where they configure you. Here you can " +
+  "change your own setup with propose_config and search your knowledge and past " +
+  "conversations, but your job's tools (connected services, browser, code) are not " +
+  "available in this chat. If the builder asks you to do the job itself, tell them to use " +
+  "\"Try as a customer\", where you run exactly as a customer sees you.";
+
 /** Which setup step a card tool call belongs to, or null for any other call. */
 function cardStep(toolName: string): SetupStep | null {
   if (toolName === "propose_config") return "job";

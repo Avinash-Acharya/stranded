@@ -25,11 +25,16 @@ export type NotificationKind =
   | "review_reply"
   | "run_failed"
   | "approval_waiting"
-  | "connection_expired";
+  | "connection_expired"
+  // go-live-deadline.ts. The warning is emailed: it is two days before we
+  // delete somebody's work, and the bell is only seen by someone who comes back.
+  | "agent_expiring"
+  | "agent_expired";
 
 export const CRITICAL_KINDS: ReadonlySet<NotificationKind> = new Set([
   "out_of_credit",
   "unmatched_payment",
+  "agent_expiring",
 ]);
 
 export interface NotificationInput {

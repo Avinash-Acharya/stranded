@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   INCLUDED_RUNS_PER_MONTH,
+  OPERATOR_RUNS_PER_DAY,
   PRICE_PER_ACTIVE_END_USER_CENTS,
   PRICE_PER_RUN_CENTS,
 } from "./pricing";
@@ -44,6 +45,10 @@ describe("the agent Worker's copy of the price", () => {
 
   it("charges the same per run", () => {
     expect(constantIn(AGENT_PRICING, "PRICE_PER_RUN_CENTS")).toBe(PRICE_PER_RUN_CENTS);
+  });
+
+  it("caps the org's own use at the same number", () => {
+    expect(constantIn(AGENT_PRICING, "OPERATOR_RUNS_PER_DAY")).toBe(OPERATOR_RUNS_PER_DAY);
   });
 
   it("includes the same free tranche", () => {

@@ -283,6 +283,9 @@ import {
 import { withTaskManagementIfRunningATask } from "./tools/manage-tasks";
 import { withProposeConfigIfLive } from "./tools/propose-config";
 import { buildToolSet, TOOL_CALL_TIMEOUT_MS } from "./tools/registry";
+import { capMcpResult, readToolResultTool, ToolResultStore, type McpToolResult } from "./mcp-result-cap";
+import { OPERATOR_RUNS_PER_DAY } from "./billable-runs";
+import { LAZY_TOOLS_THRESHOLD, lazyActiveKeys, lazyToolTools, mcpToolKey, type CatalogEntry } from "./lazy-tools";
 import {
   BROWSER_ACCESS_LEVELS,
   browserAccessFromRow,
@@ -306,6 +309,8 @@ import {
   parseSetupJourney,
   setupGuideInstructions,
   SETUP_TURN_TOOLS,
+  BUILDER_CHAT_TOOLS,
+  BUILDER_CHAT_NOTE,
   drewCard,
   setupJourneyTools,
   SETUP_STEPS,
@@ -719,16 +724,6 @@ const AGENT_GUARDRAILS =
   "usually offers. If you already gave a narrower or more accurate answer earlier in this same " +
   "conversation, don't silently contradict it with a broader one later.";
 
-// The exact key MCPClientManager.getAITools() (node_modules/agents) gives
-// each vendor tool in the merged ToolSet Think's beforeTurn sees as
-// ctx.tools - replicated here, not imported, since the SDK doesn't export
-// it as a standalone function. Has to match byte-for-byte or activeTools
-// filtering (beforeTurn, below) silently no-ops instead of disabling
-// anything - confirmed against the SDK's own source
-// (node_modules/agents/dist/client-zqKcsyFa.js, getAITools).
-function mcpToolKey(serverId: string, toolName: string): string {
-  return `tool_${serverId.replace(/-/g, "")}_${toolName}`;
-}
 
 // The catalog as the prompt sees it: id + label only, never a URL and never
 // any auth detail - the model is choosing what to recommend, not how to
@@ -1142,8 +1137,46 @@ export const NO_ALLOWANCE_MESSAGE =
   "This agent needs an active plan before it can take a turn. " +
   "See Billing in your dashboard to pick one.";
 
+// THE OPERATOR CAP's refusal (29 Sep 2026, billable-runs.ts takeOperatorRun).
+// Only the team's own people ever see it, so it can name the rule.
+export const OPERATOR_CAP_MESSAGE =
+  "Your team has used today's " + OPERATOR_RUNS_PER_DAY + " runs for its own use of its agents. " +
+  "Customers are not affected. The count resets at midnight UTC.";
+
+function operatorCapModel(): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      finishReason: { unified: "stop", raw: undefined },
+      usage: {
+        inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 0, text: 0, reasoning: 0 },
+      },
+      content: [{ type: "text", text: OPERATOR_CAP_MESSAGE }],
+      warnings: [],
+    }),
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "operator-cap" },
+          { type: "text-delta", id: "operator-cap", delta: OPERATOR_CAP_MESSAGE },
+          { type: "text-end", id: "operator-cap" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: undefined },
+            usage: {
+              inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 0, text: 0, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    }),
+  });
+}
+
 const CANNED_REPLIES: ReadonlySet<string> = new Set([
   NO_LLM_KEY_MESSAGE,
+  OPERATOR_CAP_MESSAGE,
   CHAT_RATE_LIMITED_MESSAGE,
   INSTANCE_RUN_LIMITED_MESSAGE,
   OUT_OF_CREDIT_MESSAGE,
@@ -3994,7 +4027,14 @@ export class StrandedAgent extends Think<Env> {
       unconfigured && !this.isUnattendedRun()
         ? builderModeInstructions(oneClickVendorSummary())
         : this.getAgentInstructions();
-    if (!this.inSetupConversation()) return base;
+    if (!this.inSetupConversation()) {
+      // BUILDER_CHAT_TOOLS: this chat has no job tools, and the model should
+      // say where to go rather than apologise for missing ones.
+      if (this.instanceRef.endUserId !== null || unconfigured) return base;
+      return `${base}
+
+${BUILDER_CHAT_NOTE}`;
+    }
     // The agent's own instructions stay in view while it walks its builder
     // through the rest of setup, fenced so the guide reads as the task.
     return unconfigured
@@ -6320,6 +6360,15 @@ ${base}
    *  only by beforeStep within the same turn, so no hibernation gap to span. */
   private mcpTimeoutSet = false;
 
+  /** lazy-tools.ts: the MCP tools `load_tools` switched on this turn, and the
+   *  turn's active list before that filter (null when the turn is not lazy).
+   *  In memory: a turn that hibernates mid-way loses its loads, and the model
+   *  searches again. */
+  private loadedMcpTools = new Set<string>();
+  /** mcp-result-cap.ts: this turn's cut results, for read_tool_result. */
+  private toolResults = new ToolResultStore();
+  private lazyBaseTools: string[] | null = null;
+
   private turnWrapUp: ((steps: PrepareStepContext["steps"]) => boolean) | null = null;
 
   /**
@@ -6332,6 +6381,8 @@ ${base}
     // Cast: StepConfig is an Omit over a union, which drops toolChoice from
     // the type though the AI SDK reads it (PrepareStepResult).
     if (this.turnWrapUp?.(ctx.steps)) return { toolChoice: "none" } as StepConfig;
+    // A lazy turn re-reads what `load_tools` switched on since the last step.
+    if (this.lazyBaseTools) return { activeTools: lazyActiveKeys(this.lazyBaseTools, this.loadedMcpTools) } as StepConfig;
     return undefined;
   }
 
@@ -6342,6 +6393,11 @@ ${base}
     // run - passes through beforeTurn, and a scheduled turn is precisely the
     // one a human didn't start and so has no other way to learn about.
     this.setLiveTurn({ startedAt: Date.now(), stage: null });
+    if (!ctx.continuation) {
+      this.loadedMcpTools.clear();
+      this.toolResults.clear();
+    }
+    this.lazyBaseTools = null;
 
     // Per-instance loop protection, checked first: it is the cheapest of the
     // three (local SQLite, no RPC), it is the only one that bounds an owner
@@ -6431,6 +6487,8 @@ ${base}
       const model =
         admission.reason === "suspended"
           ? suspendedModel()
+          : admission.reason === "operator_cap"
+            ? operatorCapModel()
           : admission.reason === "out_of_credit"
             ? outOfCreditModel()
             : outOfRunsModel(consumed?.everGranted ?? false);
@@ -6527,6 +6585,19 @@ ${base}
     // SETUP_TURN_TOOLS for the measurement behind it.
     if (this.inSetupConversation()) {
       activeTools = (activeTools ?? Object.keys(ctx.tools)).filter((key) => SETUP_TURN_TOOLS.has(key));
+    } else if (this.instanceRef.endUserId === null) {
+      // THE BUILDER'S OWN CHAT CONFIGURES THE AGENT; IT DOES NOT DO ITS JOB
+      // (owner, 29 Sep 2026). Vendor and MCP tools, the browser, the sandbox
+      // and Think's workspace tools are the customer's side. A builder who
+      // wants to use their agent does it as a customer ("try it as a
+      // customer"), where TeamDO's daily operator cap counts it - otherwise
+      // the harness is a free personal assistant on our infrastructure.
+      // Covers the builder's own schedules and triggers too: same DO.
+      activeTools = (activeTools ?? Object.keys(ctx.tools)).filter((key) => BUILDER_CHAT_TOOLS.has(key));
+    } else if ("search_tools" in ctx.tools) {
+      // lazy-tools.ts: many vendor tools, so none are sent until loaded.
+      this.lazyBaseTools = activeTools ?? Object.keys(ctx.tools);
+      activeTools = lazyActiveKeys(this.lazyBaseTools, this.loadedMcpTools);
     }
     const activeKeySet = activeTools ? new Set(activeTools) : undefined;
     const allTools = Object.entries(ctx.tools).map(([key, t]) => ({
@@ -6730,12 +6801,16 @@ ${base}
     // SDK's getAITools() calls this.mcp.callTool with no options, which means
     // the MCP SDK's 60s default. Wrapped once per object, on every wake,
     // because `this.mcp` is rebuilt in memory after eviction.
+    // The no-options call is the model's (getAITools), so it is also where
+    // the result is capped (mcp-result-cap.ts).
     if (!this.mcpTimeoutSet) {
       this.mcpTimeoutSet = true;
       const callTool = this.mcp.callTool.bind(this.mcp);
       this.mcp.callTool = ((params: Parameters<typeof callTool>[0], schemaOrOptions?: unknown, options?: unknown) =>
         schemaOrOptions === undefined && options === undefined
-          ? callTool(params, { timeout: TOOL_CALL_TIMEOUT_MS } as never)
+          ? callTool(params, { timeout: TOOL_CALL_TIMEOUT_MS } as never).then((result) =>
+              capMcpResult(result as McpToolResult, undefined, this.toolResults),
+            )
           : callTool(params, schemaOrOptions as never, options as never)) as typeof callTool;
     }
     // Live-caught 2026-08-28 (see WEB_PUBLIC_URL's own comment above): must
@@ -8164,6 +8239,7 @@ ${base}
       ...browserTools,
       ...sandboxTools,
       search_history: searchHistoryTool(this.session),
+      ...readToolResultTool(this.toolResults),
     };
     // Card-drawing tools (setup-journey.ts): the builder's setup cards while
     // a journey is on, the customer's Connect card on their own instance.
@@ -8176,7 +8252,7 @@ ${base}
         : this.inSetupConversation()
           ? { ...setupJourneyTools(() => this.getSetupJourney()), ...markSetupStepTool((step, status) => this.markSetupStep(step, status), () => this.getSetupJourney(), () => this.getAgentProfileRow()?.configured_at != null) }
           : {};
-    const allTools: ToolSet = { ...baseTools, ...cardTools };
+    const allTools: ToolSet = { ...baseTools, ...cardTools, ...this.lazyToolsIfMany() };
     return withTaskManagementIfRunningATask(
       this.instanceRef.endUserId !== null
         ? allTools
@@ -8200,6 +8276,21 @@ ${base}
   // ever chooses to call the `search_history` tool - same "verify the
   // mechanism itself, not just that the model can reach it" spirit as
   // /debug/team isolating the knowledge write path from model behavior.
+  /** lazy-tools.ts. Customer instances only - the builder's chat sends no
+   *  vendor tools at all (BUILDER_CHAT_TOOLS). The catalog excludes what the
+   *  builder switched off, so search cannot surface a disabled tool. */
+  private lazyToolsIfMany(): ToolSet {
+    if (this.instanceRef.endUserId === null) return {};
+    const catalog = (): CatalogEntry[] => {
+      const denylist = this.getDisabledMcpTools();
+      return (this.mcp.listTools() as CatalogEntry[]).filter(
+        (t) => !(denylist[t.serverId] ?? []).includes(t.name),
+      );
+    };
+    if (catalog().length <= LAZY_TOOLS_THRESHOLD) return {};
+    return lazyToolTools(catalog, this.loadedMcpTools);
+  }
+
   async debugSearchHistory(query: string, limit?: number) {
     return this.session.search(query, { limit: limit ?? 10 });
   }
@@ -10386,7 +10477,11 @@ export default {
       // page now answers "is anyone using this" beside every agent, and asking
       // per agent would be one browser -> web -> DO round trip each, five
       // sequential hops to render one page off one table.
-      const [rows, usage] = await Promise.all([team.listAgents(), team.getUsageByAgent(7)]);
+      const [rows, usage, deadlines] = await Promise.all([
+        team.listAgents(),
+        team.getUsageByAgent(7),
+        team.getGoLiveDeadlines(),
+      ]);
       const agents = rows.map((row) => ({
         name: row.name,
         displayName: row.display_name,
@@ -10401,6 +10496,9 @@ export default {
         // the caller renders "0 runs" rather than a blank cell.
         runCount: usage[row.name]?.runCount ?? 0,
         endUserCount: usage[row.name]?.distinctEndUsers ?? 0,
+        // TeamDO.armGoLiveDeadlines: deleted at this time unless live. Null
+        // once it went live (or before the first wake armed it).
+        goLiveDueAt: deadlines[row.name] ?? null,
       }));
       return Response.json({ agents, usageWindowDays: 7 });
     }

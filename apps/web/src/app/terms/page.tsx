@@ -3,6 +3,7 @@ import Link from "next/link";
 import { LegalShell } from "@/components/legal/legal-shell";
 import { FREE_PRO } from "@/lib/free-pro";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
+import { OPERATOR_RUNS_PER_DAY } from "@/lib/pricing";
 
 export const metadata: Metadata = {
   title: "Terms of Service — Stranded",
@@ -21,7 +22,7 @@ export default function TermsOfServicePage() {
           Terms <span className="italic font-normal">of Service</span>
         </>
       }
-      updated="September 15, 2026"
+      updated="September 29, 2026"
     >
       <p>
         <strong>This is a template, not legal advice.</strong> It has not been reviewed by a
@@ -113,6 +114,17 @@ export default function TermsOfServicePage() {
         listing or unlist the agent at any time from its Listing tab; unlisting removes it
         from the directory and from search, and the agent keeps working for anyone already
         using it.
+      </p>
+      <p>
+        <strong>An agent must go live within 7 days of being made, or it is deleted.</strong>{" "}
+        We email the owners of the org two days before. An org&rsquo;s first agent can only
+        be removed with the org, so if it is not live by then the org is deleted with it,
+        unless another of its agents is live or its Stranded wallet holds money. Once an
+        agent has gone live, unlisting it later deletes nothing. The agent&rsquo;s own chat
+        in your dashboard is for configuring it; to use it, you use it as a customer does.
+        Your org&rsquo;s own use of its agents, as the builder or as a member trying one, is
+        free of Stranded&rsquo;s charges and is limited to {OPERATOR_RUNS_PER_DAY} runs a day
+        per org; setting up an agent does not count.
       </p>
 
       <h2>2. Eligibility and Accounts</h2>

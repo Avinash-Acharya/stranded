@@ -52,6 +52,11 @@ export const PRICE_PER_RUN_CENTS = 1;
  *  so this is roughly "two agents on a tight schedule, free". */
 export const INCLUDED_RUNS_PER_MONTH = 10_000;
 
+/** The org's own runs a day (the builder, or a member as a customer), free of
+ *  Stranded's charges. The agent Worker's copy, billable-runs.ts, is what
+ *  enforces it; pricing-parity.test.ts keeps the two equal. */
+export const OPERATOR_RUNS_PER_DAY = 25;
+
 // NO WELCOME CREDIT. There was a $5 one from 21 to 23 Sep 2026; the owner
 // never decided on it and Stranded gives no free credit. What is free is the
 // included runs above: a builder with no customers pays nothing.

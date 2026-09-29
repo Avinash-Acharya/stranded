@@ -70,6 +70,7 @@ import {
   type BillableUsage,
   getBillableUsage,
   recordBillableRun,
+  takeOperatorRun,
   withinCredit,
 } from "./billable-runs";
 import {
@@ -101,7 +102,7 @@ import {
   createLocalMcpOAuthStorage,
 } from "./mcp-oauth-provider";
 import { getPlatformSecret } from "./platform";
-import { fetchWebCredit } from "./notify-web";
+import { askWebGoLiveDeadline, fetchWebCredit } from "./notify-web";
 import * as agentInstances from "./agent-instances";
 import { instanceKeyFor, ownerInstance } from "./agent-instance";
 import * as teamAgents from "./team-agents";
@@ -194,11 +195,15 @@ const MAX_KNOWLEDGE_ENTRIES = 200;
 // instead of continuing to share MAX_KNOWLEDGE_ENTRIES.
 const MAX_PREWRITE_SUBJECTS = 15;
 
+/** armGoLiveDeadlines. */
+const GO_LIVE_DEADLINE_MS = 7 * 24 * 60 * 60 * 1000;
+const GO_LIVE_WARNING_MS = 2 * 24 * 60 * 60 * 1000;
+
 /** What `admitTurn` decided. `consumed` is present whenever a metered run was
  *  looked at, so the caller can show the customer their balance either way. */
 export type TurnAdmission =
   | { ok: true; consumed: ConsumeResult | null }
-  | { ok: false; reason: "suspended" | "out_of_credit" }
+  | { ok: false; reason: "suspended" | "out_of_credit" | "operator_cap" }
   | { ok: false; reason: "out_of_runs"; consumed: ConsumeResult };
 
 export type SetKnowledgeOutcome =
@@ -663,6 +668,14 @@ export class TeamDO extends Agent<Env> {
     this.sql`
       CREATE TABLE IF NOT EXISTS member_end_user (end_user_id TEXT PRIMARY KEY)
     `;
+    // billable-runs.ts, takeOperatorRun: the team's own runs today.
+    this.sql`
+      CREATE TABLE IF NOT EXISTS operator_run (day TEXT PRIMARY KEY, runs INTEGER NOT NULL)
+    `;
+    // armGoLiveDeadlines: when each agent must be live by (epoch ms).
+    this.sql`
+      CREATE TABLE IF NOT EXISTS go_live_deadline (name TEXT PRIMARY KEY, due_at INTEGER NOT NULL)
+    `;
     // Is this agent metered at all? Off for every agent that exists today,
     // and it has to be: the check in beforeTurn refuses a customer with no
     // grant, so flipping this on for an agent whose builder never declared a
@@ -837,9 +850,73 @@ export class TeamDO extends Agent<Env> {
   async onStart(): Promise<void> {
     // listSchedules(), not the deprecated getSchedules() - same non-deprecated
     // preference applied elsewhere in this file.
+    await this.armGoLiveDeadlines();
     const existing = await this.listSchedules({ type: "cron" });
     if (existing.some((s) => s.callback === "pruneActivityLog")) return;
     await this.schedule("0 3 * * *", "pruneActivityLog", {});
+  }
+
+  /**
+   * THE GO-LIVE DEADLINE (owner, 29 Sep 2026): an agent that is not live 7
+   * days after it was made is deleted. Building an agent and never listing it
+   * is using the harness for yourself for free; a builder who does go live
+   * and keeps using it themselves is bounded by the operator cap instead
+   * (billable-runs.ts).
+   *
+   * Armed once per agent - at creation, and on the first wake after this
+   * shipped for agents that already existed, which is why an existing agent
+   * gets 7 days from then rather than from its creation (owner's pick: no
+   * agent is deleted without a week of the deadline showing on its pages).
+   * Two one-shot schedules: a warning 2 days before, then the check. `web`
+   * decides both, since "live" is D1's to know (`askWebGoLiveDeadline`).
+   * Once an agent is found live its row is removed and it is never checked
+   * again, so taking a listing down later does not delete anything.
+   */
+  private async armGoLiveDeadlines(now = Date.now()): Promise<void> {
+    this.ensureReady();
+    const unarmed = this.sql<{ name: string }>`
+      SELECT name FROM team_agents WHERE name NOT IN (SELECT name FROM go_live_deadline)
+    `;
+    for (const { name } of unarmed) {
+      const dueAt = now + GO_LIVE_DEADLINE_MS;
+      this.sql`INSERT OR IGNORE INTO go_live_deadline (name, due_at) VALUES (${name}, ${dueAt})`;
+      await this.schedule(new Date(dueAt - GO_LIVE_WARNING_MS), "checkGoLiveDeadline", { name, action: "warn" });
+      await this.schedule(new Date(dueAt), "checkGoLiveDeadline", { name, action: "expire" });
+    }
+  }
+
+  /** When each agent still on the clock must be live by; absent once it went
+   *  live. Read by the registry route for the go-live banner. */
+  async getGoLiveDeadlines(): Promise<Record<string, number>> {
+    this.ensureReady();
+    const rows = this.sql<{ name: string; due_at: number }>`SELECT name, due_at FROM go_live_deadline`;
+    return Object.fromEntries(rows.map((r) => [r.name, r.due_at]));
+  }
+
+  async checkGoLiveDeadline(payload: { name: string; action: "warn" | "expire" }): Promise<void> {
+    this.ensureReady();
+    const sql = this.sql.bind(this);
+    const row = sql<{ due_at: number }>`SELECT due_at FROM go_live_deadline WHERE name = ${payload.name}`[0];
+    if (!row) return;
+    const agent = teamAgents.listAgents(sql).find((a) => a.name === payload.name);
+    if (!agent) {
+      sql`DELETE FROM go_live_deadline WHERE name = ${payload.name}`;
+      return;
+    }
+    const outcome = await askWebGoLiveDeadline(this.env, this.name, {
+      agentName: payload.name,
+      primary: agent.is_primary === 1,
+      action: payload.action,
+      dueAt: row.due_at,
+    });
+    // "kept" is `web` declining to delete (a primary whose org has a live
+    // agent or money in its wallet) - final too, so the banner stops counting.
+    if (outcome === "live" || (payload.action === "expire" && outcome !== null)) {
+      this.sql`DELETE FROM go_live_deadline WHERE name = ${payload.name}`;
+    } else if (outcome === null && payload.action === "expire") {
+      // Never delete on a guess: `web` unreachable means ask again tomorrow.
+      await this.schedule(24 * 60 * 60, "checkGoLiveDeadline", payload);
+    }
   }
 
   // Kept as an async method rather than inlining the constant at the two
@@ -1131,6 +1208,11 @@ export class TeamDO extends Agent<Env> {
     // A member is the operator, not a customer: their own pricing does not
     // apply to them (25 Sep 2026). Metering them locked the builder out of
     // "try it as a customer" the moment they saved a tier.
+    // The team's own use, capped per day (billable-runs.ts, takeOperatorRun).
+    // Setup is exempt: it is the one conversation every agent needs.
+    if ((input.endUserId === null || member) && !input.setupTurn && !takeOperatorRun(sql)) {
+      return { ok: false, reason: "operator_cap" };
+    }
     let consumed: ConsumeResult | null = null;
     if (input.endUserId !== null && !member && teamAgents.isAgentMetered(sql, input.definitionName)) {
       consumed = consumeRunRow(sql, { endUserId: input.endUserId, agentName: input.definitionName });
@@ -1853,6 +1935,7 @@ export class TeamDO extends Agent<Env> {
   ): Promise<void> {
     this.ensureReady();
     teamAgents.registerAgent(this.sql.bind(this), name, displayName, isPrimary, createdBy);
+    await this.armGoLiveDeadlines();
     // Every definition starts with exactly one instance: the builder's own.
     // See agent-instance.ts - this is the only kind of instance anything in
     // this product creates today. Safe to run unconditionally right after

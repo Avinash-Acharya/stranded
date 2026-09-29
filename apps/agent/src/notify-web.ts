@@ -89,3 +89,37 @@ export async function fetchWebCredit(
 export function utcDay(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);
 }
+
+/**
+ * THE GO-LIVE DEADLINE's question to `web` (29 Sep 2026, owner: an agent not
+ * live 7 days after it was made is deleted). TeamDO owns the clock; `web`
+ * owns the answer, because "live" is `agent_listing` in D1 and so is the
+ * cleanup a deletion needs. `warn` notifies the builder if the agent is still
+ * not live; `expire` deletes it if it is still not live. Null when `web`
+ * cannot be reached or answers with an error - the caller tries again later
+ * and never deletes on a guess.
+ */
+export type GoLiveDeadlineOutcome = "live" | "warned" | "deleted" | "kept";
+
+export async function askWebGoLiveDeadline(
+  env: { WEB?: Fetcher; AGENT_TOKEN_SECRET: string },
+  teamId: string,
+  input: { agentName: string; primary: boolean; action: "warn" | "expire"; dueAt: number },
+): Promise<GoLiveDeadlineOutcome | null> {
+  if (!env.WEB) return null;
+  try {
+    const token = await webToken(env, teamId, "agent_go_live_deadline");
+    const res = await env.WEB.fetch("https://web/api/internal/go-live-deadline", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { outcome?: GoLiveDeadlineOutcome };
+    return body.outcome ?? null;
+  } catch (error) {
+    console.warn("[go-live-deadline] could not reach web", { error: String(error) });
+    return null;
+  }
+}
