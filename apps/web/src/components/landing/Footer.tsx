@@ -73,7 +73,7 @@ export function Footer() {
       <div className="flex flex-col gap-2 border-t border-ink/10 pt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground md:flex-row md:items-center md:justify-between">
         <span>
           &copy; {new Date().getFullYear()} Stranded. All rights reserved. Gumroad is a trademark of
-          Gumroad, Inc.; Stranded is not affiliated with it.
+          Gumroad, Inc. Stranded is not affiliated with or endorsed by Gumroad.
         </span>
         <div className="flex gap-6">
           <Link href="/privacy" className="transition-colors duration-200 hover:text-ink">

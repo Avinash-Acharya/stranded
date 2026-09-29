@@ -3220,10 +3220,12 @@ hidden.
 **29 Sep 2026: "Gumroad for AI agents".** The owner replaced the "Monetize your
 AI agent" headline and both analogies under it ("Dropshipping for agents",
 "Shopify for agents") with the Gumroad framing, in their own copy, and asked
-for it to be the highlight of the page. The hero's name is Gumroad's own
-wordmark (their `logo.svg`, inlined, `currentColor`); their font is a paid
-license and is not shipped. The footer says Gumroad is a trademark of
-Gumroad, Inc. and we are not affiliated. Everything else on the page stayed.
+for it to be the highlight of the page. **"Gumroad" is plain type** in our
+headline font at the line's own weight, no highlighter (30 Sep 2026). For one
+day it was Gumroad's own wordmark on the bar; the legal problem with a
+comparison is a lookalike, not the word, so the logo went and the word
+stayed - never bring back their lettering, colours or a brand-lockup bar.
+The footer carries the trademark disclaimer. Everything else on the page stayed.
 
 Page title: `Stranded — Gumroad for AI agents`
 (American spelling everywhere, `Monetize`: owner, 26 Sep 2026.)
@@ -3263,9 +3265,9 @@ boxy, round, pinned through `SHAPE_TRAIT`, drifting on `.hero-float`.
 
 No `Open beta` chip (owner, 26 Sep 2026). `/terms` still says it.
 
-Headline, two lines. The first is Gumroad's wordmark (an SVG, `aria-label="Gumroad"`) on the highlighter bar:
+Headline, two lines, both Inter light, no highlighter:
 
-> **[Gumroad wordmark]**
+> Gumroad
 > for AI agents.
 
 Pencil note (aria-hidden, Caveat): a caret in the gap between `for` and `AI`,
@@ -3277,7 +3279,8 @@ Lead (the last sentence in ink):
 
 > Build a domain-specific AI agent in 10 minutes. No code, just chat. **Get a link and start selling.**
 
-Buttons: `Start free` (/signup) · `Book a free setup call` (Cal.com modal, see §5) · `See a copy ship ↓` (#how)
+Buttons: `Start free` (/signup) · `Book a free setup call` (Cal.com modal, see §5).
+(`See a copy ship ↓` was removed on 30 Sep 2026, owner; the navbar's "How it works" still reaches #how.)
 
 Under them, one line (the second half semibold, in ink):
 
@@ -3472,7 +3475,7 @@ customers") was removed on 30 Sep 2026 (owner).
 Product: How it works · Build · Bring your own · Directory · Pricing · Contact
 Learn: Docs · FAQ · Blog
 Account: Log in · Sign up
-`© <year> Stranded. All rights reserved. Gumroad is a trademark of Gumroad, Inc.; Stranded is not affiliated with it.` · Privacy Policy · Terms of Service
+`© <year> Stranded. All rights reserved. Gumroad is a trademark of Gumroad, Inc. Stranded is not affiliated with or endorsed by Gumroad.` · Privacy Policy · Terms of Service
 
 ---
 

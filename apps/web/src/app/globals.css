@@ -752,23 +752,6 @@ body {
   }
 }
 
-/* The hero's "Gumroad": <Mark>'s bar without its fill (at 108px the fill is a
-   slab), swiped once on load. */
-.lp-mark {
-  background-image: linear-gradient(var(--accent-line), var(--accent-line));
-  background-repeat: no-repeat;
-  background-position: 0 84%;
-  background-size: 100% 0.22em;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
-  animation: lp-mark 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.5s both;
-}
-@keyframes lp-mark {
-  from {
-    background-size: 0% 0.22em;
-  }
-}
-
 /* The hand-drawn notes: the stroke draws itself (pathLength="1"), then the
    word lands. */
 .lp-draw {
@@ -1010,7 +993,6 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .lp-rise,
-  .lp-mark,
   .lp-draw,
   .lp-pop,
   .lp-stamp,
