@@ -3445,14 +3445,14 @@ On `--band`, the rings (`GeometricBg tone="onDark"`) and the same three faces.
 >
 > Share your first link.
 
-Buttons: `Start free` (/signup) · `Log in` (/login)
+Buttons: `Start free` (/signup) · `Book a free setup call` (calendar icon) · `Log in` (/login)
 
-Then two small lines:
+Then one small line:
 
 > **Free to build. No card to sign up.**
-> Stuck? [Book a call] and I'll set it up with you, free.
 
-`Book a call` opens the owner's Cal.com page (`avinash-acharya-tdnitp/30min`)
+`Book a free setup call` sits in the button row (owner, 30 Sep 2026: "make it
+more evident"; it was a link inside a "Stuck?" sentence). It opens the owner's Cal.com page (`avinash-acharya-tdnitp/30min`)
 as a modal via `@calcom/embed-react`'s `getCalApi`, loaded on click, not the
 inline month view: an iframe calendar would load cal.com for every visitor.
 "Free until your agent gets used" became "free to build" (going live tops up

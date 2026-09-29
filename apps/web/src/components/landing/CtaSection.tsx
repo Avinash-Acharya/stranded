@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CalendarDays } from "lucide-react";
 import { getCalApi } from "@calcom/embed-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
@@ -82,6 +83,16 @@ export function CtaSection() {
             >
               Start free
             </Link>
+            {/* Beside the buttons, not inside a sentence under them (owner,
+                30 Sep 2026: "make it more evident"). */}
+            <button
+              type="button"
+              onClick={bookCall}
+              className="inline-flex h-[52px] w-full max-w-xs items-center justify-center gap-2 rounded-md border border-band-foreground/25 px-6 text-[15px] text-band-foreground transition-colors hover:border-band-foreground/60 sm:w-auto"
+            >
+              <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
+              Book a free setup call
+            </button>
             <Link
               href="/login"
               className="inline-flex h-[52px] w-full max-w-xs items-center justify-center rounded-md border border-band-foreground/25 px-6 text-[15px] text-band-foreground transition-colors hover:border-band-foreground/60 sm:w-auto"
@@ -91,22 +102,8 @@ export function CtaSection() {
           </div>
 
           {/* "Free until your agent gets used" became "free to build":
-              going live tops up the wallet first. The directory line went
-              on 30 Sep 2026 (owner). */}
-          <div className="mx-auto mt-10 flex max-w-md flex-col gap-2 text-sm leading-relaxed text-band-foreground/65">
-            <p className="font-medium text-band-foreground">Free to build. No card to sign up.</p>
-            <p>
-              Stuck?{" "}
-              <button
-                type="button"
-                onClick={bookCall}
-                className="underline underline-offset-4 hover:text-band-foreground"
-              >
-                Book a call
-              </button>{" "}
-              and I&apos;ll set it up with you, free.
-            </p>
-          </div>
+              going live tops up the wallet first. */}
+          <p className="mt-8 text-sm font-medium text-band-foreground/80">Free to build. No card to sign up.</p>
         </Reveal>
       </div>
     </section>
