@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { getCalApi } from "@calcom/embed-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { GeometricBg, Reveal } from "./HarmonyComponents";
@@ -15,6 +16,18 @@ const FACES = [
   { seed: agentSeed("cadence", "weekly-digest"), traits: SHAPE_TRAIT.boxy },
   { seed: agentSeed("harbour", "inbox-triage"), traits: SHAPE_TRAIT.round },
 ];
+
+// The owner's Cal.com booking page (30 Sep 2026). A MODAL on click, not the
+// inline month view Cal's snippet draws: an iframe calendar on the page
+// would load cal.com for every visitor and sit on the dark close as a slab.
+// getCalApi fetches Cal's embed.js the first time somebody asks for it.
+const CAL = { namespace: "30min", link: "avinash-acharya-tdnitp/30min" };
+
+async function bookCall() {
+  const cal = await getCalApi({ namespace: CAL.namespace });
+  cal("ui", { hideEventTypeDetails: false, layout: "month_view" });
+  cal("modal", { calLink: CAL.link, config: { layout: "month_view", useSlotsViewOnSmallScreen: "true" } });
+}
 
 export function CtaSection() {
   return (
@@ -77,27 +90,21 @@ export function CtaSection() {
             </Link>
           </div>
 
-          {/* The owner's closing lines (29 Sep 2026). "Free until your agent
-              gets used" became "free to build": going live tops up the
-              wallet first. There is no booking link yet, so the call is
-              asked for on the contact page. The directory line is the
-              promise the copy test holds us to - listed, never "we find you
-              customers". */}
+          {/* "Free until your agent gets used" became "free to build":
+              going live tops up the wallet first. The directory line went
+              on 30 Sep 2026 (owner). */}
           <div className="mx-auto mt-10 flex max-w-md flex-col gap-2 text-sm leading-relaxed text-band-foreground/65">
             <p className="font-medium text-band-foreground">Free to build. No card to sign up.</p>
             <p>
               Stuck?{" "}
-              <Link href="/contact" className="underline underline-offset-4 hover:text-band-foreground">
-                Get in touch
-              </Link>{" "}
-              and I&apos;ll set it up with you on a call, free.
-            </p>
-            <p>
-              Also listed on the{" "}
-              <Link href="/directory" className="underline underline-offset-4 hover:text-band-foreground">
-                Stranded marketplace
-              </Link>
-              , but bring your own customers. We don&apos;t promise buyers.
+              <button
+                type="button"
+                onClick={bookCall}
+                className="underline underline-offset-4 hover:text-band-foreground"
+              >
+                Book a call
+              </button>{" "}
+              and I&apos;ll set it up with you, free.
             </p>
           </div>
         </Reveal>

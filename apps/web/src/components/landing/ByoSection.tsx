@@ -1,8 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { ChevronDown, CreditCard, Gauge, KeyRound, LogOut, Plug, ShieldCheck, type LucideIcon } from "lucide-react";
-import { PRICE_PER_ACTIVE_END_USER_CENTS } from "@/lib/pricing";
+import { ChevronDown, CreditCard, KeyRound, Plug, type LucideIcon } from "lucide-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Reveal, StoryStep } from "./HarmonyComponents";
@@ -30,23 +29,6 @@ const RUNS = [
   "Schedules and long runs",
   "Approvals",
   "Knowledge base",
-];
-
-// "You stay in control", the owner's six (29 Sep 2026), under the diagram.
-// "100%" is said with our fee beside it, as landing-copy.test.ts insists.
-// "Your knowledge stays private" is held to what is true: a customer cannot
-// open your setup, files or keys (nothing stops a model quoting from them).
-const CONTROL: { icon: LucideIcon; title: string; body: string }[] = [
-  { icon: KeyRound, title: "Your model", body: "Bring any LLM you like. We don't sell or push any." },
-  { icon: Plug, title: "Your connections", body: "Plug in the tools and APIs that make your agent truly vertical." },
-  { icon: ShieldCheck, title: "Your knowledge stays private", body: "Customers get the answers. They never open your setup, your files or your keys." },
-  { icon: Gauge, title: "Your bill stays safe", body: "Every run is counted and capped per customer." },
-  {
-    icon: CreditCard,
-    title: "Your money",
-    body: `Your own payment gateway, and 100% of what customers pay you. Our $${PRICE_PER_ACTIVE_END_USER_CENTS / 100} per active customer is a separate bill.`,
-  },
-  { icon: LogOut, title: "Your agent", body: "Export it and leave any time." },
 ];
 
 const FACES = [
@@ -111,7 +93,7 @@ export function ByoSection() {
       label="Bring your own everything"
       headline={
         <>
-          You stay in control. <em>We run the harness.</em>
+          We run the harness. <em>You own the rest.</em>
         </>
       }
       lead="Everything that costs money underneath stays on your accounts, at cost. We never buy your tokens, rent your connections or touch your revenue."
@@ -145,18 +127,6 @@ export function ByoSection() {
           <Core />
           <ChevronDown aria-hidden className="mx-auto h-5 w-5 text-muted-foreground" />
           <Out />
-        </div>
-      </Reveal>
-
-      <Reveal delay={150}>
-        <div className="mt-12 grid gap-px overflow-hidden rounded-lg border border-ink/12 bg-ink/12 sm:grid-cols-2 lg:grid-cols-3">
-          {CONTROL.map(({ icon: Icon, title, body }) => (
-            <div key={title} className="flex flex-col gap-2 bg-[var(--page-bg)] p-5 md:p-6">
-              <Icon className="h-[18px] w-[18px] text-[var(--accent)]" strokeWidth={1.5} />
-              <p className="mt-1 text-[15px] font-semibold">{title}</p>
-              <p className="text-sm leading-normal text-muted-foreground">{body}</p>
-            </div>
-          ))}
         </div>
       </Reveal>
     </StoryStep>
