@@ -76,6 +76,30 @@ export function CtaSection() {
               Log in
             </Link>
           </div>
+
+          {/* The owner's closing lines (29 Sep 2026). "Free until your agent
+              gets used" became "free to build": going live tops up the
+              wallet first. There is no booking link yet, so the call is
+              asked for on the contact page. The directory line is the
+              promise the copy test holds us to - listed, never "we find you
+              customers". */}
+          <div className="mx-auto mt-10 flex max-w-md flex-col gap-2 text-sm leading-relaxed text-band-foreground/65">
+            <p className="font-medium text-band-foreground">Free to build. No card to sign up.</p>
+            <p>
+              Stuck?{" "}
+              <Link href="/contact" className="underline underline-offset-4 hover:text-band-foreground">
+                Get in touch
+              </Link>{" "}
+              and I&apos;ll set it up with you on a call, free.
+            </p>
+            <p>
+              Also listed on the{" "}
+              <Link href="/directory" className="underline underline-offset-4 hover:text-band-foreground">
+                Stranded marketplace
+              </Link>
+              , but bring your own customers. We don&apos;t promise buyers.
+            </p>
+          </div>
         </Reveal>
       </div>
     </section>

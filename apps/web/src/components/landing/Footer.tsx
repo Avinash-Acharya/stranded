@@ -11,11 +11,12 @@ export function Footer() {
           <Reveal>
             {/* "Persistent by design" was the memory product's line and
                 outlived it by two weeks. The footer now signs off with the
-                hero's claim, in the landing page's type (26 Sep 2026). */}
+                hero's claim, in the landing page's type (26 Sep 2026; Gumroad since
+                29 Sep, in words - the wordmark is the hero's alone). */}
             <h2 className="mb-8 text-4xl font-light leading-[1.02] tracking-[-0.03em] md:text-5xl">
-              Monetize
+              Gumroad
               <br />
-              <em className="font-semibold">your AI agent.</em>
+              <em className="font-semibold">for AI agents.</em>
             </h2>
           </Reveal>
         </div>
@@ -70,7 +71,10 @@ export function Footer() {
       </div>
 
       <div className="flex flex-col gap-2 border-t border-ink/10 pt-6 font-mono text-[11px] uppercase tracking-widest text-muted-foreground md:flex-row md:items-center md:justify-between">
-        <span>&copy; {new Date().getFullYear()} Stranded. All rights reserved.</span>
+        <span>
+          &copy; {new Date().getFullYear()} Stranded. All rights reserved. Gumroad is a trademark of
+          Gumroad, Inc.; Stranded is not affiliated with it.
+        </span>
         <div className="flex gap-6">
           <Link href="/privacy" className="transition-colors duration-200 hover:text-ink">
             Privacy Policy

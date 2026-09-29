@@ -12,19 +12,19 @@ import type { PublicListing } from "./listings";
 // (KB Part 3), so a shared stranded.page link and the page it opens say the
 // same thing. They said "the harness for vertical AI agents" and "keep 100% of
 // the revenue" for a week after the page stopped.
-export const SITE_SHARE_TITLE = "Stranded — monetize your AI agent";
+export const SITE_SHARE_TITLE = "Stranded — Gumroad for AI agents";
 export const SITE_SHARE_DESCRIPTION =
-  "You build the agent and share one link. Every customer signs in, pays you on your own " +
-  "checkout and gets a private copy of it. We run all of that.";
+  "Build a domain-specific AI agent in 10 minutes. No code, just chat. Get a link and start " +
+  "selling: every customer signs in, pays you on your own checkout and gets a private copy.";
 /** Bump the version whenever `npm run og` redraws the card: X, Slack,
  *  LinkedIn and Facebook cache an image by its URL, query string included.
  *  Workers Assets ignores the query, so the old file is served under a new
  *  version until the deploy lands - share a link only after it has. */
 export const SITE_SHARE_IMAGE = {
-  url: "/og.png?v=2026-09-27",
+  url: "/og.png?v=2026-09-29",
   width: 1200,
   height: 630,
-  alt: "Monetize your AI agent. You build the agent and share one link; every customer signs in, pays you and gets a private copy of it.",
+  alt: "Gumroad for AI agents. Build a domain-specific AI agent in 10 minutes, get a link and start selling.",
 };
 
 type ShareListing = Pick<

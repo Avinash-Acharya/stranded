@@ -1,5 +1,6 @@
 import { Navbar } from "@/components/landing/Navbar";
 import { HeroSection } from "@/components/landing/HeroSection";
+import { ProblemSection } from "@/components/landing/ProblemSection";
 import { PressSection } from "@/components/landing/PressSection";
 import { CustomersSection } from "@/components/landing/CustomersSection";
 import { BuildSection } from "@/components/landing/BuildSection";
@@ -10,17 +11,20 @@ import { Footer } from "@/components/landing/Footer";
 import { SiteJsonLd } from "@/components/landing/site-jsonld";
 
 export const metadata = {
-  title: "Stranded — build, sell and monetize your AI agent",
+  title: "Stranded — Gumroad for AI agents",
   description:
-    "Build an AI agent and sell it with one link. Every customer signs in, pays you on your own checkout and gets a private copy. Bring your own model key.",
+    "Build a domain-specific AI agent in 10 minutes. No code, just chat. Get a link and start selling: every customer signs in, pays you on your own checkout and gets a private copy.",
   alternates: { canonical: "/" },
 };
 
 // ONE STORY, TOLD ONCE (26 Sep 2026, the "D" rewrite - the owner's picks
 // from three drawn directions, merged).
 //
-//   hero       Monetize your AI agent. The three faces, the three rings,
-//              "stranded" pencilled into the gap, one sentence, two buttons.
+//   hero       Gumroad for AI agents (29 Sep 2026; was "Monetize your AI
+//              agent"). The three faces, the three rings, "stranded"
+//              pencilled into the gap, one sentence, two buttons.
+//   problem    the owner's "problem nobody's solving": what selling an agent
+//              yourself means building, against "10 minutes and a link".
 //   press      how it works as a print run: you design it, we print a copy
 //              per customer, they pay you. No numbers on the money.
 //   story      four steps down one rail, each dot named rather than dated:
@@ -47,6 +51,7 @@ export default function Home() {
       <HeroSection />
 
       <main className="flex-grow bg-[var(--page-bg)]">
+        <ProblemSection />
         <PressSection />
 
         <div className="relative mx-auto max-w-7xl px-4 pt-24 sm:px-6 md:pt-28 lg:px-8">

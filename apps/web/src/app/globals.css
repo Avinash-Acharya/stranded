@@ -752,7 +752,7 @@ body {
   }
 }
 
-/* "Monetize": <Mark>'s bar without its fill (at 108px the fill is a
+/* The hero's "Gumroad": <Mark>'s bar without its fill (at 108px the fill is a
    slab), swiped once on load. */
 .lp-mark {
   background-image: linear-gradient(var(--accent-line), var(--accent-line));

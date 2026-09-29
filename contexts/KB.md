@@ -51,7 +51,7 @@ changes, change this paragraph too. The wording is "until somebody turns up", ne
 
 Stranded is a **commercial harness for vertical AI agents** — B2C2C. A builder brings their own model key, their own MCP connections, and their own payment gateway. Stranded provides hosting, no-code setup, triggers and schedules, long-running execution with human approvals, end-user authentication, secure credential storage, a customisable paywall, and a per-customer dashboard. Agents live at `stranded.page/<org>/<agent>`.
 
-The analogy is print-on-demand. Printful doesn't design shirts or find customers — it owns manufacturing, fulfilment and delivery, and the dropshipper brings taste and an audience. Stranded owns the infrastructure; the builder brings the agent and some audience. A listing directory follows once there is enough supply, and a routing layer after that.
+**On the landing page the analogy is Gumroad** (owner, 29 Sep 2026): "Gumroad made selling a digital product as easy as sharing a link. We're doing the same for AI agents." The print-on-demand framing below is still how the business works; it is no longer how the page sells it. The analogy is print-on-demand. Printful doesn't design shirts or find customers — it owns manufacturing, fulfilment and delivery, and the dropshipper brings taste and an audience. Stranded owns the infrastructure; the builder brings the agent and some audience. A listing directory follows once there is enough supply, and a routing layer after that.
 
 ---
 
@@ -3217,9 +3217,18 @@ pricing step is new, because all three pricing drafts were rejected. Every
 section of the old two-act page that is not listed below was deleted, not
 hidden.
 
-Page title: `Stranded — monetize your AI agent`
+**29 Sep 2026: "Gumroad for AI agents".** The owner replaced the "Monetize your
+AI agent" headline and both analogies under it ("Dropshipping for agents",
+"Shopify for agents") with the Gumroad framing, in their own copy, and asked
+for it to be the highlight of the page. The hero's name is Gumroad's own
+wordmark (their `logo.svg`, inlined, `currentColor`); their font is a paid
+license and is not shipped. The footer says Gumroad is a trademark of
+Gumroad, Inc. and we are not affiliated. Everything else on the page stayed.
+
+Page title: `Stranded — Gumroad for AI agents`
 (American spelling everywhere, `Monetize`: owner, 26 Sep 2026.)
-Meta description: `You build the agent and share one link. Every customer signs in, pays you on your own checkout and gets a private copy of it. Bring your own model key, your own MCP servers and your own payment gateway.`
+Meta description: `Build a domain-specific AI agent in 10 minutes. No code, just chat. Get a link and start selling: every customer signs in, pays you on your own checkout and gets a private copy.`
+(The share card `public/og.png`, drawn by `npm run og`, and `lib/share-copy.ts` say the same.)
 (`apps/web/src/app/page.tsx`)
 
 **Type (from B):** headlines are sentence case, Inter light, with the second
@@ -3254,29 +3263,54 @@ boxy, round, pinned through `SHAPE_TRAIT`, drifting on `.hero-float`.
 
 No `Open beta` chip (owner, 26 Sep 2026). `/terms` still says it.
 
-Headline, two lines. `Monetize` is semibold and carries the highlighter bar:
+Headline, two lines. The first is Gumroad's wordmark (an SVG, `aria-label="Gumroad"`) on the highlighter bar:
 
-> **Monetize**
-> your AI agent.
+> **[Gumroad wordmark]**
+> for AI agents.
 
-Pencil note (aria-hidden, Caveat): a caret in the gap between `your` and `AI`,
+Pencil note (aria-hidden, Caveat): a caret in the gap between `for` and `AI`,
 and a hand-drawn arrow to it from the word `stranded` written underneath. So
-the line reads "Monetize your *stranded* AI agent" without the name being set
+the line reads "Gumroad for *stranded* AI agents" without the name being set
 in the headline.
 
-Lead:
+Lead (the last sentence in ink):
 
-> You build the agent and share one link. Every customer signs in, pays you on your own checkout and gets a private copy of it. We run all of that.
-
-(It said "You build none of it" until the owner pointed out that the builder
-builds the agent.)
+> Build a domain-specific AI agent in 10 minutes. No code, just chat. **Get a link and start selling.**
 
 Buttons: `Start free` (/signup) · `See a copy ship ↓` (#how)
 
-Two analogies, icon rows rather than pills:
+Under them, one line (the second half semibold, in ink):
 
-> **Dropshipping for agents** You sell, we fulfil.
-> **Shopify for agents** Your store, your checkout.
+> Gumroad made selling a digital product as easy as sharing a link. **We're doing the same for AI agents.**
+
+---
+
+## 2b. The problem
+`components/landing/ProblemSection.tsx` · anchor `#problem` (29 Sep 2026, the owner's copy)
+
+Label `The problem nobody's solving`.
+
+> Building an AI agent got easy. *Selling one to hundreds of people didn't.*
+
+Two columns:
+
+> Today's tools help you build an agent for yourself. The moment you want strangers to pay for it, you're on your own: every customer needs their own copy, their own login, their own data kept safe, their own usage tracked and billed.
+>
+> That layer, from "I built an agent" to "people pay me for it every month," is where most agents die. **So thousands of genuinely useful vertical agents never leave their creator's laptop.**
+
+One `gap-px` plate, two cells. Left, `Selling an AI agent yourself means building:`
+with a red cross on each: A separate copy of your agent for every customer ·
+Logins and a dashboard for each customer · A safe place to store your
+customers' passwords and API keys · A public page and payment link · Usage
+limits so one customer can't burn your AI credits · A wall between every
+customer and your setup · Servers you pay for even when nobody's using them;
+then `That's weeks of work.` Right, the ink cell: `On Stranded` /
+**10 minutes *and a link.*** / `stranded.page/your-org/your-agent` / button `Build yours`.
+
+The owner's draft said "Protection so nobody walks off with your knowledge
+base". It became "a wall between every customer and your setup" because that
+is what is true: a customer cannot open the builder's config, files or keys,
+but nothing stops a model from quoting what it was given.
 
 ---
 
@@ -3364,7 +3398,7 @@ still deciding whether to offer it).
 ### 03 · Bring your own everything
 `components/landing/ByoSection.tsx` · anchor `#byo`
 
-> We run the harness. *You own the rest.*
+> You stay in control. *We run the harness.*
 >
 > Everything that costs money underneath stays on your accounts, at cost. We never buy your tokens, rent your connections or touch your revenue.
 
@@ -3373,6 +3407,15 @@ Diagram (xl and up, 740 x 360; stacked below): `Your model key` / any provider,
 `Stranded runs`: Sign-in · Paywall and meter · Dashboards · Vault · Schedules
 and long runs · Approvals · Knowledge base → `Your customers` / one copy each
 (the three faces). Packets run in along the curves, one copy runs out.
+
+Under it, the owner's six (29 Sep 2026), a 3 x 2 `gap-px` plate:
+
+- **Your model**: Bring any LLM you like. We don't sell or push any.
+- **Your connections**: Plug in the tools and APIs that make your agent truly vertical.
+- **Your knowledge stays private**: Customers get the answers. They never open your setup, your files or your keys.
+- **Your bill stays safe**: Every run is counted and capped per customer.
+- **Your money**: Your own payment gateway, and 100% of what customers pay you. Our $2 per active customer is a separate bill. (`$2` **derived**; the copy test wants the fee beside any "100%".)
+- **Your agent**: Export it and leave any time. (The org export, `/api/team/export`.)
 
 ### 04 · What Stranded costs
 `components/landing/PricingSection.tsx` · anchor `#pricing`
@@ -3417,18 +3460,28 @@ On `--band`, the rings (`GeometricBg tone="onDark"`) and the same three faces.
 
 Buttons: `Start free` (/signup) · `Log in` (/login)
 
+Then three small lines (29 Sep 2026, the owner's, two of them softened to be true):
+
+> **Free to build. No card to sign up.**
+> Stuck? [Get in touch](/contact) and I'll set it up with you on a call, free.
+> Also listed on the [Stranded marketplace](/directory), but bring your own customers. We don't promise buyers.
+
+The owner's draft said "Free until your agent gets used" (going live tops up
+the wallet first, so it is "free to build") and "Book a call" (there is no
+booking link yet; swap `/contact` for one when there is).
+
 ---
 
 ## 6. Footer
 `components/landing/Footer.tsx` (shared with /blog, /contact, /directory and the legal pages)
 
-> Monetize
-> *your AI agent.*
+> Gumroad
+> *for AI agents.*
 
 Product: How it works · Build · Bring your own · Directory · Pricing · Contact
 Learn: Docs · FAQ · Blog
 Account: Log in · Sign up
-`© <year> Stranded. All rights reserved.` · Privacy Policy · Terms of Service
+`© <year> Stranded. All rights reserved. Gumroad is a trademark of Gumroad, Inc.; Stranded is not affiliated with it.` · Privacy Policy · Terms of Service
 
 ---
 
