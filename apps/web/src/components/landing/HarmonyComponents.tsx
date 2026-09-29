@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useReducedMotion } from "motion/react";
 import { Caveat } from "next/font/google";
+import { CalendarDays } from "lucide-react";
+import { getCalApi } from "@calcom/embed-react";
 
 // The one handwritten face on the page (26 Sep 2026), for the pencil notes:
 // "stranded" inserted into the hero's headline and "all yours" on the price.
@@ -237,5 +239,32 @@ export function GeometricBg({ tone = "onLight" }: { tone?: "onLight" | "onDark" 
         style={{ animationDelay: "1s" }}
       />
     </div>
+  );
+}
+
+// The owner's Cal.com booking page (30 Sep 2026), beside every call to action
+// on the page (owner: "next to all CTA buttons, even in the hero"). A MODAL on
+// click, not the inline month view Cal's snippet draws: an iframe calendar
+// would load cal.com for every visitor. getCalApi fetches Cal's embed.js the
+// first time somebody asks for it. The caller passes the colours for its
+// ground; the shape matches the secondary button beside it.
+const CAL = { namespace: "30min", link: "avinash-acharya-tdnitp/30min" };
+
+async function bookCall() {
+  const cal = await getCalApi({ namespace: CAL.namespace });
+  cal("ui", { hideEventTypeDetails: false, layout: "month_view" });
+  cal("modal", { calLink: CAL.link, config: { layout: "month_view", useSlotsViewOnSmallScreen: "true" } });
+}
+
+export function BookCallButton({ className = "" }: { className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={bookCall}
+      className={`inline-flex items-center justify-center gap-2 rounded-md border px-6 text-[15px] transition-colors ${className}`}
+    >
+      <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
+      Book a free setup call
+    </button>
   );
 }

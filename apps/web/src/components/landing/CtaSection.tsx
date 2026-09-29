@@ -1,11 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { CalendarDays } from "lucide-react";
-import { getCalApi } from "@calcom/embed-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { GeometricBg, Reveal } from "./HarmonyComponents";
+import { BookCallButton, GeometricBg, Reveal } from "./HarmonyComponents";
 
 // The same three faces that open the page, closing it. They were the same
 // three lucide outlines the hero carried, and they moved together: if the
@@ -17,18 +15,6 @@ const FACES = [
   { seed: agentSeed("cadence", "weekly-digest"), traits: SHAPE_TRAIT.boxy },
   { seed: agentSeed("harbour", "inbox-triage"), traits: SHAPE_TRAIT.round },
 ];
-
-// The owner's Cal.com booking page (30 Sep 2026). A MODAL on click, not the
-// inline month view Cal's snippet draws: an iframe calendar on the page
-// would load cal.com for every visitor and sit on the dark close as a slab.
-// getCalApi fetches Cal's embed.js the first time somebody asks for it.
-const CAL = { namespace: "30min", link: "avinash-acharya-tdnitp/30min" };
-
-async function bookCall() {
-  const cal = await getCalApi({ namespace: CAL.namespace });
-  cal("ui", { hideEventTypeDetails: false, layout: "month_view" });
-  cal("modal", { calLink: CAL.link, config: { layout: "month_view", useSlotsViewOnSmallScreen: "true" } });
-}
 
 export function CtaSection() {
   return (
@@ -83,16 +69,7 @@ export function CtaSection() {
             >
               Start free
             </Link>
-            {/* Beside the buttons, not inside a sentence under them (owner,
-                30 Sep 2026: "make it more evident"). */}
-            <button
-              type="button"
-              onClick={bookCall}
-              className="inline-flex h-[52px] w-full max-w-xs items-center justify-center gap-2 rounded-md border border-band-foreground/25 px-6 text-[15px] text-band-foreground transition-colors hover:border-band-foreground/60 sm:w-auto"
-            >
-              <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
-              Book a free setup call
-            </button>
+            <BookCallButton className="h-[52px] w-full max-w-xs border-band-foreground/25 text-band-foreground hover:border-band-foreground/60 sm:w-auto" />
             <Link
               href="/login"
               className="inline-flex h-[52px] w-full max-w-xs items-center justify-center rounded-md border border-band-foreground/25 px-6 text-[15px] text-band-foreground transition-colors hover:border-band-foreground/60 sm:w-auto"

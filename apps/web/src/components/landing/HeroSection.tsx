@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowDown } from "lucide-react";
 import { agentSeed, SHAPE_TRAIT } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
-import { GeometricBg, hand, Reveal } from "./HarmonyComponents";
+import { BookCallButton, GeometricBg, hand, Reveal } from "./HarmonyComponents";
 
 // THE HEADLINE IS THE ANALOGY (29 Sep 2026). It was "Monetize your AI agent"
 // (26 Sep, the "D" rewrite). The owner replaced it with "Gumroad for AI
@@ -147,6 +147,7 @@ export function HeroSection() {
             >
               Start free
             </Link>
+            <BookCallButton className="h-[52px] border-ink/15 bg-paper text-ink hover:border-ink/40" />
             <a
               href="#how"
               className="inline-flex h-[52px] items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-6 text-[15px] text-ink transition-colors hover:border-ink/40"

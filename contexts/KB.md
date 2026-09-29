@@ -3277,7 +3277,7 @@ Lead (the last sentence in ink):
 
 > Build a domain-specific AI agent in 10 minutes. No code, just chat. **Get a link and start selling.**
 
-Buttons: `Start free` (/signup) · `See a copy ship ↓` (#how)
+Buttons: `Start free` (/signup) · `Book a free setup call` (Cal.com modal, see §5) · `See a copy ship ↓` (#how)
 
 Under them, one line (the second half semibold, in ink):
 
@@ -3299,7 +3299,7 @@ same 7s `lp-row` pulse as the "Stranded runs" block: A copy of your agent per
 customer · A login and dashboard for each · A vault for their keys · A public
 page · Usage caps per customer · A wall around your setup · Servers that bill
 you while idle; then `Weeks of work.` Right, the ink cell: `On Stranded` /
-**10 minutes *and a link.*** / `stranded.page/your-org/your-agent` / button `Build yours`.
+**10 minutes *and a link.*** / `stranded.page/your-org/your-agent` / buttons `Build yours` · `Book a free setup call`.
 
 "A wall around your setup" is held to what is true: a customer cannot open
 the builder's config, files or keys, but nothing stops a model from quoting
@@ -3452,7 +3452,9 @@ Then one small line:
 > **Free to build. No card to sign up.**
 
 `Book a free setup call` sits in the button row (owner, 30 Sep 2026: "make it
-more evident"; it was a link inside a "Stuck?" sentence). It opens the owner's Cal.com page (`avinash-acharya-tdnitp/30min`)
+more evident"; it was a link inside a "Stuck?" sentence), and the same
+`BookCallButton` (`HarmonyComponents.tsx`) sits beside every call to action on
+the page: the hero, the problem section's ink cell and here. It opens the owner's Cal.com page (`avinash-acharya-tdnitp/30min`)
 as a modal via `@calcom/embed-react`'s `getCalApi`, loaded on click, not the
 inline month view: an iframe calendar would load cal.com for every visitor.
 "Free until your agent gets used" became "free to build" (going live tops up

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { X } from "lucide-react";
-import { Reveal } from "./HarmonyComponents";
+import { BookCallButton, Reveal } from "./HarmonyComponents";
 
 // THE PROBLEM NOBODY'S SOLVING (owner's copy, 29 Sep 2026), straight after
 // the "Gumroad for AI agents" hero and before the press shows the answer.
@@ -68,12 +68,15 @@ export function ProblemSection() {
               </p>
               <div className="flex flex-col gap-4">
                 <p className="font-mono text-sm opacity-70">stranded.page/your-org/your-agent</p>
-                <Link
-                  href="/signup"
-                  className="inline-flex h-12 w-full items-center justify-center rounded-md bg-paper px-6 text-[15px] font-medium text-ink transition-opacity hover:opacity-85 sm:w-auto sm:self-start"
-                >
-                  Build yours
-                </Link>
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                  <Link
+                    href="/signup"
+                    className="inline-flex h-12 w-full items-center justify-center rounded-md bg-paper px-6 text-[15px] font-medium text-ink transition-opacity hover:opacity-85 sm:w-auto"
+                  >
+                    Build yours
+                  </Link>
+                  <BookCallButton className="h-12 w-full border-paper/25 text-paper hover:border-paper/60 sm:w-auto" />
+                </div>
               </div>
             </div>
           </div>
