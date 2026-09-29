@@ -3220,12 +3220,12 @@ hidden.
 **29 Sep 2026: "Gumroad for AI agents".** The owner replaced the "Monetize your
 AI agent" headline and both analogies under it ("Dropshipping for agents",
 "Shopify for agents") with the Gumroad framing, in their own copy, and asked
-for it to be the highlight of the page. **"Gumroad" is plain type** in our
-headline font at the line's own weight, no highlighter (30 Sep 2026). For one
-day it was Gumroad's own wordmark on the bar; the legal problem with a
-comparison is a lookalike, not the word, so the logo went and the word
-stayed - never bring back their lettering, colours or a brand-lockup bar.
-The footer carries the trademark disclaimer. Everything else on the page stayed.
+for it to be the highlight of the page. The hero's name is Gumroad's own
+wordmark (their `logo.svg`, inlined, `currentColor`) on the highlighter; their
+font is a paid license and is not shipped. On 30 Sep 2026 it was set as plain
+type for a few hours after a legal note (the risk in a comparison is a
+lookalike, not the word); the owner chose the wordmark again, knowing that,
+and kept the fuller footer disclaimer. Everything else on the page stayed.
 
 Page title: `Stranded — Gumroad for AI agents`
 (American spelling everywhere, `Monetize`: owner, 26 Sep 2026.)
@@ -3265,9 +3265,9 @@ boxy, round, pinned through `SHAPE_TRAIT`, drifting on `.hero-float`.
 
 No `Open beta` chip (owner, 26 Sep 2026). `/terms` still says it.
 
-Headline, two lines, both Inter light, no highlighter:
+Headline, two lines. The first is Gumroad's wordmark (an SVG, `aria-label="Gumroad"`) on the highlighter bar:
 
-> Gumroad
+> **[Gumroad wordmark]**
 > for AI agents.
 
 Pencil note (aria-hidden, Caveat): a caret in the gap between `for` and `AI`,

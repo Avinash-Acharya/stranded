@@ -31,8 +31,8 @@ Always in their chat. The old builder-side `RunAgentApprovalWorkflow` (a teammat
 is deleted, and `run_agent` over MCP is owner/admin only. **The landing page was rewritten again on
 26 Sep 2026** from the owner's picks across three drawn directions, and on 29 Sep 2026 its
 hero became **"Gumroad for AI agents"** (the owner's pick - never Shopify or dropshipping
-again; "Gumroad" is plain type in our font, never their wordmark or a lookalike lockup, and
-the footer carries the trademark disclaimer), followed by the owner's "problem nobody's solving" section; then a print-run press, then four steps on one rail (customers, build, bring your own,
+again; "Gumroad" is their wordmark on the highlighter by the owner's informed choice, and the
+footer's "not affiliated with or endorsed by Gumroad" disclaimer must stay with it), followed by the owner's "problem nobody's solving" section; then a print-run press, then four steps on one rail (customers, build, bring your own,
 what it costs) sharing `StoryStep`, and the "Your turn" close. It never names the runs
 allowance and never says "100%" without our $2 beside it. Every other customer-facing surface was already correct
 (checked 15 Sep 2026, not assumed: `/terms`, `/privacy`, `PLATFORM_CAPABILITIES` and the MCP

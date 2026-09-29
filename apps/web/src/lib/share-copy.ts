@@ -21,7 +21,7 @@ export const SITE_SHARE_DESCRIPTION =
  *  Workers Assets ignores the query, so the old file is served under a new
  *  version until the deploy lands - share a link only after it has. */
 export const SITE_SHARE_IMAGE = {
-  url: "/og.png?v=2026-09-30",
+  url: "/og.png?v=2026-09-30b",
   width: 1200,
   height: 630,
   alt: "Gumroad for AI agents. Build a domain-specific AI agent in 10 minutes, get a link and start selling.",
