@@ -1,5 +1,6 @@
 import {
   Activity,
+  FolderOpen,
   LayoutGrid,
   MessageSquare,
   Plug,
@@ -139,6 +140,10 @@ export function customerAgentTabs(grants: CustomerAgentGrants): CustomerAgentTab
       ? [{ segment: "schedule", label: "Triggers", icon: Zap }]
       : []),
     { segment: "activity", label: "Activity", icon: Activity },
+    // Every customer's copy has storage the agent can write files into
+    // (share-file.ts on the agent Worker), so this row is unconditional
+    // (30 Sep 2026).
+    { segment: "files", label: "Files", icon: FolderOpen },
     ...(grants.metered ? [{ segment: "billing", label: "Billing", icon: Receipt }] : []),
     // EDITOR ACCESS IS PER AGENT, so its page is too (18 Sep 2026). It used
     // to be one account-level page listing every operator, which is the same

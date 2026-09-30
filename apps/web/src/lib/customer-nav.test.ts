@@ -49,7 +49,7 @@ describe("which rows a customer gets", () => {
       webhooks: false, metered: false, editor: false }).map(
       (t) => t.segment,
     );
-    expect(segments).toEqual(["chat", "setup", "activity", "about"]);
+    expect(segments).toEqual(["chat", "setup", "activity", "files", "about"]);
   });
 
   it("draws Triggers when the operator granted customer schedules", () => {
@@ -120,7 +120,7 @@ describe("which rows a customer gets", () => {
     expect(
       customerAgentTabs({ schedules: true, install: false,
       webhooks: false, metered: true, editor: true }).map((t) => t.segment),
-    ).toEqual(["chat", "setup", "schedule", "activity", "billing", "developer", "about"]);
+    ).toEqual(["chat", "setup", "schedule", "activity", "files", "billing", "developer", "about"]);
   });
 
   it("exports the ungranted set as the default, for the first paint", () => {

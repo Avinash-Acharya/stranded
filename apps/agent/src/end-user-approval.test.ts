@@ -17,12 +17,12 @@ describe("approvalGatedTools", () => {
     for (const tool of Object.values(gated)) expect((tool as { needsApproval?: boolean }).needsApproval).toBe(true);
   });
 
-  it("lets the workspace be read without asking, but not changed", () => {
-    const names = ["read", "list", "find", "grep", "write", "edit", "delete", "bash"];
+  it("lets the agent read, write and share workspace files without asking, but not delete or run bash", () => {
+    const names = ["read", "list", "find", "grep", "write", "edit", "share_file", "delete", "bash"];
     const gated = approvalGatedTools(
       Object.fromEntries(names.map((n) => [n, { execute: run, inputSchema: {} }])) as never,
     );
-    expect(Object.keys(gated).sort()).toEqual(["bash", "delete", "edit", "write"]);
+    expect(Object.keys(gated).sort()).toEqual(["bash", "delete"]);
   });
 });
 

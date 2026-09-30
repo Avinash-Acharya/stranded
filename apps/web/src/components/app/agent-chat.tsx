@@ -1,8 +1,9 @@
 "use client";
 
 import { joinTextParts } from "@/lib/message-text";
+import { customerFileHref } from "@/lib/customer-files";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowUp, Check, Copy, FileText, Paperclip, Settings, ShieldCheck, X } from "lucide-react";
+import { ArrowUp, Check, Copy, Download, FileText, Paperclip, Settings, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
@@ -92,6 +93,7 @@ type ChatMessagePart = {
   toolName?: string;
   state?: string;
   input?: unknown;
+  output?: unknown;
 };
 type ChatMessage = {
   id: string;
@@ -1275,6 +1277,7 @@ export function AgentChat({
                             <ChatMarkdown text={text} />
                           </div>
                         )}
+                        <SharedFiles message={m} team={teamSlug} agent={agentName} />
                         <ApprovalRequests message={m} answered={answered} onAnswer={answerApproval} />
                         {m !== streamingMessage &&
                           (text || approvalParts(m, answered).length > 0) && (
@@ -1345,6 +1348,39 @@ export function AgentChat({
  */
 /** The opening marker of a fenced document, capturing its file name. */
 const DOCUMENT_FENCE = /^--- BEGIN ATTACHED DOCUMENT: (.+?) \(quoted material/;
+
+/** Files the agent handed over with `share_file` (share-file.ts on the agent
+ *  Worker), one card each with a Download link. Only a successful share is
+ *  drawn - a refused one is the model's to explain in words. */
+function SharedFiles({ message, team, agent }: { message: ChatMessage; team: string; agent: string }) {
+  const shared = message.parts.flatMap((p) => {
+    if (p.type !== "tool-share_file" || p.state !== "output-available") return [];
+    const out = p.output as { shared?: boolean; path?: string; name?: string; size?: number; note?: string };
+    return out?.shared && out.path && out.name ? [{ ...out, path: out.path, name: out.name }] : [];
+  });
+  if (shared.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-2">
+      {shared.map((file) => (
+        <a
+          key={file.path}
+          href={customerFileHref(team, agent, file.path)}
+          download={file.name}
+          className="flex max-w-md items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-3 shadow-raise transition-colors hover:bg-muted"
+        >
+          <FileText className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[14px] font-medium text-foreground">{file.name}</span>
+            <span className="block truncate text-[12px] text-muted-foreground">
+              {file.note ?? (typeof file.size === "number" ? formatBytes(file.size) : "")}
+            </span>
+          </span>
+          <Download className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        </a>
+      ))}
+    </div>
+  );
+}
 
 function MessageFiles({ message, align }: { message: ChatMessage; align: "start" | "end" }) {
   const files = message.parts.filter((p) => p.type === "file" && typeof p.url === "string");

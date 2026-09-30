@@ -9,6 +9,7 @@ import type {
   StepContext,
   ThinkScheduledTasks,
   ToolCallContext,
+  ToolCallDecision,
   ToolCallResultContext,
   TurnConfig,
   TurnContext,
@@ -105,6 +106,7 @@ import {
   MAX_END_USER_TASKS,
 } from "./end-user-schedules";
 import { isLowBalance, runWasBillable } from "./allowance";
+import { shareFileResult, shareFileTool, WORKSPACE_MAX_BYTES, workspaceWriteRefusal } from "./share-file";
 import {
   DO_WALLCLOCK_CEILING_MS,
   loopPolicyStopWhen,
@@ -2247,6 +2249,54 @@ async function handleEndUserApiRequest(
       getInstanceTranscript(limit?: number): Promise<TranscriptTurn[]>;
     };
     return Response.json({ agentName, turns: await rpc.getInstanceTranscript() });
+  }
+
+  // A FILE THE AGENT SHARED WITH THIS CUSTOMER (share-file.ts, 30 Sep 2026).
+  //
+  // Reads the caller's OWN instance - `instance` is built from the token's
+  // end-user id - so the path cannot reach anybody else's files. Always an
+  // attachment, never rendered: an .html the agent wrote would otherwise run
+  // on our origin. `nosniff` and a sandbox CSP back that up.
+  if (route === "file" && request.method === "GET") {
+    const path = url.searchParams.get("path");
+    if (!path) return Response.json({ error: "path is required" }, { status: 400 });
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      readSharedFile(path: string): Promise<
+        | { ok: true; name: string; mimeType: string; bytes: Uint8Array }
+        | { ok: false; status: number; error: string }
+      >;
+    };
+    const file = await rpc.readSharedFile(path);
+    if (!file.ok) return Response.json({ error: file.error }, { status: file.status });
+    const ascii = file.name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    return new Response(file.bytes as Uint8Array<ArrayBuffer>, {
+      headers: {
+        "content-type": file.mimeType || "application/octet-stream",
+        "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "sandbox",
+        "cache-control": "private, no-store",
+      },
+    });
+  }
+
+  // THE CUSTOMER'S FILES with this agent, and how full the storage is - the
+  // Files page. The caller's own instance, as above.
+  if (route === "files" && request.method === "GET") {
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as {
+      listWorkspaceFiles(): Promise<{ files: unknown[]; usedBytes: number; maxBytes: number }>;
+    };
+    return Response.json(await rpc.listWorkspaceFiles());
+  }
+
+  if (route === "files/delete" && request.method === "POST") {
+    const { path } = await request.json<{ path?: unknown }>();
+    if (typeof path !== "string" || !path) return Response.json({ error: "path is required" }, { status: 400 });
+    const agent = await getAgentByName(env.StrandedAgent, instanceKeyFor(instance));
+    const rpc = agent as unknown as { deleteWorkspaceFile(path: string): Promise<boolean> };
+    return Response.json({ deleted: await rpc.deleteWorkspaceFile(path) });
   }
 
   // WHAT THE OPERATOR CHANGED SINCE THIS CUSTOMER LAST LOOKED (22 Sep 2026).
@@ -6724,8 +6774,14 @@ ${base}
     await team.updateAgentStage(agentName, stage);
   }
 
-  async beforeToolCall(ctx: ToolCallContext): Promise<void> {
+  async beforeToolCall(ctx: ToolCallContext): Promise<ToolCallDecision | void> {
     await this.pushStage(stageLabelForTool(ctx.toolName));
+    // A customer's file storage has a ceiling (share-file.ts). Checked here
+    // because the tools that grow it are Think's own, not ours to wrap.
+    if (this.instanceRef.endUserId !== null) {
+      const refusal = workspaceWriteRefusal(ctx.toolName, ctx.input, await this.workspaceBytes());
+      if (refusal) return { action: "block", reason: refusal };
+    }
   }
 
   async afterToolCall(ctx: ToolCallResultContext): Promise<void> {
@@ -8277,7 +8333,11 @@ ${base}
         : this.inSetupConversation()
           ? { ...setupJourneyTools(() => this.getSetupJourney()), ...markSetupStepTool((step, status) => this.markSetupStep(step, status), () => this.getSetupJourney(), () => this.getAgentProfileRow()?.configured_at != null) }
           : {};
-    const allTools: ToolSet = { ...baseTools, ...cardTools, ...this.lazyToolsIfMany() };
+    // share-file.ts: on every customer run, scheduled ones included - a
+    // scheduled report is exactly what gets handed over as a file.
+    const fileTools =
+      this.instanceRef.endUserId !== null ? shareFileTool((path) => this.workspace.stat(path)) : {};
+    const allTools: ToolSet = { ...baseTools, ...cardTools, ...fileTools, ...this.lazyToolsIfMany() };
     return withTaskManagementIfRunningATask(
       this.instanceRef.endUserId !== null
         ? allTools
@@ -9133,6 +9193,61 @@ ${base}
       totalTokens: turnUsage?.totalTokens ?? null,
     });
 
+  }
+
+  /** Every file in this customer's workspace, and how full it is - the
+   *  Files page. Customer instances only, like `readSharedFile` below. */
+  async listWorkspaceFiles(): Promise<{
+    files: { path: string; name: string; size: number; mimeType: string; updatedAt: number }[];
+    usedBytes: number;
+    maxBytes: number;
+  }> {
+    if (this.instanceRef.endUserId === null) return { files: [], usedBytes: 0, maxBytes: WORKSPACE_MAX_BYTES };
+    const files = (await this.workspace.glob("/**"))
+      .filter((f) => f.type === "file")
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map((f) => ({ path: f.path, name: f.name, size: f.size, mimeType: f.mimeType, updatedAt: f.updatedAt }));
+    return {
+      files,
+      usedBytes: files.reduce((sum, f) => sum + f.size, 0),
+      maxBytes: WORKSPACE_MAX_BYTES,
+    };
+  }
+
+  /** Bytes in this workspace's files. Through `glob` because `workspace` is
+   *  typed as Think's `WorkspaceLike`, which has no usage call. */
+  private async workspaceBytes(): Promise<number> {
+    const all = await this.workspace.glob("/**");
+    return all.reduce((sum, f) => (f.type === "file" ? sum + f.size : sum), 0);
+  }
+
+  /** The customer deleting one of their own files, to make room. */
+  async deleteWorkspaceFile(path: string): Promise<boolean> {
+    if (this.instanceRef.endUserId === null) return false;
+    const stat = await this.workspace.stat(path);
+    if (stat?.type !== "file") return false;
+    await this.workspace.rm(path);
+    return true;
+  }
+
+  /**
+   * A file from this instance's own workspace, for the end-user API's `file`
+   * route (share-file.ts). Only ever called on the caller's own instance -
+   * the route addresses it by the token's end-user id - so the path can name
+   * any file here: all of it is theirs.
+   */
+  async readSharedFile(
+    path: string,
+  ): Promise<
+    | { ok: true; name: string; mimeType: string; bytes: Uint8Array }
+    | { ok: false; status: number; error: string }
+  > {
+    if (this.instanceRef.endUserId === null) return { ok: false, status: 404, error: "not found" };
+    const checked = shareFileResult(path, await this.workspace.stat(path));
+    if (!checked.shared) return { ok: false, status: 404, error: checked.error };
+    const bytes = await this.workspace.readFileBytes(path);
+    if (!bytes) return { ok: false, status: 404, error: "not found" };
+    return { ok: true, name: checked.name, mimeType: checked.mimeType, bytes };
   }
 
   // TEMPORARY — Block 2 verification/demo only (KB §14b.2 block 5 is the real
