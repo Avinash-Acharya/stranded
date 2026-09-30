@@ -469,6 +469,46 @@ function StripeGuide({ returnUrl }: { returnUrl: string | null }) {
         <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform" aria-hidden />
       </summary>
       <div className="space-y-5 border-t border-border px-3 py-4">
+        {/* THE WAIT NOBODY EXPECTS (owner, 30 Sep 2026). A builder whose
+            first customer pays on day one and whose bank shows nothing for a
+            week thinks something here broke. Figures are Stripe's own: "7-14
+            days ... depending on your industry, country of operation and risk
+            level" (docs.stripe.com/payouts), and it "cannot be waived"
+            (support.stripe.com). Approval is "nearly instantaneous" in most
+            cases; Stripe publishes no time for a manual review, so none is
+            given here. */}
+        <div className="rounded-md bg-sunken px-3 py-2.5 text-[13px] leading-relaxed text-muted-foreground">
+          <p>
+            <b className="text-foreground">New Stripe account?</b> You can take payments as soon as
+            Stripe approves it, which is usually right after you sign up. If Stripe needs
+            documents from you first, it will ask.
+          </p>
+          <p className="mt-2">
+            <b className="text-foreground">Your first payout takes 7 to 14 days</b> from your first
+            live payment. It can be longer in some countries and industries, and Stripe cannot
+            waive it. After that, payouts arrive on a regular schedule.
+          </p>
+          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            {[
+              ["Stripe on payouts", "https://docs.stripe.com/payouts"],
+              [
+                "Your first payout",
+                "https://support.stripe.com/questions/waiting-on-your-first-stripe-payout-what-you-need-to-know",
+              ],
+            ].map(([label, href]) => (
+              <a
+                key={href}
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-foreground"
+              >
+                {label}
+                <ExternalLink className="h-3 w-3" aria-hidden />
+              </a>
+            ))}
+          </p>
+        </div>
         {parts.map((part, p) => (
           <div key={part.title}>
             <p className="text-[13px] font-medium">
