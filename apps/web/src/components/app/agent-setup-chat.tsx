@@ -1,5 +1,6 @@
 "use client";
 
+import { joinTextParts } from "@/lib/message-text";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { readUIMessageStream, type UIMessageChunk } from "ai";
 import { ArrowUp, Lock } from "lucide-react";
@@ -622,10 +623,11 @@ export function AgentSetupChat({
             )}
 
             {displayMessages.map((m) => {
-              const text = m.parts
-                .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                .map((p) => p.text)
-                .join("");
+              const text = joinTextParts(
+                m.parts
+                  .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                  .map((p) => p.text),
+              );
               if (m.role === "user") {
                 const isReceipt = /^(✓|Skipped)/.test(text);
                 return (

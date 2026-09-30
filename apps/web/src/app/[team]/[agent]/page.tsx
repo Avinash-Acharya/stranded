@@ -21,10 +21,8 @@ import { createAuth } from "@/lib/auth";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
 import { ChatMarkdown } from "@/components/app/chat-markdown";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
-import { AgentCard, listingTools, type AgentCardData } from "@/components/directory/agent-card";
 import { ListingJsonLd } from "@/components/directory/listing-jsonld";
 import { loadListing, loadPlans, loadReviews, requestOrigin } from "./load-listing";
-import { readReviewSummaries } from "@/lib/reviews";
 import { shareDescription, shareTitle } from "@/lib/share-copy";
 import { AgentReviewForm } from "@/components/app/agent-review-form";
 import { ShareButton } from "@/components/app/share-agent";
@@ -33,12 +31,10 @@ import { Blobatar, agentSeed, personSeed, teamSeed } from "@/components/ui/bloba
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { Card } from "@/components/ui/card";
 import { LinkButton, buttonVariants } from "@/components/ui/button";
-import { getOwnListing, listPublishedListings, type PublicListing } from "@/lib/listings";
+import { getOwnListing, type PublicListing } from "@/lib/listings";
 import {
-  listPlansForListings,
   planAllowanceLabel,
   planFromLabel,
-  planListingKey,
   planPriceLabel,
   type AgentPlan,
 } from "@/lib/plans";
@@ -78,56 +74,15 @@ import {
 
 export const dynamic = "force-dynamic";
 
-/** How many other agents to show at the foot of a listing. Enough to be a
- *  row, few enough that the page still ends with the agent it is about. */
-const RELATED_LIMIT = 4;
-
 // `loadListing` and `loadPlans` live in `./load-listing` so the social-card
 // route can share their request cache - see that file.
-
-/**
- * The other agents in the directory, for the row at the bottom.
- *
- * NEWEST, NOT "SIMILAR". There is no similarity signal worth the name yet -
- * category is free text a builder typed once - and a "related" row that is
- * secretly just a recent list is a small lie told by a heading. So the
- * heading says what the query does. One over the limit, because this page's
- * own listing is in the result and has to come out.
- *
- * Failure is empty rather than fatal: it is a courtesy row at the foot of
- * somebody else's page.
- */
-const loadRelated = cache(
-  async (team: string, agent: string): Promise<AgentCardData[]> => {
-    const { env } = await getCloudflareContext({ async: true });
-    const rows = await listPublishedListings(env.DB, RELATED_LIMIT + 1).catch(
-      () => [] as PublicListing[],
-    );
-    const others = rows
-      .filter((row) => !(row.teamSlug === team && row.agentName === agent))
-      .slice(0, RELATED_LIMIT);
-    if (others.length === 0) return [];
-    const plans = await listPlansForListings(env.DB, others).catch(
-      () => new Map<string, never[]>(),
-    );
-    const ratings = await readReviewSummaries(env.DB).catch(
-      () => new Map<string, { average: number | null; count: number }>(),
-    );
-    return others.map((row) => ({
-      teamSlug: row.teamSlug,
-      agentName: row.agentName,
-      displayName: row.displayName,
-      operatorName: row.operatorName,
-      summary: row.summary,
-      purpose: row.purpose,
-      category: row.category,
-      tools: listingTools(row),
-      rating: ratings.get(`${row.teamSlug}/${row.agentName}`) ?? null,
-      pricingNote: row.pricingNote,
-      priceLabel: planFromLabel(plans.get(planListingKey(row.teamSlug, row.agentName)) ?? []),
-    }));
-  },
-);
+//
+// NO WAY INTO THE DIRECTORY FROM HERE (owner, 30 Sep 2026). The breadcrumb
+// back to /directory and the "Recently listed" row of other people's agents
+// are gone: this page is the builder's own link, the thing they send their
+// customers, and a row of other agents on it sends those customers somewhere
+// else. Only "Stranded" in the header remains, and it goes to the landing
+// page, not the directory.
 
 /**
  * The DRAFT, for the one person allowed to see it: somebody on the team that
@@ -298,7 +253,6 @@ export default async function AgentListingPage({
   const plans = listing ? await loadPlans(team, agent) : [];
   // Only under a live listing. A draft is a page one person can see, and a
   // row of other people's agents on it is an advert inside a preview.
-  const related = published ? await loadRelated(team, agent) : [];
   const chatHref = `/dashboard/a/${encodeURIComponent(team)}/${encodeURIComponent(agent)}/chat`;
   const pagePath = `/${encodeURIComponent(team)}/${encodeURIComponent(agent)}`;
   const shareUrl = `${await requestOrigin()}${pagePath}`;
@@ -332,20 +286,6 @@ export default async function AgentListingPage({
         </div>
       </header>
 
-      {/* The breadcrumb. One line, and the only navigation on the page: a
-          reader who arrived here from a shared link has no other way back
-          into the directory, and a reader who came from it wants the way
-          back exactly where they expect it. */}
-      <nav className="border-b border-border px-5 py-2.5" aria-label="Breadcrumb">
-        <div className="mx-auto flex w-full max-w-5xl items-center gap-2 text-[12px] text-muted-foreground">
-          <Link href="/directory" className="hover:text-foreground">
-            Directory
-          </Link>
-          <span aria-hidden>/</span>
-          <span className="truncate text-foreground">{listing?.displayName ?? agent}</span>
-        </div>
-      </nav>
-
       <main className="flex-1">
         {draft && (
           <div className="mx-auto w-full max-w-5xl px-5 pt-8">
@@ -360,7 +300,6 @@ export default async function AgentListingPage({
           <Listing
             listing={listing}
             plans={plans}
-            related={related}
             chatHref={chatHref}
             // A draft preview has no share button: it is a page one person
             // can see.
@@ -388,13 +327,11 @@ export default async function AgentListingPage({
 function Listing({
   listing,
   plans,
-  related,
   chatHref,
   share,
 }: {
   listing: PublicListing;
   plans: AgentPlan[];
-  related: AgentCardData[];
   chatHref: string;
   share: { url: string; imagePath: string } | null;
 }) {
@@ -572,26 +509,6 @@ function Listing({
         </LinkButton>
       </Band>
 
-      {related.length > 0 && (
-        <Band>
-          <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
-            <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.2em]">
-              Recently listed
-            </h2>
-            <Link
-              href="/directory"
-              className="font-mono text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground"
-            >
-              All agents
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {related.map((row) => (
-              <AgentCard key={`${row.teamSlug}/${row.agentName}`} listing={row} />
-            ))}
-          </div>
-        </Band>
-      )}
     </>
   );
 }

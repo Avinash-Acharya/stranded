@@ -8868,7 +8868,10 @@ ${base}
         : result.message.parts
             .filter((p): p is { type: "text"; text: string } => p.type === "text")
             .map((p) => p.text)
-            .join("");
+            // One text part per step: a paragraph break between them, or a
+            // talk-tool-talk turn reaches Slack and MCP as one glued sentence.
+            .filter((t) => t.trim())
+            .join("\n\n");
     const lastUser = [...this.messages].reverse().find((m) => m.role === "user");
     const userText = lastUser
       ? lastUser.parts
@@ -9115,7 +9118,8 @@ ${base}
     return last.parts
       .filter((p): p is { type: "text"; text: string } => p.type === "text")
       .map((p) => p.text)
-      .join("");
+      .filter((t) => t.trim())
+      .join("\n\n");
   }
 }
 

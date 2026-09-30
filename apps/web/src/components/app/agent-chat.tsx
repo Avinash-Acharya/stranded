@@ -1,5 +1,6 @@
 "use client";
 
+import { joinTextParts } from "@/lib/message-text";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Check, Copy, FileText, Paperclip, Settings, ShieldCheck, X } from "lucide-react";
 import Link from "next/link";
@@ -1218,9 +1219,9 @@ export function AgentChat({
                   m.role === "user"
                     ? textParts.flatMap((t) => DOCUMENT_FENCE.exec(t)?.[1] ?? [])
                     : [];
-                const text = textParts
-                  .filter((t) => m.role !== "user" || !DOCUMENT_FENCE.test(t))
-                  .join("");
+                const text = joinTextParts(
+                  textParts.filter((t) => m.role !== "user" || !DOCUMENT_FENCE.test(t)),
+                );
                 return (
                   <div key={m.id} className="flex flex-col gap-2">
                     {newDay && at !== undefined && <DayChip label={dayLabel(at, nowTick)} />}

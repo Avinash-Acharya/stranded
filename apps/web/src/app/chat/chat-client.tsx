@@ -1,5 +1,6 @@
 "use client";
 
+import { joinTextParts } from "@/lib/message-text";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
 import Link from "next/link";
@@ -1078,10 +1079,11 @@ export default function ChatClient() {
 
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
                 {windowedMessages.map((m) => {
-                  const text = m.parts
-                    .filter((p): p is { type: "text"; text?: string } => p.type === "text")
-                    .map((p) => p.text)
-                    .join("");
+                  const text = joinTextParts(
+                    m.parts
+                      .filter((p): p is { type: "text"; text?: string } => p.type === "text")
+                      .map((p) => p.text),
+                  );
                   if (m.role === "user") {
                     // On a one-person team every message on this side is the
                     // reader's own and a name over it is noise. On a real team -
