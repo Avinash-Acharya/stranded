@@ -256,7 +256,13 @@ async function bookCall() {
   cal("modal", { calLink: CAL.link, config: { layout: "month_view", useSlotsViewOnSmallScreen: "true" } });
 }
 
-export function BookCallButton({ className = "" }: { className?: string }) {
+export function BookCallButton({
+  className = "",
+  label = "Book a free setup call",
+}: {
+  className?: string;
+  label?: string;
+}) {
   return (
     <button
       type="button"
@@ -264,7 +270,7 @@ export function BookCallButton({ className = "" }: { className?: string }) {
       className={`inline-flex items-center justify-center gap-2 rounded-md border px-6 text-[15px] transition-colors ${className}`}
     >
       <CalendarDays className="h-4 w-4" strokeWidth={1.75} />
-      Book a free setup call
+      {label}
     </button>
   );
 }

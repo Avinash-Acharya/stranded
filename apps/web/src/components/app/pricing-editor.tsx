@@ -166,7 +166,7 @@ export function PricingEditor({ name, canManage }: { name: string; canManage: bo
           input for the signing secret, and an input nested in this form means
           pressing Enter in it saves the pricing tiers instead - a keystroke
           that silently does the wrong one of two adjacent jobs. */}
-      <ProcessorCard canManage={canManage} />
+      <ProcessorCard canManage={canManage} returnUrl={returnUrl} />
 
       <form
         className="space-y-6"

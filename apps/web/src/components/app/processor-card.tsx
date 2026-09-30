@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, Copy, Link2, Plug, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Copy, ExternalLink, Link2, Plug, RefreshCw } from "lucide-react";
 import { SectionHeader } from "@/components/app/app-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,7 +46,19 @@ type ProcessorResponse = { endpoint: Endpoint | null; unmatched: Unmatched[]; er
 
 const QUERY_KEY = ["team-processor"] as const;
 
-export function ProcessorCard({ canManage }: { canManage: boolean }) {
+/** The events the webhook route acts on. One list, read by both the short
+ *  checklist and the full guide, so the two cannot disagree. */
+const STRIPE_EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "customer.subscription.deleted",
+  "charge.refunded",
+  "charge.dispute.created",
+];
+
+export function ProcessorCard({ canManage, returnUrl }: { canManage: boolean; returnUrl: string | null }) {
   const queryClient = useQueryClient();
   const [freshUrl, setFreshUrl] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
@@ -146,6 +158,8 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
         One endpoint for every agent in this org. Each tier&apos;s own checkout link says
         which agent it pays for.
       </p>
+
+      <StripeGuide returnUrl={returnUrl} />
 
       {!endpoint && (
         <div className="mt-4">
@@ -335,8 +349,8 @@ export function ProcessorCard({ canManage }: { canManage: boolean }) {
  *  nothing. */
 function Steps({ hasSecret, hasPortal }: { hasSecret: boolean; hasPortal: boolean }) {
   const steps = [
-    "In Stripe, open Webhooks and add an endpoint with the URL above.",
-    "Choose these events: checkout.session.completed, checkout.session.async_payment_succeeded, invoice.paid, invoice.payment_failed, customer.subscription.deleted, charge.refunded, charge.dispute.created.",
+    "In Stripe, open Workbench → Webhooks and create an event destination with the URL above.",
+    `Choose these events: ${STRIPE_EVENTS.join(", ")}.`,
     "Reveal the signing secret Stripe shows you, and paste it below.",
     "In Billing → Customer portal, turn on cancellation and copy the login link into the box below it.",
   ];
@@ -357,6 +371,127 @@ function Steps({ hasSecret, hasPortal }: { hasSecret: boolean; hasPortal: boolea
         </li>
       ))}
     </ol>
+  );
+}
+
+/** THE WHOLE STRIPE SIDE, START TO FINISH (30 Sep 2026, owner's ask). The
+ *  checklist above assumes a builder already has products and payment links;
+ *  most arrive with an empty Stripe account. Menu names are Stripe's own as of
+ *  this date (docs.stripe.com: payment-links/create, payment-links/post-payment,
+ *  webhooks, customer-management/activate-no-code-customer-portal), and each
+ *  part links the page it came from so a renamed menu is one click from the
+ *  fix. Closed by default: the builder who has done this once does not need it
+ *  in the way. */
+function StripeGuide({ returnUrl }: { returnUrl: string | null }) {
+  const parts: { title: string; doc: string; steps: ReactNode[] }[] = [
+    {
+      title: "Make a payment link for each tier",
+      doc: "https://docs.stripe.com/payment-links/create",
+      steps: [
+        <>In Stripe, open Payment Links and click <b>+ New</b>.</>,
+        <>
+          Click <b>+ Add a new product</b>. Name it after the tier, set the price, and pick{" "}
+          <b>Recurring</b> (monthly or yearly) or <b>One-off</b> for a pack. Match the tier you
+          set up below. Click <b>Add product</b>.
+        </>,
+        <>
+          Open <b>After the payment</b>. Under <b>Confirmation page</b>, choose to redirect
+          customers to your website, and use{" "}
+          {returnUrl ? (
+            <code className="break-all rounded bg-sunken px-1 font-mono text-[12px] text-foreground">
+              {returnUrl}
+            </code>
+          ) : (
+            "this agent's chat address"
+          )}
+          . That sends them back to the agent they just paid for.
+        </>,
+        <>
+          Click <b>Create link</b>, copy the <code className="font-mono text-[12px]">buy.stripe.com</code>{" "}
+          link, and paste it into that tier&apos;s <b>Checkout link</b> below. One link per tier.
+        </>,
+      ],
+    },
+    {
+      title: "Tell us when someone pays (the webhook)",
+      doc: "https://docs.stripe.com/webhooks#add-a-webhook-endpoint",
+      steps: [
+        <>Click <b>Create the endpoint</b> on this card and copy the URL. It is shown once.</>,
+        <>
+          In Stripe, open <b>Workbench → Webhooks</b> and click <b>Create an event destination</b>.
+          Pick <b>Your account</b>. Leave the API version as it is.
+        </>,
+        <>
+          Select these events:{" "}
+          {STRIPE_EVENTS.map((e, i) => (
+            <span key={e}>
+              <code className="font-mono text-[12px] text-foreground">{e}</code>
+              {i < STRIPE_EVENTS.length - 1 ? ", " : "."}
+            </span>
+          ))}
+        </>,
+        <>
+          Click <b>Continue</b>, choose <b>Webhook endpoint</b>, click <b>Continue</b> again, and
+          paste the URL as the <b>Endpoint URL</b>.
+        </>,
+        <>
+          On the endpoint&apos;s page, click <b>Reveal secret</b>. Copy the{" "}
+          <code className="font-mono text-[12px]">whsec_…</code> value and paste it into{" "}
+          <b>Signing secret</b> on this card.
+        </>,
+        <>
+          A sandbox and your live account each have their own endpoint and their own secret.
+          Tested in a sandbox? Do this again in live mode and paste the live secret before you
+          share the agent.
+        </>,
+      ],
+    },
+    {
+      title: "Let customers cancel on their own",
+      doc: "https://docs.stripe.com/customer-management/activate-no-code-customer-portal",
+      steps: [
+        <>
+          In Stripe, open <b>Settings → Billing → Customer portal</b> and click <b>Activate link</b>.
+        </>,
+        <>Turn on cancellation in the portal settings.</>,
+        <>
+          Copy the <code className="font-mono text-[12px]">billing.stripe.com</code> login link
+          into <b>Customer portal link</b> on this card.
+        </>,
+      ],
+    },
+  ];
+
+  return (
+    <details className="mt-4 rounded-md border border-border [&[open]>summary>svg]:rotate-180">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-[13px] font-medium [&::-webkit-details-marker]:hidden">
+        New to Stripe? Set it up step by step
+        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform" aria-hidden />
+      </summary>
+      <div className="space-y-5 border-t border-border px-3 py-4">
+        {parts.map((part, p) => (
+          <div key={part.title}>
+            <p className="text-[13px] font-medium">
+              {p + 1}. {part.title}
+            </p>
+            <ol className="mt-2 list-decimal space-y-1.5 pl-5 text-[13px] leading-relaxed text-muted-foreground marker:font-mono marker:text-[11px]">
+              {part.steps.map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+            <a
+              href={part.doc}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-2 inline-flex items-center gap-1 text-[13px] text-muted-foreground underline underline-offset-2 hover:text-foreground"
+            >
+              Stripe&apos;s own guide
+              <ExternalLink className="h-3 w-3" aria-hidden />
+            </a>
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 

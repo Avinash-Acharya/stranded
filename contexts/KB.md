@@ -3407,6 +3407,28 @@ and long runs · Approvals · Knowledge base → `Your customers` / one copy eac
 (The owner's six "you stay in control" cells were added under it on 29 Sep
 2026 and removed on 30 Sep: they repeated what the page already says.)
 
+Under the diagram (owner, 30 Sep 2026; a quiet bordered note first, redrawn the
+same day as the problem section's two-cell plate because it "did not give out the
+same energy"):
+
+> ALREADY BUILT ONE?
+> Everything that makes your agent special comes from you. *The harness comes from us.*
+>
+> YOURS, MOVED OVER AS IT IS (rows lit in turn, `lp-row`):
+> Your model · Your connections · Your tools · Your skills · Your knowledge base
+> — The part that makes it vertical.
+>
+> OURS, THE SAME FOR EVERY AGENT (ink cell):
+> One harness. *Every agent.*
+> It's what turns your agent into a link people pay for. It's the same under every
+> agent here, so we keep it running and you never touch it.
+> [Book a free migration call] (the same Cal.com modal as every other call button)
+
+Our half is named by what it does, not listed: the diagram's dark block already
+is that list. "Nothing about your agent gets
+rewritten" is left out too: a prompt, a key, MCP servers, skills and documents come
+across as they are, but an agent's own framework code does not.
+
 ### 04 · What Stranded costs
 `components/landing/PricingSection.tsx` · anchor `#pricing`
 
