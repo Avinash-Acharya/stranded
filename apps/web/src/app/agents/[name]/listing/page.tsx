@@ -448,18 +448,18 @@ function ListingTab({
           ))}
         </ul>
 
-        {/* SAID BEFORE THE BUTTON, NOT AFTER (21 Sep 2026). Publishing now
-            puts this agent's INSTRUCTIONS on its public page, in full, plus a
-            machine-generated list of what it reaches and who runs each server.
-            A builder discovering that from the live page would be the worst
-            possible way to learn it, so it is stated here, above the control
-            that does it. */}
+        {/* SAID BEFORE THE BUTTON, NOT AFTER (21 Sep 2026). Publishing puts a
+            machine-generated list of what the agent reaches, and who runs each
+            server, on its public page. The instructions were published in full
+            too until 30 Sep 2026 (owner): they are not any more, and this says
+            so, because a builder who read the old sentence may still think
+            they are. */}
         <p className="mb-4 rounded-md border border-border bg-sunken px-3 py-2 text-[13px] leading-relaxed text-muted-foreground">
-          Publishing also puts your agent&rsquo;s <strong className="font-medium">instructions</strong>{" "}
-          on its public page, together with a list of what it connects to and which of those
-          servers you run yourself. That list is read from the agent, not written here, and it
-          is what a stranger weighs before signing in. Scheduled-task prompts and anything you
-          have pasted as a credential are never published.
+          Publishing also puts a list of what your agent connects to on its public page, and
+          which of those servers you run yourself. That list is read from the agent, not
+          written here, and it is what a stranger weighs before signing in. Your{" "}
+          <strong className="font-medium">instructions</strong>, scheduled-task prompts and
+          anything you have pasted as a credential are never published or shown to customers.
         </p>
 
         {drifted.length > 0 && (

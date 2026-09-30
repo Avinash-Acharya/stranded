@@ -59,7 +59,6 @@ export function DirectoryBrowser({ listings }: { listings: DirectoryEntry[] }) {
         listing.displayName,
         listing.operatorName,
         listing.summary,
-        listing.purpose,
         listing.category,
         listing.agentName,
         ...listing.tools,

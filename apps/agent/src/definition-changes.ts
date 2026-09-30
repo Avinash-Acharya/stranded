@@ -80,7 +80,10 @@ export function changedFields(
 ): DefinitionChangeKind[] {
   if (previous === null) return [];
   const kinds: DefinitionChangeKind[] = [];
-  if (previous.instructions !== next.instructions) kinds.push("instructions");
+  // Instructions are no longer a change customers are told about (owner,
+  // 30 Sep 2026): they are not shown the instructions at all, so "the
+  // operator changed what it has been told to do" points at text they cannot
+  // read. What it may REACH still notifies - that is their accounts.
   if (previous.connections !== next.connections) kinds.push("connections");
   if (previous.reach !== undefined && previous.reach !== next.reach) kinds.push("reach");
   return kinds;

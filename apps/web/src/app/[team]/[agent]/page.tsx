@@ -428,7 +428,7 @@ function Listing({
       {/* No "What it does" band (removed 26 Sep 2026). It showed `purpose`,
           the first line of the instructions cut at 100 characters, which the
           setup chat writes to the model ("You are a friendly..."). The
-          summary above and the full instructions below already say it. */}
+          summary above already says it. */}
 
       {listing.disclosure && (
         <Band>
@@ -436,11 +436,10 @@ function Listing({
         </Band>
       )}
 
-      {listing.instructions?.trim() && (
-        <Band className="bg-sunken">
-          <Instructions listing={listing} />
-        </Band>
-      )}
+      {/* No "What it was told to do" band (owner, 30 Sep 2026). The
+          builder's instructions were published in full here from 21 Sep;
+          they are the builder's own now, and customers see what the agent
+          can reach (above) and a recorded demo instead. */}
 
       {listing.demo.length > 0 && (
         <Band>
@@ -541,7 +540,7 @@ function RailFact({
  * WHAT THIS AGENT CAN ACTUALLY REACH, and who is on the other end.
  *
  * MACHINE-GENERATED, and that is the point. Everything else on this page is
- * the operator's words - the summary, the purpose, the instructions below.
+ * the operator's words - the summary and the demo they picked.
  * This band is derived from the rows the agent runs on, snapshotted when they
  * pressed Publish, and it is the only thing here they cannot write around.
  *
@@ -697,35 +696,6 @@ function Reaches({ listing }: { listing: PublicListing }) {
           Read from the agent itself on {captured}
         </p>
       )}
-    </>
-  );
-}
-
-/**
- * THE OPERATOR'S INSTRUCTIONS, PUBLISHED (21 Sep 2026).
- *
- * Nobody else in this category does this - not Pickaxe, not MindStudio, not
- * Stammer. The objection is that it gives the product away, and for a real
- * vertical agent it does not: the value is in the knowledge base, the
- * connections and the model choice, and reading a legal-intake agent's prompt
- * does not hand you the firm's precedent library. Where the prompt IS most of
- * the product, publishing selects against that, which is the intended effect.
- *
- * A CLAIM, NOT A GUARANTEE, and the page says so in those words. The band
- * above is the check on it.
- */
-function Instructions({ listing }: { listing: PublicListing }) {
-  if (!listing.instructions?.trim()) return null;
-  return (
-    <>
-      <BandTitle>What it was told to do</BandTitle>
-      <p className="mb-5 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-        The operator&rsquo;s own instructions to this agent, published in full. They say what it
-        is meant to do; the section above says what it can actually reach.
-      </p>
-      <pre className="max-w-2xl overflow-x-auto whitespace-pre-wrap rounded-md border border-border bg-paper px-4 py-4 font-mono text-[12px] leading-relaxed text-foreground/85">
-        {listing.instructions}
-      </pre>
     </>
   );
 }

@@ -66,7 +66,8 @@ export function shareTitle(listing: ShareListing): string {
 
 /** The builder's own line first, then the facts, at most 200 characters. */
 export function shareDescription(listing: ShareListing, priceLabel: string | null): string {
-  const lead = listing.summary ?? listing.purpose;
+  // Not `purpose` - the first line of the instructions (30 Sep 2026).
+  const lead = listing.summary;
   const connections = connectionLabels(listing).slice(0, 3);
   // planFromLabel says "Free", "$30/mo" or "From $9/mo".
   const price = !priceLabel

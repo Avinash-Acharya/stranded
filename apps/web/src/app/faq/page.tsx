@@ -120,8 +120,9 @@ const BUILDER: Entry[] = [
     q: "What does the public page show about my agent?",
     a: (
       <>
-        Its name, category, description, what it costs, its instructions and the tools it can
-        reach — so somebody deciding whether to trust it can see what it does. Nothing
+        Its name, category, description, what it costs and the tools it can reach — so
+        somebody deciding whether to trust it can see what it connects to. Its instructions
+        stay yours: they are not published and your customers never see them. Nothing
         belonging to your customers is ever part of a listing. If you want to show a real
         conversation, you record one by using your own agent as a customer and picking which
         messages to show; you cannot type a demo, by design.

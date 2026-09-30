@@ -164,9 +164,9 @@ export default function DocsPage() {
       <p>
         Then press Go live. If your org has not funded its Stranded wallet yet (section 11), Go
         live asks for that first, on a checkout page. Every agent built here is listed in the{" "}
-        <Link href="/directory">directory</Link> once it goes live. The listing shows its
-        instructions and the tools it can reach, so someone deciding whether to trust it can
-        see what it does. Nothing belonging to your customers is ever part of a listing. You
+        <Link href="/directory">directory</Link> once it goes live. The listing shows the
+        tools it can reach, so someone deciding whether to trust it can see what it connects
+        to. Its instructions are never published or shown to your customers. Nothing belonging to your customers is ever part of a listing. You
         can rewrite the words or unlist it from the Listing tab at any time. Listing governs
         the directory and the public page, never access.
       </p>

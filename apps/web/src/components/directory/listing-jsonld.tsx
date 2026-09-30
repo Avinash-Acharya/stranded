@@ -47,7 +47,6 @@ export function ListingJsonLd({
   const url = `${LEGAL_CONFIG.siteUrl}/${encodeURIComponent(listing.teamSlug)}/${encodeURIComponent(listing.agentName)}`;
   const description =
     listing.summary ??
-    listing.purpose ??
     `${listing.displayName}, an agent run by ${listing.operatorName}.`;
 
   const offers = plans.map((plan) => ({

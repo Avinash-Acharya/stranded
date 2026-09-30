@@ -74,7 +74,9 @@ export async function createEndUserMcpServer(
   const validNames = endUserMcpAgentNames(agentRows);
   const roster = agentRows
     .filter((row) => validNames.includes(row.name))
-    .map((row) => `'${row.name}'${row.purpose ? ` (${row.purpose})` : ""}`)
+    // Names only: `purpose` is the first line of the builder's instructions,
+    // which customers are not shown (30 Sep 2026).
+    .map((row) => `'${row.name}'`)
     .join(", ");
   const rosterSuffix = roster ? ` Available: ${roster}.` : "";
 
@@ -166,7 +168,6 @@ export async function createEndUserMcpServer(
         .map((row) => ({
           agentName: row.name,
           displayName: row.display_name ?? row.name,
-          purpose: row.purpose ?? null,
           // Same honesty as the dashboard: say it is switched off, never why.
           available: !row.suspended_at,
         }));

@@ -192,7 +192,6 @@ export default async function Image({
   const operator = listing?.operatorName ?? null;
   const blurb =
     listing?.summary ??
-    listing?.purpose ??
     (listing ? null : "AI agents you sign in to and use from your own dashboard.");
   // THE DETAILS ROW (25 Sep 2026): what it works with, how it is rated and
   // whether it runs on its own - the questions somebody scrolling past a link

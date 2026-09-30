@@ -318,10 +318,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ nam
     displayName: agent.displayName || name,
     category: copy.category,
     summary: copy.description,
-    purpose: agent.purpose,
+    // Neither the instructions nor their first line (`purpose`) goes into the
+    // public snapshot any more (owner, 30 Sep 2026): customers are not shown
+    // them, and a public table should not hold what no page may show.
+    purpose: null,
     pricingNote: copy.pricingNote,
     demo,
-    instructions: disclosed.instructions,
+    instructions: null,
     disclosure: disclosed.disclosure,
     publishedAt: body.draft ? null : new Date(),
   });

@@ -25,10 +25,8 @@ describe("changedFields", () => {
     expect(changedFields(snap(), snap())).toEqual([]);
   });
 
-  it("names a rewritten instruction", () => {
-    expect(changedFields(snap(), snap({ instructions: "Also forward the invoices." }))).toEqual([
-      "instructions",
-    ]);
+  it("stays quiet about a rewritten instruction - customers are not shown them", () => {
+    expect(changedFields(snap(), snap({ instructions: "Also forward the invoices." }))).toEqual([]);
   });
 
   it("names a widened vendor grant", () => {
@@ -37,10 +35,10 @@ describe("changedFields", () => {
     ]);
   });
 
-  it("names both when both moved in one save", () => {
+  it("still names the vendor grant when the instructions moved in the same save", () => {
     expect(
       changedFields(snap(), snap({ instructions: "Different.", connections: "[]" })),
-    ).toEqual(["instructions", "connections"]);
+    ).toEqual(["connections"]);
   });
 });
 

@@ -43,7 +43,9 @@ export function listingTools(listing: Pick<PublicListing, "disclosure">): string
 }
 
 export function AgentCard({ listing }: { listing: AgentCardData }) {
-  const blurb = listing.summary ?? listing.purpose;
+  // Never `purpose`: it is the first line of the instructions, which are not
+  // shown to customers (30 Sep 2026).
+  const blurb = listing.summary;
   return (
     <Link
       href={`/${listing.teamSlug}/${listing.agentName}`}

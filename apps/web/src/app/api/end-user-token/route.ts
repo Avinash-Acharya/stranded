@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { mintEndUserToken } from "@/lib/end-user-token";
 import { claimFreeTier } from "@/lib/free-tier";
+import { getPublishedListing } from "@/lib/listings";
 
 // Duplicated from apps/agent's END_USER_AVAILABILITY_PATH rather than
 // imported - the two Workers are separate builds with separate tsconfigs
@@ -80,15 +81,18 @@ export async function GET(request: Request) {
   // already on the registry row it had to read anyway. Passed through so the
   // public page can put a name and a sentence in front of a visitor instead of
   // an internal agent id - see that page for why it had neither.
-  const info = (await probe.json().catch(() => ({}))) as {
-    displayName?: string;
-    purpose?: string | null;
-  };
+  const info = (await probe.json().catch(() => ({}))) as { displayName?: string };
+
+  // THE LINE UNDER THE NAME IS THE LISTING'S SUMMARY, never the probe's
+  // `purpose` (owner, 30 Sep 2026). `purpose` is the first line of the
+  // builder's instructions, and customers are no longer shown any of them -
+  // the summary is the sentence the builder wrote for the public.
+  const listing = await getPublishedListing(env.DB, { teamSlug: team, agentName: agent }).catch(() => null);
 
   return Response.json({
     token: minted.token,
     agentUrl: env.AGENT_PUBLIC_URL,
     displayName: info.displayName ?? agent,
-    purpose: info.purpose ?? null,
+    purpose: listing?.summary ?? null,
   });
 }

@@ -105,9 +105,10 @@ export default function TermsOfServicePage() {
         up you are shown a draft of its listing &mdash; its category, a description of what it
         does, and what you say it costs &mdash; which you may edit in full before you submit
         it. Submitting it publishes the agent to our public directory at{" "}
-        <code>{siteUrl}/directory</code> and to its own page, together with the instructions
-        you gave it and the tools it is able to reach, so that someone deciding whether to
-        trust it can see what it does. <strong>Nothing belonging to your customers is ever
+        <code>{siteUrl}/directory</code> and to its own page, together with the tools and
+        services it is able to reach, so that someone deciding whether to trust it can see
+        what it connects to. The instructions you give it are not published and are not shown
+        to your customers. <strong>Nothing belonging to your customers is ever
         part of a listing</strong> &mdash; not their conversations, not their identities and
         not their connected accounts. A demo conversation appears on a listing only where you
         have chosen specific messages from a conversation you had yourself. You may edit a
