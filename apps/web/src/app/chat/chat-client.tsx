@@ -1078,7 +1078,14 @@ export default function ChatClient() {
               )}
 
               <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
-                {windowedMessages.map((m) => {
+                {windowedMessages.map((m, i) => {
+                  // The finished turn's steps sit above its answer, as in
+                  // agent-chat.tsx.
+                  const trailHere =
+                    !awaitingReply &&
+                    steps.length > 0 &&
+                    m.role === "assistant" &&
+                    i === windowedMessages.length - 1;
                   const text = joinTextParts(
                     m.parts
                       .filter((p): p is { type: "text"; text?: string } => p.type === "text")
@@ -1110,6 +1117,16 @@ export default function ChatClient() {
                        it - the face is on the stage. Answers carry code fences
                        and tables, and a tinted box is where both break. */
                     <div key={m.id} className="min-w-0">
+                      {trailHere && (
+                        <TurnSteps
+                          steps={steps}
+                          working={false}
+                          stage={stage}
+                          turnStartedAt={turnStartedAt}
+                          now={nowTick}
+                          className="mb-3 opacity-60"
+                        />
+                      )}
                       {text.trim() && (
                         <div className="max-w-[72ch] text-[15px] leading-relaxed">
                           <ChatMarkdown text={text} />
@@ -1149,7 +1166,8 @@ export default function ChatClient() {
 
                 {/* THE WORK, IN SEQUENCE: one block for the whole turn, and it
                     stays after the answer lands. */}
-                {(awaitingReply || steps.length > 0) && (
+                {(awaitingReply ||
+                  (steps.length > 0 && windowedMessages[windowedMessages.length - 1]?.role !== "assistant")) && (
                   <div className={cn("min-w-0", !awaitingReply && "opacity-60")}>
                     <TurnSteps
                       steps={steps}

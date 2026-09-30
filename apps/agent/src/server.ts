@@ -106,6 +106,7 @@ import {
 } from "./end-user-schedules";
 import { isLowBalance, runWasBillable } from "./allowance";
 import {
+  DO_WALLCLOCK_CEILING_MS,
   loopPolicyStopWhen,
   MAX_STEPS,
   turnPolicy,
@@ -6109,20 +6110,54 @@ ${base}
     // immediately (owner/admin) or after approval (a member's request), and
     // neither is text a person typed into this chat. Hidden from the
     // transcript the same way webhook/email/slack prompts are.
+    const messageId = crypto.randomUUID();
     const submission = await this.submitMessages(
-      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
       { channel: "mcp" },
     );
-    // submitMessages() and inspectSubmission() don't share a structural type
-    // (same reason /debug/message's route tracks only `.status`, not the
-    // whole object, across the two calls) - track just the string.
-    let status: string = submission.status;
-    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
+    return this.awaitTurnReply(submission.submissionId, messageId);
+  }
+
+  /**
+   * Wait for one submitted turn to end, and return THAT turn's answer.
+   *
+   * IT GAVE UP AFTER 30 SECONDS (until 30 Sep 2026), in all three callers -
+   * a copy of a 30 x 1s poll written when a turn was a single model call. A
+   * turn now runs for up to `DO_WALLCLOCK_CEILING_MS` across tool calls, so
+   * any MCP `ask_agent`/`run_agent` or "Run now" that took longer than half
+   * a minute came back early - and came back with `debugLastAssistantText()`,
+   * the LAST answer in the transcript, which at that moment is the previous
+   * turn's. The caller was handed a stale reply presented as this one.
+   *
+   * So it waits as long as a turn can run (plus a minute for the closing
+   * step), and reads the reply by position: the assistant messages after the
+   * user message this call submitted, never "whatever is last". No extra
+   * cost: the turn keeps this Durable Object awake for exactly as long anyway.
+   * A status that never turns terminal answers null ("no reply") rather than
+   * somebody else's words.
+   */
+  private async awaitTurnReply(submissionId: string, userMessageId: string): Promise<string | null> {
+    const terminal = new Set(["completed", "error", "aborted", "skipped"]);
+    const deadline = Date.now() + DO_WALLCLOCK_CEILING_MS + 60_000;
+    let status = (await this.inspectSubmission(submissionId))?.status;
+    while (status && !terminal.has(status) && Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      const inspected = await this.inspectSubmission(submission.submissionId);
-      if (inspected) status = inspected.status;
+      status = (await this.inspectSubmission(submissionId))?.status ?? status;
     }
-    return this.debugLastAssistantText();
+    if (!status || !terminal.has(status)) return null;
+
+    const at = this.messages.findIndex((m) => m.id === userMessageId);
+    if (at < 0) return this.debugLastAssistantText();
+    const after = this.messages.slice(at + 1);
+    const end = after.findIndex((m) => m.role === "user");
+    const text = (end < 0 ? after : after.slice(0, end))
+      .filter((m) => m.role === "assistant")
+      .flatMap((m) => m.parts)
+      .filter((p): p is { type: "text"; text: string } => p.type === "text")
+      .map((p) => p.text)
+      .filter((t) => t.trim())
+      .join("\n\n");
+    return text || null;
   }
 
   // Task 8 of the onboarding redesign: the manual "Run now" trigger for one
@@ -6163,17 +6198,12 @@ ${base}
     // channel: "schedule" - a manual "Run now" click runs the same task
     // prompt an unattended fire would (the comment above), so it gets the
     // same treatment in the chat UI: hidden input, visible reply only.
+    const messageId = crypto.randomUUID();
     const submission = await this.submitMessages(
-      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
       { channel: "schedule" },
     );
-    let status: string = submission.status;
-    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const inspected = await this.inspectSubmission(submission.submissionId);
-      if (inspected) status = inspected.status;
-    }
-    return { ok: true, reply: await this.debugLastAssistantText() };
+    return { ok: true, reply: await this.awaitTurnReply(submission.submissionId, messageId) };
   }
 
   // KB §9c.5: "this.destroy() is permanent. Archive to R2 first." No destroy
@@ -7123,17 +7153,12 @@ ${base}
       throw new Error("runEndUserTurn called on an owner instance");
     }
     this.setCurrentRunKind("approved");
+    const messageId = crypto.randomUUID();
     const submission = await this.submitMessages(
-      [{ id: crypto.randomUUID(), role: "user", parts: [{ type: "text", text }] }],
+      [{ id: messageId, role: "user", parts: [{ type: "text", text }] }],
       { channel: "mcp" },
     );
-    let status: string = submission.status;
-    for (let i = 0; i < 30 && status !== "completed" && status !== "error"; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const inspected = await this.inspectSubmission(submission.submissionId);
-      if (inspected) status = inspected.status;
-    }
-    return this.debugLastAssistantText();
+    return this.awaitTurnReply(submission.submissionId, messageId);
   }
 
   // Final verdict Part 2's permission model, the write half: called once by

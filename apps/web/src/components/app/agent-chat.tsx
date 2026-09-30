@@ -1207,6 +1207,11 @@ export function AgentChat({
 
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pb-8 md:px-6">
               {windowedMessages.map((m, i) => {
+                // Once the turn is over its steps sit ABOVE the answer they
+                // led to. Left under it, "Calling list" after the last word
+                // read as the agent starting something new (30 Sep 2026).
+                const trailHere =
+                  !working && steps.length > 0 && m.role === "assistant" && i === windowedMessages.length - 1;
                 const at = times[m.id] ?? (m === streamingMessage ? nowTick : undefined);
                 const prev = windowedMessages[i - 1];
                 const prevAt = prev ? times[prev.id] : undefined;
@@ -1254,6 +1259,16 @@ export function AgentChat({
                          carry code, tables and lists, and a tinted box is
                          where all three break. */
                       <div className="group min-w-0">
+                        {trailHere && (
+                          <TurnSteps
+                            steps={steps}
+                            working={false}
+                            stage={stage}
+                            turnStartedAt={turnStartedAt}
+                            now={nowTick}
+                            className="mb-3 opacity-60"
+                          />
+                        )}
                         <MessageFiles message={m} align="start" />
                         {text && (
                           <div className="max-w-[72ch] text-[15px] leading-relaxed">
@@ -1273,7 +1288,8 @@ export function AgentChat({
 
               {!working && connectCard}
 
-              {(working || steps.length > 0) && (
+              {(working ||
+                (steps.length > 0 && windowedMessages[windowedMessages.length - 1]?.role !== "assistant")) && (
                 /* WHAT IT IS DOING, IN SEQUENCE. Accumulates rather than
                    replaces, and stays after the answer arrives. */
                 <div className={cn("min-w-0", !working && "opacity-60")}>

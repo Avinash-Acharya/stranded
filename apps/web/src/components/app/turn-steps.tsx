@@ -138,7 +138,9 @@ export function TurnSteps({
               <Check className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
             )}
             <span className={cn("truncate", open ? "text-foreground" : "text-muted-foreground")}>
-              {step.label}
+              {/* "Calling list…" is a thing happening; once it has its tick
+                  the ellipsis says it still is. */}
+              {open ? step.label : step.label.replace(/…$/, "")}
             </span>
             <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
               {formatElapsed((step.endedAt ?? now) - step.startedAt)}

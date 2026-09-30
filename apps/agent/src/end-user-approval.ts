@@ -41,6 +41,15 @@ export const APPROVAL_EXEMPT_TOOLS: ReadonlySet<string> = new Set([
   "unload_context",
   "set_context",
   "search_context",
+  // Think's built-in workspace tools that only READ (30 Sep 2026). The
+  // workspace is this instance's own Durable Object storage, so these see
+  // this customer's files and nothing else - yet a customer asking about
+  // DeepWiki was asked to approve `list "/"`. The ones that change the
+  // workspace (`write`, `edit`, `delete`, `bash`) stay gated.
+  "read",
+  "list",
+  "find",
+  "grep",
   "browser_markdown",
   "browser_extract",
   "browser_links",

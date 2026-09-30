@@ -16,6 +16,14 @@ describe("approvalGatedTools", () => {
     expect(Object.keys(gated).sort()).toEqual(["browser_execute", "imap", "tool_gmail_send_email"]);
     for (const tool of Object.values(gated)) expect((tool as { needsApproval?: boolean }).needsApproval).toBe(true);
   });
+
+  it("lets the workspace be read without asking, but not changed", () => {
+    const names = ["read", "list", "find", "grep", "write", "edit", "delete", "bash"];
+    const gated = approvalGatedTools(
+      Object.fromEntries(names.map((n) => [n, { execute: run, inputSchema: {} }])) as never,
+    );
+    expect(Object.keys(gated).sort()).toEqual(["bash", "delete", "edit", "write"]);
+  });
 });
 
 describe("explainDenials", () => {
