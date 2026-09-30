@@ -3,6 +3,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { LEGAL_CONFIG } from "@/lib/legal-config";
 import { listPublishedPosts } from "@/lib/blog";
 import { listListingSitemapEntries } from "@/lib/listings";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // THE SITEMAP (17 Sep 2026). Until this existed, the only way a crawler could
 // find an agent's public page was by following a link from `/directory` - and
@@ -36,7 +37,7 @@ export const dynamic = "force-dynamic";
  *  than it is. */
 const STATIC_ROUTES: { path: string; changeFrequency: "daily" | "weekly" | "monthly" }[] = [
   { path: "/", changeFrequency: "weekly" },
-  { path: "/directory", changeFrequency: "daily" },
+  ...(DIRECTORY_LINKED ? [{ path: "/directory", changeFrequency: "daily" as const }] : []),
   { path: "/docs", changeFrequency: "monthly" },
   { path: "/faq", changeFrequency: "monthly" },
   { path: "/blog", changeFrequency: "weekly" },

@@ -10,6 +10,7 @@ import { LinkButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MY_AGENTS_QUERY_KEY, fetchMyAgents } from "@/lib/my-agents-client";
 import { endUserMcpUrl } from "@/lib/mcp-end-user";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // YOUR AGENTS, FROM YOUR EDITOR (15 Sep 2026).
 //
@@ -79,7 +80,7 @@ export default function DashboardDeveloperPage() {
             title="Nothing to connect yet"
             message="Once you are using an agent, this page gives you a one-line command that puts it inside your coding agent."
             icon={<Terminal className="h-8 w-8" />}
-            action={<LinkButton href="/directory">Browse the directory</LinkButton>}
+            action={DIRECTORY_LINKED ? <LinkButton href="/directory">Browse the directory</LinkButton> : undefined}
           />
         )}
 

@@ -4,6 +4,7 @@ import { agentListingHref, customerAgentHref } from "@/lib/customer-nav";
 import { mintEndUserToken } from "@/lib/end-user-token";
 import { checkoutHref, listPlansBySlug } from "@/lib/plans";
 import { memberOrgIdBySlug } from "@/lib/team-lookup";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // "CHOOSE THIS TIER" ON THE PUBLIC LISTING (26 Sep 2026).
 //
@@ -28,7 +29,7 @@ export async function GET(request: Request) {
   const agent = url.searchParams.get("agent");
   const planId = url.searchParams.get("plan");
   const to = (path: string) => Response.redirect(new URL(path, url.origin).toString(), 302);
-  if (!team || !agent || !planId) return to("/directory");
+  if (!team || !agent || !planId) return to(DIRECTORY_LINKED ? "/directory" : "/dashboard");
 
   const { env } = await getCloudflareContext({ async: true });
   const plan = (await listPlansBySlug(env.DB, { teamSlug: team, agentName: agent })).find(

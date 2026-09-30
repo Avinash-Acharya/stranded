@@ -21,6 +21,7 @@ import {
 } from "@/lib/my-agents-client";
 import { CUSTOMER_EVERYTHING_LINKS, customerAgentHref } from "@/lib/customer-nav";
 import { cn } from "@/lib/utils";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // THE PER-CUSTOMER DASHBOARD'S HOME (pivot doc §1/§3, 15 Sep 2026): every
 // agent this person uses, grouped by the builder who runs it.
@@ -75,10 +76,12 @@ export default function DashboardPage() {
           // of this page is the directory, and it is here rather than only in
           // the empty state, where somebody who already has two would never
           // see it.
-          <LinkButton href="/directory" variant="outline" size="sm">
-            <Store className="h-3.5 w-3.5" />
-            Find more agents
-          </LinkButton>
+          DIRECTORY_LINKED ? (
+            <LinkButton href="/directory" variant="outline" size="sm">
+              <Store className="h-3.5 w-3.5" />
+              Find more agents
+            </LinkButton>
+          ) : undefined
         }
       />
 
@@ -104,7 +107,7 @@ export default function DashboardPage() {
             title="You are not using any agents yet"
             message="When you start a conversation with an agent hosted on Stranded, it appears here — along with your own connected accounts, your history and a way to reach it from your editor."
             icon={<Store className="h-8 w-8" />}
-            action={<LinkButton href="/directory">Browse the directory</LinkButton>}
+            action={DIRECTORY_LINKED ? <LinkButton href="/directory">Browse the directory</LinkButton> : undefined}
           />
         )}
 

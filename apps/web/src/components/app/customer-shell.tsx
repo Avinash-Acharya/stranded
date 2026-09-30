@@ -30,6 +30,7 @@ import {
 import { agentSeed } from "@/components/ui/blobatar";
 import { LiveBlobatar } from "@/components/ui/live-blobatar";
 import { cn } from "@/lib/utils";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // ONE SIDEBAR FOR THE WHOLE CUSTOMER SIDE (18 Sep 2026).
 //
@@ -449,13 +450,15 @@ function CustomerAgentList({
         </div>
       ))}
 
-      <Link
-        href="/directory"
-        className="mx-2.5 mt-3 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-      >
-        <Store className="h-4 w-4 shrink-0" aria-hidden />
-        <span className="flex-1 truncate">Find more agents</span>
-      </Link>
+      {DIRECTORY_LINKED && (
+        <Link
+          href="/directory"
+          className="mx-2.5 mt-3 flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Store className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="flex-1 truncate">Find more agents</span>
+        </Link>
+      )}
 
       {listingHref && (
         <a

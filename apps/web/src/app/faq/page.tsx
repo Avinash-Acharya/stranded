@@ -4,6 +4,7 @@ import { LegalShell } from "@/components/legal/legal-shell";
 import { describePrice } from "@/lib/pricing";
 import { isValidElement, type ReactNode } from "react";
 import { serializeJsonLd } from "@/components/directory/listing-jsonld";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 export const metadata: Metadata = {
   title: "FAQ: selling and using AI agents — Stranded",
@@ -110,7 +111,7 @@ const BUILDER: Entry[] = [
       <>
         Every agent built here is listed once you press Go live. Before that, a checklist asks
         you to write the listing (the Listing tab drafts it for you), set pricing and try the
-        agent as a customer. You can unlist it afterwards with one button on its Listing tab. Listing governs the <Link href="/directory">directory</Link> and the
+        agent as a customer. You can unlist it afterwards with one button on its Listing tab. Listing governs the {DIRECTORY_LINKED ? <Link href="/directory">directory</Link> : "directory"} and the
         public page, never access — the agent&apos;s address works for anyone you send it to
         either way.
       </>

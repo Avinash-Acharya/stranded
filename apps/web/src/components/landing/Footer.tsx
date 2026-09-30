@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Reveal } from "./HarmonyComponents";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 export function Footer() {
   return (
@@ -32,9 +33,11 @@ export function Footer() {
           <Link href="/#byo" className="transition-colors duration-200 hover:text-ink">
             Bring your own
           </Link>
-          <Link href="/directory" className="transition-colors duration-200 hover:text-ink">
-            Directory
-          </Link>
+          {DIRECTORY_LINKED && (
+            <Link href="/directory" className="transition-colors duration-200 hover:text-ink">
+              Directory
+            </Link>
+          )}
           <Link href="/#pricing" className="transition-colors duration-200 hover:text-ink">
             Pricing
           </Link>

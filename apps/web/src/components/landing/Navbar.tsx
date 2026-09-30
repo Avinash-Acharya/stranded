@@ -8,6 +8,7 @@ import { authClient } from "@/lib/auth-client";
 import { LinkButton } from "@/components/ui/button";
 import { ThemeToggleIcon } from "@/components/app/theme-toggle";
 import { cn } from "@/lib/utils";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // Root-relative so they still work from /contact, /privacy and /terms, which
 // share this navbar but do not contain these sections.
@@ -24,9 +25,9 @@ const SECTION_LINKS = [
   // list because a visitor reads this as one row of destinations and does not
   // care which of them scroll, and because the directory is undiscoverable
   // otherwise: nothing else on the public site links to it.
-  { href: "/directory", label: "Directory" },
+  ...(DIRECTORY_LINKED ? [{ href: "/directory", label: "Directory" }] : []),
   { href: "/docs", label: "Docs" },
-] as const;
+];
 
 // Where a signed-in visitor goes from here. The same destination login sends
 // people to (login-client.tsx's callbackURL), which forwards on to team

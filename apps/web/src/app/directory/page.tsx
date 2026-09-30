@@ -12,6 +12,7 @@ import { SITE_SHARE_IMAGE } from "@/lib/share-copy";
 import { listingTools } from "@/components/directory/agent-card";
 import { listPlansForListings, planFromLabel, planListingKey } from "@/lib/plans";
 import { readReviewSummaries } from "@/lib/reviews";
+import { DIRECTORY_LINKED } from "@/lib/features";
 
 // The listing page (pivot doc §11, stage 1: *"Listing page live showing
 // 'coming soon' — honest copy, no implied date"*).
@@ -92,6 +93,8 @@ export const metadata: Metadata = {
   // crawler treating `?utm_source=...` on a shared link as a second copy of
   // it - which is the ordinary way a page ends up competing with itself.
   alternates: { canonical: "/directory" },
+  // Unlinked while the flag is off (lib/features.ts), so not indexed either.
+  ...(DIRECTORY_LINKED ? {} : { robots: { index: false, follow: false } }),
   openGraph: {
     type: "website",
     siteName: "Stranded",
