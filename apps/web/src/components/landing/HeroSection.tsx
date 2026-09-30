@@ -151,6 +151,34 @@ export function HeroSection() {
             <BookCallButton className="h-[52px] border-ink/15 bg-paper text-ink hover:border-ink/40" />
           </div>
 
+          {/* PRODUCT HUNT (owner, 30 Sep 2026): their "featured" badge, one
+              per theme because theirs is a picture with its own ground. The
+              alt drops the tagline's "keep 100%" - landing-copy.test.ts only
+              lets that figure stand beside our $2. */}
+          <a
+            href="https://www.producthunt.com/products/stranded-2?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-stranded-3"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-6"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              alt="Stranded on Product Hunt"
+              width={250}
+              height={54}
+              className="dark:hidden"
+              src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1263193&theme=light&t=1790752020823"
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              alt="Stranded on Product Hunt"
+              width={250}
+              height={54}
+              className="hidden dark:block"
+              src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1263193&theme=dark&t=1790752020823"
+            />
+          </a>
+
           <p className="mt-14 max-w-xl text-base leading-relaxed text-muted-foreground">
             Gumroad made selling a digital product as easy as sharing a link.{" "}
             <span className="font-semibold text-ink">We&apos;re doing the same for AI agents.</span>
